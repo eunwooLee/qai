@@ -206,7 +206,9 @@ async def post_message_stream(
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
-                    agent_payload = event.get("payload", {})
+                    agent_payload = event.get("payload") or {}
+                    if not agent_payload.get("status"):
+                        agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
                     append_message(thread_id, "assistant", answer, agent_payload)
                     final = {
                         "event": "done",

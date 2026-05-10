@@ -293,7 +293,12 @@ async def normal_agent(state: State) -> dict:
             return {"messages": [response], "answer": answer, "payload": payload}
         except Exception as e:
             answer = f"검색 중 오류: {e}"
-            return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": {}}
+            elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+            payload = {
+                "status":   {"label": "Q:AI · 오류", "detail": f"응답 생성 실패 · {elapsed}s", "latency_ms": elapsed},
+                "insights": [answer],
+            }
+            return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": payload}
 
 normal_graph = StateGraph(State)
 normal_graph.add_node("web", normal_agent)
@@ -305,7 +310,11 @@ normal_app = normal_graph.compile()
 async def aggregator(state: State) -> dict:
     messages = state.get("messages", [])
     if not messages:
-        return {"messages": [AIMessage(content="결과가 없습니다.")], "answer": "결과가 없습니다.", "payload": {}}
+        answer = "결과가 없습니다."
+        return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": {
+            "status":   {"label": "Q:AI · 오류", "detail": "에이전트 결과 없음"},
+            "insights": [answer],
+        }}
 
     results = [
         {

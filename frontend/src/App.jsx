@@ -1040,10 +1040,20 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
 
 function AssistantMessage({ message, token }) {
   const payload = message.payload || {};
+  const effectiveStatus = payload.status ||
+    (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
   const hasGroupContent = payload.sql || payload.table || payload.insights?.length;
+  const showRawContent = message.content && !hasGroupContent;
   return (
     <article className="assistant-message">
-      <AssistantStatus status={payload.status} />
+      <AssistantStatus status={effectiveStatus} />
+      {showRawContent ? (
+        <div
+          className="insight-markdown"
+          style={{ padding: "4px 16px 8px" }}
+          dangerouslySetInnerHTML={{ __html: marked.parse(message.content) }}
+        />
+      ) : null}
       {hasGroupContent ? (
         <div className="answer-group">
           <SqlCard sql={payload.sql} />
