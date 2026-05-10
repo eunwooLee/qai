@@ -1,0 +1,304 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+import json
+
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from qai_store import (
+    append_message,
+    create_session,
+    create_thread,
+    delete_session,
+    delete_thread,
+    get_feedback,
+    get_thread,
+    get_user_by_session,
+    init_db,
+    list_feedback,
+    list_threads,
+    update_thread,
+    upsert_feedback,
+)
+from qai_store import authenticate_user as verify_user
+from langgraph_agent import run_agent, stream_agent
+from sample_db import init_sample_db
+
+BASE_DIR = Path(__file__).resolve().parent
+FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
+FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+
+app = FastAPI(title="Q:AI")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+if FRONTEND_ASSETS_DIR.exists():
+    app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class MessageRequest(BaseModel):
+    content: str
+    model: Optional[str] = None
+
+
+class ThreadUpdateRequest(BaseModel):
+    title: Optional[str] = None
+    favorite: Optional[bool] = None
+
+
+class FeedbackRequest(BaseModel):
+    reaction: Optional[str] = None   # "like" | "dislike" | None
+    comment: Optional[str] = None
+
+
+class NoteRequest(BaseModel):
+    content: str = ""
+    payload: Optional[dict] = None
+
+
+def current_user(x_session_token: Optional[str]) -> dict:
+    user = get_user_by_session(x_session_token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired session.")
+    return user
+
+
+@app.on_event("startup")
+def on_startup() -> None:
+    init_db()
+    init_sample_db()
+
+
+@app.get("/")
+def serve_index():
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if index_file.exists():
+        return FileResponse(index_file)
+
+    return JSONResponse(
+        {
+            "message": "Frontend build not found.",
+            "next_step": "Run `npm install` and `npm run dev` in `frontend`, or `npm run build` to generate `frontend/dist`.",
+        },
+        status_code=503,
+    )
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/api/login")
+def login(payload: LoginRequest) -> dict:
+    user = verify_user(payload.username.strip(), payload.password)
+    if not user:
+        raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
+    token = create_session(user["id"])
+    threads = list_threads(user["id"])
+    if not threads:
+        thread = create_thread(user["id"])
+    else:
+        thread = get_thread(user["id"], threads[0]["id"])
+
+    return {
+        "token": token,
+        "user": user,
+        "threads": list_threads(user["id"]),
+        "active_thread": thread,
+    }
+
+
+@app.post("/api/logout")
+def logout(x_session_token: Optional[str] = Header(default=None)) -> dict[str, bool]:
+    if x_session_token:
+        delete_session(x_session_token)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    threads = list_threads(user["id"])
+    active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+    return {"user": user, "threads": list_threads(user["id"]), "active_thread": active_thread}
+
+
+@app.post("/api/threads")
+def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    thread = create_thread(user["id"])
+    return {"thread": thread, "threads": list_threads(user["id"])}
+
+
+@app.get("/api/threads/{thread_id}")
+def fetch_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    thread = get_thread(user["id"], thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return {"thread": thread, "threads": list_threads(user["id"])}
+
+
+@app.patch("/api/threads/{thread_id}")
+def patch_thread(
+    thread_id: str,
+    payload: ThreadUpdateRequest,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    user = current_user(x_session_token)
+    thread = update_thread(user["id"], thread_id, title=payload.title, favorite=payload.favorite)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return {"thread": thread, "threads": list_threads(user["id"])}
+
+
+@app.delete("/api/threads/{thread_id}")
+def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    if not delete_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    threads = list_threads(user["id"])
+    active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+    return {"thread": active, "threads": list_threads(user["id"])}
+
+
+@app.post("/api/threads/{thread_id}/messages/stream")
+async def post_message_stream(
+    thread_id: str,
+    payload: MessageRequest,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    user = current_user(x_session_token)
+    thread = get_thread(user["id"], thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Message content is required.")
+
+    history = thread.get("messages", [])
+    append_message(thread_id, "user", content)
+    user_id = user["id"]
+    selected_model = payload.model or "GPT-OSS"
+
+    async def event_stream():
+        try:
+            async for event in stream_agent(content, model=selected_model, history=history):
+                if event["event"] == "stage":
+                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                elif event["event"] == "done":
+                    answer = event.get("answer", "") or "분석 완료"
+                    agent_payload = event.get("payload", {})
+                    append_message(thread_id, "assistant", answer, agent_payload)
+                    final = {
+                        "event": "done",
+                        "thread": get_thread(user_id, thread_id),
+                        "threads": list_threads(user_id),
+                    }
+                    yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+        except Exception as exc:
+            error_msg = f"AI 응답 오류: {exc}"
+            err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
+            append_message(thread_id, "assistant", error_msg, err_payload)
+            final = {
+                "event": "done",
+                "thread": get_thread(user_id, thread_id),
+                "threads": list_threads(user_id),
+            }
+            yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/threads/{thread_id}/messages")
+async def post_message(
+    thread_id: str,
+    payload: MessageRequest,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    user = current_user(x_session_token)
+    thread = get_thread(user["id"], thread_id)
+    if not thread:
+        raise HTTPException(status_code=404, detail="Thread not found.")
+
+    content = payload.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="Message content is required.")
+
+    append_message(thread_id, "user", content)
+    answer, agent_payload = await run_agent(content, model=payload.model or "GPT-OSS")
+    append_message(thread_id, "assistant", answer or "분석 완료", agent_payload)
+
+    return {
+        "thread": get_thread(user["id"], thread_id),
+        "threads": list_threads(user["id"]),
+    }
+
+
+@app.post("/api/threads/{thread_id}/messages/note")
+def post_note(
+    thread_id: str,
+    body: NoteRequest,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    user = current_user(x_session_token)
+    if not get_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    append_message(thread_id, "assistant", body.content, body.payload or {})
+    return {
+        "thread": get_thread(user["id"], thread_id),
+        "threads": list_threads(user["id"]),
+    }
+
+
+# ── Feedback ──────────────────────────────────────────────────────────────────
+
+@app.post("/api/messages/{message_id}/feedback")
+def post_feedback(
+    message_id: str,
+    payload: FeedbackRequest,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    user = current_user(x_session_token)
+    # thread_id 조회
+    from qai_store import get_conn
+    with get_conn() as conn:
+        row = conn.execute("SELECT thread_id FROM chat_messages WHERE id=?", (message_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Message not found.")
+    result = upsert_feedback(
+        message_id=message_id,
+        thread_id=row["thread_id"],
+        user_id=user["id"],
+        reaction=payload.reaction,
+        comment=payload.comment,
+    )
+    return {"feedback": result}
+
+
+@app.get("/api/feedback")
+def get_all_feedback(x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    return {"feedback": list_feedback(user["id"])}

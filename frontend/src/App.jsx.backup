@@ -1,0 +1,1006 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import Chart from "chart.js/auto";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
+
+function CodeBlock({ code, language = "sql" }) {
+  return (
+    <SyntaxHighlighter
+      language={language}
+      style={vscDarkPlus}
+      customStyle={{
+        margin: 0,
+        padding: "18px 20px",
+        fontSize: "12.5px",
+        lineHeight: 1.7,
+        borderRadius: "0 0 14px 14px",
+        background: "#1e1e1e",
+      }}
+      codeTagProps={{ style: { fontFamily: "Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
+    >
+      {code}
+    </SyntaxHighlighter>
+  );
+}
+
+const initialState = {
+  token: localStorage.getItem("axiom_token") || "",
+  user: null,
+  threads: [],
+  activeThread: null,
+};
+
+function api(token, path, options = {}) {
+  return fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { "X-Session-Token": token } : {}),
+      ...(options.headers || {}),
+    },
+  }).then(async (response) => {
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.detail || "Request failed.");
+    }
+    return response.json();
+  });
+}
+
+function escapeCsv(value) {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function currency(value) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value || 0);
+}
+
+function growth(value) {
+  const numeric = Number(value || 0);
+  return `${numeric > 0 ? "+" : ""}${numeric.toFixed(1)}%`;
+}
+
+function valueForField(field, value) {
+  if (field.includes("revenue")) return currency(value);
+  if (field.includes("churn")) return `${Number(value).toFixed(1)}%`;
+  if (field.includes("growth")) return growth(value);
+  return String(value ?? "");
+}
+
+const CHART_PALETTE = [
+  { fill: "rgba(0, 76, 202, 0.82)", line: "#004cca" },
+  { fill: "rgba(34, 211, 238, 0.6)", line: "#22d3ee" },
+  { fill: "rgba(180, 197, 255, 0.6)", line: "#5f91ff" },
+];
+
+function ChartCanvas({ type, labels, datasets }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    if (!canvasRef.current) return undefined;
+
+    const isPie = type === "pie" || type === "doughnut";
+    const isScatter = type === "scatter";
+
+    const config = {
+      type: isPie ? "doughnut" : isScatter ? "scatter" : type,
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: isPie ? "right" : "top",
+            labels: { color: "#586579", boxWidth: 12, usePointStyle: true },
+          },
+        },
+        scales: isPie
+          ? {}
+          : {
+              x: {
+                grid: { display: false },
+                ticks: { color: "#586579" },
+                type: isScatter ? "linear" : "category",
+              },
+              y: {
+                ticks: {
+                  color: "#586579",
+                  callback(value) {
+                    if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+                    if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
+                    return value;
+                  },
+                },
+                grid: { color: "rgba(194, 198, 217, 0.35)" },
+              },
+            },
+      },
+    };
+
+    const instance = new Chart(canvasRef.current, config);
+    return () => instance.destroy();
+  }, [type, labels, datasets]);
+
+  return <canvas ref={canvasRef}></canvas>;
+}
+
+function ChartModal({ table, onClose }) {
+  const numericFields = useMemo(
+    () =>
+      (table?.columns || []).filter((c) =>
+        table?.rows?.length ? typeof table.rows[0][c.field] === "number" : false,
+      ),
+    [table],
+  );
+  const allFields = table?.columns || [];
+
+  const defaultX = (allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
+    allFields.find((c) => c.field !== "id") ||
+    allFields[0])?.field;
+  const defaultY = numericFields[0]?.field;
+
+  const [chartType, setChartType] = useState("bar");
+  const [xField, setXField] = useState(defaultX);
+  const [yField, setYField] = useState(defaultY);
+
+  const chartData = useMemo(() => {
+    if (!table || !xField || !yField || !table.rows?.length) return null;
+    const labels = table.rows.map((r) => String(r[xField] ?? ""));
+    const yLabel = allFields.find((c) => c.field === yField)?.label || yField;
+    const palette = CHART_PALETTE[0];
+
+    if (chartType === "pie") {
+      return {
+        labels,
+        datasets: [
+          {
+            label: yLabel,
+            data: table.rows.map((r) => Number(r[yField] || 0)),
+            backgroundColor: ["#004cca", "#0062ff", "#5f91ff", "#22d3ee", "#b4c5ff", "#94a3b8", "#fbbf24", "#10b981"],
+          },
+        ],
+      };
+    }
+    if (chartType === "scatter") {
+      return {
+        labels: [],
+        datasets: [
+          {
+            label: `${xField} vs ${yLabel}`,
+            data: table.rows.map((r) => ({ x: Number(r[xField] || 0), y: Number(r[yField] || 0) })),
+            backgroundColor: palette.fill,
+            borderColor: palette.line,
+          },
+        ],
+      };
+    }
+    return {
+      labels,
+      datasets: [
+        {
+          label: yLabel,
+          data: table.rows.map((r) => Number(r[yField] || 0)),
+          backgroundColor: palette.fill,
+          borderColor: palette.line,
+          borderRadius: 8,
+          tension: 0.35,
+          fill: chartType === "line" ? false : undefined,
+          pointBackgroundColor: palette.line,
+        },
+      ],
+    };
+  }, [chartType, xField, yField, table, allFields]);
+
+  if (!table) return null;
+
+  const chartTypes = [
+    { id: "line", label: "Line", icon: "stacked_line_chart" },
+    { id: "bar", label: "Bar", icon: "bar_chart" },
+    { id: "scatter", label: "Scatter", icon: "scatter_plot" },
+    { id: "pie", label: "Pie", icon: "pie_chart" },
+  ];
+
+  return (
+    <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="chart-studio">
+        <aside className="studio-sidebar">
+          <div className="studio-sidebar-header">
+            <h2>Visualization Studio</h2>
+            <span className="studio-tag">AI Assisted</span>
+          </div>
+
+          <section className="studio-section">
+            <label>Chart Type</label>
+            <div className="chart-type-grid">
+              {chartTypes.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`chart-type-btn ${chartType === t.id ? "active" : ""}`}
+                  onClick={() => setChartType(t.id)}
+                >
+                  <span className="material-symbols-outlined">{t.icon}</span>
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="studio-section">
+            <label>Mapping &amp; Axes</label>
+            <div className="studio-field">
+              <span className="material-symbols-outlined field-icon">calendar_today</span>
+              <div className="field-body">
+                <span className="field-label">X-Axis</span>
+                <select value={xField || ""} onChange={(e) => setXField(e.target.value)}>
+                  {allFields.map((c) => (
+                    <option key={c.field} value={c.field}>{c.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="studio-field">
+              <span className="material-symbols-outlined field-icon">payments</span>
+              <div className="field-body">
+                <span className="field-label">Y-Axis</span>
+                <select value={yField || ""} onChange={(e) => setYField(e.target.value)}>
+                  {(chartType === "scatter" ? numericFields : allFields).map((c) => (
+                    <option key={c.field} value={c.field}>{c.label}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <button type="button" className="studio-cta" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+            Close
+          </button>
+        </aside>
+
+        <main className="studio-canvas">
+          <header className="studio-canvas-header">
+            <div>
+              <span className="studio-eyebrow">Current Preview</span>
+              <h1>{table.title || "Chart"}</h1>
+            </div>
+          </header>
+          <div className="studio-chart-shell">
+            {chartData ? (
+              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} />
+            ) : (
+              <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function SqlCard({ sql }) {
+  if (!sql) return null;
+
+  const copySql = async () => {
+    await navigator.clipboard.writeText(sql);
+  };
+
+  return (
+    <section className="sql-card card">
+      <div className="card-head">
+        <span>Generated SQL Query</span>
+        <button type="button" className="small-icon" onClick={copySql}>
+          <span className="material-symbols-outlined">content_copy</span>
+        </button>
+      </div>
+      <CodeBlock code={sql} language="sql" />
+    </section>
+  );
+}
+
+function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggle, onSort, onClearSort, onFilterChange }) {
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handler = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) onToggle(null);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [isOpen, onToggle]);
+
+  return (
+    <div className="th-content" ref={menuRef}>
+      <span className="th-label">{column.label}</span>
+      {sortIndex >= 0 ? (
+        <span className={`sort-badge ${sortDir}`}>
+          {sortDir === "asc" ? "↑" : "↓"}
+          {sortIndex + 1}
+        </span>
+      ) : null}
+      {filterValue ? <span className="filter-badge" title={`Filter: ${filterValue}`}>F</span> : null}
+      <button type="button" className="th-menu-btn" onClick={() => onToggle(isOpen ? null : column.field)}>
+        <span className="material-symbols-outlined">arrow_drop_down</span>
+      </button>
+      {isOpen ? (
+        <div className="th-menu">
+          <button type="button" className="th-menu-item" onClick={() => onSort("asc")}>
+            <span className="material-symbols-outlined">arrow_upward</span>
+            오름차순 정렬
+          </button>
+          <button type="button" className="th-menu-item" onClick={() => onSort("desc")}>
+            <span className="material-symbols-outlined">arrow_downward</span>
+            내림차순 정렬
+          </button>
+          {sortIndex >= 0 ? (
+            <button type="button" className="th-menu-item subtle" onClick={onClearSort}>
+              <span className="material-symbols-outlined">close</span>
+              정렬 해제
+            </button>
+          ) : null}
+          <div className="th-menu-divider"></div>
+          <div className="th-menu-filter">
+            <span className="material-symbols-outlined">filter_alt</span>
+            <input
+              type="text"
+              autoFocus
+              placeholder="필터 값..."
+              value={filterValue || ""}
+              onChange={(e) => onFilterChange(e.target.value)}
+            />
+            {filterValue ? (
+              <button type="button" className="th-filter-clear" onClick={() => onFilterChange("")}>
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TableModal({ table, onClose }) {
+  const [search, setSearch] = useState("");
+  const [density, setDensity] = useState("medium");
+  const [sorts, setSorts] = useState([]);
+  const [filters, setFilters] = useState({});
+  const [openMenu, setOpenMenu] = useState(null);
+
+  const setColumnSort = (field, dir) => {
+    setSorts((prev) => {
+      const without = prev.filter((s) => s.field !== field);
+      return [...without, { field, dir }];
+    });
+  };
+  const clearColumnSort = (field) =>
+    setSorts((prev) => prev.filter((s) => s.field !== field));
+  const setColumnFilter = (field, value) => {
+    setFilters((prev) => {
+      const next = { ...prev };
+      if (value) next[field] = value;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const processed = useMemo(() => {
+    if (!table) return [];
+    let rows = table.rows;
+    const globalQ = search.trim().toLowerCase();
+    if (globalQ) {
+      rows = rows.filter((r) =>
+        table.columns.some((c) => String(r[c.field] ?? "").toLowerCase().includes(globalQ)),
+      );
+    }
+    const filterEntries = Object.entries(filters);
+    if (filterEntries.length) {
+      rows = rows.filter((r) =>
+        filterEntries.every(([field, q]) =>
+          String(r[field] ?? "").toLowerCase().includes(q.toLowerCase()),
+        ),
+      );
+    }
+    if (sorts.length) {
+      rows = [...rows].sort((a, b) => {
+        for (const { field, dir } of sorts) {
+          const av = a[field];
+          const bv = b[field];
+          if (av == null && bv == null) continue;
+          if (av == null) return dir === "asc" ? -1 : 1;
+          if (bv == null) return dir === "asc" ? 1 : -1;
+          let cmp;
+          if (typeof av === "number" && typeof bv === "number") cmp = av - bv;
+          else cmp = String(av).localeCompare(String(bv));
+          if (cmp !== 0) return dir === "asc" ? cmp : -cmp;
+        }
+        return 0;
+      });
+    }
+    return rows;
+  }, [table, search, sorts, filters]);
+
+  if (!table) return null;
+
+  const exportCsv = () => {
+    const lines = [
+      table.columns.map((c) => escapeCsv(c.label)).join(","),
+      ...processed.map((row) => table.columns.map((c) => escapeCsv(row[c.field])).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = table.csv_name || "export.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
+  const activeFilters = Object.keys(filters).length;
+  const hasAdjustments = sorts.length > 0 || activeFilters > 0;
+
+  return (
+    <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          <div>
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">table_chart</span>
+              <span>Explorer Mode</span>
+            </div>
+            <h1>{table.title || "Data Explorer"}</h1>
+          </div>
+          <div className="explorer-actions">
+            {hasAdjustments ? (
+              <button
+                type="button"
+                className="explorer-btn"
+                onClick={() => {
+                  setSorts([]);
+                  setFilters({});
+                  setSearch("");
+                }}
+              >
+                <span className="material-symbols-outlined">restart_alt</span>
+                Reset
+              </button>
+            ) : null}
+            <button type="button" className="explorer-btn" onClick={exportCsv}>
+              <span className="material-symbols-outlined">file_download</span>
+              Export CSV
+            </button>
+            <div className="explorer-divider"></div>
+            <button type="button" className="explorer-btn primary" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              Exit View
+            </button>
+          </div>
+        </header>
+
+        <div className="explorer-controls">
+          <div className="explorer-search">
+            <span className="material-symbols-outlined">search</span>
+            <input
+              type="text"
+              placeholder="Search records, columns, or values..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div className="explorer-density">
+            <button
+              type="button"
+              className={density === "medium" ? "active" : ""}
+              onClick={() => setDensity("medium")}
+            >
+              <span className="material-symbols-outlined">density_medium</span>
+            </button>
+            <button
+              type="button"
+              className={density === "small" ? "active" : ""}
+              onClick={() => setDensity("small")}
+            >
+              <span className="material-symbols-outlined">density_small</span>
+            </button>
+          </div>
+        </div>
+
+        <div className={`explorer-table-wrap density-${density}`}>
+          <table className="explorer-table">
+            <thead>
+              <tr>
+                {table.columns.map((column) => {
+                  const idx = sortIndexOf(column.field);
+                  return (
+                    <th key={column.field}>
+                      <ColumnHeader
+                        column={column}
+                        sortIndex={idx}
+                        sortDir={idx >= 0 ? sorts[idx].dir : null}
+                        filterValue={filters[column.field]}
+                        isOpen={openMenu === column.field}
+                        onToggle={setOpenMenu}
+                        onSort={(dir) => {
+                          setColumnSort(column.field, dir);
+                          setOpenMenu(null);
+                        }}
+                        onClearSort={() => {
+                          clearColumnSort(column.field);
+                          setOpenMenu(null);
+                        }}
+                        onFilterChange={(v) => setColumnFilter(column.field, v)}
+                      />
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {processed.map((row, rowIndex) => (
+                <tr key={row.id || rowIndex}>
+                  {table.columns.map((column) => (
+                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <footer className="explorer-footer">
+          <span>
+            Showing <strong>{processed.length}</strong> of {table.rows.length} rows
+            {search ? ` · search "${search}"` : ""}
+            {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
+            {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
+          </span>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function TableCard({ table }) {
+  const [open, setOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
+
+  if (!table) return null;
+
+  const exportCsv = () => {
+    const lines = [
+      table.columns.map((column) => escapeCsv(column.label)).join(","),
+      ...table.rows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = table.csv_name || "export.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const PREVIEW_LIMIT = 8;
+  const totalRows = table.rows.length;
+  const previewRows = table.rows.slice(0, PREVIEW_LIMIT);
+  const hiddenCount = totalRows - previewRows.length;
+
+  return (
+    <>
+      <section className="table-card card">
+        <div className="card-top-accent"></div>
+        <div className="table-card-header">
+          <div>
+            <h3>{table.title}</h3>
+            <p>총 {totalRows}개의 결과</p>
+          </div>
+          <div className="table-actions">
+            <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
+              Fullscreen
+            </button>
+            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
+              Chart
+            </button>
+            <button type="button" className="secondary-button" onClick={exportCsv}>
+              Export CSV
+            </button>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                {table.columns.map((column) => (
+                  <th key={column.field}>{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {previewRows.map((row, rowIndex) => (
+                <tr key={row.id || rowIndex}>
+                  {table.columns.map((column) => (
+                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {hiddenCount > 0 ? (
+          <div className="table-preview-footer">
+            상위 {PREVIEW_LIMIT}개 미리보기 ·{" "}
+            <button type="button" className="inline-link strong" onClick={() => setOpen(true)}>
+              전체화면에서 보기
+            </button>
+          </div>
+        ) : null}
+      </section>
+      {open ? <TableModal table={table} onClose={() => setOpen(false)} /> : null}
+      {chartOpen ? <ChartModal table={table} onClose={() => setChartOpen(false)} /> : null}
+    </>
+  );
+}
+
+function InsightCard({ insights }) {
+  if (!insights?.length) return null;
+  return (
+    <section className="insight-card card subtle">
+      <div className="insight-row">
+        <span className="material-symbols-outlined">insights</span>
+        <div>
+          <h4>AI Interpretation</h4>
+          <ul>
+            {insights.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AssistantStatus({ status }) {
+  if (!status) return null;
+  return (
+    <div className="assistant-status">
+      <div className="assistant-badge">
+        <span className="material-symbols-outlined">auto_awesome</span>
+      </div>
+      <div>
+        <span className="assistant-label">{status.label}</span>
+        <div className="assistant-detail">
+          <span className="status-dot"></span>
+          <span>
+            {status.detail}
+            {status.latency_ms ? ` in ${status.latency_ms}ms` : ""}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssistantMessage({ message }) {
+  const payload = message.payload || {};
+  return (
+    <article className="assistant-message">
+      <AssistantStatus status={payload.status} />
+      <SqlCard sql={payload.sql} />
+      <TableCard table={payload.table} />
+      <InsightCard insights={payload.insights} />
+    </article>
+  );
+}
+
+function ThreadList({ threads, activeThreadId, onSelect }) {
+  return (
+    <div className="thread-list">
+      {threads.map((thread) => (
+        <button
+          key={thread.id}
+          className={`thread-item ${activeThreadId === thread.id ? "active" : ""}`}
+          onClick={() => onSelect(thread.id)}
+        >
+          <span className="material-symbols-outlined">chat</span>
+          <div>
+            <strong>{thread.title}</strong>
+            <p>{thread.last_preview}</p>
+            <time>{formatDate(thread.updated_at)}</time>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function LoginOverlay({ onLogin, error }) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("admin123");
+
+  return (
+    <div className="login-overlay">
+      <form
+        className="login-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onLogin(username, password);
+        }}
+      >
+        <div className="login-mark">
+          <span className="material-symbols-outlined">query_stats</span>
+        </div>
+        <h3>Axiom AI</h3>
+        <p>Sign in to restore thread history and structured analysis cards.</p>
+        <label>
+          <span>Username</span>
+          <input value={username} onChange={(event) => setUsername(event.target.value)} required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        </label>
+        <button type="submit" className="login-submit">
+          Enter Workbench
+        </button>
+        <div className="login-error">{error}</div>
+      </form>
+    </div>
+  );
+}
+
+export default function App() {
+  const [session, setSession] = useState(initialState);
+  const [loginError, setLoginError] = useState("");
+  const [composerValue, setComposerValue] = useState("");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const composerRef = useRef(null);
+  const userMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const messages = session.activeThread?.messages || [];
+
+  const applyWorkspace = (data) => {
+    setSession((prev) => ({
+      ...prev,
+      user: data.user || prev.user,
+      threads: data.threads || prev.threads,
+      activeThread: data.active_thread || data.thread || prev.activeThread,
+    }));
+  };
+
+  const setToken = (token) => {
+    if (token) {
+      localStorage.setItem("axiom_token", token);
+    } else {
+      localStorage.removeItem("axiom_token");
+    }
+    setSession((prev) => ({ ...prev, token: token || "" }));
+  };
+
+  useEffect(() => {
+    if (!session.token) return;
+    api(session.token, "/api/me")
+      .then((data) => applyWorkspace(data))
+      .catch(() => {
+        localStorage.removeItem("axiom_token");
+        setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!composerRef.current) return;
+    composerRef.current.style.height = "auto";
+    composerRef.current.style.height = `${Math.min(composerRef.current.scrollHeight, 180)}px`;
+  }, [composerValue]);
+
+  const currentUserName = useMemo(
+    () => (session.user ? session.user.username : "Admin Curator"),
+    [session.user]
+  );
+
+  const login = async (username, password) => {
+    setLoginError("");
+    try {
+      const data = await api("", "/api/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setToken(data.token);
+      applyWorkspace(data);
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await api(session.token, "/api/logout", { method: "POST" });
+    } catch {
+      // Ignore logout failures in demo mode.
+    }
+    setToken("");
+    setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
+  };
+
+  const createThread = async () => {
+    const data = await api(session.token, "/api/threads", { method: "POST" });
+    applyWorkspace(data);
+  };
+
+  const selectThread = async (threadId) => {
+    const data = await api(session.token, `/api/threads/${threadId}`);
+    applyWorkspace(data);
+  };
+
+  const submitMessage = async (event) => {
+    event.preventDefault();
+    const content = composerValue.trim();
+    if (!content || !session.activeThread) return;
+    const data = await api(session.token, `/api/threads/${session.activeThread.id}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    });
+    setComposerValue("");
+    applyWorkspace(data);
+  };
+
+  return (
+    <>
+      <div className="app-shell">
+        <aside className="sidebar">
+          <div className="brand">
+            <div className="brand-mark">
+              <span className="material-symbols-outlined">analytics</span>
+            </div>
+            <div>
+              <h1>Axiom AI</h1>
+              <p>Precision Curator</p>
+            </div>
+          </div>
+
+          <button className="primary-nav" onClick={createThread}>
+            <span className="material-symbols-outlined">add</span>
+            <span>New Chat</span>
+          </button>
+
+          <div className="sidebar-section">
+            <div className="sidebar-label">Recent</div>
+            <ThreadList
+              threads={session.threads}
+              activeThreadId={session.activeThread?.id}
+              onSelect={selectThread}
+            />
+          </div>
+
+          <div className="sidebar-footer">
+            <button className="meta-link" type="button">
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>Documentation</span>
+            </button>
+          </div>
+        </aside>
+
+        <div className="workspace">
+          <header className="topbar">
+            <div className="topbar-left">
+              <div className="topbar-title">
+                <div className="title-accent"></div>
+                <h2>QAI</h2>
+              </div>
+            </div>
+
+            <div className="topbar-right">
+              <div
+                className="current-user"
+                ref={userMenuRef}
+                onClick={() => setUserMenuOpen((o) => !o)}
+                style={{ cursor: "pointer", position: "relative" }}
+              >
+                <div className="avatar">{currentUserName.charAt(0).toUpperCase()}</div>
+                <div>
+                  <strong>{currentUserName}</strong>
+                  <span>Demo workspace</span>
+                </div>
+                {userMenuOpen && (
+                  <div className="user-menu">
+                    <button
+                      type="button"
+                      className="user-menu-item"
+                      onClick={(e) => { e.stopPropagation(); logout(); }}
+                    >
+                      <span className="material-symbols-outlined">logout</span>
+                      <span>로그아웃</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </header>
+
+          <main className="canvas">
+            {!messages.length ? (
+              <div className="empty-state">
+                <h3>Start a new analysis</h3>
+                <p>Ask for a segment breakdown, customer search, or trend chart.</p>
+              </div>
+            ) : null}
+
+            <div className="message-list">
+              {messages.map((message) =>
+                message.role === "user" ? (
+                  <div className="user-row" key={message.id}>
+                    <div className="user-bubble">{message.content}</div>
+                  </div>
+                ) : (
+                  <AssistantMessage key={message.id} message={message} />
+                )
+              )}
+            </div>
+          </main>
+
+          <footer className="composer-wrap">
+            <form className="composer" onSubmit={submitMessage}>
+              <button type="button" className="attach-button">
+                <span className="material-symbols-outlined">attach_file</span>
+              </button>
+              <div className="composer-input-wrap">
+                <label htmlFor="composerInput">Axiom Query Input</label>
+                <textarea
+                  id="composerInput"
+                  ref={composerRef}
+                  rows="1"
+                  value={composerValue}
+                  placeholder="Ask Axiom to analyze anything... e.g. 'Show me monthly revenue'"
+                  onChange={(event) => setComposerValue(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && !event.shiftKey) {
+                      event.preventDefault();
+                      event.currentTarget.form.requestSubmit();
+                    }
+                  }}
+                />
+              </div>
+              <div className="composer-actions">
+                <button type="button" className="ghost-action">
+                  Schema
+                </button>
+                <button type="submit" className="send-action">
+                  Search
+                  <span className="material-symbols-outlined">send</span>
+                </button>
+              </div>
+            </form>
+          </footer>
+        </div>
+      </div>
+
+      {!session.token ? <LoginOverlay onLogin={login} error={loginError} /> : null}
+    </>
+  );
+}

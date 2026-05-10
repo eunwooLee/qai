@@ -1,0 +1,1829 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bot } from "lucide-react";
+import { createPortal } from "react-dom";
+import Chart from "chart.js/auto";
+import { marked } from "marked";
+import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
+
+marked.setOptions({ breaks: true });
+
+function formatSql(sql) {
+  if (!sql) return "";
+  let s = sql.replace(/\s+/g, " ").trim();
+  s = s.replace(
+    /\s+(FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|OFFSET|UNION(?:\s+ALL)?|INTERSECT|EXCEPT|(?:LEFT|RIGHT|INNER|OUTER|FULL|CROSS)?\s*JOIN)\b/gi,
+    "\n$1",
+  );
+  return s;
+}
+
+function CodeBlock({ code, language = "sql" }) {
+  const formatted = language === "sql" ? formatSql(code) : code;
+  return (
+    <SyntaxHighlighter
+      language={language}
+      style={vscDarkPlus}
+      wrapLongLines
+      customStyle={{
+        margin: 0,
+        padding: "16px 20px",
+        fontSize: "12.5px",
+        lineHeight: 1.6,
+        borderRadius: "0 0 14px 14px",
+        background: "#1e1e1e",
+        whiteSpace: "pre-wrap",
+        wordBreak: "break-word",
+      }}
+      codeTagProps={{ style: { fontFamily: "Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
+    >
+      {formatted}
+    </SyntaxHighlighter>
+  );
+}
+
+const initialState = {
+  token: localStorage.getItem("qai_token") || "",
+  user: null,
+  threads: [],
+  activeThread: null,
+};
+
+function api(token, path, options = {}) {
+  return fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { "X-Session-Token": token } : {}),
+      ...(options.headers || {}),
+    },
+  }).then(async (response) => {
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.detail || "Request failed.");
+    }
+    return response.json();
+  });
+}
+
+function escapeCsv(value) {
+  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function currency(value) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 0,
+  }).format(value || 0);
+}
+
+function growth(value) {
+  const numeric = Number(value || 0);
+  return `${numeric > 0 ? "+" : ""}${numeric.toFixed(1)}%`;
+}
+
+function valueForField(field, value) {
+  if (field.includes("revenue")) return currency(value);
+  if (field.includes("churn")) return `${Number(value).toFixed(1)}%`;
+  if (field.includes("growth")) return growth(value);
+  return String(value ?? "");
+}
+
+function SplitLabel({ value }) {
+  const idx = (value || "").indexOf("·");
+  if (idx < 0) return <>{value}</>;
+  return (
+    <>
+      <span className="label-prefix">{value.slice(0, idx).trim()}</span>
+      <span className="label-sep"> · </span>
+      <span className="label-suffix">{value.slice(idx + 1).trim()}</span>
+    </>
+  );
+}
+
+function AssistantLabel({ value }) {
+  const raw = value || "";
+  const separatorMatch = raw.match(/\s[·•]\s|\s쨌\s/);
+
+  if (!separatorMatch || separatorMatch.index == null) {
+    return <span className="assistant-label">{raw}</span>;
+  }
+
+  const idx = separatorMatch.index;
+  const separator = separatorMatch[0];
+
+  return (
+    <span className="assistant-label">
+      <span className="label-prefix">{raw.slice(0, idx).trim()}</span>
+      <span className="label-sep" aria-hidden="true">
+        {separator}
+      </span>
+      <span className="label-suffix">{raw.slice(idx + separator.length).trim()}</span>
+    </span>
+  );
+}
+
+function PendingMessage({ stage }) {
+  if (!stage) return null;
+  return (
+    <div className="assistant-status pending">
+      <div className="assistant-badge pending">
+        <span className="material-symbols-outlined">{stage.icon}</span>
+      </div>
+      <div>
+        <span className="assistant-label">
+          <SplitLabel value="Q:AI · Engine" />
+        </span>
+        <div className="assistant-detail">
+          <span className="loading-dots">
+            <span></span>
+            <span></span>
+            <span></span>
+          </span>
+          <span>{stage.label}…</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LimitColumnSelect({ value, onChange, options }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+
+  const selected = options.find((o) => o.value === value);
+
+  return (
+    <div className={`limit-col-select ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+      <span className="limit-col-value">{selected?.label || "컬럼 선택..."}</span>
+      <span className="material-symbols-outlined limit-col-chevron">expand_more</span>
+      {open && (
+        <div className="limit-col-dropdown">
+          {options.map((opt) => (
+            <div
+              key={opt.value}
+              className={`limit-col-option ${opt.value === value ? "active" : ""}`}
+              onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
+            >
+              {opt.label}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StudioSelect({ label, icon, value, onChange, options }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, []);
+
+  const selected = options.find((o) => o.value === value);
+
+  return (
+    <div className={`studio-field studio-select-field ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+      <span className="material-symbols-outlined field-icon">{icon}</span>
+      <div className="field-body">
+        <span className="field-label">{label}</span>
+        <span className="studio-select-value">{selected?.label || value || "—"}</span>
+      </div>
+      <span className="material-symbols-outlined studio-select-chevron">expand_more</span>
+      {open && (
+        <div className="studio-select-dropdown">
+          {options.map((opt) => (
+            <div
+              key={opt.value}
+              className={`studio-select-option ${opt.value === value ? "active" : ""}`}
+              onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
+            >
+              {opt.label}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CHART_PALETTE = [
+  { fill: "rgba(0, 76, 202, 0.85)", line: "#004cca" },
+  { fill: "rgba(16, 185, 129, 0.75)", line: "#10b981" },
+  { fill: "rgba(245, 158, 11, 0.75)", line: "#f59e0b" },
+];
+
+function ChartCanvas({ type, labels, datasets }) {
+  const canvasRef = useRef(null);
+
+  useEffect(() => {
+    if (!canvasRef.current) return undefined;
+
+    const isPie = type === "pie" || type === "doughnut";
+    const isScatter = type === "scatter";
+
+    const config = {
+      type: isPie ? "doughnut" : isScatter ? "scatter" : type,
+      data: { labels, datasets },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: isPie ? "right" : "top",
+            labels: { color: "#525252", boxWidth: 12, usePointStyle: true },
+          },
+        },
+        scales: isPie
+          ? {}
+          : {
+              x: {
+                grid: { display: false },
+                ticks: { color: "#525252" },
+                type: isScatter ? "linear" : "category",
+              },
+              y: {
+                ticks: {
+                  color: "#525252",
+                  callback(value) {
+                    if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+                    if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
+                    return value;
+                  },
+                },
+                grid: { color: "rgba(229, 229, 229, 0.6)" },
+              },
+            },
+      },
+    };
+
+    const instance = new Chart(canvasRef.current, config);
+    return () => instance.destroy();
+  }, [type, labels, datasets]);
+
+  return <canvas ref={canvasRef}></canvas>;
+}
+
+function ChartModal({ table, onClose }) {
+  const numericFields = useMemo(
+    () =>
+      (table?.columns || []).filter((c) =>
+        table?.rows?.length ? typeof table.rows[0][c.field] === "number" : false,
+      ),
+    [table],
+  );
+  const allFields = table?.columns || [];
+
+  const defaultX = (allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
+    allFields.find((c) => c.field !== "id") ||
+    allFields[0])?.field;
+  const defaultY = numericFields[0]?.field;
+
+  const [chartType, setChartType] = useState("bar");
+  const [xField, setXField] = useState(defaultX);
+  const [yField, setYField] = useState(defaultY);
+  const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
+  const [draftKind, setDraftKind] = useState("fixed");
+  const [draftValue, setDraftValue] = useState("");
+
+  const LIMIT_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
+
+  const addLimit = () => {
+    const v = draftValue.trim();
+    if (!v) return;
+    if (draftKind === "fixed") {
+      const num = Number(v);
+      if (Number.isNaN(num)) return;
+      setLimits((prev) => [...prev, { kind: "fixed", value: num, label: `Limit ${num}` }]);
+    } else {
+      const col = numericFields.find((c) => c.field === v);
+      if (!col) return;
+      setLimits((prev) => [...prev, { kind: "column", value: v, label: col.label }]);
+    }
+    setDraftValue("");
+  };
+
+  const removeLimit = (idx) => setLimits((prev) => prev.filter((_, i) => i !== idx));
+
+  const chartData = useMemo(() => {
+    if (!table || !xField || !yField || !table.rows?.length) return null;
+    const labels = table.rows.map((r) => String(r[xField] ?? ""));
+    const yLabel = allFields.find((c) => c.field === yField)?.label || yField;
+    const palette = CHART_PALETTE[0];
+
+    if (chartType === "pie") {
+      return {
+        labels,
+        datasets: [
+          {
+            label: yLabel,
+            data: table.rows.map((r) => Number(r[yField] || 0)),
+            backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
+          },
+        ],
+      };
+    }
+    if (chartType === "scatter") {
+      return {
+        labels: [],
+        datasets: [
+          {
+            label: `${xField} vs ${yLabel}`,
+            data: table.rows.map((r) => ({ x: Number(r[xField] || 0), y: Number(r[yField] || 0) })),
+            backgroundColor: palette.fill,
+            borderColor: palette.line,
+          },
+        ],
+      };
+    }
+    const baseDataset = {
+      label: yLabel,
+      data: table.rows.map((r) => Number(r[yField] || 0)),
+      backgroundColor: palette.fill,
+      borderColor: palette.line,
+      borderRadius: 8,
+      tension: 0.35,
+      fill: chartType === "line" ? false : undefined,
+      pointBackgroundColor: palette.line,
+    };
+
+    const limitDatasets = limits.map((lim, i) => {
+      const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
+      const data =
+        lim.kind === "fixed"
+          ? table.rows.map(() => Number(lim.value))
+          : table.rows.map((r) => Number(r[lim.value] || 0));
+      return {
+        type: "line",
+        label: lim.label,
+        data,
+        borderColor: color,
+        backgroundColor: "transparent",
+        borderDash: [6, 5],
+        borderWidth: 2,
+        pointRadius: 0,
+        tension: 0.35,
+        fill: false,
+      };
+    });
+
+    return { labels, datasets: [baseDataset, ...limitDatasets] };
+  }, [chartType, xField, yField, table, allFields, limits]);
+
+  if (!table) return null;
+
+  const chartTypes = [
+    { id: "line", label: "Line", icon: "stacked_line_chart" },
+    { id: "bar", label: "Bar", icon: "bar_chart" },
+    { id: "scatter", label: "Scatter", icon: "scatter_plot" },
+    { id: "pie", label: "Pie", icon: "pie_chart" },
+  ];
+
+  return (
+    <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="chart-studio">
+        <aside className="studio-sidebar">
+          <div className="studio-sidebar-header">
+            <h2>Visualization Studio</h2>
+            <span className="studio-tag">AI Assisted</span>
+          </div>
+
+          <section className="studio-section">
+            <label>Chart Type</label>
+            <div className="chart-type-grid">
+              {chartTypes.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  className={`chart-type-btn ${chartType === t.id ? "active" : ""}`}
+                  onClick={() => setChartType(t.id)}
+                >
+                  <span className="material-symbols-outlined">{t.icon}</span>
+                  <span>{t.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="studio-section">
+            <label>Mapping &amp; Axes</label>
+            <StudioSelect
+              label="X-Axis"
+              icon="calendar_today"
+              value={xField || ""}
+              onChange={setXField}
+              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+            />
+            <StudioSelect
+              label="Y-Axis"
+              icon="payments"
+              value={yField || ""}
+              onChange={setYField}
+              options={(chartType === "scatter" ? numericFields : allFields).map((c) => ({ value: c.field, label: c.label }))}
+            />
+          </section>
+
+          <section className="studio-section">
+            <label>Limit Lines</label>
+            {limits.length ? (
+              <div className="limit-list">
+                {limits.map((lim, i) => (
+                  <div key={i} className="limit-chip" style={{ borderColor: LIMIT_COLORS[i % LIMIT_COLORS.length] }}>
+                    <span
+                      className="limit-dot"
+                      style={{ background: LIMIT_COLORS[i % LIMIT_COLORS.length] }}
+                    ></span>
+                    <span className="limit-chip-label">
+                      {lim.kind === "fixed" ? `= ${lim.value}` : lim.label}
+                    </span>
+                    <button type="button" className="limit-remove" onClick={() => removeLimit(i)}>
+                      <span className="material-symbols-outlined">close</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <div className="limit-add">
+              <div className="limit-kind">
+                <button
+                  type="button"
+                  className={draftKind === "fixed" ? "active" : ""}
+                  onClick={() => { setDraftKind("fixed"); setDraftValue(""); }}
+                >
+                  Fixed
+                </button>
+                <button
+                  type="button"
+                  className={draftKind === "column" ? "active" : ""}
+                  onClick={() => { setDraftKind("column"); setDraftValue(""); }}
+                >
+                  Column
+                </button>
+              </div>
+              <div className="limit-input-row">
+                {draftKind === "fixed" ? (
+                  <input
+                    type="number"
+                    placeholder="값 입력"
+                    value={draftValue}
+                    onChange={(e) => setDraftValue(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") addLimit(); }}
+                  />
+                ) : (
+                  <LimitColumnSelect
+                    value={draftValue}
+                    onChange={setDraftValue}
+                    options={numericFields.map((c) => ({ value: c.field, label: c.label }))}
+                  />
+                )}
+                <button type="button" className="limit-add-btn" onClick={addLimit}>
+                  <span className="material-symbols-outlined">add</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <button type="button" className="studio-cta" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+            Close
+          </button>
+        </aside>
+
+        <main className="studio-canvas">
+          <header className="studio-canvas-header">
+            <div>
+              <span className="studio-eyebrow">Current Preview</span>
+              <h1>{table.title || "Chart"}</h1>
+            </div>
+          </header>
+          <div className="studio-chart-shell">
+            {chartData ? (
+              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} />
+            ) : (
+              <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function SqlCard({ sql }) {
+  const [copied, setCopied] = useState(false);
+  if (!sql) return null;
+
+  const copySql = async () => {
+    await navigator.clipboard.writeText(sql);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <section className="sql-card card">
+      <div className="card-top-accent"></div>
+      <div className="table-card-header sql-card-header">
+        <h3>Code</h3>
+        <button
+          type="button"
+          className="icon-button copy-icon"
+          onClick={copySql}
+          title={copied ? "Copied" : "Copy"}
+        >
+          <span className="material-symbols-outlined">
+            {copied ? "check" : "content_copy"}
+          </span>
+        </button>
+      </div>
+      <CodeBlock code={sql} language="sql" />
+    </section>
+  );
+}
+
+function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggle, onSort, onClearSort, onFilterChange }) {
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const handler = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) onToggle(null);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [isOpen, onToggle]);
+
+  return (
+    <div className="th-content" ref={menuRef}>
+      <span className="th-label">{column.label}</span>
+      {sortIndex >= 0 ? (
+        <span className={`sort-badge ${sortDir}`}>
+          {sortDir === "asc" ? "↑" : "↓"}
+          {sortIndex + 1}
+        </span>
+      ) : null}
+      {filterValue ? <span className="filter-badge" title={`Filter: ${filterValue}`}>F</span> : null}
+      <button type="button" className="th-menu-btn" onClick={() => onToggle(isOpen ? null : column.field)}>
+        <span className="material-symbols-outlined">arrow_drop_down</span>
+      </button>
+      {isOpen ? (
+        <div className="th-menu">
+          <button type="button" className="th-menu-item" onClick={() => onSort("asc")}>
+            <span className="material-symbols-outlined">arrow_upward</span>
+            오름차순 정렬
+          </button>
+          <button type="button" className="th-menu-item" onClick={() => onSort("desc")}>
+            <span className="material-symbols-outlined">arrow_downward</span>
+            내림차순 정렬
+          </button>
+          {sortIndex >= 0 ? (
+            <button type="button" className="th-menu-item subtle" onClick={onClearSort}>
+              <span className="material-symbols-outlined">close</span>
+              정렬 해제
+            </button>
+          ) : null}
+          <div className="th-menu-divider"></div>
+          <div className="th-menu-filter">
+            <span className="material-symbols-outlined">filter_alt</span>
+            <input
+              type="text"
+              autoFocus
+              placeholder="필터 값..."
+              value={filterValue || ""}
+              onChange={(e) => onFilterChange(e.target.value)}
+            />
+            {filterValue ? (
+              <button type="button" className="th-filter-clear" onClick={() => onFilterChange("")}>
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function TableModal({ table, onClose }) {
+  const [search, setSearch] = useState("");
+  const [density, setDensity] = useState("medium");
+  const [sorts, setSorts] = useState([]);
+  const [filters, setFilters] = useState({});
+  const [openMenu, setOpenMenu] = useState(null);
+
+  const setColumnSort = (field, dir) => {
+    setSorts((prev) => {
+      const without = prev.filter((s) => s.field !== field);
+      return [...without, { field, dir }];
+    });
+  };
+  const clearColumnSort = (field) =>
+    setSorts((prev) => prev.filter((s) => s.field !== field));
+  const setColumnFilter = (field, value) => {
+    setFilters((prev) => {
+      const next = { ...prev };
+      if (value) next[field] = value;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const processed = useMemo(() => {
+    if (!table) return [];
+    let rows = table.rows;
+    const globalQ = search.trim().toLowerCase();
+    if (globalQ) {
+      rows = rows.filter((r) =>
+        table.columns.some((c) => String(r[c.field] ?? "").toLowerCase().includes(globalQ)),
+      );
+    }
+    const filterEntries = Object.entries(filters);
+    if (filterEntries.length) {
+      rows = rows.filter((r) =>
+        filterEntries.every(([field, q]) =>
+          String(r[field] ?? "").toLowerCase().includes(q.toLowerCase()),
+        ),
+      );
+    }
+    if (sorts.length) {
+      rows = [...rows].sort((a, b) => {
+        for (const { field, dir } of sorts) {
+          const av = a[field];
+          const bv = b[field];
+          if (av == null && bv == null) continue;
+          if (av == null) return dir === "asc" ? -1 : 1;
+          if (bv == null) return dir === "asc" ? 1 : -1;
+          let cmp;
+          if (typeof av === "number" && typeof bv === "number") cmp = av - bv;
+          else cmp = String(av).localeCompare(String(bv));
+          if (cmp !== 0) return dir === "asc" ? cmp : -cmp;
+        }
+        return 0;
+      });
+    }
+    return rows;
+  }, [table, search, sorts, filters]);
+
+  if (!table) return null;
+
+  const exportCsv = () => {
+    const lines = [
+      table.columns.map((c) => escapeCsv(c.label)).join(","),
+      ...processed.map((row) => table.columns.map((c) => escapeCsv(row[c.field])).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = table.csv_name || "export.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
+  const activeFilters = Object.keys(filters).length;
+  const hasAdjustments = sorts.length > 0 || activeFilters > 0;
+
+  return (
+    <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          <div>
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">table_chart</span>
+              <span>Explorer Mode</span>
+            </div>
+            <h1>{table.title || "Data Explorer"}</h1>
+          </div>
+          <div className="explorer-actions">
+            {hasAdjustments ? (
+              <button
+                type="button"
+                className="explorer-btn"
+                onClick={() => {
+                  setSorts([]);
+                  setFilters({});
+                  setSearch("");
+                }}
+              >
+                <span className="material-symbols-outlined">restart_alt</span>
+                Reset
+              </button>
+            ) : null}
+            <button type="button" className="explorer-btn" onClick={exportCsv}>
+              <span className="material-symbols-outlined">file_download</span>
+              Export CSV
+            </button>
+            <div className="explorer-divider"></div>
+            <button type="button" className="explorer-btn primary" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              Exit View
+            </button>
+          </div>
+        </header>
+
+        <div className="explorer-controls">
+          <div className="explorer-search">
+            <span className="material-symbols-outlined">search</span>
+            <input
+              type="text"
+              placeholder="Search records, columns, or values..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div className="explorer-density">
+            <button
+              type="button"
+              className={density === "medium" ? "active" : ""}
+              onClick={() => setDensity("medium")}
+            >
+              <span className="material-symbols-outlined">density_medium</span>
+            </button>
+            <button
+              type="button"
+              className={density === "small" ? "active" : ""}
+              onClick={() => setDensity("small")}
+            >
+              <span className="material-symbols-outlined">density_small</span>
+            </button>
+          </div>
+        </div>
+
+        <div className={`explorer-table-wrap density-${density}`}>
+          <table className="explorer-table">
+            <thead>
+              <tr>
+                {table.columns.map((column) => {
+                  const idx = sortIndexOf(column.field);
+                  return (
+                    <th key={column.field}>
+                      <ColumnHeader
+                        column={column}
+                        sortIndex={idx}
+                        sortDir={idx >= 0 ? sorts[idx].dir : null}
+                        filterValue={filters[column.field]}
+                        isOpen={openMenu === column.field}
+                        onToggle={setOpenMenu}
+                        onSort={(dir) => {
+                          setColumnSort(column.field, dir);
+                          setOpenMenu(null);
+                        }}
+                        onClearSort={() => {
+                          clearColumnSort(column.field);
+                          setOpenMenu(null);
+                        }}
+                        onFilterChange={(v) => setColumnFilter(column.field, v)}
+                      />
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {processed.map((row, rowIndex) => (
+                <tr key={row.id || rowIndex}>
+                  {table.columns.map((column) => (
+                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <footer className="explorer-footer">
+          <span>
+            Showing <strong>{processed.length}</strong> of {table.rows.length} rows
+            {search ? ` · search "${search}"` : ""}
+            {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
+            {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
+          </span>
+        </footer>
+      </div>
+    </div>
+  );
+}
+
+function TableCard({ table }) {
+  const [open, setOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
+
+  if (!table) return null;
+
+  const exportCsv = () => {
+    const lines = [
+      table.columns.map((column) => escapeCsv(column.label)).join(","),
+      ...table.rows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = table.csv_name || "export.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const PREVIEW_LIMIT = 8;
+  const totalRows = table.rows.length;
+  const previewRows = table.rows.slice(0, PREVIEW_LIMIT);
+  const hiddenCount = totalRows - previewRows.length;
+
+  return (
+    <>
+      <section className="table-card card">
+        <div className="card-top-accent"></div>
+        <div className="table-card-header">
+          <div>
+            <h3>{table.title}</h3>
+            <p>총 {totalRows}개의 결과</p>
+          </div>
+          <div className="table-actions">
+            <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
+              Fullscreen
+            </button>
+            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
+              Chart
+            </button>
+            <button type="button" className="secondary-button" onClick={exportCsv}>
+              Export CSV
+            </button>
+          </div>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                {table.columns.map((column) => (
+                  <th key={column.field}>{column.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {previewRows.map((row, rowIndex) => (
+                <tr key={row.id || rowIndex}>
+                  {table.columns.map((column) => (
+                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {hiddenCount > 0 ? (
+          <div className="table-preview-footer">
+            상위 {PREVIEW_LIMIT}개 미리보기 ·{" "}
+            <button type="button" className="inline-link strong" onClick={() => setOpen(true)}>
+              전체화면에서 보기
+            </button>
+          </div>
+        ) : null}
+      </section>
+      {open ? <TableModal table={table} onClose={() => setOpen(false)} /> : null}
+      {chartOpen ? <ChartModal table={table} onClose={() => setChartOpen(false)} /> : null}
+    </>
+  );
+}
+
+function InsightCard({ insights }) {
+  if (!insights?.length) return null;
+  const combined = insights.join("\n\n");
+  return (
+    <section className="insight-card card">
+      <div className="card-top-accent"></div>
+      <div className="insight-row">
+        <span className="material-symbols-outlined">insights</span>
+        <div>
+          <h4>AI Interpretation</h4>
+          <div
+            className="insight-markdown"
+            dangerouslySetInnerHTML={{ __html: marked.parse(combined) }}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function AssistantStatus({ status }) {
+  if (!status) return null;
+  return (
+    <div className="assistant-status">
+      <div className="assistant-badge">
+        <Bot size={21} strokeWidth={2} />
+      </div>
+      <div>
+        <span className="assistant-label">
+          <AssistantLabel value={status.label} />
+        </span>
+        <div className="assistant-detail">
+          <span className="status-dot"></span>
+          <span>
+            {status.detail}
+            {status.latency_ms ? ` in ${status.latency_ms}ms` : ""}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
+  const [reaction, setReaction] = useState(initialReaction ?? null);
+  const [showComment, setShowComment] = useState(false);
+  const [comment, setComment] = useState(initialComment ?? "");
+  const [hasComment, setHasComment] = useState(!!(initialComment));
+
+  const send = async (nextReaction, nextComment) => {
+    await fetch(`/api/messages/${messageId}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Session-Token": token },
+      body: JSON.stringify({ reaction: nextReaction, comment: nextComment ?? comment }),
+    });
+  };
+
+  const handleReaction = async (type) => {
+    const next = reaction === type ? null : type;
+    setReaction(next);
+    await send(next, comment);
+  };
+
+  const handleCommentSave = async () => {
+    await send(reaction, comment);
+    setHasComment(!!comment.trim());
+    setShowComment(false);
+  };
+
+  const handleCommentDelete = async () => {
+    setComment("");
+    setHasComment(false);
+    await send(reaction, "");
+    setShowComment(false);
+  };
+
+  return (
+    <div className="feedback-bar">
+      <button
+        type="button"
+        className={`feedback-btn ${reaction === "like" ? "active like" : ""}`}
+        onClick={() => handleReaction("like")}
+        title="좋아요"
+      >
+        <span className="material-symbols-outlined">thumb_up</span>
+      </button>
+      <button
+        type="button"
+        className={`feedback-btn ${reaction === "dislike" ? "active dislike" : ""}`}
+        onClick={() => handleReaction("dislike")}
+        title="싫어요"
+      >
+        <span className="material-symbols-outlined">thumb_down</span>
+      </button>
+      <button
+        type="button"
+        className={`feedback-btn ${showComment ? "comment-open" : ""} ${hasComment ? "has-comment" : ""}`}
+        onClick={() => setShowComment((v) => !v)}
+        title="코멘트"
+      >
+        <span className="material-symbols-outlined">{hasComment ? "check" : "comment"}</span>
+      </button>
+
+      {showComment && (
+        <div className="feedback-comment-box">
+          <textarea
+            autoFocus
+            className="feedback-textarea"
+            placeholder="이 답변에 대한 의견을 남겨주세요..."
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) handleCommentSave();
+              if (e.key === "Escape") setShowComment(false);
+            }}
+            rows={3}
+          />
+          <div className="feedback-comment-actions">
+            {hasComment ? (
+              <button type="button" className="feedback-comment-delete" onClick={handleCommentDelete}>삭제</button>
+            ) : <div />}
+            <div className="feedback-comment-right">
+              <button type="button" className="feedback-comment-cancel" onClick={() => setShowComment(false)}>취소</button>
+              <button type="button" className="feedback-comment-save" onClick={handleCommentSave}>저장</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AssistantMessage({ message, token }) {
+  const payload = message.payload || {};
+  const hasGroupContent = payload.sql || payload.table || payload.insights?.length;
+  return (
+    <article className="assistant-message">
+      <AssistantStatus status={payload.status} />
+      {hasGroupContent ? (
+        <div className="answer-group">
+          <SqlCard sql={payload.sql} />
+          <TableCard table={payload.table} />
+          <InsightCard insights={payload.insights} />
+        </div>
+      ) : null}
+      <FeedbackBar
+        messageId={message.id}
+        token={token}
+        initialReaction={message.reaction ?? null}
+        initialComment={message.comment ?? ""}
+      />
+    </article>
+  );
+}
+
+function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(thread.title);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const handler = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [menuOpen]);
+
+  const submitRename = (e) => {
+    e?.preventDefault();
+    const t = draftTitle.trim();
+    if (t && t !== thread.title) onRename(thread.id, t);
+    setRenaming(false);
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className={`thread-item ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""}`}
+    >
+      <button
+        type="button"
+        className="thread-item-main"
+        onClick={() => !renaming && onSelect(thread.id)}
+      >
+        <span className="material-symbols-outlined thread-icon">
+          {thread.favorite ? "star" : "chat"}
+        </span>
+        <div className="thread-body">
+          {renaming ? (
+            <form onSubmit={submitRename}>
+              <input
+                autoFocus
+                className="thread-rename-input"
+                value={draftTitle}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onBlur={submitRename}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    setDraftTitle(thread.title);
+                    setRenaming(false);
+                  }
+                }}
+              />
+            </form>
+          ) : (
+            <strong>{thread.title}</strong>
+          )}
+          <p>{thread.last_preview}</p>
+          <time>{formatDate(thread.updated_at)}</time>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        className="thread-menu-btn"
+        onClick={(e) => {
+          e.stopPropagation();
+          setMenuOpen((v) => !v);
+        }}
+        aria-label="Thread actions"
+      >
+        <span className="material-symbols-outlined">more_vert</span>
+      </button>
+
+      {menuOpen ? (
+        <div className="thread-menu">
+          <button
+            type="button"
+            className="thread-menu-item"
+            onClick={() => {
+              onFavorite(thread.id, !thread.favorite);
+              setMenuOpen(false);
+            }}
+          >
+            <span
+              className="material-symbols-outlined"
+              style={thread.favorite ? { fontVariationSettings: "'FILL' 1" } : undefined}
+            >
+              star
+            </span>
+            {thread.favorite ? "즐겨찾기 해제" : "즐겨찾기"}
+          </button>
+          <button
+            type="button"
+            className="thread-menu-item"
+            onClick={() => {
+              setDraftTitle(thread.title);
+              setRenaming(true);
+              setMenuOpen(false);
+            }}
+          >
+            <span className="material-symbols-outlined">edit</span>
+            이름 변경
+          </button>
+          <button
+            type="button"
+            className="thread-menu-item danger"
+            onClick={() => {
+              setMenuOpen(false);
+              setDeleteConfirm(true);
+            }}
+          >
+            <span className="material-symbols-outlined">delete</span>
+            삭제
+          </button>
+        </div>
+      ) : null}
+      {deleteConfirm ? (
+        <DeleteConfirmModal
+          threadTitle={thread.title}
+          onConfirm={() => { setDeleteConfirm(false); onDelete(thread.id); }}
+          onCancel={() => setDeleteConfirm(false)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, onDelete, collapsed }) {
+  const [expanded, setExpanded] = useState(false);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const handler = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setExpanded(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [expanded]);
+
+  if (!threads.length) return <div className="thread-list" />;
+
+  if (!collapsed) {
+    return (
+      <div className="thread-list">
+        {threads.map((thread) => (
+          <ThreadItem
+            key={thread.id}
+            thread={thread}
+            active={activeThreadId === thread.id}
+            onSelect={onSelect}
+            onFavorite={onFavorite}
+            onRename={onRename}
+            onDelete={onDelete}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="thread-list" ref={wrapRef}>
+      <button
+        type="button"
+        className={`thread-collapsed-trigger ${expanded ? "open" : ""}`}
+        onClick={() => setExpanded((v) => !v)}
+        title={`대화 ${threads.length}개`}
+      >
+        <span className="material-symbols-outlined">chat</span>
+      </button>
+      {expanded ? (
+        <div className="thread-other-list">
+          {threads.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              className={`thread-title-only ${t.id === activeThreadId ? "active" : ""}`}
+              onClick={() => {
+                onSelect(t.id);
+                setExpanded(false);
+              }}
+            >
+              <span className="material-symbols-outlined">
+                {t.favorite ? "star" : "chat"}
+              </span>
+              <span className="title-text">{t.title}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
+  useEffect(() => {
+    const handler = (e) => {
+      if (e.key === "Enter") onConfirm();
+      if (e.key === "Escape") onCancel();
+    };
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
+  }, [onConfirm, onCancel]);
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={onCancel}>
+      <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="delete-modal-icon">
+          <span className="material-symbols-outlined">delete_forever</span>
+        </div>
+        <h3 className="delete-modal-title">대화 삭제</h3>
+        <p className="delete-modal-desc">
+          <strong>'{threadTitle}'</strong> 대화를 삭제할까요?<br />
+          삭제된 대화는 복구할 수 없습니다.
+        </p>
+        <div className="delete-modal-actions">
+          <button type="button" className="delete-modal-cancel" onClick={onCancel}>
+            취소
+          </button>
+          <button type="button" className="delete-modal-confirm" onClick={onConfirm}>
+            <span className="material-symbols-outlined">delete</span>
+            삭제
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function LoginOverlay({ onLogin, error }) {
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("admin123");
+
+  return (
+    <div className="login-overlay">
+      <form
+        className="login-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          onLogin(username, password);
+        }}
+      >
+        <div className="login-header">
+          <div className="login-mark">
+            <Bot size={32} strokeWidth={1.75} />
+          </div>
+          <h3>Q:AI</h3>
+        </div>
+        <p>Sign in to restore thread history and structured analysis cards.</p>
+        <label>
+          <span>Username</span>
+          <input value={username} onChange={(event) => setUsername(event.target.value)} required />
+        </label>
+        <label>
+          <span>Password</span>
+          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        </label>
+        <button type="submit" className="login-submit">
+          Login
+        </button>
+        <div className="login-error">{error}</div>
+      </form>
+    </div>
+  );
+}
+
+export default function App() {
+  const [session, setSession] = useState(initialState);
+  const [loginError, setLoginError] = useState("");
+  const [composerValue, setComposerValue] = useState("");
+  const [pendingUser, setPendingUser] = useState(null);
+  const [pendingStage, setPendingStage] = useState(null);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const abortControllerRef = useRef(null);
+  const pendingUserRef = useRef(null);
+  const lastUserRef = useRef(null);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [selectedModel, setSelectedModel] = useState(
+    () => localStorage.getItem("qai_model") || "GPT-OSS",
+  );
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const modelMenuRef = useRef(null);
+  const composerRef = useRef(null);
+
+  useEffect(() => {
+    localStorage.setItem("qai_model", selectedModel);
+  }, [selectedModel]);
+
+  useEffect(() => {
+    if (!modelMenuOpen) return undefined;
+    const handler = (e) => {
+      if (modelMenuRef.current && !modelMenuRef.current.contains(e.target)) setModelMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [modelMenuOpen]);
+
+  const MODELS = ["GPT-OSS", "GaussO4"];
+  const userMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const messages = session.activeThread?.messages || [];
+
+  const applyWorkspace = (data) => {
+    setSession((prev) => ({
+      ...prev,
+      user: data.user || prev.user,
+      threads: data.threads || prev.threads,
+      activeThread: data.active_thread || data.thread || prev.activeThread,
+    }));
+  };
+
+  const setToken = (token) => {
+    if (token) {
+      localStorage.setItem("qai_token", token);
+    } else {
+      localStorage.removeItem("qai_token");
+    }
+    setSession((prev) => ({ ...prev, token: token || "" }));
+  };
+
+  useEffect(() => {
+    if (!session.token) return;
+    api(session.token, "/api/me")
+      .then((data) => {
+        // 진입 시 항상 뉴챗 화면으로 (이전 대화 복원 안 함)
+        setSession((prev) => ({
+          ...prev,
+          user: data.user || prev.user,
+          threads: data.threads || prev.threads,
+          activeThread: null,
+        }));
+      })
+      .catch(() => {
+        localStorage.removeItem("qai_token");
+        setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+      });
+  }, []);
+
+  useEffect(() => {
+    if (!composerRef.current) return;
+    composerRef.current.style.height = "auto";
+    composerRef.current.style.height = `${Math.min(composerRef.current.scrollHeight, 180)}px`;
+  }, [composerValue]);
+
+  useEffect(() => {
+    if (pendingUser) {
+      pendingUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [pendingUser]);
+
+  useEffect(() => {
+    if (!pendingUser && session.activeThread?.messages?.length) {
+      lastUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [session.activeThread?.messages?.length, pendingUser]);
+
+  const currentUserName = useMemo(
+    () => (session.user ? session.user.username : "Admin Curator"),
+    [session.user]
+  );
+
+  const login = async (username, password) => {
+    setLoginError("");
+    try {
+      const data = await api("", "/api/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setToken(data.token);
+      applyWorkspace(data);
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await api(session.token, "/api/logout", { method: "POST" });
+    } catch {
+      // Ignore logout failures in demo mode.
+    }
+    setToken("");
+    setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
+  };
+
+  const createThread = async () => {
+    const data = await api(session.token, "/api/threads", { method: "POST" });
+    setComposerValue("");
+    applyWorkspace(data);
+  };
+
+  // 화면만 초기화 (DB 스레드 생성 없음) — 브랜드/New Chat 클릭용
+  const goNewChat = () => {
+    setComposerValue("");
+    setSession((prev) => ({ ...prev, activeThread: null }));
+  };
+
+  const selectThread = async (threadId) => {
+    const data = await api(session.token, `/api/threads/${threadId}`);
+    setComposerValue("");
+    applyWorkspace(data);
+  };
+
+  const favoriteThread = async (threadId, favorite) => {
+    const data = await api(session.token, `/api/threads/${threadId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ favorite }),
+    });
+    setSession((prev) => ({ ...prev, threads: data.threads }));
+  };
+
+  const renameThread = async (threadId, title) => {
+    const data = await api(session.token, `/api/threads/${threadId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ title }),
+    });
+    setSession((prev) => ({
+      ...prev,
+      threads: data.threads,
+      activeThread:
+        prev.activeThread?.id === threadId
+          ? { ...prev.activeThread, title: data.thread.title }
+          : prev.activeThread,
+    }));
+  };
+
+  const deleteThread = async (threadId) => {
+    const data = await api(session.token, `/api/threads/${threadId}`, {
+      method: "DELETE",
+    });
+    if (session.activeThread?.id === threadId) setComposerValue("");
+    applyWorkspace(data);
+  };
+
+  const stopStreaming = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const submitMessage = async (event) => {
+    event.preventDefault();
+    const content = composerValue.trim();
+    if (!content || isStreaming) return;
+
+    // activeThread가 없으면 새 스레드 자동 생성
+    let activeThread = session.activeThread;
+    if (!activeThread) {
+      const data = await api(session.token, "/api/threads", { method: "POST" });
+      applyWorkspace(data);
+      activeThread = data.thread;
+    }
+
+    setComposerValue("");
+    setPendingUser(content);
+    setPendingStage({ icon: "hourglass_empty", label: "요청 전송 중" });
+    setIsStreaming(true);
+    abortControllerRef.current = new AbortController();
+
+    try {
+      const response = await fetch(
+        `/api/threads/${activeThread.id}/messages/stream`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Session-Token": session.token,
+          },
+          body: JSON.stringify({ content, model: selectedModel }),
+          signal: abortControllerRef.current.signal,
+        },
+      );
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          if (!block.startsWith("data: ")) continue;
+          let evt;
+          try {
+            evt = JSON.parse(block.slice(6));
+          } catch {
+            continue;
+          }
+          if (evt.event === "stage") {
+            setPendingStage({ icon: evt.icon, label: evt.label });
+          } else if (evt.event === "done") {
+            applyWorkspace({ thread: evt.thread, threads: evt.threads });
+          }
+        }
+      }
+    } catch (err) {
+      try {
+        const isAbort = err.name === "AbortError";
+        const notePayload = isAbort
+          ? { content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }
+          : { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
+        const data = await api(session.token, `/api/threads/${activeThread.id}/messages/note`, {
+          method: "POST",
+          body: JSON.stringify(notePayload),
+        });
+        applyWorkspace({ thread: data.thread, threads: data.threads });
+      } catch {
+        if (err.name !== "AbortError") console.error(err);
+      }
+    } finally {
+      setIsStreaming(false);
+      setPendingUser(null);
+      setPendingStage(null);
+    }
+  };
+
+  const composerForm = (
+    <form className="composer" onSubmit={submitMessage}>
+      <button type="button" className="attach-button">
+        <span className="material-symbols-outlined">attach_file</span>
+      </button>
+      <div className="composer-input-wrap">
+        <label htmlFor="composerInput">Input</label>
+        <textarea
+          id="composerInput"
+          ref={composerRef}
+          rows="1"
+          value={composerValue}
+          placeholder="Ask Q:AI anything 😊"
+          onChange={(event) => setComposerValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.form.requestSubmit();
+            }
+          }}
+        />
+      </div>
+      <div className="composer-actions">
+        {isStreaming ? (
+          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="Stop">
+            <span className="material-symbols-outlined">stop</span>
+          </button>
+        ) : (
+          <button type="submit" className="send-action" aria-label="Search">
+            <span className="material-symbols-outlined">send</span>
+          </button>
+        )}
+      </div>
+    </form>
+  );
+
+  return (
+    <>
+      <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
+        <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
+          <div className="brand">
+            {!sidebarCollapsed ? (
+              <>
+                <div className="brand-mark" onClick={goNewChat} style={{ cursor: "pointer" }}>
+                  <Bot size={18} strokeWidth={2} />
+                </div>
+                <div className="brand-text" onClick={goNewChat} style={{ cursor: "pointer" }}>
+                  <h1>Q:AI</h1>
+                </div>
+              </>
+            ) : null}
+            <button
+              type="button"
+              className="sidebar-toggle"
+              onClick={() => setSidebarCollapsed((v) => !v)}
+              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              <span className="material-symbols-outlined">
+                {sidebarCollapsed ? "left_panel_open" : "left_panel_close"}
+              </span>
+            </button>
+          </div>
+
+          <button className="primary-nav" onClick={createThread}>
+            <span className="material-symbols-outlined">edit_square</span>
+            <span className="primary-nav-label">New Chat</span>
+          </button>
+
+          <div className="sidebar-section">
+            <div className="sidebar-label">Recent</div>
+            <ThreadList
+              threads={session.threads}
+              activeThreadId={session.activeThread?.id}
+              onSelect={selectThread}
+              onFavorite={favoriteThread}
+              onRename={renameThread}
+              onDelete={deleteThread}
+              collapsed={sidebarCollapsed}
+            />
+          </div>
+
+          <div className="sidebar-footer">
+            <button className="meta-link" type="button">
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>Documentation</span>
+            </button>
+          </div>
+        </aside>
+
+        <div className="workspace">
+          <header className="topbar">
+            <div className="topbar-left">
+              <div className="model-selector" ref={modelMenuRef}>
+                <button
+                  type="button"
+                  className="model-trigger"
+                  onClick={() => setModelMenuOpen((v) => !v)}
+                >
+                  <span className="model-value">{selectedModel}</span>
+                  <span className="material-symbols-outlined">
+                    {modelMenuOpen ? "expand_less" : "expand_more"}
+                  </span>
+                </button>
+                {modelMenuOpen ? (
+                  <div className="model-menu">
+                    {MODELS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`model-menu-item ${m === selectedModel ? "active" : ""}`}
+                        onClick={() => {
+                          setSelectedModel(m);
+                          setModelMenuOpen(false);
+                        }}
+                      >
+                        <span>{m}</span>
+                        {m === selectedModel ? (
+                          <span className="material-symbols-outlined">check</span>
+                        ) : null}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="topbar-right">
+              <div
+                className="current-user"
+                ref={userMenuRef}
+                onClick={() => setUserMenuOpen((o) => !o)}
+                style={{ cursor: "pointer", position: "relative" }}
+              >
+                <div className="avatar">{currentUserName.charAt(0).toUpperCase()}</div>
+                <div>
+                  <strong>{currentUserName}</strong>
+                  <span>Demo workspace</span>
+                </div>
+                {userMenuOpen && (
+                  <div className="user-menu">
+                    <button
+                      type="button"
+                      className="user-menu-item"
+                      onClick={(e) => { e.stopPropagation(); logout(); }}
+                    >
+                      <span className="material-symbols-outlined">logout</span>
+                      <span>로그아웃</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </header>
+
+          <main className={`canvas ${!messages.length && !pendingUser ? "canvas--hero" : ""}`}>
+            {!messages.length && !pendingUser ? (
+              <div className="hero-state">
+                <div className="hero-upper">
+                  <div className="hero-heading">
+                    <h1>Q:AI</h1>
+                    <p>Conversational data intelligence for the Quality team</p>
+                  </div>
+                </div>
+                <div className="hero-lower">
+                  <div className="hero-composer-wrap">{composerForm}</div>
+                  <div className="prompt-grid">
+                    {[
+                      { label: "Revenue", title: "월별 매출 추이", desc: "최근 16개월의 매출 흐름을 한눈에 확인.", icon: "trending_up", q: "월별 매출 보여줘" },
+                      { label: "Customer", title: "서울 고객 목록", desc: "지역별 주요 고객을 등급·매출과 함께 조회.", icon: "groups", q: "서울에 있는 고객 목록 보여줘" },
+                      { label: "Order", title: "최근 주문 내역", desc: "최신 100건의 주문을 상태·금액으로 정렬.", icon: "receipt_long", q: "최근 주문 보여줘" },
+                      { label: "Segment", title: "세그먼트별 성과", desc: "업종별 고객 수와 MRR을 비교 분석.", icon: "donut_large", q: "세그먼트별 분석" },
+                    ].map((item) => (
+                      <button
+                        key={item.q}
+                        type="button"
+                        className="prompt-card"
+                        onClick={() => {
+                          setComposerValue(item.q);
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        <span className="prompt-label">{item.label}</span>
+                        <h4>{item.title}</h4>
+                        <p>{item.desc}</p>
+                        <span className="material-symbols-outlined prompt-icon">{item.icon}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            <div className="message-list">
+              {(() => {
+                const lastUserIdx = (() => {
+                  for (let i = messages.length - 1; i >= 0; i--) {
+                    if (messages[i].role === "user") return i;
+                  }
+                  return -1;
+                })();
+                return messages.map((message, idx) =>
+                  message.role === "user" ? (
+                    <div
+                      className="user-row"
+                      key={message.id}
+                      ref={idx === lastUserIdx ? lastUserRef : null}
+                    >
+                      <div className="user-bubble">{message.content}</div>
+                    </div>
+                  ) : (
+                    <AssistantMessage key={message.id} message={message} token={session.token} />
+                  ),
+                );
+              })()}
+              {pendingUser ? (
+                <div className="user-row" ref={pendingUserRef}>
+                  <div className="user-bubble">{pendingUser}</div>
+                </div>
+              ) : null}
+              {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+            </div>
+          </main>
+
+          {messages.length || pendingUser ? (
+            <footer className="composer-wrap">{composerForm}</footer>
+          ) : null}
+        </div>
+      </div>
+
+      {!session.token ? <LoginOverlay onLogin={login} error={loginError} /> : null}
+    </>
+  );
+}

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+
+<html class="light" lang="en"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>Axiom AI - Intelligent Database Analytics</title>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "error-container": "#ffdad6",
+                        "on-secondary": "#ffffff",
+                        "on-secondary-container": "#586579",
+                        "primary-fixed-dim": "#b4c5ff",
+                        "on-background": "#0b1c30",
+                        "surface-container": "#e5eeff",
+                        "on-tertiary-container": "#f2f3ff",
+                        "on-primary-fixed-variant": "#003ea8",
+                        "on-primary-fixed": "#00174b",
+                        "on-tertiary-fixed": "#131b2e",
+                        "on-secondary-fixed-variant": "#3b485a",
+                        "primary-container": "#0062ff",
+                        "tertiary-fixed-dim": "#bec6e0",
+                        "primary": "#004cca",
+                        "on-tertiary-fixed-variant": "#3f465c",
+                        "secondary-fixed": "#d6e3fb",
+                        "outline-variant": "#c2c6d9",
+                        "on-secondary-fixed": "#0f1c2d",
+                        "surface-dim": "#cbdbf5",
+                        "on-primary": "#ffffff",
+                        "surface-container-high": "#dce9ff",
+                        "secondary-fixed-dim": "#bac7de",
+                        "surface-variant": "#d3e4fe",
+                        "on-primary-container": "#f3f3ff",
+                        "inverse-on-surface": "#eaf1ff",
+                        "inverse-surface": "#213145",
+                        "error": "#ba1a1a",
+                        "surface-tint": "#0053da",
+                        "on-error": "#ffffff",
+                        "secondary": "#525f73",
+                        "surface-container-highest": "#d3e4fe",
+                        "outline": "#737687",
+                        "on-tertiary": "#ffffff",
+                        "surface-bright": "#f8f9ff",
+                        "background": "#f8f9ff",
+                        "secondary-container": "#d6e3fb",
+                        "primary-fixed": "#dbe1ff",
+                        "on-surface": "#0b1c30",
+                        "on-surface-variant": "#424656",
+                        "inverse-primary": "#b4c5ff",
+                        "surface": "#f8f9ff",
+                        "tertiary-fixed": "#dae2fd",
+                        "tertiary": "#4f576d",
+                        "surface-container-lowest": "#ffffff",
+                        "on-error-container": "#93000a",
+                        "surface-container-low": "#eff4ff",
+                        "tertiary-container": "#676f86"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    "fontFamily": {
+                        "headline": ["Inter"],
+                        "display": ["Inter"],
+                        "body": ["Inter"],
+                        "label": ["Inter"]
+                    }
+                }
+            }
+        }
+    </script>
+<style>
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+            display: inline-block;
+            line-height: 1;
+            text-transform: none;
+            letter-spacing: normal;
+            word-wrap: normal;
+            white-space: nowrap;
+            direction: ltr;
+        }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .glass-panel {
+            background: rgba(248, 249, 255, 0.8);
+            backdrop-filter: blur(20px);
+        }
+        .lithographic-gradient {
+            background: linear-gradient(135deg, #004cca 0%, #0062ff 100%);
+        }
+    </style>
+</head>
+<body class="bg-background text-on-surface font-body min-h-screen flex flex-col">
+<!-- TopNavBar Mapping -->
+<nav class="fixed top-0 w-full z-50 bg-[#f8f9ff]/80 dark:bg-[#0b1c30]/80 backdrop-blur-xl shadow-sm dark:shadow-none">
+<div class="flex items-center justify-between px-8 py-4 max-w-7xl mx-auto w-full">
+<div class="text-xl font-bold tracking-tighter text-[#0b1c30] dark:text-white">Axiom Analytics</div>
+<div class="hidden md:flex items-center gap-8 font-['Inter'] font-medium text-sm tracking-tight">
+<a class="text-[#0b1c30]/70 dark:text-white/70 hover:text-[#0062FF] dark:hover:text-white transition-all duration-200" href="#">Product</a>
+<a class="text-[#0b1c30]/70 dark:text-white/70 hover:text-[#0062FF] dark:hover:text-white transition-all duration-200" href="#">Solutions</a>
+<a class="text-[#0b1c30]/70 dark:text-white/70 hover:text-[#0062FF] dark:hover:text-white transition-all duration-200" href="#">Enterprise</a>
+<a class="text-[#0b1c30]/70 dark:text-white/70 hover:text-[#0062FF] dark:hover:text-white transition-all duration-200" href="#">Pricing</a>
+</div>
+<div class="flex items-center gap-4">
+<button class="text-[#0b1c30]/70 dark:text-white/70 font-medium text-sm hover:text-[#0062FF]">Sign In</button>
+<button class="lithographic-gradient text-white px-5 py-2.5 rounded-lg text-sm font-semibold transition-all duration-100 active:scale-95">Get Started</button>
+</div>
+</div>
+</nav>
+<div class="flex flex-1 pt-16 h-screen">
+<!-- Sidebar Shell -->
+<aside class="hidden md:flex flex-col w-72 bg-surface-container-low p-6 gap-8">
+<button class="flex items-center justify-center gap-2 w-full py-4 px-6 bg-surface-container-lowest text-primary font-semibold rounded-xl transition-all hover:bg-surface-container-high shadow-sm">
+<span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 0;">add_circle</span>
+<span>New Chat</span>
+</button>
+<div class="flex flex-col gap-4 overflow-y-auto no-scrollbar">
+<h3 class="text-xs font-bold uppercase tracking-widest text-on-surface-variant/60 px-2">Recent Queries</h3>
+<div class="flex flex-col gap-1">
+<a class="group flex items-center gap-3 p-3 rounded-lg hover:bg-surface-container-high transition-colors text-sm text-on-surface-variant font-medium" href="#">
+<span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 0;">chat_bubble</span>
+<span class="truncate">Q3 Revenue Breakdown</span>
+</a>
+<a class="group flex items-center gap-3 p-3 rounded-lg hover:bg-surface-container-high transition-colors text-sm text-on-surface-variant font-medium" href="#">
+<span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 0;">chat_bubble</span>
+<span class="truncate">Server Latency Audit</span>
+</a>
+<a class="group flex items-center gap-3 p-3 rounded-lg hover:bg-surface-container-high transition-colors text-sm text-on-surface-variant font-medium" href="#">
+<span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 0;">chat_bubble</span>
+<span class="truncate">Inventory Forecast Model</span>
+</a>
+<a class="group flex items-center gap-3 p-3 rounded-lg hover:bg-surface-container-high transition-colors text-sm text-on-surface-variant font-medium" href="#">
+<span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 0;">chat_bubble</span>
+<span class="truncate">Active Users Trend</span>
+</a>
+</div>
+</div>
+<div class="mt-auto pt-6 border-t border-on-surface/5">
+<div class="flex items-center gap-3 p-3">
+<div class="w-10 h-10 rounded-full bg-primary-container flex items-center justify-center text-on-primary-container font-bold">JD</div>
+<div class="flex flex-col overflow-hidden">
+<span class="text-sm font-bold truncate">John Doe</span>
+<span class="text-xs text-on-surface-variant/70 truncate">Pro Account</span>
+</div>
+</div>
+</div>
+</aside>
+<!-- Main Canvas -->
+<main class="flex-1 flex flex-col items-center justify-center bg-background px-6 relative">
+<!-- Background Texture Decal -->
+<div class="absolute inset-0 overflow-hidden pointer-events-none opacity-20">
+<div class="absolute -top-[10%] -left-[10%] w-[40%] h-[40%] bg-surface-container-high rounded-full blur-[120px]"></div>
+<div class="absolute -bottom-[10%] -right-[10%] w-[30%] h-[30%] bg-primary-container/10 rounded-full blur-[100px]"></div>
+</div>
+<div class="w-full max-w-3xl flex flex-col items-center gap-12 z-10">
+<!-- Branding Header -->
+<div class="text-center">
+<h1 class="text-[4.5rem] font-black tracking-tighter text-on-background leading-none">Axiom AI</h1>
+<p class="mt-4 text-on-surface-variant/80 text-lg font-medium">Conversational Intelligence for Enterprise Architecture</p>
+</div>
+<!-- Central Input Shell -->
+<div class="w-full relative group">
+<div class="absolute -inset-1 bg-primary/5 rounded-[2rem] blur-xl transition-all group-focus-within:bg-primary/10"></div>
+<div class="relative bg-surface-container-lowest shadow-[0px_4px_20px_rgba(11,28,48,0.04)] rounded-full p-2 flex items-center gap-2 focus-within:ring-2 ring-primary/20 transition-all">
+<div class="pl-6 text-on-surface-variant/40">
+<span class="material-symbols-outlined text-2xl">database</span>
+</div>
+<input class="flex-1 bg-transparent border-none focus:ring-0 text-lg py-4 placeholder:text-on-surface-variant/30 text-on-surface font-medium" placeholder="Ask anything about your database..." type="text"/>
+<button class="lithographic-gradient w-12 h-12 rounded-full flex items-center justify-center text-white shadow-lg transition-transform active:scale-90 mr-1">
+<span class="material-symbols-outlined">arrow_forward</span>
+</button>
+</div>
+</div>
+<!-- Prompt Grid -->
+<div class="w-full grid grid-cols-1 md:grid-cols-2 gap-4">
+<button class="group flex flex-col items-start p-6 bg-surface-container-lowest hover:bg-surface-container-low transition-all duration-300 rounded-2xl text-left shadow-sm hover:shadow-md">
+<span class="text-xs font-bold uppercase tracking-widest text-primary mb-2">Revenue</span>
+<h4 class="text-on-surface font-semibold text-lg">Compare revenue by region</h4>
+<p class="mt-2 text-on-surface-variant/60 text-sm">Visualize multi-year growth patterns across major territories.</p>
+<span class="material-symbols-outlined mt-4 text-primary opacity-0 group-hover:opacity-100 transition-opacity">auto_awesome</span>
+</button>
+<button class="group flex flex-col items-start p-6 bg-surface-container-lowest hover:bg-surface-container-low transition-all duration-300 rounded-2xl text-left shadow-sm hover:shadow-md">
+<span class="text-xs font-bold uppercase tracking-widest text-primary mb-2">Prediction</span>
+<h4 class="text-on-surface font-semibold text-lg">Forecast Q4 inventory</h4>
+<p class="mt-2 text-on-surface-variant/60 text-sm">Predict stock requirements based on seasonal purchase behavior.</p>
+<span class="material-symbols-outlined mt-4 text-primary opacity-0 group-hover:opacity-100 transition-opacity">trending_up</span>
+</button>
+<button class="group flex flex-col items-start p-6 bg-surface-container-lowest hover:bg-surface-container-low transition-all duration-300 rounded-2xl text-left shadow-sm hover:shadow-md">
+<span class="text-xs font-bold uppercase tracking-widest text-primary mb-2">Customer Success</span>
+<h4 class="text-on-surface font-semibold text-lg">Analyze customer churn</h4>
+<p class="mt-2 text-on-surface-variant/60 text-sm">Identify high-risk accounts using recent usage frequency.</p>
+<span class="material-symbols-outlined mt-4 text-primary opacity-0 group-hover:opacity-100 transition-opacity">analytics</span>
+</button>
+<button class="group flex flex-col items-start p-6 bg-surface-container-lowest hover:bg-surface-container-low transition-all duration-300 rounded-2xl text-left shadow-sm hover:shadow-md">
+<span class="text-xs font-bold uppercase tracking-widest text-primary mb-2">Infrastructure</span>
+<h4 class="text-on-surface font-semibold text-lg">Optimize API latency</h4>
+<p class="mt-2 text-on-surface-variant/60 text-sm">Pinpoint bottlenecks in the global delivery network.</p>
+<span class="material-symbols-outlined mt-4 text-primary opacity-0 group-hover:opacity-100 transition-opacity">speed</span>
+</button>
+</div>
+</div>
+</main>
+</div>
+<!-- Footer Mapping -->
+<footer class="w-full py-12 px-8 mt-auto bg-[#f8f9ff] dark:bg-[#0b1c30]">
+<div class="flex flex-col md:flex-row justify-between items-center max-w-7xl mx-auto gap-6">
+<div class="text-lg font-black text-[#0b1c30] dark:text-white">AXIOM</div>
+<div class="flex flex-wrap justify-center gap-8 font-['Inter'] text-xs uppercase tracking-widest font-medium">
+<a class="text-[#0b1c30]/50 dark:text-white/40 hover:text-[#0062FF] dark:hover:text-[#dce9ff] transition-colors" href="#">Privacy Policy</a>
+<a class="text-[#0b1c30]/50 dark:text-white/40 hover:text-[#0062FF] dark:hover:text-[#dce9ff] transition-colors" href="#">Terms of Service</a>
+<a class="text-[#0b1c30]/50 dark:text-white/40 hover:text-[#0062FF] dark:hover:text-[#dce9ff] transition-colors" href="#">Security</a>
+<a class="text-[#0b1c30]/50 dark:text-white/40 hover:text-[#0062FF] dark:hover:text-[#dce9ff] transition-colors" href="#">API Documentation</a>
+</div>
+<div class="text-xs text-[#0b1c30]/50 dark:text-white/40 font-['Inter'] uppercase tracking-widest">
+                © 2024 Axiom Systems. Data as Architecture.
+            </div>
+</div>
+</footer>
+</body></html>
