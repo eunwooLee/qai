@@ -76,6 +76,7 @@ def init_db() -> None:
                 message_id TEXT NOT NULL,
                 thread_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
+                question_id TEXT,
                 reaction TEXT,
                 comment TEXT,
                 created_at TEXT NOT NULL,
@@ -84,6 +85,10 @@ def init_db() -> None:
             );
             """
         )
+        # 기존 DB에 question_id 컬럼이 없으면 추가
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
+        if "question_id" not in cols:
+            conn.execute("ALTER TABLE message_feedback ADD COLUMN question_id TEXT")
     seed_demo_data()
     ensure_demo_user()
 
@@ -356,21 +361,38 @@ def upsert_feedback(
 ) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
+        # 답변 직전의 질문 메시지 조회
+        ans_row = conn.execute(
+            "SELECT created_at FROM chat_messages WHERE id=?", (message_id,)
+        ).fetchone()
+        question_id: str | None = None
+        if ans_row:
+            q_row = conn.execute(
+                """
+                SELECT id FROM chat_messages
+                WHERE thread_id=? AND role='user' AND created_at <= ?
+                ORDER BY created_at DESC LIMIT 1
+                """,
+                (thread_id, ans_row["created_at"]),
+            ).fetchone()
+            if q_row:
+                question_id = q_row["id"]
+
         row = conn.execute(
             "SELECT id FROM message_feedback WHERE message_id = ? AND user_id = ?",
             (message_id, user_id),
         ).fetchone()
         if row:
             conn.execute(
-                "UPDATE message_feedback SET reaction=?, comment=?, updated_at=? WHERE id=?",
-                (reaction, comment, now, row["id"]),
+                "UPDATE message_feedback SET reaction=?, comment=?, question_id=?, updated_at=? WHERE id=?",
+                (reaction, comment, question_id, now, row["id"]),
             )
             fid = row["id"]
         else:
             fid = str(uuid.uuid4())
             conn.execute(
-                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
-                (fid, message_id, thread_id, user_id, reaction, comment, now, now),
+                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, question_id, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (fid, message_id, thread_id, user_id, question_id, reaction, comment, now, now),
             )
     return get_feedback(message_id, user_id)
 
@@ -388,9 +410,13 @@ def list_feedback(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT f.*, m.content AS message_content, t.title AS thread_title
+            SELECT f.*,
+                   m.content AS message_content,
+                   q.content AS question_content,
+                   t.title   AS thread_title
             FROM message_feedback f
             JOIN chat_messages m ON m.id = f.message_id
+            LEFT JOIN chat_messages q ON q.id = f.question_id
             JOIN chat_threads t ON t.id = f.thread_id
             WHERE f.user_id = ?
             ORDER BY f.updated_at DESC
