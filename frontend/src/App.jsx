@@ -1460,9 +1460,12 @@ export default function App() {
           activeThread: null,
         }));
       })
-      .catch(() => {
+      .catch((error) => {
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+        if (error?.message && error.message !== "Request failed.") {
+          setLoginError(error.message);
+        }
       });
   }, []);
 

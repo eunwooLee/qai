@@ -48,6 +48,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS user_sessions (
                 token TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
+                sso_token TEXT,
                 created_at TEXT NOT NULL,
                 last_seen_at TEXT NOT NULL,
                 FOREIGN KEY (user_id) REFERENCES app_users(id)
@@ -97,6 +98,10 @@ def init_db() -> None:
         for col, col_type in [("loginid", "TEXT"), ("sabun", "TEXT"), ("deptname", "TEXT")]:
             if col not in user_cols:
                 conn.execute(f"ALTER TABLE app_users ADD COLUMN {col} {col_type}")
+
+        sess_cols = [r[1] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()]
+        if "sso_token" not in sess_cols:
+            conn.execute("ALTER TABLE user_sessions ADD COLUMN sso_token TEXT")
     seed_demo_data()
     ensure_demo_user()
 
@@ -177,13 +182,13 @@ def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> d
     return dict(result)
 
 
-def create_session(user_id: str) -> str:
+def create_session(user_id: str, sso_token: str | None = None) -> str:
     token = uuid.uuid4().hex
     now = utc_now()
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO user_sessions (token, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)",
-            (token, user_id, now, now),
+            "INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+            (token, user_id, sso_token, now, now),
         )
     return token
 
@@ -200,7 +205,8 @@ def get_user_by_session(token: str | None) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at
+            SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at,
+                   s.sso_token
             FROM user_sessions s
             JOIN app_users u ON u.id = s.user_id
             WHERE s.token = ?
