@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Optional
 
@@ -27,6 +28,7 @@ from qai_store import (
     upsert_feedback,
 )
 from qai_store import authenticate_user as verify_user
+from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
 from sample_db import init_sample_db
 
@@ -46,9 +48,21 @@ if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
 
+SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
+SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
+
+
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class SSOCallbackRequest(BaseModel):
+    token: str
+    username: str
+    loginid: str
+    sabun: str
+    deptname: str
 
 
 class MessageRequest(BaseModel):
@@ -130,6 +144,43 @@ def logout(x_session_token: Optional[str] = Header(default=None)) -> dict[str, b
     if x_session_token:
         delete_session(x_session_token)
     return {"ok": True}
+
+
+@app.get("/api/config")
+def get_config() -> dict:
+    return {"sso_login_url": SSO_LOGIN_URL}
+
+
+@app.post("/api/sso/callback")
+def sso_callback(payload: SSOCallbackRequest) -> dict:
+    # ── 토큰 검증 (실제 연동 시 아래 주석 해제) ──────────────────────────────
+    # import httpx
+    # resp = httpx.post(SSO_VERIFY_URL, json={"token": payload.token}, timeout=5)
+    # result = resp.json()
+    # permission = result.get("permission", "N")
+    # ─────────────────────────────────────────────────────────────────────────
+
+    # mock: 토큰이 비어있지 않으면 permission = Y
+    permission = "Y" if payload.token else "N"
+
+    if permission != "Y":
+        raise HTTPException(status_code=401, detail="SSO 토큰 검증 실패.")
+
+    user = upsert_sso_user(
+        loginid=payload.loginid,
+        username=payload.username,
+        sabun=payload.sabun,
+        deptname=payload.deptname,
+    )
+    token = create_session(user["id"])
+    threads = list_threads(user["id"])
+    thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+    return {
+        "token": token,
+        "user": user,
+        "threads": list_threads(user["id"]),
+        "active_thread": thread,
+    }
 
 
 @app.get("/api/me")

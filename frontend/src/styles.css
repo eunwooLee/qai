@@ -1648,6 +1648,32 @@ tbody tr:last-child td {
   min-height: 18px;
 }
 
+.login-sso {
+  background: linear-gradient(135deg, #1a6f3c, #28a85a);
+  box-shadow: 0 12px 24px rgba(26, 111, 60, 0.22);
+  margin-top: 18px;
+}
+
+.login-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.login-divider::before,
+.login-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;

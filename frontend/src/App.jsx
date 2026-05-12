@@ -1302,9 +1302,25 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   );
 }
 
-function LoginOverlay({ onLogin, error }) {
+function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("admin123");
+
+  const handleSSORedirect = () => {
+    if (ssoLoginUrl) {
+      const redirect = encodeURIComponent(window.location.origin + window.location.pathname);
+      window.location.href = `${ssoLoginUrl}?redirect=${redirect}`;
+    } else {
+      // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
+      onSSOLogin({
+        token: "mock-sso-token-test-12345",
+        username: "홍길동",
+        loginid: "hong.gd",
+        sabun: "EMP001",
+        deptname: "IT개발팀",
+      });
+    }
+  };
 
   return (
     <div className="login-overlay">
@@ -1322,6 +1338,14 @@ function LoginOverlay({ onLogin, error }) {
           <h3>Q:AI</h3>
         </div>
         <p>Sign in to restore thread history and structured analysis cards.</p>
+        <button
+          type="button"
+          className="login-submit login-sso"
+          onClick={handleSSORedirect}
+        >
+          사내 자동로그인
+        </button>
+        <div className="login-divider"><span>또는</span></div>
         <label>
           <span>Username</span>
           <input value={username} onChange={(event) => setUsername(event.target.value)} required />
@@ -1342,6 +1366,7 @@ function LoginOverlay({ onLogin, error }) {
 export default function App() {
   const [session, setSession] = useState(initialState);
   const [loginError, setLoginError] = useState("");
+  const [ssoLoginUrl, setSsoLoginUrl] = useState("");
   const [composerValue, setComposerValue] = useState("");
   const [pendingUser, setPendingUser] = useState(null);
   const [pendingStage, setPendingStage] = useState(null);
@@ -1404,6 +1429,25 @@ export default function App() {
     setSession((prev) => ({ ...prev, token: token || "" }));
   };
 
+  // SSO config 로드 및 URL 파라미터 감지
+  useEffect(() => {
+    api("", "/api/config").then((cfg) => setSsoLoginUrl(cfg.sso_login_url || "")).catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    const ssoToken = params.get("token");
+    const loginid = params.get("loginid");
+    if (ssoToken && loginid) {
+      ssoLogin({
+        token: ssoToken,
+        username: params.get("username") || "",
+        loginid,
+        sabun: params.get("sabun") || "",
+        deptname: params.get("deptname") || "",
+      });
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!session.token) return;
     api(session.token, "/api/me")
@@ -1444,6 +1488,20 @@ export default function App() {
     () => (session.user ? session.user.username : "Admin Curator"),
     [session.user]
   );
+
+  const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
+    setLoginError("");
+    try {
+      const data = await api("", "/api/sso/callback", {
+        method: "POST",
+        body: JSON.stringify({ token, username, loginid, sabun, deptname }),
+      });
+      setToken(data.token);
+      applyWorkspace(data);
+    } catch (error) {
+      setLoginError(error.message);
+    }
+  };
 
   const login = async (username, password) => {
     setLoginError("");
@@ -1833,7 +1891,7 @@ export default function App() {
         </div>
       </div>
 
-      {!session.token ? <LoginOverlay onLogin={login} error={loginError} /> : null}
+      {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
     </>
   );
 }

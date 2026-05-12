@@ -30,6 +30,9 @@ def init_db() -> None:
                 id TEXT PRIMARY KEY,
                 username TEXT NOT NULL UNIQUE,
                 password TEXT NOT NULL,
+                loginid TEXT,
+                sabun TEXT,
+                deptname TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -85,10 +88,15 @@ def init_db() -> None:
             );
             """
         )
-        # 기존 DB에 question_id 컬럼이 없으면 추가
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
-        if "question_id" not in cols:
+        # 기존 DB 마이그레이션
+        fb_cols = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
+        if "question_id" not in fb_cols:
             conn.execute("ALTER TABLE message_feedback ADD COLUMN question_id TEXT")
+
+        user_cols = [r[1] for r in conn.execute("PRAGMA table_info(app_users)").fetchall()]
+        for col, col_type in [("loginid", "TEXT"), ("sabun", "TEXT"), ("deptname", "TEXT")]:
+            if col not in user_cols:
+                conn.execute(f"ALTER TABLE app_users ADD COLUMN {col} {col_type}")
     seed_demo_data()
     ensure_demo_user()
 
@@ -144,6 +152,31 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> dict[str, Any]:
+    now = utc_now()
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id FROM app_users WHERE loginid = ?", (loginid,)
+        ).fetchone()
+        if row:
+            user_id = row["id"]
+            conn.execute(
+                "UPDATE app_users SET username = ?, sabun = ?, deptname = ? WHERE id = ?",
+                (username, sabun, deptname, user_id),
+            )
+        else:
+            user_id = str(uuid.uuid4())
+            conn.execute(
+                "INSERT INTO app_users (id, username, loginid, sabun, deptname, password, created_at) VALUES (?,?,?,?,?,?,?)",
+                (user_id, username, loginid, sabun, deptname, "", now),
+            )
+        result = conn.execute(
+            "SELECT id, username, loginid, sabun, deptname, created_at FROM app_users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    return dict(result)
+
+
 def create_session(user_id: str) -> str:
     token = uuid.uuid4().hex
     now = utc_now()
@@ -167,7 +200,7 @@ def get_user_by_session(token: str | None) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
             """
-            SELECT u.id, u.username, u.created_at
+            SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at
             FROM user_sessions s
             JOIN app_users u ON u.id = s.user_id
             WHERE s.token = ?
