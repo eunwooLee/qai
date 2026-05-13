@@ -1308,8 +1308,8 @@ function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
 
   const handleSSORedirect = () => {
     if (ssoLoginUrl) {
-      const redirect = encodeURIComponent(window.location.origin + window.location.pathname);
-      window.location.href = `${ssoLoginUrl}?redirect=${redirect}`;
+      const redirect = encodeURIComponent(window.location.origin);
+      window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
     } else {
       // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
       onSSOLogin({
