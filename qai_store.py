@@ -104,6 +104,8 @@ def init_db() -> None:
                 sabun TEXT NOT NULL DEFAULT '',
                 deptname TEXT NOT NULL DEFAULT '',
                 question_id TEXT,
+                question_content TEXT,
+                answer_content TEXT,
                 reaction TEXT,
                 comment TEXT,
                 created_at TEXT NOT NULL,
@@ -136,6 +138,10 @@ def init_db() -> None:
         msg_cols = [r[1] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()]
         if "user_id" not in msg_cols:
             conn.execute("ALTER TABLE chat_messages ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+        fb_cols2 = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
+        for col in ("question_content", "answer_content"):
+            if col not in fb_cols2:
+                conn.execute(f"ALTER TABLE message_feedback ADD COLUMN {col} TEXT")
     seed_demo_data()
     ensure_demo_user()
 
@@ -458,15 +464,18 @@ def upsert_feedback(
 ) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
-        # 답변 직전의 질문 메시지 조회
+        # 답변 내용 조회
         ans_row = conn.execute(
-            "SELECT created_at FROM chat_messages WHERE id=?", (message_id,)
+            "SELECT created_at, content FROM chat_messages WHERE id=?", (message_id,)
         ).fetchone()
         question_id: str | None = None
+        question_content: str | None = None
+        answer_content: str | None = ans_row["content"] if ans_row else None
+
         if ans_row:
             q_row = conn.execute(
                 """
-                SELECT id FROM chat_messages
+                SELECT id, content FROM chat_messages
                 WHERE thread_id=? AND role='user' AND created_at <= ?
                 ORDER BY created_at DESC LIMIT 1
                 """,
@@ -474,6 +483,7 @@ def upsert_feedback(
             ).fetchone()
             if q_row:
                 question_id = q_row["id"]
+                question_content = q_row["content"]
 
         row = conn.execute(
             "SELECT id FROM message_feedback WHERE message_id = ? AND user_id = ?",
@@ -481,15 +491,15 @@ def upsert_feedback(
         ).fetchone()
         if row:
             conn.execute(
-                "UPDATE message_feedback SET reaction=?, comment=?, question_id=?, updated_at=? WHERE id=?",
-                (reaction, comment, question_id, now, row["id"]),
+                "UPDATE message_feedback SET reaction=?, comment=?, question_id=?, question_content=?, answer_content=?, updated_at=? WHERE id=?",
+                (reaction, comment, question_id, question_content, answer_content, now, row["id"]),
             )
             fid = row["id"]
         else:
             fid = str(uuid.uuid4())
             conn.execute(
-                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (fid, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, reaction, comment, now, now),
+                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (fid, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, now, now),
             )
     return get_feedback(message_id, user_id)
 
