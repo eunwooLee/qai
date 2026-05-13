@@ -1801,7 +1801,7 @@ export default function App() {
                 <div className="avatar">{currentUserName.charAt(0).toUpperCase()}</div>
                 <div>
                   <strong>{currentUserName}</strong>
-                  <span>Demo workspace</span>
+                  <span>{session.user?.deptname || "Demo workspace"}</span>
                 </div>
                 {userMenuOpen && (
                   <div className="user-menu">
