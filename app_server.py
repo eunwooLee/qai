@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import traceback
 from pathlib import Path
 from typing import Optional
 
@@ -169,34 +170,50 @@ def get_config() -> dict:
 
 @app.post("/api/sso/callback")
 def sso_callback(payload: SSOCallbackRequest) -> dict:
-    # ── 토큰 검증 (실제 연동 시 아래 주석 해제) ──────────────────────────────
-    # import httpx
-    # resp = httpx.post(SSO_VERIFY_URL, json={"token": payload.token}, timeout=5)
-    # result = resp.json()
-    # permission = result.get("permission", "N")
-    # ─────────────────────────────────────────────────────────────────────────
+    try:
+        print(f"[SSO] payload 수신: loginid={payload.loginid}, username={payload.username}")
 
-    # mock: 토큰이 비어있지 않으면 permission = Y
-    permission = "Y" if payload.token else "N"
+        # ── 토큰 검증 (실제 연동 시 아래 주석 해제) ──────────────────────────
+        # import httpx
+        # resp = httpx.post(SSO_VERIFY_URL, json={"token": payload.token}, timeout=5)
+        # result = resp.json()
+        # permission = result.get("permission", "N")
+        # ─────────────────────────────────────────────────────────────────────
 
-    if permission != "Y":
-        raise HTTPException(status_code=401, detail="SSO 토큰 검증 실패.")
+        permission = "Y" if payload.token else "N"
+        print(f"[SSO] permission={permission}")
 
-    user = upsert_sso_user(
-        loginid=payload.loginid,
-        username=payload.username,
-        sabun=payload.sabun,
-        deptname=payload.deptname,
-    )
-    token = create_session(user["id"], sso_token=payload.token)
-    threads = list_threads(user["id"])
-    thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
-    return {
-        "token": token,
-        "user": user,
-        "threads": list_threads(user["id"]),
-        "active_thread": thread,
-    }
+        if permission != "Y":
+            raise HTTPException(status_code=401, detail="SSO 토큰 검증 실패.")
+
+        print("[SSO] upsert_sso_user 시작")
+        user = upsert_sso_user(
+            loginid=payload.loginid,
+            username=payload.username,
+            sabun=payload.sabun,
+            deptname=payload.deptname,
+        )
+        print(f"[SSO] upsert_sso_user 완료: user_id={user['id']}")
+
+        token = create_session(user["id"], sso_token=payload.token)
+        print(f"[SSO] create_session 완료: token={token[:8]}...")
+
+        threads = list_threads(user["id"])
+        thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+        print("[SSO] 로그인 완료")
+
+        return {
+            "token": token,
+            "user": user,
+            "threads": list_threads(user["id"]),
+            "active_thread": thread,
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        tb = traceback.format_exc()
+        print(f"[SSO] 오류 발생:\n{tb}")
+        raise HTTPException(status_code=500, detail=tb)
 
 
 @app.get("/api/me")
