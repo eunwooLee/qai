@@ -67,6 +67,10 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS chat_threads (
                 id TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
+                username TEXT NOT NULL DEFAULT '',
+                loginid TEXT NOT NULL DEFAULT '',
+                sabun TEXT NOT NULL DEFAULT '',
+                deptname TEXT NOT NULL DEFAULT '',
                 title TEXT NOT NULL,
                 last_preview TEXT NOT NULL,
                 created_at TEXT NOT NULL,
@@ -78,6 +82,11 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS chat_messages (
                 id TEXT PRIMARY KEY,
                 thread_id TEXT NOT NULL,
+                user_id TEXT NOT NULL DEFAULT '',
+                username TEXT NOT NULL DEFAULT '',
+                loginid TEXT NOT NULL DEFAULT '',
+                sabun TEXT NOT NULL DEFAULT '',
+                deptname TEXT NOT NULL DEFAULT '',
                 role TEXT NOT NULL,
                 content TEXT NOT NULL,
                 payload_json TEXT,
@@ -90,6 +99,10 @@ def init_db() -> None:
                 message_id TEXT NOT NULL,
                 thread_id TEXT NOT NULL,
                 user_id TEXT NOT NULL,
+                username TEXT NOT NULL DEFAULT '',
+                loginid TEXT NOT NULL DEFAULT '',
+                sabun TEXT NOT NULL DEFAULT '',
+                deptname TEXT NOT NULL DEFAULT '',
                 question_id TEXT,
                 reaction TEXT,
                 comment TEXT,
@@ -112,6 +125,17 @@ def init_db() -> None:
         sess_cols = [r[1] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()]
         if "sso_token" not in sess_cols:
             conn.execute("ALTER TABLE user_sessions ADD COLUMN sso_token TEXT")
+
+        _user_snapshot_cols = [("username", "TEXT NOT NULL DEFAULT ''"), ("loginid", "TEXT NOT NULL DEFAULT ''"),
+                                ("sabun", "TEXT NOT NULL DEFAULT ''"), ("deptname", "TEXT NOT NULL DEFAULT ''")]
+        for tbl in ("chat_threads", "chat_messages", "message_feedback"):
+            existing = [r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
+            for col, col_type in _user_snapshot_cols:
+                if col not in existing:
+                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_type}")
+        msg_cols = [r[1] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()]
+        if "user_id" not in msg_cols:
+            conn.execute("ALTER TABLE chat_messages ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
     seed_demo_data()
     ensure_demo_user()
 
@@ -239,16 +263,24 @@ def derive_title(content: str) -> str:
     return compact[:44] + ("..." if len(compact) > 44 else "")
 
 
-def create_thread(user_id: str, title: str = "New chat") -> dict[str, Any]:
+def create_thread(
+    user_id: str,
+    title: str = "New chat",
+    *,
+    username: str = "",
+    loginid: str = "",
+    sabun: str = "",
+    deptname: str = "",
+) -> dict[str, Any]:
     thread_id = str(uuid.uuid4())
     now = utc_now()
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO chat_threads (id, user_id, title, last_preview, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO chat_threads (id, user_id, username, loginid, sabun, deptname, title, last_preview, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (thread_id, user_id, title, "No messages yet", now, now),
+            (thread_id, user_id, username, loginid, sabun, deptname, title, "No messages yet", now, now),
         )
     return get_thread(user_id, thread_id)
 
@@ -369,17 +401,28 @@ def _update_thread_after_message(conn: sqlite3.Connection, thread_id: str, *, ti
         )
 
 
-def append_message(thread_id: str, role: str, content: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def append_message(
+    thread_id: str,
+    role: str,
+    content: str,
+    payload: dict[str, Any] | None = None,
+    *,
+    user_id: str = "",
+    username: str = "",
+    loginid: str = "",
+    sabun: str = "",
+    deptname: str = "",
+) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
     created_at = utc_now()
     payload_json = json.dumps(payload, ensure_ascii=True) if payload is not None else None
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO chat_messages (id, thread_id, role, content, payload_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (message_id, thread_id, role, content, payload_json, created_at),
+            (message_id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at),
         )
 
         if role == "user":
@@ -407,6 +450,11 @@ def upsert_feedback(
     user_id: str,
     reaction: str | None = None,
     comment: str | None = None,
+    *,
+    username: str = "",
+    loginid: str = "",
+    sabun: str = "",
+    deptname: str = "",
 ) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
@@ -440,8 +488,8 @@ def upsert_feedback(
         else:
             fid = str(uuid.uuid4())
             conn.execute(
-                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, question_id, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                (fid, message_id, thread_id, user_id, question_id, reaction, comment, now, now),
+                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (fid, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, reaction, comment, now, now),
             )
     return get_feedback(message_id, user_id)
 
