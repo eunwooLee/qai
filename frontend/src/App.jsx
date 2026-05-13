@@ -114,7 +114,7 @@ function SplitLabel({ value }) {
 
 function AssistantLabel({ value }) {
   const raw = value || "";
-  const separatorMatch = raw.match(/\s[·•]\s|\s쨌\s/);
+  const separatorMatch = raw.match(/\s[·•]\s/);
 
   if (!separatorMatch || separatorMatch.index == null) {
     return <span className="assistant-label">{raw}</span>;
@@ -1307,19 +1307,9 @@ function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
   const [password, setPassword] = useState("admin123");
 
   const handleSSORedirect = () => {
-    if (ssoLoginUrl) {
-      const redirect = encodeURIComponent(window.location.origin);
-      window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
-    } else {
-      // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
-      onSSOLogin({
-        token: "mock-sso-token-test-12345",
-        username: "홍길동",
-        loginid: "hong.gd",
-        sabun: "EMP001",
-        deptname: "IT개발팀",
-      });
-    }
+    if (!ssoLoginUrl) return;
+    const redirect = encodeURIComponent(window.location.origin);
+    window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
   };
 
   return (
