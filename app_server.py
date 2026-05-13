@@ -109,6 +109,11 @@ def current_user(x_session_token: Optional[str]) -> dict:
     return user
 
 
+def _ui(user: dict) -> dict:
+    """user dict에서 snapshot용 필드만 추출."""
+    return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
+
+
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
@@ -144,7 +149,7 @@ def login(payload: LoginRequest) -> dict:
     token = create_session(user["id"])
     threads = list_threads(user["id"])
     if not threads:
-        thread = create_thread(user["id"])
+        thread = create_thread(user["id"], **_ui(user))
     else:
         thread = get_thread(user["id"], threads[0]["id"])
 
@@ -199,7 +204,7 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
         print(f"[SSO] create_session 완료: token={token[:8]}...")
 
         threads = list_threads(user["id"])
-        thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+        thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
         print("[SSO] 로그인 완료")
 
         return {
@@ -228,14 +233,14 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
             raise HTTPException(status_code=401, detail=f"SSO 인증이 만료되었습니다. 사유: {reason}")
 
     threads = list_threads(user["id"])
-    active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+    active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
     return {"user": user, "threads": list_threads(user["id"]), "active_thread": active_thread}
 
 
 @app.post("/api/threads")
 def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
-    thread = create_thread(user["id"])
+    thread = create_thread(user["id"], **_ui(user))
     return {"thread": thread, "threads": list_threads(user["id"])}
 
 
@@ -267,7 +272,7 @@ def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(defaul
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     threads = list_threads(user["id"])
-    active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"])
+    active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
     return {"thread": active, "threads": list_threads(user["id"])}
 
 
@@ -287,7 +292,8 @@ async def post_message_stream(
         raise HTTPException(status_code=400, detail="Message content is required.")
 
     history = thread.get("messages", [])
-    append_message(thread_id, "user", content)
+    ui = _ui(user)
+    append_message(thread_id, "user", content, user_id=user["id"], **ui)
     user_id = user["id"]
     selected_model = payload.model or "GPT-OSS"
 
@@ -301,7 +307,7 @@ async def post_message_stream(
                     agent_payload = event.get("payload") or {}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
-                    append_message(thread_id, "assistant", answer, agent_payload)
+                    append_message(thread_id, "assistant", answer, agent_payload, user_id=user_id, **ui)
                     final = {
                         "event": "done",
                         "thread": get_thread(user_id, thread_id),
@@ -311,7 +317,7 @@ async def post_message_stream(
         except Exception as exc:
             error_msg = f"AI 응답 오류: {exc}"
             err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
-            append_message(thread_id, "assistant", error_msg, err_payload)
+            append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
             final = {
                 "event": "done",
                 "thread": get_thread(user_id, thread_id),
@@ -341,9 +347,10 @@ async def post_message(
     if not content:
         raise HTTPException(status_code=400, detail="Message content is required.")
 
-    append_message(thread_id, "user", content)
+    ui = _ui(user)
+    append_message(thread_id, "user", content, user_id=user["id"], **ui)
     answer, agent_payload = await run_agent(content, model=payload.model or "GPT-OSS")
-    append_message(thread_id, "assistant", answer or "분석 완료", agent_payload)
+    append_message(thread_id, "assistant", answer or "분석 완료", agent_payload, user_id=user["id"], **ui)
 
     return {
         "thread": get_thread(user["id"], thread_id),
@@ -360,7 +367,7 @@ def post_note(
     user = current_user(x_session_token)
     if not get_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
-    append_message(thread_id, "assistant", body.content, body.payload or {})
+    append_message(thread_id, "assistant", body.content, body.payload or {}, user_id=user["id"], **_ui(user))
     return {
         "thread": get_thread(user["id"], thread_id),
         "threads": list_threads(user["id"]),
@@ -388,6 +395,7 @@ def post_feedback(
         user_id=user["id"],
         reaction=payload.reaction,
         comment=payload.comment,
+        **_ui(user),
     )
     return {"feedback": result}
 
