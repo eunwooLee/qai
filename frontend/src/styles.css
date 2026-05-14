@@ -1168,6 +1168,52 @@ button {
   overflow: auto;
 }
 
+.sql-code-wrap {
+  position: relative;
+}
+
+.sql-code-wrap.sql-collapsed {
+  max-height: 200px;
+  overflow: hidden;
+}
+
+.sql-fade-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 64px;
+  background: linear-gradient(to bottom, transparent, #1e1e1e);
+  pointer-events: none;
+  border-radius: 0 0 14px 14px;
+}
+
+.sql-expand-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 20px;
+  border: none;
+  border-top: 1px solid rgba(255,255,255,0.06);
+  background: #1a1a1a;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  border-radius: 0 0 14px 14px;
+  transition: background 0.15s, color 0.15s;
+}
+
+.sql-expand-btn:hover {
+  background: #222;
+  color: var(--primary);
+}
+
+.sql-expand-btn .material-symbols-outlined {
+  font-size: 16px;
+}
+
 .card-top-accent {
   position: absolute;
   top: 0;
