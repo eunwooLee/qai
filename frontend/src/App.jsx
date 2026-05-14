@@ -10,16 +10,32 @@ marked.setOptions({ breaks: true });
 
 function formatSql(sql) {
   if (!sql) return "";
+
   let s = sql.replace(/\s+/g, " ").trim();
-  s = s.replace(
-    /\s+(FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|OFFSET|UNION(?:\s+ALL)?|INTERSECT|EXCEPT|(?:LEFT|RIGHT|INNER|OUTER|FULL|CROSS)?\s*JOIN)\b/gi,
-    "\n$1",
+
+  const keywords = [
+    "SELECT", "FROM", "WHERE", "AND", "OR",
+    "GROUP BY", "ORDER BY", "HAVING",
+    "LIMIT", "OFFSET",
+    "UNION ALL", "UNION", "INTERSECT", "EXCEPT",
+    "LEFT JOIN", "RIGHT JOIN", "INNER JOIN",
+    "OUTER JOIN", "FULL JOIN", "CROSS JOIN", "JOIN",
+  ];
+
+  const pattern = new RegExp(
+    `\\s*(${keywords.map(k => k.replace(/\s+/g, "\\s+")).join("|")})\\b`,
+    "gi"
   );
-  return s;
+
+  s = s.replace(pattern, (_, keyword) => `\n${keyword.toUpperCase()}`);
+
+  s = s.replace(/\n(AND|OR)\b/gi, "\n  $1");
+
+  return s.trim();
 }
 
-function CodeBlock({ code, language = "sql" }) {
-  const formatted = language === "sql" ? formatSql(code) : code;
+function CodeBlock({ code, language = "sql", preFormatted = false }) {
+  const formatted = preFormatted || language !== "sql" ? code : formatSql(code);
   return (
     <SyntaxHighlighter
       language={language}
@@ -530,9 +546,17 @@ function ChartModal({ table, onClose }) {
   );
 }
 
+const SQL_PREVIEW_LINES = 8;
+
 function SqlCard({ sql }) {
   const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   if (!sql) return null;
+
+  const formatted = formatSql(sql);
+  const lines = formatted.split("\n");
+  const isLong = lines.length > SQL_PREVIEW_LINES;
+  const displayCode = isLong && !expanded ? lines.slice(0, SQL_PREVIEW_LINES).join("\n") : formatted;
 
   const copySql = async () => {
     await navigator.clipboard.writeText(sql);
@@ -556,7 +580,22 @@ function SqlCard({ sql }) {
           </span>
         </button>
       </div>
-      <CodeBlock code={sql} language="sql" />
+      <div className={`sql-code-wrap ${isLong && !expanded ? "sql-collapsed" : ""}`}>
+        <CodeBlock code={displayCode} language="sql" preFormatted />
+        {isLong && !expanded && <div className="sql-fade-overlay" />}
+      </div>
+      {isLong && (
+        <button
+          type="button"
+          className="sql-expand-btn"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className="material-symbols-outlined">
+            {expanded ? "expand_less" : "expand_more"}
+          </span>
+          {expanded ? "접기" : `전체 SQL 보기 (${lines.length}줄)`}
+        </button>
+      )}
     </section>
   );
 }
