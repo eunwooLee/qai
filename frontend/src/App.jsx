@@ -1870,7 +1870,7 @@ export default function App() {
                 <div className="hero-lower">
                   <div className="hero-composer-wrap">{composerForm}</div>
                   <div className="prompt-grid">
-                    [
+                    {[
                       { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 Web 검색.", icon: "chat", q: "거북선에 대해 웹 검색 해줘" },
                       { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색.", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
                       { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변.", icon: "build", q: "3+5는?" },
