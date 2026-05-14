@@ -1,5 +1,4 @@
 from __future__ import annotations
-import asyncio
 import json
 import os
 import time
@@ -87,7 +86,6 @@ SYSTEM_PROMPT_TOOL = (
 )
 
 async def tool_agent(state: State) -> dict:
-    await asyncio.sleep(2)
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
@@ -113,7 +111,6 @@ tool_app = tool_graph.compile()
 
 # ── 2. SQL Agent ───────────────────────────────────────────────────────────────
 async def sql_agent_wrapper(state: State) -> dict:
-    await asyncio.sleep(2)
     ts = time.strftime("%H:%M:%S")
     print(f"[{ts}] [sql_agent_wrapper] === SQL Agent 시작 ===")
 
@@ -199,7 +196,6 @@ RAG_CONFIG = {
 }
 
 async def rag_agent(state: State) -> dict:
-    await asyncio.sleep(2)
     if not RAG_CONFIG:
         return {"messages": [AIMessage(content="문서 DB 가 없습니다.")]}
 
@@ -249,7 +245,6 @@ WEAK_KEYWORDS = ["모르", "모름", "모르겠", "웹 검색", "구글 검색",
                  "뉴스", "알 수 없", "확인", "ㅠ", "ㅋ", "ㅎ"]
 
 async def normal_agent(state: State) -> dict:
-    await asyncio.sleep(2)
     q        = state["messages"][-1].content
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
@@ -408,10 +403,10 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 ) | router_llm)
 
 
-def recall_router_node(state: State) -> dict:
+async def recall_router_node(state: State) -> dict:
     question = state["messages"][-1].content
     try:
-        response = recall_router_prompt.invoke({"q": question})
+        response = await recall_router_prompt.ainvoke({"q": question})
         recall   = response.content.strip().upper()
         if "Y" in recall and "N" not in recall:
             use_previous = True
@@ -426,7 +421,7 @@ def recall_router_node(state: State) -> dict:
     return {"use_previous_result": use_previous}
 
 
-def csv_selector(state: State) -> dict:
+async def csv_selector(state: State) -> dict:
     question  = state["messages"][-1].content
     thread_id = state.get("thread_id", "default")
 
@@ -447,7 +442,7 @@ def csv_selector(state: State) -> dict:
         f"JSON 배열 형식으로만 반환 (예: [\"path1.xlsx\"]). 다른 설명 없이 JSON만 출력:"
     )
     try:
-        result         = _llm_lite.invoke(prompt)
+        result         = await _llm_lite.ainvoke(prompt)
         selected_paths = json.loads(result.content.strip())
         if not isinstance(selected_paths, list):
             selected_paths = []
@@ -461,9 +456,9 @@ def should_use_csv(state: State) -> str:
     return "csv_selector" if state.get("use_previous_result") else "route"
 
 
-def route(state: State) -> str:
+async def route(state: State) -> str:
     try:
-        ans = main_router.invoke({"q": state["messages"][-1].content}).content.strip().lower()
+        ans = (await main_router.ainvoke({"q": state["messages"][-1].content})).content.strip().lower()
         print(f"[route] 라우팅 결과: {ans}")
     except Exception as e:
         print(f"[route] 오류: {e}")
