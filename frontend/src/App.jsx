@@ -1870,11 +1870,11 @@ export default function App() {
                 <div className="hero-lower">
                   <div className="hero-composer-wrap">{composerForm}</div>
                   <div className="prompt-grid">
-                    {[
-                      { label: "Revenue", title: "월별 매출 추이", desc: "최근 16개월의 매출 흐름을 한눈에 확인.", icon: "trending_up", q: "월별 매출 보여줘" },
-                      { label: "Customer", title: "서울 고객 목록", desc: "지역별 주요 고객을 등급·매출과 함께 조회.", icon: "groups", q: "서울에 있는 고객 목록 보여줘" },
-                      { label: "Order", title: "최근 주문 내역", desc: "최신 100건의 주문을 상태·금액으로 정렬.", icon: "receipt_long", q: "최근 주문 보여줘" },
-                      { label: "Segment", title: "세그먼트별 성과", desc: "업종별 고객 수와 MRR을 비교 분석.", icon: "donut_large", q: "세그먼트별 분석" },
+                    [
+                      { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 Web 검색.", icon: "chat", q: "거북선에 대해 웹 검색 해줘" },
+                      { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색.", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
+                      { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변.", icon: "build", q: "3+5는?" },
+                      { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용.", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
                     ].map((item) => (
                       <button
                         key={item.q}
