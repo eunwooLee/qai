@@ -1689,7 +1689,10 @@ export default function App() {
   };
 
   const stopStreaming = () => {
-    if (activeThreadId) abortControllersRef.current[activeThreadId]?.abort();
+    if (activeThreadId) {
+      abortControllersRef.current[activeThreadId]?.abort();
+      api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
+    }
   };
 
   const submitMessage = async (event) => {

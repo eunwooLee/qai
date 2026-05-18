@@ -1447,7 +1447,6 @@ tbody tr:last-child td {
 
 .insight-markdown code {
   font-size: 12px;
-  background: var(--surface-soft);
   padding: 1px 5px;
   border-radius: 4px;
 }
