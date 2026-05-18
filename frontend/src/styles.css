@@ -1202,7 +1202,7 @@ button {
   border: none;
   border-top: 1px solid rgba(255,255,255,0.14);
   background: #1e1e1e;
-  color: rgba(255,255,255,0.55);
+  color: rgba(255,255,255,0.75);
   font-size: 12.5px;
   font-family: inherit;
   cursor: pointer;
@@ -1212,7 +1212,7 @@ button {
 
 .sql-expand-btn:hover {
   background: #282828;
-  color: var(--primary);
+  color: #569cd6;
 }
 
 .sql-expand-btn .material-symbols-outlined {
