@@ -1177,6 +1177,11 @@ button {
   overflow: hidden;
 }
 
+/* Remove code block's bottom radius when expand button follows below */
+.sql-has-expand .sql-code-wrap pre {
+  border-radius: 0 !important;
+}
+
 .sql-fade-overlay {
   position: absolute;
   bottom: 0;
@@ -1185,7 +1190,7 @@ button {
   height: 64px;
   background: linear-gradient(to bottom, transparent, #1e1e1e);
   pointer-events: none;
-  border-radius: 0 0 14px 14px;
+  border-radius: 0;
 }
 
 .sql-expand-btn {
@@ -1195,9 +1200,9 @@ button {
   width: 100%;
   padding: 10px 20px;
   border: none;
-  border-top: 1px solid rgba(255,255,255,0.06);
-  background: #1a1a1a;
-  color: var(--text-soft);
+  border-top: 1px solid rgba(255,255,255,0.14);
+  background: #1e1e1e;
+  color: rgba(255,255,255,0.55);
   font-size: 12.5px;
   font-family: inherit;
   cursor: pointer;
@@ -1206,7 +1211,7 @@ button {
 }
 
 .sql-expand-btn:hover {
-  background: #222;
+  background: #282828;
   color: var(--primary);
 }
 
