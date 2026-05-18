@@ -1936,13 +1936,16 @@ export default function App() {
                 })();
                 return messages.map((message, idx) =>
                   message.role === "user" ? (
-                    <div
-                      className="user-row"
-                      key={message.id}
-                      ref={idx === lastUserIdx ? lastUserRef : null}
-                    >
-                      <div className="user-bubble">{message.content}</div>
-                    </div>
+                    // pendingUser가 표시 중이면 마지막 user 메시지는 중복이므로 숨김
+                    pendingUser && idx === lastUserIdx ? null : (
+                      <div
+                        className="user-row"
+                        key={message.id}
+                        ref={idx === lastUserIdx ? lastUserRef : null}
+                      >
+                        <div className="user-bubble">{message.content}</div>
+                      </div>
+                    )
                   ) : (
                     <AssistantMessage key={message.id} message={message} token={session.token} />
                   ),
