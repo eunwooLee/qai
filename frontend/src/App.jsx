@@ -565,7 +565,7 @@ function SqlCard({ sql }) {
   };
 
   return (
-    <section className="sql-card card">
+    <section className={`sql-card card${isLong ? " sql-has-expand" : ""}`}>
       <div className="card-top-accent"></div>
       <div className="table-card-header sql-card-header">
         <h3>Code</h3>
