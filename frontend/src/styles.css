@@ -433,6 +433,20 @@ button {
   color: var(--text-soft);
 }
 
+@keyframes thread-icon-rotate {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+.thread-icon-spin {
+  color: var(--primary);
+  animation: thread-icon-rotate 1s linear infinite;
+}
+
+.thread-item.streaming .thread-icon {
+  color: var(--primary);
+}
+
 .thread-item strong,
 .thread-item p,
 .thread-item time {

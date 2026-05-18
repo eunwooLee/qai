@@ -1110,7 +1110,7 @@ function AssistantMessage({ message, token }) {
   );
 }
 
-function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }) {
+function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename, onDelete }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -1136,15 +1136,15 @@ function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }
   return (
     <div
       ref={wrapRef}
-      className={`thread-item ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""}`}
+      className={`thread-item ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""} ${streaming ? "streaming" : ""}`}
     >
       <button
         type="button"
         className="thread-item-main"
         onClick={() => !renaming && onSelect(thread.id)}
       >
-        <span className="material-symbols-outlined thread-icon">
-          {thread.favorite ? "star" : "chat"}
+        <span className={`material-symbols-outlined thread-icon ${streaming ? "thread-icon-spin" : ""}`}>
+          {streaming ? "sync" : thread.favorite ? "star" : "chat"}
         </span>
         <div className="thread-body">
           {renaming ? (
@@ -1238,7 +1238,7 @@ function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }
   );
 }
 
-function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, onDelete, collapsed }) {
+function ThreadList({ threads, activeThreadId, streamingThreadIds, onSelect, onFavorite, onRename, onDelete, collapsed }) {
   const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef(null);
 
@@ -1261,6 +1261,7 @@ function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, o
             key={thread.id}
             thread={thread}
             active={activeThreadId === thread.id}
+            streaming={streamingThreadIds?.has(thread.id) ?? false}
             onSelect={onSelect}
             onFavorite={onFavorite}
             onRename={onRename}
@@ -1294,7 +1295,7 @@ function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, o
               }}
             >
               <span className="material-symbols-outlined">
-                {t.favorite ? "star" : "chat"}
+                {streamingThreadIds?.has(t.id) ? "sync" : t.favorite ? "star" : "chat"}
               </span>
               <span className="title-text">{t.title}</span>
             </button>
@@ -1407,10 +1408,9 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [ssoLoginUrl, setSsoLoginUrl] = useState("");
   const [composerValue, setComposerValue] = useState("");
-  const [pendingUser, setPendingUser] = useState(null);
-  const [pendingStage, setPendingStage] = useState(null);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const abortControllerRef = useRef(null);
+  // 스레드별 스트리밍 상태: { [threadId]: { pendingUser, pendingStage } }
+  const [streamingByThread, setStreamingByThread] = useState({});
+  const abortControllersRef = useRef({});
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -1449,6 +1449,13 @@ export default function App() {
   }, []);
 
   const messages = session.activeThread?.messages || [];
+
+  // 현재 활성 스레드의 스트리밍 상태 파생
+  const activeThreadId = session.activeThread?.id ?? null;
+  const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
+  const isStreaming = !!activeStreaming;
+  const pendingUser = activeStreaming?.pendingUser ?? null;
+  const pendingStage = activeStreaming?.pendingStage ?? null;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -1619,7 +1626,7 @@ export default function App() {
   };
 
   const stopStreaming = () => {
-    abortControllerRef.current?.abort();
+    if (activeThreadId) abortControllersRef.current[activeThreadId]?.abort();
   };
 
   const submitMessage = async (event) => {
@@ -1636,10 +1643,12 @@ export default function App() {
     }
 
     setComposerValue("");
-    setPendingUser(content);
-    setPendingStage({ icon: "hourglass_empty", label: "요청 전송 중" });
-    setIsStreaming(true);
-    abortControllerRef.current = new AbortController();
+    const ctrl = new AbortController();
+    abortControllersRef.current[activeThread.id] = ctrl;
+    setStreamingByThread(prev => ({
+      ...prev,
+      [activeThread.id]: { pendingUser: content, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
+    }));
 
     try {
       const response = await fetch(
@@ -1651,7 +1660,7 @@ export default function App() {
             "X-Session-Token": session.token,
           },
           body: JSON.stringify({ content, model: selectedModel }),
-          signal: abortControllerRef.current.signal,
+          signal: ctrl.signal,
         },
       );
       if (!response.ok || !response.body) {
@@ -1677,9 +1686,19 @@ export default function App() {
             continue;
           }
           if (evt.event === "stage") {
-            setPendingStage({ icon: evt.icon, label: evt.label });
+            setStreamingByThread(prev => ({
+              ...prev,
+              [activeThread.id]: { ...prev[activeThread.id], pendingStage: { icon: evt.icon, label: evt.label } },
+            }));
           } else if (evt.event === "done") {
-            applyWorkspace({ thread: evt.thread, threads: evt.threads });
+            // activeThread를 강제 덮어쓰지 않음 - 사용자가 이동했으면 현재 위치 유지
+            setSession(prev => ({
+              ...prev,
+              threads: evt.threads || prev.threads,
+              activeThread: prev.activeThread?.id === activeThread.id
+                ? (evt.thread || prev.activeThread)
+                : prev.activeThread,
+            }));
           }
         }
       }
@@ -1693,14 +1712,24 @@ export default function App() {
           method: "POST",
           body: JSON.stringify(notePayload),
         });
-        applyWorkspace({ thread: data.thread, threads: data.threads });
+        setSession(prev => ({
+          ...prev,
+          threads: data.threads || prev.threads,
+          activeThread: prev.activeThread?.id === activeThread.id
+            ? (data.thread || prev.activeThread)
+            : prev.activeThread,
+        }));
       } catch {
         if (err.name !== "AbortError") console.error(err);
       }
     } finally {
-      setIsStreaming(false);
-      setPendingUser(null);
-      setPendingStage(null);
+      const tid = activeThread.id;
+      setStreamingByThread(prev => {
+        const next = { ...prev };
+        delete next[tid];
+        return next;
+      });
+      delete abortControllersRef.current[tid];
     }
   };
 
@@ -1777,6 +1806,7 @@ export default function App() {
             <ThreadList
               threads={session.threads}
               activeThreadId={session.activeThread?.id}
+              streamingThreadIds={new Set(Object.keys(streamingByThread))}
               onSelect={selectThread}
               onFavorite={favoriteThread}
               onRename={renameThread}
