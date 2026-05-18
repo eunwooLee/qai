@@ -1511,6 +1511,13 @@ export default function App() {
     composerRef.current.style.height = `${Math.min(composerRef.current.scrollHeight, 180)}px`;
   }, [composerValue]);
 
+  // 로그인 완료·New Chat·스레드 전환 시 인풋 자동 포커스
+  useEffect(() => {
+    if (session.user) {
+      composerRef.current?.focus();
+    }
+  }, [session.user, activeThreadId]);
+
   useEffect(() => {
     if (pendingUser) {
       pendingUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1536,7 +1543,12 @@ export default function App() {
         body: JSON.stringify({ token, username, loginid, sabun, deptname }),
       });
       setToken(data.token);
-      applyWorkspace(data);
+      setSession(prev => ({
+        ...prev,
+        user: data.user || prev.user,
+        threads: data.threads || prev.threads,
+        activeThread: null,
+      }));
     } catch (error) {
       setLoginError(error.message);
     }
@@ -1550,7 +1562,12 @@ export default function App() {
         body: JSON.stringify({ username, password }),
       });
       setToken(data.token);
-      applyWorkspace(data);
+      setSession(prev => ({
+        ...prev,
+        user: data.user || prev.user,
+        threads: data.threads || prev.threads,
+        activeThread: null,
+      }));
     } catch (error) {
       setLoginError(error.message);
     }
