@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import traceback
 from pathlib import Path
@@ -36,6 +37,9 @@ from sample_db import init_sample_db
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+
+# thread_id -> asyncio.Task for active streaming jobs
+_active_tasks: dict[str, asyncio.Task] = {}
 
 app = FastAPI(title="Q:AI")
 app.add_middleware(
@@ -267,7 +271,10 @@ def patch_thread(
 
 
 @app.delete("/api/threads/{thread_id}")
-def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    task = _active_tasks.pop(thread_id, None)
+    if task and not task.done():
+        task.cancel()
     user = current_user(x_session_token)
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -297,9 +304,29 @@ async def post_message_stream(
     user_id = user["id"]
     selected_model = payload.model or "GPT-OSS"
 
-    async def event_stream():
+    queue: asyncio.Queue = asyncio.Queue()
+
+    async def producer():
         try:
             async for event in stream_agent(content, model=selected_model, history=history):
+                await queue.put(event)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            queue.put_nowait({"event": "__error__", "exc": exc})
+        finally:
+            _active_tasks.pop(thread_id, None)
+            queue.put_nowait(None)  # sentinel — ends the consumer loop
+
+    task = asyncio.create_task(producer())
+    _active_tasks[thread_id] = task
+
+    async def event_stream():
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
                 if event["event"] == "stage":
                     yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 elif event["event"] == "done":
@@ -314,22 +341,37 @@ async def post_message_stream(
                         "threads": list_threads(user_id),
                     }
                     yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            error_msg = f"AI 응답 오류: {exc}"
-            err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
-            append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
-            final = {
-                "event": "done",
-                "thread": get_thread(user_id, thread_id),
-                "threads": list_threads(user_id),
-            }
-            yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+                elif event["event"] == "__error__":
+                    exc = event["exc"]
+                    error_msg = f"AI 응답 오류: {exc}"
+                    err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
+                    append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
+                    final = {
+                        "event": "done",
+                        "thread": get_thread(user_id, thread_id),
+                        "threads": list_threads(user_id),
+                    }
+                    yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+        except Exception:
+            task.cancel()
 
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/threads/{thread_id}/cancel")
+async def cancel_thread_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    current_user(x_session_token)
+    task = _active_tasks.pop(thread_id, None)
+    if task and not task.done():
+        task.cancel()
+    return {"ok": True}
 
 
 @app.post("/api/threads/{thread_id}/messages")
