@@ -58,6 +58,46 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
   );
 }
 
+function MarkdownContent({ content, style }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    if (!ref.current) return;
+    ref.current.querySelectorAll("pre").forEach((pre) => {
+      if (pre.parentElement?.classList.contains("md-code-wrap")) return;
+
+      const wrap = document.createElement("div");
+      wrap.className = "md-code-wrap";
+      pre.replaceWith(wrap);
+      wrap.appendChild(pre);
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "md-copy-btn";
+      btn.setAttribute("aria-label", "코드 복사");
+      btn.innerHTML = '<span class="material-symbols-outlined">content_copy</span>';
+      btn.addEventListener("click", async () => {
+        const text = pre.querySelector("code")?.innerText ?? pre.innerText;
+        await navigator.clipboard.writeText(text);
+        btn.innerHTML = '<span class="material-symbols-outlined">check</span>';
+        setTimeout(() => {
+          btn.innerHTML = '<span class="material-symbols-outlined">content_copy</span>';
+        }, 2000);
+      });
+      wrap.insertBefore(btn, pre);
+    });
+  }, [content]);
+
+  return (
+    <div
+      ref={ref}
+      className="insight-markdown"
+      style={style}
+      dangerouslySetInnerHTML={{ __html: marked.parse(content) }}
+    />
+  );
+}
+
 const initialState = {
   token: localStorage.getItem("qai_token") || "",
   user: null,
@@ -955,10 +995,7 @@ function InsightCard({ insights }) {
         <span className="material-symbols-outlined">insights</span>
         <div>
           <h4>AI Interpretation</h4>
-          <div
-            className="insight-markdown"
-            dangerouslySetInnerHTML={{ __html: marked.parse(combined) }}
-          />
+          <MarkdownContent content={combined} />
         </div>
       </div>
     </section>
@@ -1087,11 +1124,7 @@ function AssistantMessage({ message, token }) {
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
       {showRawContent ? (
-        <div
-          className="insight-markdown"
-          style={{ padding: "4px 16px 8px" }}
-          dangerouslySetInnerHTML={{ __html: marked.parse(message.content) }}
-        />
+        <MarkdownContent content={message.content} style={{ padding: "4px 16px 8px" }} />
       ) : null}
       {hasGroupContent ? (
         <div className="answer-group">

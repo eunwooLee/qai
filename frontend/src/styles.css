@@ -1452,6 +1452,43 @@ tbody tr:last-child td {
   border-radius: 4px;
 }
 
+.md-code-wrap {
+  position: relative;
+}
+
+.md-copy-btn {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s;
+  z-index: 1;
+}
+
+.md-copy-btn .material-symbols-outlined {
+  font-size: 16px;
+}
+
+.md-code-wrap:hover .md-copy-btn {
+  opacity: 1;
+}
+
+.md-copy-btn:hover {
+  background: rgba(255,255,255,0.12);
+  color: var(--text);
+}
+
 .insight-markdown pre {
   background: var(--surface-soft);
   border-radius: 8px;
