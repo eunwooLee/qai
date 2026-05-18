@@ -1640,6 +1640,21 @@ export default function App() {
       [activeThread.id]: { pendingUser: content, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
     }));
 
+    // 첫 질문이면 백엔드와 동일한 로직으로 제목을 즉시 낙관적 업데이트
+    if (activeThread.title === "New chat") {
+      const compact = content.replace(/\s+/g, " ").trim();
+      const derivedTitle = compact.length > 44 ? compact.slice(0, 44) + "..." : compact;
+      setSession(prev => ({
+        ...prev,
+        threads: prev.threads.map(t =>
+          t.id === activeThread.id ? { ...t, title: derivedTitle } : t
+        ),
+        activeThread: prev.activeThread?.id === activeThread.id
+          ? { ...prev.activeThread, title: derivedTitle }
+          : prev.activeThread,
+      }));
+    }
+
     try {
       const response = await fetch(
         `/api/threads/${activeThread.id}/messages/stream`,
