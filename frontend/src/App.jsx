@@ -58,43 +58,66 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
   );
 }
 
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // HTTPS가 아닌 환경 폴백
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.style.cssText = "position:fixed;opacity:0";
+    document.body.appendChild(el);
+    el.focus();
+    el.select();
+    document.execCommand("copy");
+    document.body.removeChild(el);
+  }
+}
+
+// 마크다운 내 코드 블록 — SQL 카드와 동일한 SyntaxHighlighter 사용
+function MarkdownCodeBlock({ code, lang }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await copyToClipboard(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="md-code-wrap">
+      <div className="md-code-header">
+        {lang && <span className="md-code-lang">{lang}</span>}
+        <button type="button" className="md-copy-btn" onClick={copy} aria-label="코드 복사">
+          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+        </button>
+      </div>
+      <CodeBlock code={code} language={lang || "text"} preFormatted />
+    </div>
+  );
+}
+
+// 마크다운을 코드 블록과 텍스트로 분리해 렌더링
 function MarkdownContent({ content, style }) {
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!ref.current) return;
-    ref.current.querySelectorAll("pre").forEach((pre) => {
-      if (pre.parentElement?.classList.contains("md-code-wrap")) return;
-
-      const wrap = document.createElement("div");
-      wrap.className = "md-code-wrap";
-      pre.replaceWith(wrap);
-      wrap.appendChild(pre);
-
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "md-copy-btn";
-      btn.setAttribute("aria-label", "코드 복사");
-      btn.innerHTML = '<span class="material-symbols-outlined">content_copy</span>';
-      btn.addEventListener("click", async () => {
-        const text = pre.querySelector("code")?.innerText ?? pre.innerText;
-        await navigator.clipboard.writeText(text);
-        btn.innerHTML = '<span class="material-symbols-outlined">check</span>';
-        setTimeout(() => {
-          btn.innerHTML = '<span class="material-symbols-outlined">content_copy</span>';
-        }, 2000);
-      });
-      wrap.insertBefore(btn, pre);
-    });
-  }, [content]);
+  const segments = [];
+  const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
+  let last = 0;
+  let m;
+  while ((m = fence.exec(content)) !== null) {
+    if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
+    segments.push({ type: "code", lang: m[1], code: m[2].replace(/\n$/, "") });
+    last = m.index + m[0].length;
+  }
+  if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
 
   return (
-    <div
-      ref={ref}
-      className="insight-markdown"
-      style={style}
-      dangerouslySetInnerHTML={{ __html: marked.parse(content) }}
-    />
+    <div className="insight-markdown" style={style}>
+      {segments.map((seg, i) =>
+        seg.type === "code" ? (
+          <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
+        ) : (
+          <div key={i} dangerouslySetInnerHTML={{ __html: marked.parse(seg.value) }} />
+        )
+      )}
+    </div>
   );
 }
 
@@ -599,7 +622,7 @@ function SqlCard({ sql }) {
   const displayCode = isLong && !expanded ? lines.slice(0, SQL_PREVIEW_LINES).join("\n") : formatted;
 
   const copySql = async () => {
-    await navigator.clipboard.writeText(sql);
+    await copyToClipboard(sql);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };

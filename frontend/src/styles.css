@@ -1453,40 +1453,47 @@ tbody tr:last-child td {
 }
 
 .md-code-wrap {
-  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  margin: 8px 0;
+  background: #1e1e1e;
+}
+
+.md-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 16px;
+  background: #2a2a2a;
+}
+
+.md-code-lang {
+  font-size: 12px;
+  font-family: Consolas, Menlo, Monaco, 'Courier New', monospace;
+  color: #9ca3af;
 }
 
 .md-copy-btn {
-  position: absolute;
-  top: 8px;
-  right: 8px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
+  gap: 4px;
+  padding: 3px 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-soft);
+  color: #9ca3af;
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s;
-  z-index: 1;
+  font-size: 12px;
+  transition: background 0.15s, color 0.15s;
 }
 
 .md-copy-btn .material-symbols-outlined {
-  font-size: 16px;
-}
-
-.md-code-wrap:hover .md-copy-btn {
-  opacity: 1;
+  font-size: 15px;
 }
 
 .md-copy-btn:hover {
-  background: rgba(255,255,255,0.12);
-  color: var(--text);
+  background: rgba(255,255,255,0.10);
+  color: #e5e7eb;
 }
 
 .insight-markdown pre {
@@ -1497,6 +1504,14 @@ tbody tr:last-child td {
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+/* md-code-wrap 안의 pre는 위 스타일 무효화 */
+.md-code-wrap pre {
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
 }
 
 .insight-markdown table {
