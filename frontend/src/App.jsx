@@ -1624,6 +1624,8 @@ export default function App() {
     const content = composerValue.trim();
     if (!content || isStreaming) return;
 
+    setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
+
     // activeThread가 없으면 새 스레드 자동 생성
     let activeThread = session.activeThread;
     if (!activeThread) {
@@ -1632,7 +1634,6 @@ export default function App() {
       activeThread = data.thread;
     }
 
-    setComposerValue("");
     const ctrl = new AbortController();
     abortControllersRef.current[activeThread.id] = ctrl;
     setStreamingByThread(prev => ({
