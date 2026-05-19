@@ -96,7 +96,7 @@ async def tool_agent(state: State) -> dict:
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
     payload = {
-        "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
+        "status":   {"label": "Q:AI · Tool", "detail": "Tool 활용 응답", "latency_ms": elapsed},
         "insights": [answer],
     }
     return {"messages": [response], "answer": answer, "payload": payload}
@@ -159,7 +159,7 @@ async def sql_agent_wrapper(state: State) -> dict:
     payload = {
         "status": {
             "label":      "Q:AI · SQL",
-            "detail":     f"SQL 데이터 응답 · {elapsed}s",
+            "detail":     "SQL 데이터 응답",
             "latency_ms": elapsed,
         },
         "insights": [explanation],
@@ -229,7 +229,7 @@ async def rag_agent(state: State) -> dict:
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
     payload = {
-        "status":   {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": f"문서 검색 완료 · {elapsed}s", "latency_ms": elapsed},
+        "status":   {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": "문서 검색 완료", "latency_ms": elapsed},
         "insights": [answer],
     }
     return {"messages": [response], "answer": answer, "payload": payload}
@@ -260,7 +260,7 @@ async def normal_agent(state: State) -> dict:
         elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
         answer  = response.content
         payload = {
-            "status":   {"label": "Q:AI · Conversation", "detail": f"일반 응답 · {elapsed}s", "latency_ms": elapsed},
+            "status":   {"label": "Q:AI · Conversation", "detail": "일반 응답", "latency_ms": elapsed},
             "insights": [answer],
         }
         return {"messages": [response], "answer": answer, "payload": payload}
@@ -282,7 +282,7 @@ async def normal_agent(state: State) -> dict:
             elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
             answer  = response.content
             payload = {
-                "status":   {"label": "Q:AI · Web Search", "detail": f"웹검색 응답 · {elapsed}s", "latency_ms": elapsed},
+                "status":   {"label": "Q:AI · Web Search", "detail": "웹검색 응답", "latency_ms": elapsed},
                 "insights": [answer],
             }
             return {"messages": [response], "answer": answer, "payload": payload}
@@ -290,7 +290,7 @@ async def normal_agent(state: State) -> dict:
             answer = f"검색 중 오류: {e}"
             elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
             payload = {
-                "status":   {"label": "Q:AI · 오류", "detail": f"응답 생성 실패 · {elapsed}s", "latency_ms": elapsed},
+                "status":   {"label": "Q:AI · 오류", "detail": "응답 생성 실패", "latency_ms": elapsed},
                 "insights": [answer],
             }
             return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": payload}
@@ -347,7 +347,7 @@ async def aggregator(state: State) -> dict:
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = final_response.content
     payload = {
-        "status":   {"label": "Q:AI · Multi-Agent", "detail": f"다중 에이전트 통합 · {elapsed}s", "latency_ms": elapsed},
+        "status":   {"label": "Q:AI · Multi-Agent", "detail": "다중 에이전트 통합", "latency_ms": elapsed},
         "insights": [answer],
         "sources":  results,
     }

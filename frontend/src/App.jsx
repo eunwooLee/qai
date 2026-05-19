@@ -1040,7 +1040,7 @@ function AssistantStatus({ status }) {
           <span className="status-dot"></span>
           <span>
             {status.detail}
-            {status.latency_ms ? ` in ${status.latency_ms}ms` : ""}
+            {status.latency_ms ? ` · 총 ${status.latency_ms}초` : ""}
           </span>
         </div>
       </div>
