@@ -239,22 +239,40 @@ function PendingMessage({ stage }) {
 
 function LimitColumnSelect({ value, onChange, options }) {
   const [open, setOpen] = useState(false);
+  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
   const ref = useRef(null);
+  const dropRef = useRef(null);
 
   useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      const insideTrigger = ref.current?.contains(e.target);
+      const insideDrop = dropRef.current?.contains(e.target);
+      if (!insideTrigger && !insideDrop) setOpen(false);
+    };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  const handleToggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      setDropPos({ top: r.bottom + 4, left: r.left, width: r.width });
+    }
+    setOpen((v) => !v);
+  };
+
   const selected = options.find((o) => o.value === value);
 
   return (
-    <div className={`limit-col-select ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+    <div className={`limit-col-select ${open ? "open" : ""}`} ref={ref} onClick={handleToggle}>
       <span className="limit-col-value">{selected?.label || "컬럼 선택..."}</span>
       <span className="material-symbols-outlined limit-col-chevron">expand_more</span>
-      {open && (
-        <div className="limit-col-dropdown">
+      {open && createPortal(
+        <div
+          ref={dropRef}
+          className="limit-col-dropdown"
+          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9999 }}
+        >
           {options.map((opt) => (
             <div
               key={opt.value}
@@ -264,7 +282,8 @@ function LimitColumnSelect({ value, onChange, options }) {
               {opt.label}
             </div>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -459,8 +478,8 @@ function ChartModal({ table, onClose }) {
       tension: isScatter ? 0 : 0.35,
       fill: false,
       showLine: !isScatter,
-      pointRadius: isScatter ? 5 : 3,
-      pointHoverRadius: isScatter ? 7 : 5,
+      pointRadius: 3,
+      pointHoverRadius: isScatter ? 4 : 5,
       pointBackgroundColor: palette.line,
     };
 
