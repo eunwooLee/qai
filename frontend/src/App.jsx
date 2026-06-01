@@ -362,17 +362,25 @@ const SERIES_PALETTE = [
 
 const LIMIT_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
 
-function buildChartData({ rows, chartType, xField, yField, groupField, allFields, limits }) {
-  if (!rows.length || !xField || !yField) return null;
-  const yLabel = allFields.find((c) => c.field === yField)?.label || yField;
+function hexToRgba(hex, alpha = 0.8) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits }) {
+  if (!rows.length || !xField || !yFields?.length) return null;
   const isScatter = chartType === "scatter";
 
   if (chartType === "pie") {
+    const { field: yf0, color: c0 } = yFields[0];
+    const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
     return {
       labels: rows.map((r) => String(r[xField] ?? "")),
       datasets: [{
         label: yLabel,
-        data: rows.map((r) => Number(r[yField] || 0)),
+        data: rows.map((r) => Number(r[yf0] || 0)),
         backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
       }],
     };
@@ -382,44 +390,39 @@ function buildChartData({ rows, chartType, xField, yField, groupField, allFields
   let mainDatasets;
 
   if (groupField) {
+    const { field: yf0 } = yFields[0];
     labels = [...new Set(rows.map((r) => String(r[xField] ?? "")))];
     const groups = [...new Set(rows.map((r) => String(r[groupField] ?? "")))];
     mainDatasets = groups.map((grp, i) => {
       const pal = SERIES_PALETTE[i % SERIES_PALETTE.length];
       const data = labels.map((lbl) => {
         const row = rows.find((r) => String(r[xField] ?? "") === lbl && String(r[groupField] ?? "") === grp);
-        return row != null ? Number(row[yField] || 0) : null;
+        return row != null ? Number(row[yf0] || 0) : null;
       });
       return {
-        label: grp,
-        data,
-        backgroundColor: pal.fill,
-        borderColor: pal.line,
-        borderRadius: isScatter ? 0 : 6,
-        tension: isScatter ? 0 : 0.35,
-        fill: false,
-        showLine: !isScatter,
-        pointRadius: 3,
-        pointHoverRadius: isScatter ? 4 : 5,
+        label: grp, data,
+        backgroundColor: pal.fill, borderColor: pal.line,
+        borderRadius: isScatter ? 0 : 6, tension: isScatter ? 0 : 0.35,
+        fill: false, showLine: !isScatter,
+        pointRadius: 3, pointHoverRadius: isScatter ? 4 : 5,
         pointBackgroundColor: pal.line,
       };
     });
   } else {
     labels = rows.map((r) => String(r[xField] ?? ""));
-    const pal = SERIES_PALETTE[0];
-    mainDatasets = [{
-      label: yLabel,
-      data: rows.map((r) => Number(r[yField] || 0)),
-      backgroundColor: pal.fill,
-      borderColor: pal.line,
-      borderRadius: isScatter ? 0 : 8,
-      tension: isScatter ? 0 : 0.35,
-      fill: false,
-      showLine: !isScatter,
-      pointRadius: 3,
-      pointHoverRadius: isScatter ? 4 : 5,
-      pointBackgroundColor: pal.line,
-    }];
+    mainDatasets = yFields.map(({ field, color }) => {
+      const yLabel = allFields.find((c) => c.field === field)?.label || field;
+      return {
+        label: yLabel,
+        data: rows.map((r) => Number(r[field] || 0)),
+        backgroundColor: hexToRgba(color, 0.75),
+        borderColor: color,
+        borderRadius: isScatter ? 0 : 8, tension: isScatter ? 0 : 0.35,
+        fill: false, showLine: !isScatter,
+        pointRadius: 3, pointHoverRadius: isScatter ? 4 : 5,
+        pointBackgroundColor: color,
+      };
+    });
   }
 
   const limitDatasets = limits.map((lim, i) => {
@@ -431,16 +434,9 @@ function buildChartData({ rows, chartType, xField, yField, groupField, allFields
           return row ? Number(row[lim.value] || 0) : null;
         });
     return {
-      type: "line",
-      label: lim.label,
-      data,
-      borderColor: color,
-      backgroundColor: "transparent",
-      borderDash: [6, 5],
-      borderWidth: 2,
-      pointRadius: 0,
-      tension: 0.35,
-      fill: false,
+      type: "line", label: lim.label, data,
+      borderColor: color, backgroundColor: "transparent",
+      borderDash: [6, 5], borderWidth: 2, pointRadius: 0, tension: 0.35, fill: false,
     };
   });
 
@@ -514,13 +510,36 @@ function ChartModal({ table, onClose }) {
 
   const [chartType, setChartType] = useState("bar");
   const [xField, setXField] = useState(defaultX);
-  const [yField, setYField] = useState(defaultY);
+  const [yFields, setYFields] = useState(
+    defaultY ? [{ field: defaultY, color: SERIES_PALETTE[0].line }] : [],
+  );
   const [groupField, setGroupField] = useState("");
   const [splitField, setSplitField] = useState("");
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);
   };
+
+  const addYField = () => {
+    const used = new Set(yFields.map((yf) => yf.field));
+    const next = allFields.find((f) => !used.has(f.field));
+    if (!next) return;
+    setYFields((prev) => [
+      ...prev,
+      { field: next.field, color: SERIES_PALETTE[prev.length % SERIES_PALETTE.length].line },
+    ]);
+  };
+
+  const removeYField = (idx) => {
+    if (yFields.length <= 1) return;
+    setYFields((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateYFieldVal = (idx, field) =>
+    setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, field } : yf)));
+
+  const updateYFieldColor = (idx, color) =>
+    setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, color } : yf)));
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
   const [draftKind, setDraftKind] = useState("fixed");
   const [draftValue, setDraftValue] = useState("");
@@ -543,8 +562,8 @@ function ChartModal({ table, onClose }) {
   const removeLimit = (idx) => setLimits((prev) => prev.filter((_, i) => i !== idx));
 
   const chartData = useMemo(
-    () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yField, groupField, allFields, limits }) : null),
-    [table, chartType, xField, yField, groupField, allFields, limits],
+    () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yFields, groupField, allFields, limits }) : null),
+    [table, chartType, xField, yFields, groupField, allFields, limits],
   );
 
   const splitGroups = useMemo(
@@ -596,13 +615,33 @@ function ChartModal({ table, onClose }) {
               onChange={setXField}
               options={allFields.map((c) => ({ value: c.field, label: c.label }))}
             />
-            <StudioSelect
-              label="Y-Axis"
-              icon="payments"
-              value={yField || ""}
-              onChange={setYField}
-              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
-            />
+            <div className="y-axis-label">Y-Axis</div>
+            {yFields.map((yf, i) => (
+              <div key={i} className="y-field-row">
+                <label className="y-color-btn" title="색상 선택">
+                  <span style={{ background: yf.color }} className="y-color-swatch" />
+                  <input type="color" value={yf.color} onChange={(e) => updateYFieldColor(i, e.target.value)} />
+                </label>
+                <div className="y-field-select">
+                  <StudioSelect
+                    label={`Y${i + 1}`}
+                    icon="payments"
+                    value={yf.field || ""}
+                    onChange={(val) => updateYFieldVal(i, val)}
+                    options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+                  />
+                </div>
+                {yFields.length > 1 && (
+                  <button type="button" className="y-field-remove" onClick={() => removeYField(i)}>
+                    <span className="material-symbols-outlined">close</span>
+                  </button>
+                )}
+              </div>
+            ))}
+            <button type="button" className="y-field-add" onClick={addYField}>
+              <span className="material-symbols-outlined">add</span>
+              Y 추가
+            </button>
           </section>
 
           <section className="studio-section">
@@ -701,7 +740,7 @@ function ChartModal({ table, onClose }) {
               <div className="studio-split-grid">
                 {splitGroups.map((grp) => {
                   const filteredRows = table.rows.filter((r) => String(r[splitField] ?? "") === grp);
-                  const data = buildChartData({ rows: filteredRows, chartType, xField, yField, groupField, allFields, limits });
+                  const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits });
                   return data ? (
                     <div key={grp} className="split-item">
                       <span className="split-item-title">{grp}</span>
