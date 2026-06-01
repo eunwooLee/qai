@@ -272,36 +272,59 @@ function LimitColumnSelect({ value, onChange, options }) {
 
 function StudioSelect({ label, icon, value, onChange, options }) {
   const [open, setOpen] = useState(false);
+  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
   const ref = useRef(null);
+  const dropRef = useRef(null);
 
   useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      const insideTrigger = ref.current?.contains(e.target);
+      const insideDrop = dropRef.current?.contains(e.target);
+      if (!insideTrigger && !insideDrop) setOpen(false);
+    };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  const handleToggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      setDropPos({ top: r.bottom + 6, left: r.left, width: r.width });
+    }
+    setOpen((v) => !v);
+  };
+
   const selected = options.find((o) => o.value === value);
 
   return (
-    <div className={`studio-field studio-select-field ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+    <div className={`studio-field studio-select-field ${open ? "open" : ""}`} ref={ref} onClick={handleToggle}>
       <span className="material-symbols-outlined field-icon">{icon}</span>
       <div className="field-body">
         <span className="field-label">{label}</span>
         <span className="studio-select-value">{selected?.label || value || "—"}</span>
       </div>
       <span className="material-symbols-outlined studio-select-chevron">expand_more</span>
-      {open && (
-        <div className="studio-select-dropdown">
-          {options.map((opt) => (
-            <div
-              key={opt.value}
-              className={`studio-select-option ${opt.value === value ? "active" : ""}`}
-              onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
-            >
-              {opt.label}
-            </div>
-          ))}
-        </div>
+      {open && createPortal(
+        <div
+          ref={dropRef}
+          className="studio-select-dropdown"
+          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9999 }}
+        >
+          {options.length === 0 ? (
+            <div className="studio-select-option studio-select-empty">수치형 컬럼 없음</div>
+          ) : (
+            options.map((opt) => (
+              <div
+                key={opt.value}
+                className={`studio-select-option ${opt.value === value ? "active" : ""}`}
+                onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
+              >
+                {opt.label}
+              </div>
+            ))
+          )}
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -385,12 +408,17 @@ function ChartModal({ table, onClose }) {
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);
-    if (newType === "scatter") {
-      const isXNumeric = numericFields.some((f) => f.field === xField);
-      if (!isXNumeric) {
-        const altX = numericFields.find((f) => f.field !== yField);
-        setXField(altX?.field || numericFields[0]?.field);
-      }
+    if (newType !== "scatter" || numericFields.length === 0) return;
+
+    const xIsValid = numericFields.some((f) => f.field === xField);
+    const yIsValid = numericFields.some((f) => f.field === yField);
+
+    const effectiveY = yIsValid ? yField : numericFields[0].field;
+    if (!yIsValid) setYField(effectiveY);
+
+    if (!xIsValid || xField === effectiveY) {
+      const betterX = numericFields.find((f) => f.field !== effectiveY);
+      setXField(betterX ? betterX.field : effectiveY);
     }
   };
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
