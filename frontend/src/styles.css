@@ -2035,6 +2035,42 @@ tbody tr:last-child td {
   pointer-events: none;
 }
 
+.studio-split-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+  width: 100%;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.split-item {
+  background: var(--surface-soft);
+  border-radius: 12px;
+  padding: 14px 14px 10px;
+  height: 220px;
+  display: flex;
+  flex-direction: column;
+}
+
+.split-item-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
+  margin-bottom: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.split-item canvas {
+  flex: 1;
+  min-height: 0;
+}
+
 /* Limit Column inline select */
 .limit-col-select {
   position: relative;
