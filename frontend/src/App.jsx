@@ -601,7 +601,7 @@ function ChartModal({ table, onClose }) {
               icon="payments"
               value={yField || ""}
               onChange={setYField}
-              options={(chartType === "scatter" ? numericFields : allFields).map((c) => ({ value: c.field, label: c.label }))}
+              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
             />
           </section>
 
