@@ -338,7 +338,8 @@ function StudioSelect({ label, icon, value, onChange, options }) {
                 className={`studio-select-option ${opt.value === value ? "active" : ""}`}
                 onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
               >
-                {opt.label}
+                <span className="opt-label-text">{opt.label}</span>
+                {opt.type && <span className={`field-type-tag field-type-${opt.type}`}>{opt.type}</span>}
               </div>
             ))
           )}
@@ -384,9 +385,18 @@ function isDateField(rows, field) {
 
 function formatDateLabel(timestamp, spanMs) {
   const d = new Date(timestamp);
-  if (spanMs < 2 * 86_400_000) return d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  if (spanMs < 2 * 86_400_000) return d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
   if (spanMs < 90 * 86_400_000) return d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
   return d.toLocaleDateString("ko-KR", { year: "numeric", month: "numeric" });
+}
+
+function getFieldType(rows, field) {
+  if (!rows?.length) return "text";
+  const sample = rows.find((r) => r[field] != null);
+  if (!sample) return "text";
+  if (typeof sample[field] === "number") return "num";
+  if (isDateField(rows, field)) return "date";
+  return "text";
 }
 
 function aggregateRows(rows, xField, yFieldNames, groupField, mode) {
@@ -519,7 +529,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
   return { labels, datasets: [...mainDatasets, ...limitDatasets], xIsDate, useLinearX, dateSpanMs };
 }
 
-function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs }) {
+function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -537,7 +547,12 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs }) {
         plugins: {
           legend: {
             position: isPie ? "right" : "top",
-            labels: { color: "#525252", boxWidth: 12, usePointStyle: true },
+            labels: {
+              color: "#525252",
+              boxWidth: compact ? 8 : 12,
+              usePointStyle: true,
+              font: { size: compact ? 10 : 12 },
+            },
           },
           tooltip: { mode: "index", intersect: false },
         },
@@ -571,7 +586,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs }) {
 
     const instance = new Chart(canvasRef.current, config);
     return () => instance.destroy();
-  }, [type, labels, datasets, useLinearX, dateSpanMs]);
+  }, [type, labels, datasets, useLinearX, dateSpanMs, compact]);
 
   return <canvas ref={canvasRef}></canvas>;
 }
@@ -585,6 +600,11 @@ function ChartModal({ table, onClose }) {
     [table],
   );
   const allFields = table?.columns || [];
+
+  const fieldOptions = useMemo(
+    () => allFields.map((c) => ({ value: c.field, label: c.label, type: getFieldType(table?.rows, c.field) })),
+    [allFields, table],
+  );
 
   const defaultX = (allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
     allFields.find((c) => c.field !== "id") ||
@@ -697,7 +717,7 @@ function ChartModal({ table, onClose }) {
               icon="calendar_today"
               value={xField || ""}
               onChange={setXField}
-              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+              options={fieldOptions}
             />
             <div className="y-axis-label">Y-Axis</div>
             {yFields.map((yf, i) => (
@@ -712,7 +732,7 @@ function ChartModal({ table, onClose }) {
                     icon="payments"
                     value={yf.field || ""}
                     onChange={(val) => updateYFieldVal(i, val)}
-                    options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+                    options={fieldOptions}
                   />
                 </div>
                 {yFields.length > 1 && (
@@ -758,14 +778,14 @@ function ChartModal({ table, onClose }) {
               icon="palette"
               value={groupField}
               onChange={setGroupField}
-              options={[{ value: "", label: "— 없음 —" }, ...allFields.map((c) => ({ value: c.field, label: c.label }))]}
+              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
             />
             <StudioSelect
               label="Split By"
               icon="grid_view"
               value={splitField}
               onChange={setSplitField}
-              options={[{ value: "", label: "— 없음 —" }, ...allFields.map((c) => ({ value: c.field, label: c.label }))]}
+              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
             />
           </section>
 
@@ -843,20 +863,28 @@ function ChartModal({ table, onClose }) {
             </div>
           </header>
           <div className="studio-chart-shell">
-            {splitGroups ? (
-              <div className="studio-split-grid">
-                {splitGroups.map((grp) => {
-                  const filteredRows = table.rows.filter((r) => String(r[splitField] ?? "") === grp);
-                  const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode });
-                  return data ? (
-                    <div key={grp} className="split-item">
-                      <span className="split-item-title">{grp}</span>
-                      <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} />
-                    </div>
-                  ) : null;
-                })}
-              </div>
-            ) : chartData ? (
+            {splitGroups ? (() => {
+              const count = splitGroups.length;
+              const cols = count === 1 ? 1 : count <= 4 ? 2 : 3;
+              const itemHeight = count === 1 ? "100%" : count <= 2 ? 340 : count <= 6 ? 260 : 200;
+              return (
+                <div
+                  className="studio-split-grid"
+                  style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
+                >
+                  {splitGroups.map((grp) => {
+                    const filteredRows = table.rows.filter((r) => String(r[splitField] ?? "") === grp);
+                    const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode });
+                    return data ? (
+                      <div key={grp} className="split-item" style={count === 1 ? { flex: 1 } : { height: itemHeight }}>
+                        <span className="split-item-title">{grp}</span>
+                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} />
+                      </div>
+                    ) : null;
+                  })}
+                </div>
+              );
+            })() : chartData ? (
               <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
