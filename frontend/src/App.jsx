@@ -382,6 +382,17 @@ function ChartModal({ table, onClose }) {
   const [chartType, setChartType] = useState("bar");
   const [xField, setXField] = useState(defaultX);
   const [yField, setYField] = useState(defaultY);
+
+  const handleChartTypeChange = (newType) => {
+    setChartType(newType);
+    if (newType === "scatter") {
+      const isXNumeric = numericFields.some((f) => f.field === xField);
+      if (!isXNumeric) {
+        const altX = numericFields.find((f) => f.field !== yField);
+        setXField(altX?.field || numericFields[0]?.field);
+      }
+    }
+  };
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
   const [draftKind, setDraftKind] = useState("fixed");
   const [draftValue, setDraftValue] = useState("");
@@ -424,14 +435,20 @@ function ChartModal({ table, onClose }) {
       };
     }
     if (chartType === "scatter") {
+      const xLabel = allFields.find((c) => c.field === xField)?.label || xField;
       return {
         labels: [],
         datasets: [
           {
-            label: `${xField} vs ${yLabel}`,
-            data: table.rows.map((r) => ({ x: Number(r[xField] || 0), y: Number(r[yField] || 0) })),
+            label: `${xLabel} vs ${yLabel}`,
+            data: table.rows
+              .map((r) => ({ x: Number(r[xField]), y: Number(r[yField]) }))
+              .filter((p) => !Number.isNaN(p.x) && !Number.isNaN(p.y)),
             backgroundColor: palette.fill,
             borderColor: palette.line,
+            pointRadius: 5,
+            pointHoverRadius: 7,
+            borderWidth: 1.5,
           },
         ],
       };
@@ -496,7 +513,7 @@ function ChartModal({ table, onClose }) {
                   key={t.id}
                   type="button"
                   className={`chart-type-btn ${chartType === t.id ? "active" : ""}`}
-                  onClick={() => setChartType(t.id)}
+                  onClick={() => handleChartTypeChange(t.id)}
                 >
                   <span className="material-symbols-outlined">{t.icon}</span>
                   <span>{t.label}</span>
@@ -512,7 +529,7 @@ function ChartModal({ table, onClose }) {
               icon="calendar_today"
               value={xField || ""}
               onChange={setXField}
-              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+              options={(chartType === "scatter" ? numericFields : allFields).map((c) => ({ value: c.field, label: c.label }))}
             />
             <StudioSelect
               label="Y-Axis"
