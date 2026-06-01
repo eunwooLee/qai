@@ -343,10 +343,9 @@ function ChartCanvas({ type, labels, datasets }) {
     if (!canvasRef.current) return undefined;
 
     const isPie = type === "pie" || type === "doughnut";
-    const isScatter = type === "scatter";
 
     const config = {
-      type: isPie ? "doughnut" : isScatter ? "scatter" : type,
+      type: isPie ? "doughnut" : type === "scatter" ? "line" : type,
       data: { labels, datasets },
       options: {
         responsive: true,
@@ -363,7 +362,7 @@ function ChartCanvas({ type, labels, datasets }) {
               x: {
                 grid: { display: false },
                 ticks: { color: "#525252" },
-                type: isScatter ? "linear" : "category",
+                type: "category",
               },
               y: {
                 ticks: {
@@ -408,18 +407,6 @@ function ChartModal({ table, onClose }) {
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);
-    if (newType !== "scatter" || numericFields.length === 0) return;
-
-    const xIsValid = numericFields.some((f) => f.field === xField);
-    const yIsValid = numericFields.some((f) => f.field === yField);
-
-    const effectiveY = yIsValid ? yField : numericFields[0].field;
-    if (!yIsValid) setYField(effectiveY);
-
-    if (!xIsValid || xField === effectiveY) {
-      const betterX = numericFields.find((f) => f.field !== effectiveY);
-      setXField(betterX ? betterX.field : effectiveY);
-    }
   };
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
   const [draftKind, setDraftKind] = useState("fixed");
@@ -462,33 +449,18 @@ function ChartModal({ table, onClose }) {
         ],
       };
     }
-    if (chartType === "scatter") {
-      const xLabel = allFields.find((c) => c.field === xField)?.label || xField;
-      return {
-        labels: [],
-        datasets: [
-          {
-            label: `${xLabel} vs ${yLabel}`,
-            data: table.rows
-              .map((r) => ({ x: Number(r[xField]), y: Number(r[yField]) }))
-              .filter((p) => !Number.isNaN(p.x) && !Number.isNaN(p.y)),
-            backgroundColor: palette.fill,
-            borderColor: palette.line,
-            pointRadius: 5,
-            pointHoverRadius: 7,
-            borderWidth: 1.5,
-          },
-        ],
-      };
-    }
+    const isScatter = chartType === "scatter";
     const baseDataset = {
       label: yLabel,
       data: table.rows.map((r) => Number(r[yField] || 0)),
       backgroundColor: palette.fill,
       borderColor: palette.line,
-      borderRadius: 8,
-      tension: 0.35,
-      fill: chartType === "line" ? false : undefined,
+      borderRadius: isScatter ? 0 : 8,
+      tension: isScatter ? 0 : 0.35,
+      fill: false,
+      showLine: !isScatter,
+      pointRadius: isScatter ? 5 : 3,
+      pointHoverRadius: isScatter ? 7 : 5,
       pointBackgroundColor: palette.line,
     };
 
@@ -557,7 +529,7 @@ function ChartModal({ table, onClose }) {
               icon="calendar_today"
               value={xField || ""}
               onChange={setXField}
-              options={(chartType === "scatter" ? numericFields : allFields).map((c) => ({ value: c.field, label: c.label }))}
+              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
             />
             <StudioSelect
               label="Y-Axis"
