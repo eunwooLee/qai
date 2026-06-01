@@ -369,36 +369,112 @@ function hexToRgba(hex, alpha = 0.8) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits }) {
+function tryParseDate(val) {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (/^\d{1,8}$/.test(s)) return null; // 순수 숫자(ID 등) 제외
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function isDateField(rows, field) {
+  const sample = rows.slice(0, 5);
+  return sample.length > 0 && sample.every((r) => tryParseDate(r[field]) !== null);
+}
+
+function formatDateLabel(timestamp, spanMs) {
+  const d = new Date(timestamp);
+  if (spanMs < 2 * 86_400_000) return d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" });
+  if (spanMs < 90 * 86_400_000) return d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
+  return d.toLocaleDateString("ko-KR", { year: "numeric", month: "numeric" });
+}
+
+function aggregateRows(rows, xField, yFieldNames, groupField, mode) {
+  const keyFn = (r) => {
+    const x = String(r[xField] ?? "");
+    return groupField ? `${x}\0${String(r[groupField] ?? "")}` : x;
+  };
+  const buckets = new Map();
+  rows.forEach((r) => {
+    const k = keyFn(r);
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(r);
+  });
+  return [...buckets.values()].map((grp) => {
+    const out = { ...grp[0] };
+    yFieldNames.forEach((field) => {
+      const vals = grp.map((r) => Number(r[field] || 0));
+      if (mode === "sum") out[field] = vals.reduce((a, b) => a + b, 0);
+      else if (mode === "avg") out[field] = vals.reduce((a, b) => a + b, 0) / vals.length;
+      else if (mode === "count") out[field] = grp.length;
+    });
+    return out;
+  });
+}
+
+function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) {
   if (!rows.length || !xField || !yFields?.length) return null;
   const isScatter = chartType === "scatter";
 
+  // 날짜 감지 및 정렬
+  const xIsDate = isDateField(rows, xField);
+  const useLinearX = xIsDate && chartType !== "bar";
+
+  let processed = xIsDate
+    ? [...rows].sort((a, b) => (tryParseDate(a[xField])?.getTime() ?? 0) - (tryParseDate(b[xField])?.getTime() ?? 0))
+    : rows;
+
+  // 집계 적용
+  if (aggregateMode && aggregateMode !== "none") {
+    const yNames = yFields.map((yf) => yf.field);
+    processed = aggregateRows(processed, xField, yNames, groupField, aggregateMode);
+    if (xIsDate) {
+      processed = processed.sort((a, b) => (tryParseDate(a[xField])?.getTime() ?? 0) - (tryParseDate(b[xField])?.getTime() ?? 0));
+    }
+  }
+
+  // 날짜 범위 (tick 포맷 결정용)
+  let dateSpanMs = 0;
+  if (xIsDate && processed.length > 1) {
+    const ts = processed.map((r) => tryParseDate(r[xField])?.getTime()).filter(Boolean);
+    dateSpanMs = Math.max(...ts) - Math.min(...ts);
+  }
+
   if (chartType === "pie") {
-    const { field: yf0, color: c0 } = yFields[0];
+    const { field: yf0 } = yFields[0];
     const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
     return {
-      labels: rows.map((r) => String(r[xField] ?? "")),
+      labels: processed.map((r) => String(r[xField] ?? "")),
       datasets: [{
         label: yLabel,
-        data: rows.map((r) => Number(r[yf0] || 0)),
+        data: processed.map((r) => Number(r[yf0] || 0)),
         backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
       }],
+      xIsDate: false, useLinearX: false, dateSpanMs: 0,
     };
   }
+
+  const toXY = (r, field) =>
+    useLinearX
+      ? { x: tryParseDate(r[xField])?.getTime() ?? 0, y: Number(r[field] || 0) }
+      : Number(r[field] || 0);
 
   let labels;
   let mainDatasets;
 
   if (groupField) {
     const { field: yf0 } = yFields[0];
-    labels = [...new Set(rows.map((r) => String(r[xField] ?? "")))];
-    const groups = [...new Set(rows.map((r) => String(r[groupField] ?? "")))];
+    labels = useLinearX ? [] : [...new Set(processed.map((r) => String(r[xField] ?? "")))];
+    const groups = [...new Set(processed.map((r) => String(r[groupField] ?? "")))];
     mainDatasets = groups.map((grp, i) => {
       const pal = SERIES_PALETTE[i % SERIES_PALETTE.length];
-      const data = labels.map((lbl) => {
-        const row = rows.find((r) => String(r[xField] ?? "") === lbl && String(r[groupField] ?? "") === grp);
-        return row != null ? Number(row[yf0] || 0) : null;
-      });
+      const grpRows = processed.filter((r) => String(r[groupField] ?? "") === grp);
+      const data = useLinearX
+        ? grpRows.map((r) => toXY(r, yf0))
+        : labels.map((lbl) => {
+            const row = processed.find((r) => String(r[xField] ?? "") === lbl && String(r[groupField] ?? "") === grp);
+            return row != null ? Number(row[yf0] || 0) : null;
+          });
       return {
         label: grp, data,
         backgroundColor: pal.fill, borderColor: pal.line,
@@ -409,14 +485,13 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
       };
     });
   } else {
-    labels = rows.map((r) => String(r[xField] ?? ""));
+    labels = useLinearX ? [] : processed.map((r) => String(r[xField] ?? ""));
     mainDatasets = yFields.map(({ field, color }) => {
       const yLabel = allFields.find((c) => c.field === field)?.label || field;
       return {
         label: yLabel,
-        data: rows.map((r) => Number(r[field] || 0)),
-        backgroundColor: hexToRgba(color, 0.75),
-        borderColor: color,
+        data: processed.map((r) => toXY(r, field)),
+        backgroundColor: hexToRgba(color, 0.75), borderColor: color,
         borderRadius: isScatter ? 0 : 8, tension: isScatter ? 0 : 0.35,
         fill: false, showLine: !isScatter,
         pointRadius: 3, pointHoverRadius: isScatter ? 4 : 5,
@@ -425,12 +500,13 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     });
   }
 
-  const limitDatasets = limits.map((lim, i) => {
+  // 리밋 라인은 category 모드에서만 (linear X에서는 skip)
+  const limitDatasets = useLinearX ? [] : limits.map((lim, i) => {
     const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
     const data = lim.kind === "fixed"
       ? labels.map(() => Number(lim.value))
       : labels.map((lbl) => {
-          const row = rows.find((r) => String(r[xField] ?? "") === lbl);
+          const row = processed.find((r) => String(r[xField] ?? "") === lbl);
           return row ? Number(row[lim.value] || 0) : null;
         });
     return {
@@ -440,10 +516,10 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     };
   });
 
-  return { labels, datasets: [...mainDatasets, ...limitDatasets] };
+  return { labels, datasets: [...mainDatasets, ...limitDatasets], xIsDate, useLinearX, dateSpanMs };
 }
 
-function ChartCanvas({ type, labels, datasets }) {
+function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
@@ -457,19 +533,26 @@ function ChartCanvas({ type, labels, datasets }) {
       options: {
         responsive: true,
         maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
         plugins: {
           legend: {
             position: isPie ? "right" : "top",
             labels: { color: "#525252", boxWidth: 12, usePointStyle: true },
           },
+          tooltip: { mode: "index", intersect: false },
         },
         scales: isPie
           ? {}
           : {
               x: {
                 grid: { display: false },
-                ticks: { color: "#525252" },
-                type: "category",
+                ticks: {
+                  color: "#525252",
+                  ...(useLinearX
+                    ? { callback: (val) => formatDateLabel(val, dateSpanMs ?? 0) }
+                    : {}),
+                },
+                type: useLinearX ? "linear" : "category",
               },
               y: {
                 ticks: {
@@ -488,7 +571,7 @@ function ChartCanvas({ type, labels, datasets }) {
 
     const instance = new Chart(canvasRef.current, config);
     return () => instance.destroy();
-  }, [type, labels, datasets]);
+  }, [type, labels, datasets, useLinearX, dateSpanMs]);
 
   return <canvas ref={canvasRef}></canvas>;
 }
@@ -515,6 +598,7 @@ function ChartModal({ table, onClose }) {
   );
   const [groupField, setGroupField] = useState("");
   const [splitField, setSplitField] = useState("");
+  const [aggregateMode, setAggregateMode] = useState("none");
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);
@@ -562,8 +646,8 @@ function ChartModal({ table, onClose }) {
   const removeLimit = (idx) => setLimits((prev) => prev.filter((_, i) => i !== idx));
 
   const chartData = useMemo(
-    () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yFields, groupField, allFields, limits }) : null),
-    [table, chartType, xField, yFields, groupField, allFields, limits],
+    () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) : null),
+    [table, chartType, xField, yFields, groupField, allFields, limits, aggregateMode],
   );
 
   const splitGroups = useMemo(
@@ -643,6 +727,29 @@ function ChartModal({ table, onClose }) {
               Y 추가
             </button>
           </section>
+
+          {chartType !== "pie" && (
+            <section className="studio-section">
+              <label>데이터 표시</label>
+              <div className="agg-mode-row">
+                {[
+                  { id: "none", label: "원본" },
+                  { id: "sum", label: "합계" },
+                  { id: "avg", label: "평균" },
+                  { id: "count", label: "카운트" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`agg-btn ${aggregateMode === m.id ? "active" : ""}`}
+                    onClick={() => setAggregateMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
           <section className="studio-section">
             <label>Series</label>
@@ -740,17 +847,17 @@ function ChartModal({ table, onClose }) {
               <div className="studio-split-grid">
                 {splitGroups.map((grp) => {
                   const filteredRows = table.rows.filter((r) => String(r[splitField] ?? "") === grp);
-                  const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits });
+                  const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode });
                   return data ? (
                     <div key={grp} className="split-item">
                       <span className="split-item-title">{grp}</span>
-                      <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} />
+                      <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} />
                     </div>
                   ) : null;
                 })}
               </div>
             ) : chartData ? (
-              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} />
+              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
             )}
