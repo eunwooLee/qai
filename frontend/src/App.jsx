@@ -385,9 +385,20 @@ function isDateField(rows, field) {
 
 function formatDateLabel(timestamp, spanMs) {
   const d = new Date(timestamp);
-  if (spanMs < 2 * 86_400_000) return d.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
-  if (spanMs < 90 * 86_400_000) return d.toLocaleDateString("ko-KR", { month: "numeric", day: "numeric" });
-  return d.toLocaleDateString("ko-KR", { year: "numeric", month: "numeric" });
+  const pad = (n) => String(n).padStart(2, "0");
+  if (spanMs < 2 * 86_400_000) {
+    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  if (spanMs < 90 * 86_400_000) {
+    return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
+  }
+  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}`;
+}
+
+function formatFullDate(timestamp) {
+  const d = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}년 ${pad(d.getMonth() + 1)}월 ${pad(d.getDate())}일  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function getFieldType(rows, field) {
@@ -536,6 +547,9 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
     if (!canvasRef.current) return undefined;
 
     const isPie = type === "pie" || type === "doughnut";
+    // linear x scale: 'x' mode finds all points at the same x position correctly
+    // category scale: 'index' mode finds all datasets at the same label index
+    const hoverMode = isPie ? "nearest" : useLinearX ? "x" : "index";
 
     const config = {
       type: isPie ? "doughnut" : type === "scatter" ? "line" : type,
@@ -543,7 +557,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: { mode: "index", intersect: false },
+        interaction: { mode: hoverMode, intersect: false },
         plugins: {
           legend: {
             position: isPie ? "right" : "top",
@@ -552,9 +566,51 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               boxWidth: compact ? 8 : 12,
               usePointStyle: true,
               font: { size: compact ? 10 : 12 },
+              padding: compact ? 8 : 12,
             },
           },
-          tooltip: { mode: "index", intersect: false },
+          tooltip: {
+            mode: hoverMode,
+            intersect: false,
+            backgroundColor: "rgba(15, 15, 20, 0.92)",
+            titleColor: "#fff",
+            titleFont: { size: compact ? 11 : 12, weight: "600" },
+            bodyColor: "rgba(220, 220, 230, 0.88)",
+            bodyFont: { size: compact ? 11 : 12 },
+            borderColor: "rgba(255,255,255,0.1)",
+            borderWidth: 1,
+            padding: compact ? 8 : 12,
+            cornerRadius: 10,
+            boxWidth: 10,
+            boxHeight: 10,
+            usePointStyle: true,
+            callbacks: useLinearX
+              ? {
+                  title: (items) => (items.length ? formatFullDate(items[0].parsed.x) : ""),
+                  label: (item) => {
+                    const val = item.parsed.y;
+                    const formatted =
+                      Math.abs(val) >= 1_000_000
+                        ? `${(val / 1_000_000).toFixed(2)}M`
+                        : Math.abs(val) >= 1_000
+                        ? `${(val / 1_000).toFixed(1)}K`
+                        : String(val);
+                    return `  ${item.dataset.label}: ${formatted}`;
+                  },
+                }
+              : {
+                  label: (item) => {
+                    const val = item.parsed.y;
+                    const formatted =
+                      Math.abs(val) >= 1_000_000
+                        ? `${(val / 1_000_000).toFixed(2)}M`
+                        : Math.abs(val) >= 1_000
+                        ? `${(val / 1_000).toFixed(1)}K`
+                        : String(val);
+                    return `  ${item.dataset.label}: ${formatted}`;
+                  },
+                },
+          },
         },
         scales: isPie
           ? {}
@@ -562,23 +618,28 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               x: {
                 grid: { display: false },
                 ticks: {
-                  color: "#525252",
+                  color: "#737373",
+                  font: { size: compact ? 9 : 11 },
+                  maxRotation: 0,
                   ...(useLinearX
                     ? { callback: (val) => formatDateLabel(val, dateSpanMs ?? 0) }
-                    : {}),
+                    : { maxTicksLimit: compact ? 6 : 10 }),
                 },
                 type: useLinearX ? "linear" : "category",
+                border: { display: false },
               },
               y: {
                 ticks: {
-                  color: "#525252",
+                  color: "#737373",
+                  font: { size: compact ? 9 : 11 },
                   callback(value) {
                     if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
                     if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
                     return value;
                   },
                 },
-                grid: { color: "rgba(229, 229, 229, 0.6)" },
+                grid: { color: "rgba(229, 229, 229, 0.5)" },
+                border: { display: false },
               },
             },
       },
