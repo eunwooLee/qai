@@ -547,9 +547,6 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
     if (!canvasRef.current) return undefined;
 
     const isPie = type === "pie" || type === "doughnut";
-    // linear x scale: 'x' mode finds all points at the same x position correctly
-    // category scale: 'index' mode finds all datasets at the same label index
-    const hoverMode = isPie ? "nearest" : useLinearX ? "x" : "index";
 
     const config = {
       type: isPie ? "doughnut" : type === "scatter" ? "line" : type,
@@ -557,7 +554,6 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       options: {
         responsive: true,
         maintainAspectRatio: false,
-        interaction: { mode: hoverMode, intersect: false },
         plugins: {
           legend: {
             position: isPie ? "right" : "top",
@@ -568,48 +564,6 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               font: { size: compact ? 10 : 12 },
               padding: compact ? 8 : 12,
             },
-          },
-          tooltip: {
-            mode: hoverMode,
-            intersect: false,
-            backgroundColor: "rgba(15, 15, 20, 0.92)",
-            titleColor: "#fff",
-            titleFont: { size: compact ? 11 : 12, weight: "600" },
-            bodyColor: "rgba(220, 220, 230, 0.88)",
-            bodyFont: { size: compact ? 11 : 12 },
-            borderColor: "rgba(255,255,255,0.1)",
-            borderWidth: 1,
-            padding: compact ? 8 : 12,
-            cornerRadius: 10,
-            boxWidth: 10,
-            boxHeight: 10,
-            usePointStyle: true,
-            callbacks: useLinearX
-              ? {
-                  title: (items) => (items.length ? formatFullDate(items[0].parsed.x) : ""),
-                  label: (item) => {
-                    const val = item.parsed.y;
-                    const formatted =
-                      Math.abs(val) >= 1_000_000
-                        ? `${(val / 1_000_000).toFixed(2)}M`
-                        : Math.abs(val) >= 1_000
-                        ? `${(val / 1_000).toFixed(1)}K`
-                        : String(val);
-                    return `  ${item.dataset.label}: ${formatted}`;
-                  },
-                }
-              : {
-                  label: (item) => {
-                    const val = item.parsed.y;
-                    const formatted =
-                      Math.abs(val) >= 1_000_000
-                        ? `${(val / 1_000_000).toFixed(2)}M`
-                        : Math.abs(val) >= 1_000
-                        ? `${(val / 1_000).toFixed(1)}K`
-                        : String(val);
-                    return `  ${item.dataset.label}: ${formatted}`;
-                  },
-                },
           },
         },
         scales: isPie
