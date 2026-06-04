@@ -383,14 +383,10 @@ function isDateField(rows, field) {
   return sample.length > 0 && sample.every((r) => tryParseDate(r[field]) !== null);
 }
 
-function formatDateLabel(timestamp, spanMs) {
+function formatDateLabel(timestamp) {
   const d = new Date(timestamp);
   const pad = (n) => String(n).padStart(2, "0");
-  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-  if (spanMs < 2 * 86_400_000) return `${date} ${time}`;
-  if (spanMs < 90 * 86_400_000) return date;
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function formatFullDate(timestamp) {
@@ -574,7 +570,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
                   font: { size: compact ? 9 : 11 },
                   maxRotation: 0,
                   ...(useLinearX
-                    ? { callback: (val) => formatDateLabel(val, dateSpanMs ?? 0) }
+                    ? { callback: (val) => formatDateLabel(val) }
                     : { maxTicksLimit: compact ? 6 : 10 }),
                 },
                 type: useLinearX ? "linear" : "category",
