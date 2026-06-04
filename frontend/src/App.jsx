@@ -559,6 +559,9 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               padding: compact ? 8 : 12,
             },
           },
+          tooltip: useLinearX
+            ? { callbacks: { title: (items) => items.length ? formatDateLabel(items[0].parsed.x) : "" } }
+            : {},
         },
         scales: isPie
           ? {}
