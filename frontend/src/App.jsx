@@ -386,19 +386,17 @@ function isDateField(rows, field) {
 function formatDateLabel(timestamp, spanMs) {
   const d = new Date(timestamp);
   const pad = (n) => String(n).padStart(2, "0");
-  if (spanMs < 2 * 86_400_000) {
-    return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  }
-  if (spanMs < 90 * 86_400_000) {
-    return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())}`;
-  }
-  return `${d.getFullYear()}.${pad(d.getMonth() + 1)}`;
+  const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  if (spanMs < 2 * 86_400_000) return `${date} ${time}`;
+  if (spanMs < 90 * 86_400_000) return date;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 }
 
 function formatFullDate(timestamp) {
   const d = new Date(timestamp);
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}년 ${pad(d.getMonth() + 1)}월 ${pad(d.getDate())}일  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function getFieldType(rows, field) {
