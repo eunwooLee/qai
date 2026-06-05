@@ -1,29 +1,32 @@
-"""
-애플리케이션 전역 설정 관리 모듈.
-
-- .env 파일에 정의된 환경변수를 pydantic Settings로 로딩
-- DB 설정, 로깅 레벨, 배치 크기 등 공통 설정을 한 곳에서 관리
-"""
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic import Field
 
 
 class AppSettings(BaseSettings):
     # ==========================
-    # DB 설정
+    # ADAM DB 설정
     # ==========================
-    DB_SERVER: str = Field(default="localhost")
-    DB_USER: str = Field(default="root")
-    DB_PASSWORD: str = Field(default="")
-    DB_PORT: int = Field(default=3306)
-    DB_NAME: str = Field(default="assistant")
-    DB_CHARSET: str = Field(default="utf8")
+    ADAM_SERVER: str = Field(default="localhost")
+    ADAM_USER: str = Field(default="root")
+    ADAM_PASSWORD: str = Field(default="")
+    ADAM_PORT: int = Field(default=3306)
+    ADAM_NAME: str = Field(default="assistant")
+    ADAM_CHARSET: str = Field(default="utf8")
+    # ==========================
+    # EVE DB 설정
+    # ==========================
+    EVE_HOST: str = Field(default="localhost")
+    EVE_USER: str = Field(default="root")
+    EVE_PASSWORD: str = Field(default="")
+    EVE_PORT: int = Field(default=3306)
+    EVE_DATABASE: str = Field(default="qai")
+    EVE_CHARSET: str = Field(default="utf8")
+
     ESPEC_KEY: str = Field(default="")
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        extra="ignore",
+        extra="ignore",  # 정의되지 않은 env 값 무시
     )
 
 
