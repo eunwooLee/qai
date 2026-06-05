@@ -2,21 +2,15 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import pymysql
-import pymysql.cursors
+from sqlalchemy import text
 
-DB_HOST = os.environ.get("MYSQL_HOST", "localhost")
-DB_PORT = int(os.environ.get("MYSQL_PORT", "3306"))
-DB_USER = os.environ.get("MYSQL_USER", "root")
-DB_PASSWORD = os.environ.get("MYSQL_PASSWORD", "")
-DB_NAME = os.environ.get("MYSQL_DATABASE", "qai")
+from db_connect import get_engine
 
 
 def utc_now() -> str:
@@ -25,40 +19,22 @@ def utc_now() -> str:
 
 @contextmanager
 def get_conn():
-    conn = pymysql.connect(
-        host=DB_HOST,
-        port=DB_PORT,
-        user=DB_USER,
-        password=DB_PASSWORD,
-        database=DB_NAME,
-        charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor,
-        autocommit=False,
-        connect_timeout=30,
-    )
-    try:
+    with get_engine().begin() as conn:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
 
 
 def _col_exists(conn, table: str, column: str) -> bool:
-    with conn.cursor() as cur:
-        cur.execute(
-            """
+    row = conn.execute(
+        text("""
             SELECT COUNT(*) AS cnt
             FROM INFORMATION_SCHEMA.COLUMNS
             WHERE TABLE_SCHEMA = DATABASE()
-              AND TABLE_NAME = %s
-              AND COLUMN_NAME = %s
-            """,
-            (table, column),
-        )
-        return cur.fetchone()["cnt"] > 0
+              AND TABLE_NAME = :table
+              AND COLUMN_NAME = :column
+        """),
+        {"table": table, "column": column},
+    ).fetchone()
+    return row.cnt > 0
 
 
 def init_db() -> None:
@@ -149,38 +125,35 @@ def init_db() -> None:
         """,
     ]
 
-    with get_conn() as conn:
-        with conn.cursor() as cur:
-            for stmt in ddl_statements:
-                cur.execute(stmt)
+    migrations: list[tuple[str, str, str]] = [
+        ("message_feedback", "question_id", "VARCHAR(36)"),
+        ("app_users", "loginid", "VARCHAR(255)"),
+        ("app_users", "sabun", "VARCHAR(255)"),
+        ("app_users", "deptname", "VARCHAR(255)"),
+        ("user_sessions", "sso_token", "TEXT"),
+        ("chat_threads", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "user_id", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "question_content", "LONGTEXT"),
+        ("message_feedback", "answer_content", "LONGTEXT"),
+    ]
 
-        # 마이그레이션: 컬럼 추가
-        migrations: list[tuple[str, str, str]] = [
-            ("message_feedback", "question_id", "VARCHAR(36)"),
-            ("app_users", "loginid", "VARCHAR(255)"),
-            ("app_users", "sabun", "VARCHAR(255)"),
-            ("app_users", "deptname", "VARCHAR(255)"),
-            ("user_sessions", "sso_token", "TEXT"),
-            ("chat_threads", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_threads", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_threads", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_threads", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_messages", "user_id", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_messages", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_messages", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_messages", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("chat_messages", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("message_feedback", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("message_feedback", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("message_feedback", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("message_feedback", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
-            ("message_feedback", "question_content", "LONGTEXT"),
-            ("message_feedback", "answer_content", "LONGTEXT"),
-        ]
-        with conn.cursor() as cur:
-            for table, column, col_type in migrations:
-                if not _col_exists(conn, table, column):
-                    cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_type}")
+    with get_conn() as conn:
+        for stmt in ddl_statements:
+            conn.execute(text(stmt))
+        for table, column, col_type in migrations:
+            if not _col_exists(conn, table, column):
+                conn.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_type}"))
 
     seed_demo_data()
     ensure_demo_user()
@@ -188,19 +161,16 @@ def init_db() -> None:
 
 def ensure_demo_user() -> None:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id FROM app_users WHERE username = %s",
-                ("admin",),
-            )
-            row = cur.fetchone()
+        row = conn.execute(
+            text("SELECT id FROM app_users WHERE username = :u"),
+            {"u": "admin"},
+        ).fetchone()
         if row:
             return
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO app_users (id, username, password, created_at) VALUES (%s, %s, %s, %s)",
-                (str(uuid.uuid4()), "admin", "admin123", utc_now()),
-            )
+        conn.execute(
+            text("INSERT INTO app_users (id, username, password, created_at) VALUES (:id, :u, :pw, :ca)"),
+            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": utc_now()},
+        )
 
 
 def seed_demo_data() -> None:
@@ -216,101 +186,86 @@ def seed_demo_data() -> None:
         ("Ion Works", "Manufacturing", "Ulsan", 510000, "2026-04-18"),
         ("Jupiter Stay", "Hospitality", "Jeju", 155000, "2026-04-14"),
     ]
-
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT COUNT(*) AS cnt FROM customers")
-            if cur.fetchone()["cnt"]:
-                return
-            cur.executemany(
-                "INSERT INTO customers (name, segment, city, revenue, last_order_date) VALUES (%s, %s, %s, %s, %s)",
-                rows,
-            )
+        cnt = conn.execute(text("SELECT COUNT(*) AS cnt FROM customers")).fetchone().cnt
+        if cnt:
+            return
+        conn.execute(
+            text("INSERT INTO customers (name, segment, city, revenue, last_order_date) VALUES (:n, :s, :c, :r, :d)"),
+            [{"n": n, "s": s, "c": c, "r": r, "d": d} for n, s, c, r, d in rows],
+        )
 
 
 def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, username, created_at FROM app_users WHERE username = %s AND password = %s",
-                (username, password),
-            )
-            row = cur.fetchone()
-    return row or None
+        row = conn.execute(
+            text("SELECT id, username, created_at FROM app_users WHERE username = :u AND password = :pw"),
+            {"u": username, "pw": password},
+        ).fetchone()
+    return row._asdict() if row else None
 
 
 def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("SELECT id FROM app_users WHERE loginid = %s", (loginid,))
-            row = cur.fetchone()
+        row = conn.execute(
+            text("SELECT id FROM app_users WHERE loginid = :lid"),
+            {"lid": loginid},
+        ).fetchone()
         if row:
-            user_id = row["id"]
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE app_users SET username = %s, sabun = %s, deptname = %s WHERE id = %s",
-                    (username, sabun, deptname, user_id),
-                )
+            user_id = row.id
+            conn.execute(
+                text("UPDATE app_users SET username = :u, sabun = :s, deptname = :d WHERE id = :id"),
+                {"u": username, "s": sabun, "d": deptname, "id": user_id},
+            )
         else:
             user_id = str(uuid.uuid4())
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO app_users (id, username, loginid, sabun, deptname, password, created_at) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                    (user_id, username, loginid, sabun, deptname, "", now),
-                )
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, username, loginid, sabun, deptname, created_at FROM app_users WHERE id = %s",
-                (user_id,),
+            conn.execute(
+                text("INSERT INTO app_users (id, username, loginid, sabun, deptname, password, created_at) VALUES (:id,:u,:lid,:s,:d,:pw,:ca)"),
+                {"id": user_id, "u": username, "lid": loginid, "s": sabun, "d": deptname, "pw": "", "ca": now},
             )
-            result = cur.fetchone()
-    return result
+        result = conn.execute(
+            text("SELECT id, username, loginid, sabun, deptname, created_at FROM app_users WHERE id = :id"),
+            {"id": user_id},
+        ).fetchone()
+    return result._asdict()
 
 
 def create_session(user_id: str, sso_token: str | None = None) -> str:
     token = uuid.uuid4().hex
     now = utc_now()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (%s, %s, %s, %s, %s)",
-                (token, user_id, sso_token, now, now),
-            )
+        conn.execute(
+            text("INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (:t,:uid,:st,:ca,:ls)"),
+            {"t": token, "uid": user_id, "st": sso_token, "ca": now, "ls": now},
+        )
     return token
 
 
 def delete_session(token: str) -> None:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM user_sessions WHERE token = %s", (token,))
+        conn.execute(text("DELETE FROM user_sessions WHERE token = :t"), {"t": token})
 
 
 def get_user_by_session(token: str | None) -> dict[str, Any] | None:
     if not token:
         return None
-
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at,
-                       s.sso_token
+        row = conn.execute(
+            text("""
+                SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at, s.sso_token
                 FROM user_sessions s
                 JOIN app_users u ON u.id = s.user_id
-                WHERE s.token = %s
-                """,
-                (token,),
-            )
-            row = cur.fetchone()
-
+                WHERE s.token = :t
+            """),
+            {"t": token},
+        ).fetchone()
         if row:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE user_sessions SET last_seen_at = %s WHERE token = %s",
-                    (utc_now(), token),
-                )
-    return row or None
+            conn.execute(
+                text("UPDATE user_sessions SET last_seen_at = :ts WHERE token = :t"),
+                {"ts": utc_now(), "t": token},
+            )
+    return row._asdict() if row else None
 
 
 def derive_title(content: str) -> str:
@@ -332,40 +287,32 @@ def create_thread(
     thread_id = str(uuid.uuid4())
     now = utc_now()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        conn.execute(
+            text("""
                 INSERT INTO chat_threads (id, user_id, username, loginid, sabun, deptname, title, last_preview, created_at, updated_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (thread_id, user_id, username, loginid, sabun, deptname, title, "No messages yet", now, now),
-            )
+                VALUES (:id,:uid,:un,:lid,:s,:d,:title,:lp,:ca,:ua)
+            """),
+            {"id": thread_id, "uid": user_id, "un": username, "lid": loginid,
+             "s": sabun, "d": deptname, "title": title, "lp": "No messages yet", "ca": now, "ua": now},
+        )
     return get_thread(user_id, thread_id)
 
 
 def list_threads(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT
-                    t.id,
-                    t.title,
-                    t.last_preview,
-                    t.created_at,
-                    t.updated_at,
-                    t.favorite,
-                    COUNT(m.id) AS message_count
+        rows = conn.execute(
+            text("""
+                SELECT t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite,
+                       COUNT(m.id) AS message_count
                 FROM chat_threads t
                 LEFT JOIN chat_messages m ON m.thread_id = t.id
-                WHERE t.user_id = %s
+                WHERE t.user_id = :uid
                 GROUP BY t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite
                 ORDER BY t.favorite DESC, t.updated_at DESC, t.created_at DESC
-                """,
-                (user_id,),
-            )
-            rows = cur.fetchall()
-    return list(rows)
+            """),
+            {"uid": user_id},
+        ).fetchall()
+    return [row._asdict() for row in rows]
 
 
 def update_thread(
@@ -376,79 +323,72 @@ def update_thread(
     favorite: bool | None = None,
 ) -> dict[str, Any] | None:
     fields = []
-    values: list[Any] = []
+    params: dict[str, Any] = {}
     if title is not None:
-        fields.append("title = %s")
-        values.append(title.strip() or "New chat")
+        fields.append("title = :title")
+        params["title"] = title.strip() or "New chat"
     if favorite is not None:
-        fields.append("favorite = %s")
-        values.append(1 if favorite else 0)
+        fields.append("favorite = :favorite")
+        params["favorite"] = 1 if favorite else 0
     if not fields:
         return get_thread(user_id, thread_id)
-    fields.append("updated_at = %s")
-    values.append(utc_now())
-    values.extend([thread_id, user_id])
+    fields.append("updated_at = :ua")
+    params["ua"] = utc_now()
+    params["tid"] = thread_id
+    params["uid"] = user_id
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"UPDATE chat_threads SET {', '.join(fields)} WHERE id = %s AND user_id = %s",
-                values,
-            )
+        conn.execute(
+            text(f"UPDATE chat_threads SET {', '.join(fields)} WHERE id = :tid AND user_id = :uid"),
+            params,
+        )
     return get_thread(user_id, thread_id)
 
 
 def delete_thread(user_id: str, thread_id: str) -> bool:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM chat_threads WHERE id = %s AND user_id = %s",
-                (thread_id, user_id),
-            )
-            affected = cur.rowcount
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM chat_messages WHERE thread_id = %s", (thread_id,))
-    return affected > 0
+        result = conn.execute(
+            text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"),
+            {"tid": thread_id, "uid": user_id},
+        )
+        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), {"tid": thread_id})
+    return result.rowcount > 0
 
 
 def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        thread = conn.execute(
+            text("""
                 SELECT id, title, last_preview, created_at, updated_at, favorite
                 FROM chat_threads
-                WHERE id = %s AND user_id = %s
-                """,
-                (thread_id, user_id),
-            )
-            thread = cur.fetchone()
+                WHERE id = :tid AND user_id = :uid
+            """),
+            {"tid": thread_id, "uid": user_id},
+        ).fetchone()
         if not thread:
             return None
 
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        messages = conn.execute(
+            text("""
                 SELECT m.id, m.role, m.content, m.payload_json, m.created_at,
                        f.reaction, f.comment
                 FROM chat_messages m
-                LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = %s
-                WHERE m.thread_id = %s
+                LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = :uid
+                WHERE m.thread_id = :tid
                 ORDER BY m.created_at ASC, m.id ASC
-                """,
-                (user_id, thread_id),
-            )
-            messages = cur.fetchall()
+            """),
+            {"uid": user_id, "tid": thread_id},
+        ).fetchall()
 
-    result = dict(thread)
+    result = thread._asdict()
     result["messages"] = [
         {
-            "id": row["id"],
-            "role": row["role"],
-            "content": row["content"],
-            "payload": json.loads(row["payload_json"]) if row["payload_json"] else None,
-            "created_at": row["created_at"],
-            "reaction": row["reaction"],
-            "comment": row["comment"] or "",
+            "id": row.id,
+            "role": row.role,
+            "content": row.content,
+            "payload": json.loads(row.payload_json) if row.payload_json else None,
+            "created_at": row.created_at,
+            "reaction": row.reaction,
+            "comment": row.comment or "",
         }
         for row in messages
     ]
@@ -458,17 +398,15 @@ def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
     now = utc_now()
     if title:
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE chat_threads SET title = %s, last_preview = %s, updated_at = %s WHERE id = %s",
-                (title, preview, now, thread_id),
-            )
+        conn.execute(
+            text("UPDATE chat_threads SET title = :title, last_preview = :lp, updated_at = :ua WHERE id = :tid"),
+            {"title": title, "lp": preview, "ua": now, "tid": thread_id},
+        )
     else:
-        with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE chat_threads SET last_preview = %s, updated_at = %s WHERE id = %s",
-                (preview, now, thread_id),
-            )
+        conn.execute(
+            text("UPDATE chat_threads SET last_preview = :lp, updated_at = :ua WHERE id = :tid"),
+            {"lp": preview, "ua": now, "tid": thread_id},
+        )
 
 
 def append_message(
@@ -487,23 +425,22 @@ def append_message(
     created_at = utc_now()
     payload_json = json.dumps(payload, ensure_ascii=True) if payload is not None else None
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        conn.execute(
+            text("""
                 INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                """,
-                (message_id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at),
-            )
+                VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:ca)
+            """),
+            {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
+             "lid": loginid, "s": sabun, "d": deptname, "role": role,
+             "content": content, "pj": payload_json, "ca": created_at},
+        )
 
         if role == "user":
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT COUNT(*) AS cnt FROM chat_messages WHERE thread_id = %s AND role = 'user'",
-                    (thread_id,),
-                )
-                first_user_count = cur.fetchone()["cnt"]
-            title = derive_title(content) if first_user_count == 1 else None
+            cnt = conn.execute(
+                text("SELECT COUNT(*) AS cnt FROM chat_messages WHERE thread_id = :tid AND role = 'user'"),
+                {"tid": thread_id},
+            ).fetchone().cnt
+            title = derive_title(content) if cnt == 1 else None
             _update_thread_after_message(conn, thread_id, title=title, preview=content[:120] or "User message")
         else:
             _update_thread_after_message(conn, thread_id, title=None, preview=content[:120] or "Assistant message")
@@ -531,70 +468,74 @@ def upsert_feedback(
 ) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT created_at, content FROM chat_messages WHERE id=%s", (message_id,)
-            )
-            ans_row = cur.fetchone()
+        ans_row = conn.execute(
+            text("SELECT created_at, content FROM chat_messages WHERE id = :mid"),
+            {"mid": message_id},
+        ).fetchone()
 
         question_id: str | None = None
         question_content: str | None = None
-        answer_content: str | None = ans_row["content"] if ans_row else None
+        answer_content: str | None = ans_row.content if ans_row else None
 
         if ans_row:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
+            q_row = conn.execute(
+                text("""
                     SELECT id, content FROM chat_messages
-                    WHERE thread_id=%s AND role='user' AND created_at <= %s
+                    WHERE thread_id = :tid AND role = 'user' AND created_at <= :ca
                     ORDER BY created_at DESC LIMIT 1
-                    """,
-                    (thread_id, ans_row["created_at"]),
-                )
-                q_row = cur.fetchone()
+                """),
+                {"tid": thread_id, "ca": ans_row.created_at},
+            ).fetchone()
             if q_row:
-                question_id = q_row["id"]
-                question_content = q_row["content"]
+                question_id = q_row.id
+                question_content = q_row.content
 
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT id FROM message_feedback WHERE message_id = %s AND user_id = %s",
-                (message_id, user_id),
+        existing = conn.execute(
+            text("SELECT id FROM message_feedback WHERE message_id = :mid AND user_id = :uid"),
+            {"mid": message_id, "uid": user_id},
+        ).fetchone()
+
+        if existing:
+            conn.execute(
+                text("""
+                    UPDATE message_feedback
+                    SET reaction=:reaction, comment=:comment, question_id=:qid,
+                        question_content=:qc, answer_content=:ac, updated_at=:ua
+                    WHERE id=:id
+                """),
+                {"reaction": reaction, "comment": comment, "qid": question_id,
+                 "qc": question_content, "ac": answer_content, "ua": now, "id": existing.id},
             )
-            row = cur.fetchone()
-
-        if row:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "UPDATE message_feedback SET reaction=%s, comment=%s, question_id=%s, question_content=%s, answer_content=%s, updated_at=%s WHERE id=%s",
-                    (reaction, comment, question_id, question_content, answer_content, now, row["id"]),
-                )
         else:
             fid = str(uuid.uuid4())
-            with conn.cursor() as cur:
-                cur.execute(
-                    "INSERT INTO message_feedback (id, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, created_at, updated_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                    (fid, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, now, now),
-                )
+            conn.execute(
+                text("""
+                    INSERT INTO message_feedback
+                    (id, message_id, thread_id, user_id, username, loginid, sabun, deptname,
+                     question_id, question_content, answer_content, reaction, comment, created_at, updated_at)
+                    VALUES (:id,:mid,:tid,:uid,:un,:lid,:s,:d,:qid,:qc,:ac,:reaction,:comment,:ca,:ua)
+                """),
+                {"id": fid, "mid": message_id, "tid": thread_id, "uid": user_id,
+                 "un": username, "lid": loginid, "s": sabun, "d": deptname,
+                 "qid": question_id, "qc": question_content, "ac": answer_content,
+                 "reaction": reaction, "comment": comment, "ca": now, "ua": now},
+            )
     return get_feedback(message_id, user_id)
 
 
 def get_feedback(message_id: str, user_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM message_feedback WHERE message_id = %s AND user_id = %s",
-                (message_id, user_id),
-            )
-            row = cur.fetchone()
-    return row or None
+        row = conn.execute(
+            text("SELECT * FROM message_feedback WHERE message_id = :mid AND user_id = :uid"),
+            {"mid": message_id, "uid": user_id},
+        ).fetchone()
+    return row._asdict() if row else None
 
 
 def list_feedback(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(
-                """
+        rows = conn.execute(
+            text("""
                 SELECT f.*,
                        m.content AS message_content,
                        q.content AS question_content,
@@ -603,42 +544,41 @@ def list_feedback(user_id: str) -> list[dict[str, Any]]:
                 JOIN chat_messages m ON m.id = f.message_id
                 LEFT JOIN chat_messages q ON q.id = f.question_id
                 JOIN chat_threads t ON t.id = f.thread_id
-                WHERE f.user_id = %s
+                WHERE f.user_id = :uid
                 ORDER BY f.updated_at DESC
-                """,
-                (user_id,),
-            )
-            rows = cur.fetchall()
-    return list(rows)
+            """),
+            {"uid": user_id},
+        ).fetchall()
+    return [row._asdict() for row in rows]
 
 
 def search_customers(keyword: str = "", segment: str = "", city: str = "") -> list[dict[str, Any]]:
     clauses: list[str] = []
-    params: list[Any] = []
+    params: dict[str, Any] = {}
 
     if keyword:
         like = f"%{keyword}%"
-        clauses.append("(name LIKE %s OR city LIKE %s OR segment LIKE %s)")
-        params.extend([like, like, like])
+        clauses.append("(name LIKE :kw1 OR city LIKE :kw2 OR segment LIKE :kw3)")
+        params.update({"kw1": like, "kw2": like, "kw3": like})
     if segment:
-        clauses.append("segment = %s")
-        params.append(segment)
+        clauses.append("segment = :segment")
+        params["segment"] = segment
     if city:
-        clauses.append("city = %s")
-        params.append(city)
+        clauses.append("city = :city")
+        params["city"] = city
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    query = f"""
-        SELECT id, name, segment, city, revenue, last_order_date
-        FROM customers
-        {where}
-        ORDER BY revenue DESC, name ASC
-    """
     with get_conn() as conn:
-        with conn.cursor() as cur:
-            cur.execute(query, params)
-            rows = cur.fetchall()
-    return list(rows)
+        rows = conn.execute(
+            text(f"""
+                SELECT id, name, segment, city, revenue, last_order_date
+                FROM customers
+                {where}
+                ORDER BY revenue DESC, name ASC
+            """),
+            params,
+        ).fetchall()
+    return [row._asdict() for row in rows]
 
 
 def get_all_customers() -> list[dict[str, Any]]:
@@ -652,14 +592,14 @@ class DemoResponse:
 
 
 def build_demo_response(message: str) -> DemoResponse:
-    text = (message or "").strip()
-    lowered = text.lower()
+    text_msg = (message or "").strip()
+    lowered = text_msg.lower()
 
     if any(keyword in lowered for keyword in ("chart", "trend", "12 month", "12-month", "enterprise")):
-        return build_trend_response(text)
+        return build_trend_response(text_msg)
     if any(keyword in lowered for keyword in ("search", "customer", "seoul", "tech", "retail", "finance")):
-        return build_customer_search_response(text)
-    return build_segment_analysis_response(text)
+        return build_customer_search_response(text_msg)
+    return build_segment_analysis_response(text_msg)
 
 
 def build_customer_search_response(message: str) -> DemoResponse:
