@@ -10,7 +10,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-from db import get_engine
+from db_connect import get_engine
 
 
 def utc_now() -> str:
