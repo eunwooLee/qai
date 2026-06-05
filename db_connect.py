@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 
-from config.settings import settings
+from settings import settings
 
 _engine: Engine | None = None
 
