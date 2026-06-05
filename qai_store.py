@@ -148,12 +148,15 @@ def init_db() -> None:
         ("message_feedback", "answer_content", "LONGTEXT"),
     ]
 
-    with get_conn() as conn:
+    # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
+    with get_engine().connect() as conn:
         for stmt in ddl_statements:
             conn.execute(text(stmt))
+            conn.commit()
         for table, column, col_type in migrations:
             if not _col_exists(conn, table, column):
                 conn.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_type}"))
+                conn.commit()
 
     seed_demo_data()
     ensure_demo_user()

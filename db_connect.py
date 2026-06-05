@@ -12,8 +12,8 @@ def get_engine() -> Engine:
     global _engine
     if _engine is None:
         db_url = (
-            f"mysql+pymysql://{settings.DB_USER}:{settings.DB_PASSWORD}"
-            f"@{settings.DB_SERVER}:{settings.DB_PORT}/{settings.DB_NAME}"
+            f"mysql+pymysql://{settings.EVE_USER}:{settings.EVE_PASSWORD}"
+            f"@{settings.EVE_HOST}:{settings.EVE_PORT}/{settings.EVE_DATABASE}"
         )
         _engine = create_engine(
             db_url,
