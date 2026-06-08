@@ -461,6 +461,7 @@ def _result_path(result_id: str) -> Path:
     if not _RESULT_ID_RE.fullmatch(result_id) or ".." in result_id:
         raise HTTPException(status_code=400, detail="Invalid result_id")
     path = RESULT_DIR / f"{result_id}.json"
+    print(f"[result] __file__: {__file__}")
     print(f"[result] RESULT_DIR: {RESULT_DIR}")
     print(f"[result] 찾는 경로: {path}")
     print(f"[result] 존재 여부: {path.exists()}")
