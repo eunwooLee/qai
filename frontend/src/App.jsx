@@ -1149,7 +1149,7 @@ function TableModal({ table, token, onClose }) {
                     link.click();
                     URL.revokeObjectURL(url);
                   })
-                  .catch(() => {});
+                  .catch(() => alert("파일이 만기가 되었습니다."));
               }}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
@@ -1292,7 +1292,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch(() => {});
+      .catch(() => alert("파일이 만기가 되었습니다."));
       });
   };
 
