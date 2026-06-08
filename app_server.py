@@ -491,20 +491,22 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         import io
 
         wb = openpyxl.Workbook()
-        wb.remove(wb.active)  # 기본 시트 제거
 
-        for tab in tabs:
-            ws = wb.create_sheet(title=(tab.get("title") or "결과")[:31])
+        for i, tab in enumerate(tabs):
+            if i == 0:
+                ws = wb.active
+                ws.title = (tab.get("title") or "결과")[:31]
+            else:
+                ws = wb.create_sheet(title=(tab.get("title") or f"결과{i+1}")[:31])
+
             headers = [c["field"] for c in tab.get("columns", [])]
             labels  = [c.get("label", c["field"]) for c in tab.get("columns", [])]
 
-            # 헤더
             for col_idx, label in enumerate(labels, 1):
                 cell = ws.cell(row=1, column=col_idx, value=label)
                 cell.font = Font(bold=True, color="FFFFFF")
                 cell.fill = PatternFill("solid", fgColor="2563EB")
 
-            # 데이터
             for row_idx, row in enumerate(tab.get("rows", []), 2):
                 for col_idx, field in enumerate(headers, 1):
                     ws.cell(row=row_idx, column=col_idx, value=row.get(field))
