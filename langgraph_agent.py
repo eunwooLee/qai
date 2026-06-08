@@ -10,6 +10,17 @@ RESULT_DIR = Path(__file__).parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
 
+from decimal import Decimal
+
+class _SafeEncoder(json.JSONEncoder):
+    def default(self, o):
+        if hasattr(o, "isoformat"):
+            return o.isoformat()
+        if isinstance(o, Decimal):
+            return float(o)
+        return super().default(o)
+
+
 def _save_result(tabs: list[dict], node: str = "sql") -> str:
     """
     tabs = [{"title": str, "columns": [...], "rows": [...]}, ...]
@@ -20,7 +31,7 @@ def _save_result(tabs: list[dict], node: str = "sql") -> str:
     ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
     (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps({"tabs": tabs}, ensure_ascii=False), encoding="utf-8"
+        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8"
     )
     return filename
 from typing import Any, AsyncGenerator, List, Optional
