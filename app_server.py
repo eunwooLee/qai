@@ -459,31 +459,29 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 def _result_path(result_id: str) -> Path:
     if not _RESULT_ID_RE.fullmatch(result_id) or ".." in result_id:
         raise HTTPException(status_code=400, detail="Invalid result_id")
-    path = RESULT_DIR / f"{result_id}.csv"
+    path = RESULT_DIR / f"{result_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Result not found")
     return path
 
 
-def _read_csv_rows(path: Path) -> list:
-    import csv
-    with path.open(encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
+def _read_tabs(path: Path) -> list:
+    return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
 
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    return JSONResponse(_read_csv_rows(path))
+    return JSONResponse({"tabs": _read_tabs(path)})
 
 
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    rows = _read_csv_rows(path)
-    if not rows:
+    tabs = _read_tabs(path)
+    if not tabs:
         raise HTTPException(status_code=404, detail="No data")
 
     try:
@@ -493,30 +491,31 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         import io
 
         wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "결과"
+        wb.remove(wb.active)  # 기본 시트 제거
 
-        # 헤더
-        headers = list(rows[0].keys())
-        for col_idx, h in enumerate(headers, 1):
-            cell = ws.cell(row=1, column=col_idx, value=h)
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="2563EB")
+        for tab in tabs:
+            ws = wb.create_sheet(title=(tab.get("title") or "결과")[:31])
+            headers = [c["field"] for c in tab.get("columns", [])]
+            labels  = [c.get("label", c["field"]) for c in tab.get("columns", [])]
 
-        # 데이터
-        for row_idx, row in enumerate(rows, 2):
-            for col_idx, h in enumerate(headers, 1):
-                ws.cell(row=row_idx, column=col_idx, value=row.get(h))
+            # 헤더
+            for col_idx, label in enumerate(labels, 1):
+                cell = ws.cell(row=1, column=col_idx, value=label)
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="2563EB")
+
+            # 데이터
+            for row_idx, row in enumerate(tab.get("rows", []), 2):
+                for col_idx, field in enumerate(headers, 1):
+                    ws.cell(row=row_idx, column=col_idx, value=row.get(field))
 
         buf = io.BytesIO()
         wb.save(buf)
         buf.seek(0)
-
-        xlsx_name = f"{result_id}.xlsx"
         return Response(
             content=buf.read(),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{xlsx_name}"'},
+            headers={"Content-Disposition": f'attachment; filename="{result_id}.xlsx"'},
         )
     except ImportError:
         raise HTTPException(status_code=501, detail="openpyxl not installed")
