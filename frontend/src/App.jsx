@@ -1025,7 +1025,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-function TableModal({ table, onClose }) {
+function TableModal({ table, token, onClose }) {
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
@@ -1133,10 +1133,19 @@ function TableModal({ table, onClose }) {
             ) : null}
             {table.result_id ? (
               <button type="button" className="explorer-btn" onClick={() => {
-                const link = document.createElement("a");
-                link.href = `/api/result/${table.result_id}/excel`;
-                link.setAttribute("download", "");
-                link.click();
+                if (!token) return;
+                fetch(`/api/result/${table.result_id}/excel`, {
+                  headers: { "X-Session-Token": token },
+                })
+                  .then((res) => res.blob())
+                  .then((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `${table.result_id}.xlsx`;
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  });
               }}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
@@ -1258,11 +1267,19 @@ function TableCard({ table, token }) {
   const safeRows = rows ?? [];
 
   const exportExcel = () => {
-    if (!table.result_id) return;
-    const link = document.createElement("a");
-    link.href = `/api/result/${table.result_id}/excel`;
-    link.setAttribute("download", "");
-    link.click();
+    if (!table.result_id || !token) return;
+    fetch(`/api/result/${table.result_id}/excel`, {
+      headers: { "X-Session-Token": token },
+    })
+      .then((res) => res.blob())
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${table.result_id}.xlsx`;
+        link.click();
+        URL.revokeObjectURL(url);
+      });
   };
 
   const PREVIEW_LIMIT = 8;
@@ -1322,7 +1339,7 @@ function TableCard({ table, token }) {
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={{...table, rows: safeRows}} onClose={() => setOpen(false)} /> : null}
+      {open ? <TableModal table={{...table, rows: safeRows}} token={token} onClose={() => setOpen(false)} /> : null}
       {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );
