@@ -1149,7 +1149,7 @@ function TableModal({ table, token, onClose }) {
                     link.click();
                     URL.revokeObjectURL(url);
                   })
-                  .catch((e) => alert(e.message));
+                  .catch(() => {});
               }}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
@@ -1292,7 +1292,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch((e) => alert(e.message));
+      .catch(() => {});
       });
   };
 
