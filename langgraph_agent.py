@@ -17,11 +17,10 @@ def _save_rows(rows: list, node: str = "sql") -> str:
     ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
     if rows:
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=rows[0].keys())
-        writer.writeheader()
-        writer.writerows(rows)
-        (RESULT_DIR / f"{filename}.csv").write_text(buf.getvalue(), encoding="utf-8-sig")
+        with (RESULT_DIR / f"{filename}.csv").open("w", encoding="utf-8-sig", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=rows[0].keys())
+            writer.writeheader()
+            writer.writerows(rows)
     return filename
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
