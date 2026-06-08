@@ -3,7 +3,7 @@ import json
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 RESULT_DIR = Path(__file__).parent / "qai_result"
@@ -14,7 +14,8 @@ def _save_rows(rows: list, node: str = "sql") -> str:
     """rows를 qai_result/{node}_{timestamp}_{uuid}.csv에 저장하고 파일명(확장자 제외)을 반환."""
     import csv, io
     rid = str(uuid.uuid4())
-    ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    KST = timezone(timedelta(hours=9))
+    ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
     if rows:
         with (RESULT_DIR / f"{filename}.csv").open("w", encoding="utf-8-sig", newline="") as f:
