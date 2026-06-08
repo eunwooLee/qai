@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-RESULT_DIR = Path(__file__).parent / "qai_result"
+RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
 
