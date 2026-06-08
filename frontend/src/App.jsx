@@ -1287,7 +1287,9 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         const link = document.createElement("a");
         link.href = url;
         link.download = `${resultId}.xlsx`;
+        document.body.appendChild(link);
         link.click();
+        document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
       .catch((e) => alert(e.message));
