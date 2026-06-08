@@ -6,7 +6,8 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
-RESULT_DIR = Path(__file__).parent / "qai_result"
+RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
 
 import json
 
@@ -465,19 +466,23 @@ def _result_path(result_id: str) -> Path:
     return path
 
 
+def _read_tabs(path: Path) -> list:
+    return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
+
+
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+    return JSONResponse({"tabs": _read_tabs(path)})
 
 
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    rows = json.loads(path.read_text(encoding="utf-8"))
-    if not rows:
+    tabs = _read_tabs(path)
+    if not tabs:
         raise HTTPException(status_code=404, detail="No data")
 
     try:
@@ -487,30 +492,33 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         import io
 
         wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "결과"
 
-        # 헤더
-        headers = list(rows[0].keys())
-        for col_idx, h in enumerate(headers, 1):
-            cell = ws.cell(row=1, column=col_idx, value=h)
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="2563EB")
+        for i, tab in enumerate(tabs):
+            if i == 0:
+                ws = wb.active
+                ws.title = (tab.get("title") or "결과")[:31]
+            else:
+                ws = wb.create_sheet(title=(tab.get("title") or f"결과{i+1}")[:31])
 
-        # 데이터
-        for row_idx, row in enumerate(rows, 2):
-            for col_idx, h in enumerate(headers, 1):
-                ws.cell(row=row_idx, column=col_idx, value=row.get(h))
+            headers = [c["field"] for c in tab.get("columns", [])]
+            labels  = [c.get("label", c["field"]) for c in tab.get("columns", [])]
+
+            for col_idx, label in enumerate(labels, 1):
+                cell = ws.cell(row=1, column=col_idx, value=label)
+                cell.font = Font(bold=True, color="FFFFFF")
+                cell.fill = PatternFill("solid", fgColor="2563EB")
+
+            for row_idx, row in enumerate(tab.get("rows", []), 2):
+                for col_idx, field in enumerate(headers, 1):
+                    ws.cell(row=row_idx, column=col_idx, value=row.get(field))
 
         buf = io.BytesIO()
         wb.save(buf)
         buf.seek(0)
-
-        xlsx_name = f"{result_id}.xlsx"
         return Response(
             content=buf.read(),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{xlsx_name}"'},
+            headers={"Content-Disposition": f'attachment; filename="{result_id}.xlsx"'},
         )
     except ImportError:
         raise HTTPException(status_code=501, detail="openpyxl not installed")

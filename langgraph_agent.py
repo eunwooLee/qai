@@ -3,20 +3,35 @@ import json
 import os
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-RESULT_DIR = Path(__file__).parent / "qai_result"
+RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
 
-def _save_rows(rows: list, node: str = "sql") -> str:
-    """rows를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외)을 반환."""
+from decimal import Decimal
+
+class _SafeEncoder(json.JSONEncoder):
+    def default(self, o):
+        if hasattr(o, "isoformat"):
+            return o.isoformat()
+        if isinstance(o, Decimal):
+            return float(o)
+        return super().default(o)
+
+
+def _save_result(tabs: list[dict], node: str = "sql") -> str:
+    """
+    tabs = [{"title": str, "columns": [...], "rows": [...]}, ...]
+    qai_result/{node}_{timestamp}_{uuid}.json 에 저장하고 파일명(확장자 제외)을 반환.
+    """
     rid = str(uuid.uuid4())
-    ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    KST = timezone(timedelta(hours=9))
+    ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
     (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps(rows, ensure_ascii=False), encoding="utf-8"
+        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8"
     )
     return filename
 from typing import Any, AsyncGenerator, List, Optional
@@ -218,22 +233,25 @@ async def sql_agent_wrapper(state: State) -> dict:
     print(f'[{ts}] [sql_agent_wrapper] SQL 생성 완료')
     print(f'[{ts}] [sql_agent_wrapper] 선택된 테이블: {selected_tables}')
 
-    result_id      = _save_rows(rows, node="sql") if rows else None
+    tabs = [
+        {
+            "title":   title or "쿼리 결과",
+            "columns": [{"field": c, "label": _col_label(c)} for c in columns],
+            "rows":    rows,
+        }
+    ] if rows else []
+    result_id = _save_result(tabs, node="sql") if tabs else None
+
     last_sql_summary = (
         final_answer['answer']
         + '\n\n[Keywords]\n' + str(keywords)
         + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
     )
     payload = {
-        "status":   {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
-        "insights": [last_sql_summary],
-        "table": {
-            "title":     title,
-            "subtitle":  f"총 {len(rows)}개 결과",
-            "columns":   [{"field": c, "label": _col_label(c)} for c in columns],
-            "result_id": result_id,
-            "csv_name":  "query_result.csv",
-        },
+        "status":    {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
+        "insights":  [last_sql_summary],
+        "tabs":      tabs,
+        "result_id": result_id,
         "sql":           final_sql,
         "log_file_path": str(log_file_path),
         "keywords":      keywords,

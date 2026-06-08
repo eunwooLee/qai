@@ -1137,7 +1137,10 @@ function TableModal({ table, token, onClose }) {
                 fetch(`/api/result/${table.result_id}/excel`, {
                   headers: { "X-Session-Token": token },
                 })
-                  .then((res) => res.blob())
+                  .then((res) => {
+                    if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
+                    return res.blob();
+                  })
                   .then((blob) => {
                     const url = URL.createObjectURL(blob);
                     const link = document.createElement("a");
@@ -1145,7 +1148,8 @@ function TableModal({ table, token, onClose }) {
                     link.download = `${table.result_id}.xlsx`;
                     link.click();
                     URL.revokeObjectURL(url);
-                  });
+                  })
+                  .catch(() => alert("파일이 만기가 되었습니다."));
               }}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
@@ -1247,41 +1251,69 @@ function TableModal({ table, token, onClose }) {
   );
 }
 
-function TableCard({ table, token }) {
-  const [open, setOpen] = useState(false);
-  const [chartOpen, setChartOpen] = useState(false);
-  const [rows, setRows] = useState(table?.rows ?? null);
-  const [loadingRows, setLoadingRows] = useState(false);
+function TablesCard({ tabs: initialTabs, resultId, token }) {
+  const [tabs, setTabs] = useState(initialTabs ?? null);
+  const [loading, setLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState(0);
 
   useEffect(() => {
-    if (!table?.result_id || rows !== null) return;
-    setLoadingRows(true);
-    api(token, `/api/result/${table.result_id}`)
-      .then((data) => setRows(data))
-      .catch(() => setRows([]))
-      .finally(() => setLoadingRows(false));
-  }, [table?.result_id]);
+    if (!resultId || tabs !== null) return;
+    setLoading(true);
+    api(token, `/api/result/${resultId}`)
+      .then((data) => setTabs(data.tabs ?? []))
+      .catch(() => setTabs([]))
+      .finally(() => setLoading(false));
+  }, [resultId]);
 
-  if (!table) return null;
+  if (loading) return (
+    <section className="table-card card">
+      <div className="card-top-accent" />
+      <p style={{ padding: "16px" }}>데이터 로딩 중…</p>
+    </section>
+  );
+  if (!tabs?.length) return null;
 
-  const safeRows = rows ?? [];
+  const currentTab = tabs[activeTab] ?? tabs[0];
 
   const exportExcel = () => {
-    if (!table.result_id || !token) return;
-    fetch(`/api/result/${table.result_id}/excel`, {
-      headers: { "X-Session-Token": token },
-    })
-      .then((res) => res.blob())
+    if (!resultId || !token) return;
+    fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } })
+      .then((res) => {
+        if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
+        return res.blob();
+      })
       .then((blob) => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `${table.result_id}.xlsx`;
+        link.download = `${resultId}.xlsx`;
+        document.body.appendChild(link);
         link.click();
+        document.body.removeChild(link);
         URL.revokeObjectURL(url);
-      });
+      })
+      .catch(() => alert("파일이 만기가 되었습니다."));
   };
 
+  return (
+    <TableCard
+      table={currentTab}
+      token={token}
+      tabs={tabs}
+      activeTab={activeTab}
+      onTabChange={setActiveTab}
+      onExcelDownload={resultId ? exportExcel : null}
+    />
+  );
+}
+
+function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload }) {
+  const [open, setOpen] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
+
+  if (!table) return null;
+
+  const safeRows = table.rows ?? [];
   const PREVIEW_LIMIT = 8;
   const totalRows = safeRows.length;
   const previewRows = safeRows.slice(0, PREVIEW_LIMIT);
@@ -1291,20 +1323,34 @@ function TableCard({ table, token }) {
     <>
       <section className="table-card card">
         <div className="card-top-accent"></div>
+        {tabs?.length > 1 ? (
+          <div className="table-tabs">
+            {tabs.map((t, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`table-tab${i === activeTab ? " active" : ""}`}
+                onClick={() => onTabChange(i)}
+              >
+                {t.title || `결과 ${i + 1}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="table-card-header">
           <div>
             <h3>{table.title}</h3>
-            <p>{loadingRows ? "데이터 로딩 중…" : `총 ${totalRows}개의 결과`}</p>
+            <p>{`총 ${totalRows}개의 결과`}</p>
           </div>
           <div className="table-actions">
-            <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={loadingRows}>
+            <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
               Fullscreen
             </button>
-            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)} disabled={loadingRows}>
+            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
               Chart
             </button>
-            {table.result_id ? (
-              <button type="button" className="secondary-button" onClick={exportExcel}>
+            {onExcelDownload ? (
+              <button type="button" className="secondary-button" onClick={onExcelDownload}>
                 Export Excel
               </button>
             ) : null}
@@ -1478,7 +1524,8 @@ function AssistantMessage({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
-  const hasGroupContent = payload.sql || payload.table || payload.insights?.length;
+  const hasTabs = payload.result_id || payload.tabs?.length;
+  const hasGroupContent = payload.sql || hasTabs || payload.insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   return (
     <article className="assistant-message">
@@ -1489,7 +1536,7 @@ function AssistantMessage({ message, token }) {
       {hasGroupContent ? (
         <div className="answer-group">
           <SqlCard sql={payload.sql} />
-          <TableCard table={payload.table} token={token} />
+          <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
           <InsightCard insights={payload.insights} />
         </div>
       ) : null}
