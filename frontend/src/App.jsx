@@ -1297,10 +1297,10 @@ function TableCard({ table, token }) {
             <p>{loadingRows ? "데이터 로딩 중…" : `총 ${totalRows}개의 결과`}</p>
           </div>
           <div className="table-actions">
-            <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
+            <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={loadingRows}>
               Fullscreen
             </button>
-            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
+            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)} disabled={loadingRows}>
               Chart
             </button>
             {table.result_id ? (
