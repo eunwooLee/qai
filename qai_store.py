@@ -5,8 +5,18 @@ import math
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
+
+
+class _SafeEncoder(json.JSONEncoder):
+    def default(self, o: Any) -> Any:
+        if hasattr(o, "isoformat"):
+            return o.isoformat()
+        if isinstance(o, Decimal):
+            return float(o)
+        return super().default(o)
 
 from sqlalchemy import text
 
@@ -426,7 +436,7 @@ def append_message(
 ) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
     created_at = utc_now()
-    payload_json = json.dumps(payload, ensure_ascii=True) if payload is not None else None
+    payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
     with get_conn() as conn:
         conn.execute(
             text("""
