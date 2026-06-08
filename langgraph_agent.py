@@ -11,13 +11,17 @@ RESULT_DIR.mkdir(exist_ok=True)
 
 
 def _save_rows(rows: list, node: str = "sql") -> str:
-    """rows를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외)을 반환."""
+    """rows를 qai_result/{node}_{timestamp}_{uuid}.csv에 저장하고 파일명(확장자 제외)을 반환."""
+    import csv, io
     rid = str(uuid.uuid4())
     ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
-    (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps(rows, ensure_ascii=False), encoding="utf-8"
-    )
+    if rows:
+        buf = io.StringIO()
+        writer = csv.DictWriter(buf, fieldnames=rows[0].keys())
+        writer.writeheader()
+        writer.writerows(rows)
+        (RESULT_DIR / f"{filename}.csv").write_text(buf.getvalue(), encoding="utf-8-sig")
     return filename
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv

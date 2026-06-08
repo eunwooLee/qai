@@ -459,24 +459,30 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 def _result_path(result_id: str) -> Path:
     if not _RESULT_ID_RE.fullmatch(result_id) or ".." in result_id:
         raise HTTPException(status_code=400, detail="Invalid result_id")
-    path = RESULT_DIR / f"{result_id}.json"
+    path = RESULT_DIR / f"{result_id}.csv"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Result not found")
     return path
+
+
+def _read_csv_rows(path: Path) -> list:
+    import csv
+    with path.open(encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
 
 
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+    return JSONResponse(_read_csv_rows(path))
 
 
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     current_user(x_session_token)
     path = _result_path(result_id)
-    rows = json.loads(path.read_text(encoding="utf-8"))
+    rows = _read_csv_rows(path)
     if not rows:
         raise HTTPException(status_code=404, detail="No data")
 
