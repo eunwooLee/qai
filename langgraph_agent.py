@@ -3,19 +3,22 @@ import json
 import os
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 RESULT_DIR = Path(__file__).parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
 
-def _save_rows(rows: list) -> str:
-    """rows를 qai_result/{rid}.json에 저장하고 rid를 반환."""
+def _save_rows(rows: list, node: str = "sql") -> str:
+    """rows를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외)을 반환."""
     rid = str(uuid.uuid4())
-    (RESULT_DIR / f"{rid}.json").write_text(
+    ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    filename = f"{node}_{ts}_{rid}"
+    (RESULT_DIR / f"{filename}.json").write_text(
         json.dumps(rows, ensure_ascii=False), encoding="utf-8"
     )
-    return rid
+    return filename
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage

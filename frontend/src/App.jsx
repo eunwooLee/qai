@@ -1131,10 +1131,22 @@ function TableModal({ table, onClose }) {
                 Reset
               </button>
             ) : null}
-            <button type="button" className="explorer-btn" onClick={exportCsv}>
-              <span className="material-symbols-outlined">file_download</span>
-              Export CSV
-            </button>
+            {table.result_id ? (
+              <button type="button" className="explorer-btn" onClick={() => {
+                const link = document.createElement("a");
+                link.href = `/api/result/${table.result_id}/excel`;
+                link.setAttribute("download", "");
+                link.click();
+              }}>
+                <span className="material-symbols-outlined">file_download</span>
+                Export Excel
+              </button>
+            ) : (
+              <button type="button" className="explorer-btn" onClick={exportCsv}>
+                <span className="material-symbols-outlined">file_download</span>
+                Export CSV
+              </button>
+            )}
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
@@ -1245,18 +1257,12 @@ function TableCard({ table, token }) {
 
   const safeRows = rows ?? [];
 
-  const exportCsv = () => {
-    const lines = [
-      table.columns.map((column) => escapeCsv(column.label)).join(","),
-      ...safeRows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
+  const exportExcel = () => {
+    if (!table.result_id) return;
     const link = document.createElement("a");
-    link.href = url;
-    link.download = table.csv_name || "export.csv";
+    link.href = `/api/result/${table.result_id}/excel`;
+    link.setAttribute("download", "");
     link.click();
-    URL.revokeObjectURL(url);
   };
 
   const PREVIEW_LIMIT = 8;
@@ -1280,9 +1286,11 @@ function TableCard({ table, token }) {
             <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
               Chart
             </button>
-            <button type="button" className="secondary-button" onClick={exportCsv}>
-              Export CSV
-            </button>
+            {table.result_id ? (
+              <button type="button" className="secondary-button" onClick={exportExcel}>
+                Export Excel
+              </button>
+            ) : null}
           </div>
         </div>
         <div className="table-wrap">

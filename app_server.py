@@ -451,14 +451,66 @@ def get_all_feedback(x_session_token: Optional[str] = Header(default=None)) -> d
     return {"feedback": list_feedback(user["id"])}
 
 
-@app.get("/api/result/{result_id}")
-def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
-    current_user(x_session_token)  # 인증만 확인
-    # result_id는 UUID 형식만 허용 (path traversal 방지)
-    import re
-    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", result_id):
+import re as _re
+
+_RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
+
+
+def _result_path(result_id: str) -> Path:
+    if not _RESULT_ID_RE.fullmatch(result_id) or ".." in result_id:
         raise HTTPException(status_code=400, detail="Invalid result_id")
     path = RESULT_DIR / f"{result_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="Result not found")
+    return path
+
+
+@app.get("/api/result/{result_id}")
+def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
+    current_user(x_session_token)
+    path = _result_path(result_id)
     return JSONResponse(json.loads(path.read_text(encoding="utf-8")))
+
+
+@app.get("/api/result/{result_id}/excel")
+def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
+    current_user(x_session_token)
+    path = _result_path(result_id)
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not rows:
+        raise HTTPException(status_code=404, detail="No data")
+
+    try:
+        import openpyxl
+        from openpyxl.styles import Font, PatternFill
+        from fastapi.responses import Response
+        import io
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "결과"
+
+        # 헤더
+        headers = list(rows[0].keys())
+        for col_idx, h in enumerate(headers, 1):
+            cell = ws.cell(row=1, column=col_idx, value=h)
+            cell.font = Font(bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="2563EB")
+
+        # 데이터
+        for row_idx, row in enumerate(rows, 2):
+            for col_idx, h in enumerate(headers, 1):
+                ws.cell(row=row_idx, column=col_idx, value=row.get(h))
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+
+        xlsx_name = f"{result_id}.xlsx"
+        return Response(
+            content=buf.read(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{xlsx_name}"'},
+        )
+    except ImportError:
+        raise HTTPException(status_code=501, detail="openpyxl not installed")
