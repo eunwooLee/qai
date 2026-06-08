@@ -6,6 +6,8 @@ import traceback
 from pathlib import Path
 from typing import Optional
 
+RESULT_DIR = Path(__file__).parent / "qai_result"
+
 import json
 
 from fastapi import FastAPI, Header, HTTPException
@@ -447,3 +449,16 @@ def post_feedback(
 def get_all_feedback(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
     return {"feedback": list_feedback(user["id"])}
+
+
+@app.get("/api/result/{result_id}")
+def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
+    current_user(x_session_token)  # 인증만 확인
+    # result_id는 UUID 형식만 허용 (path traversal 방지)
+    import re
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", result_id):
+        raise HTTPException(status_code=400, detail="Invalid result_id")
+    path = RESULT_DIR / f"{result_id}.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Result not found")
+    return JSONResponse(json.loads(path.read_text(encoding="utf-8")))

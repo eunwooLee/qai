@@ -1226,16 +1226,29 @@ function TableModal({ table, onClose }) {
   );
 }
 
-function TableCard({ table }) {
+function TableCard({ table, token }) {
   const [open, setOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(false);
+  const [rows, setRows] = useState(table?.rows ?? null);
+  const [loadingRows, setLoadingRows] = useState(false);
+
+  useEffect(() => {
+    if (!table?.result_id || rows !== null) return;
+    setLoadingRows(true);
+    api(token, `/api/result/${table.result_id}`)
+      .then((data) => setRows(data))
+      .catch(() => setRows([]))
+      .finally(() => setLoadingRows(false));
+  }, [table?.result_id]);
 
   if (!table) return null;
+
+  const safeRows = rows ?? [];
 
   const exportCsv = () => {
     const lines = [
       table.columns.map((column) => escapeCsv(column.label)).join(","),
-      ...table.rows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
+      ...safeRows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
     ];
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -1247,8 +1260,8 @@ function TableCard({ table }) {
   };
 
   const PREVIEW_LIMIT = 8;
-  const totalRows = table.rows.length;
-  const previewRows = table.rows.slice(0, PREVIEW_LIMIT);
+  const totalRows = safeRows.length;
+  const previewRows = safeRows.slice(0, PREVIEW_LIMIT);
   const hiddenCount = totalRows - previewRows.length;
 
   return (
@@ -1258,7 +1271,7 @@ function TableCard({ table }) {
         <div className="table-card-header">
           <div>
             <h3>{table.title}</h3>
-            <p>총 {totalRows}개의 결과</p>
+            <p>{loadingRows ? "데이터 로딩 중…" : `총 ${totalRows}개의 결과`}</p>
           </div>
           <div className="table-actions">
             <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
@@ -1301,8 +1314,8 @@ function TableCard({ table }) {
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={table} onClose={() => setOpen(false)} /> : null}
-      {chartOpen ? <ChartModal table={table} onClose={() => setChartOpen(false)} /> : null}
+      {open ? <TableModal table={{...table, rows: safeRows}} onClose={() => setOpen(false)} /> : null}
+      {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );
 }
@@ -1451,7 +1464,7 @@ function AssistantMessage({ message, token }) {
       {hasGroupContent ? (
         <div className="answer-group">
           <SqlCard sql={payload.sql} />
-          <TableCard table={payload.table} />
+          <TableCard table={payload.table} token={token} />
           <InsightCard insights={payload.insights} />
         </div>
       ) : null}

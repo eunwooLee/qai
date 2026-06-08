@@ -2,6 +2,20 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
+from pathlib import Path
+
+RESULT_DIR = Path(__file__).parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
+
+
+def _save_rows(rows: list) -> str:
+    """rows를 qai_result/{rid}.json에 저장하고 rid를 반환."""
+    rid = str(uuid.uuid4())
+    (RESULT_DIR / f"{rid}.json").write_text(
+        json.dumps(rows, ensure_ascii=False), encoding="utf-8"
+    )
+    return rid
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -156,6 +170,7 @@ async def sql_agent_wrapper(state: State) -> dict:
         explanation = f"SQL 실행 완료: 총 {len(rows)}개 행이 조회되었습니다."
 
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+    result_id = _save_rows(rows) if rows else None
     payload = {
         "status": {
             "label":      "Q:AI · SQL",
@@ -164,11 +179,11 @@ async def sql_agent_wrapper(state: State) -> dict:
         },
         "insights": [explanation],
         "table": {
-            "title":    "쿼리 결과",
-            "subtitle": f"총 {len(rows)}개 결과",
-            "columns":  [{"field": c, "label": _col_label(c)} for c in columns],
-            "rows":     rows,
-            "csv_name": "query_result.csv",
+            "title":     "쿼리 결과",
+            "subtitle":  f"총 {len(rows)}개 결과",
+            "columns":   [{"field": c, "label": _col_label(c)} for c in columns],
+            "result_id": result_id,
+            "csv_name":  "query_result.csv",
         },
         "sql": final_sql,
     }
