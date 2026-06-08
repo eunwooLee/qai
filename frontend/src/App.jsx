@@ -1137,7 +1137,10 @@ function TableModal({ table, token, onClose }) {
                 fetch(`/api/result/${table.result_id}/excel`, {
                   headers: { "X-Session-Token": token },
                 })
-                  .then((res) => res.blob())
+                  .then((res) => {
+                    if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
+                    return res.blob();
+                  })
                   .then((blob) => {
                     const url = URL.createObjectURL(blob);
                     const link = document.createElement("a");
@@ -1145,7 +1148,8 @@ function TableModal({ table, token, onClose }) {
                     link.download = `${table.result_id}.xlsx`;
                     link.click();
                     URL.revokeObjectURL(url);
-                  });
+                  })
+                  .catch((e) => alert(e.message));
               }}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
@@ -1274,7 +1278,10 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
   const exportExcel = () => {
     if (!resultId || !token) return;
     fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } })
-      .then((res) => res.blob())
+      .then((res) => {
+        if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
+        return res.blob();
+      })
       .then((blob) => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
@@ -1282,6 +1289,8 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         link.download = `${resultId}.xlsx`;
         link.click();
         URL.revokeObjectURL(url);
+      })
+      .catch((e) => alert(e.message));
       });
   };
 
