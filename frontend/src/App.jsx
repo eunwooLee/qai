@@ -1293,7 +1293,6 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         URL.revokeObjectURL(url);
       })
       .catch(() => alert("파일이 만기가 되었습니다."));
-      });
   };
 
   return (
