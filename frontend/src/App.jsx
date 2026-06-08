@@ -1251,10 +1251,28 @@ function TableModal({ table, token, onClose }) {
   );
 }
 
+function AlertModal({ message, onClose }) {
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="delete-modal" onClick={(e) => e.stopPropagation()} style={{ gap: "16px" }}>
+        <div className="delete-modal-icon" style={{ background: "rgba(251,191,36,0.1)" }}>
+          <span className="material-symbols-outlined" style={{ color: "#f59e0b" }}>warning</span>
+        </div>
+        <p className="delete-modal-title" style={{ fontSize: "16px" }}>{message}</p>
+        <div className="delete-modal-actions">
+          <button className="primary-button" onClick={onClose}>확인</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState(0);
+  const [alertMsg, setAlertMsg] = useState(null);
 
   useEffect(() => {
     if (!resultId || tabs !== null) return;
@@ -1292,18 +1310,21 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch(() => alert("파일이 만기가 되었습니다."));
+      .catch(() => setAlertMsg("파일이 만기가 되었습니다."));
   };
 
   return (
-    <TableCard
-      table={currentTab}
-      token={token}
-      tabs={tabs}
-      activeTab={activeTab}
-      onTabChange={setActiveTab}
-      onExcelDownload={resultId ? exportExcel : null}
-    />
+    <>
+      {alertMsg && <AlertModal message={alertMsg} onClose={() => setAlertMsg(null)} />}
+      <TableCard
+        table={currentTab}
+        token={token}
+        tabs={tabs}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onExcelDownload={resultId ? exportExcel : null}
+      />
+    </>
   );
 }
 
