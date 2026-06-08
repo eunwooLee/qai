@@ -67,7 +67,7 @@ class State(TypedDict, total=False):
     skill:               Optional[List[str]]
     schema_context:      Optional[str]
     use_previous_result: bool | None
-    selected_csv_paths:  Optional[List[str]]
+    selected_file_paths:  Optional[List[str]]
     thread_id:           str | None
     tool_calls:          Optional[list]
 
@@ -140,12 +140,12 @@ async def sql_agent_wrapper(state: State) -> dict:
     print(f'[{ts}] [sql_agent_wrapper] 질문: {question[:100]}...')
 
     use_previous       = state.get("use_previous_result", False)
-    selected_csv_paths = state.get("selected_csv_paths", [])
+    selected_file_paths = state.get("selected_file_paths", [])
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
-    if use_previous and selected_csv_paths:
+    if use_previous and selected_file_paths:
         csv_sections = []
-        for idx, csv_path in enumerate(selected_csv_paths):
+        for idx, csv_path in enumerate(selected_file_paths):
             if os.path.exists(csv_path):
                 try:
                     df = pd.read_excel(csv_path)
@@ -157,7 +157,7 @@ async def sql_agent_wrapper(state: State) -> dict:
 
     model             = state.get("model", "GPT-OSS")
     thread_id         = state.get("thread_id")
-    result            = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_csv_paths=selected_csv_paths)
+    result            = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_file_paths=selected_file_paths)
     print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent: {result.get("final_answer", "")}...')
 
     final_sql      = result.get("final_sql", "")
@@ -495,7 +495,7 @@ async def csv_selector(state: State) -> dict:
     all_csv_info = csv_manager.get_all_paths(thread_id=thread_id)
     print(f"[csv_selector] thread_id={thread_id}, 이전 결과 {len(all_csv_info)}개")
     if not all_csv_info:
-        return {"selected_csv_paths": []}
+        return {"selected_file_paths": []}
 
     recent    = all_csv_info[-5:]
     hist_text = "\n".join([
@@ -516,7 +516,7 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
-    return {"selected_csv_paths": selected_paths}
+    return {"selected_file_paths": selected_paths}
 
 
 def should_use_csv(state: State) -> str:

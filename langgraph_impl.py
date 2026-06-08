@@ -66,7 +66,7 @@ class State(TypedDict, total=False):
     skill: Optional[List[str]]
     schema_context: Optional[str]
     use_previous_result: Optional[bool]
-    selected_csv_paths: Optional[List[str]]
+    selected_file_paths: Optional[List[str]]
     thread_id: Optional[str]
     tool_calls: Optional[list]
 
@@ -267,7 +267,7 @@ def csv_selector(state: State) -> dict:
     # thread_id = state.get("thread_id", "default")
     # all_csv_info = csv_manager.get_all_paths(thread_id=thread_id)
     # ...
-    return {"selected_csv_paths": []}
+    return {"selected_file_paths": []}
 
 
 def should_use_csv(state: State) -> str:

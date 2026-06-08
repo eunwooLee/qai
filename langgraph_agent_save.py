@@ -57,7 +57,7 @@ class State(TypedDict, total=False):
     skill:               Optional[List[str]]
     schema_context:      Optional[str]
     use_previous_result: bool | None  # recall_router 판단 결과
-    selected_csv_paths:  Optional[List[str]]
+    selected_file_paths:  Optional[List[str]]
     thread_id:           str | None
     tool_calls:          Optional[list]
 
@@ -134,14 +134,14 @@ async def sql_agent_wrapper(state):
     print(f'[{ts}] [sql_agent_wrapper] 질문: {question[:100]}...')
 
     schema_context     = state.get("schema_context", "")
-    selected_csv_paths = state.get("selected_csv_paths", [])
+    selected_file_paths = state.get("selected_file_paths", [])
     use_previous       = state.get("use_previous_result", False)
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     csv_context = ""
-    if use_previous and selected_csv_paths:
+    if use_previous and selected_file_paths:
         csv_sections = []
-        for idx, csv_path in enumerate(selected_csv_paths):
+        for idx, csv_path in enumerate(selected_file_paths):
             if os.path.exists(csv_path):
                 try:
                     df = pd.read_excel(csv_path)
@@ -493,7 +493,7 @@ def csv_selector(state):
     print(f"[csv_selector] thread_id: {thread_id}, 사용 가능한 이전 결과: {len(all_csv_info)}개")
     if not all_csv_info:
         print("[csv_selector] 이전 결과 없음 → 빈 목록 반환")
-        return {"selected_csv_paths": []}
+        return {"selected_file_paths": []}
 
     recent_csv_info = all_csv_info[-5:] if len(all_csv_info) > 5 else all_csv_info
     history_text    = "\n".join([
@@ -525,7 +525,7 @@ JSON 배열 형식으로 경로만 반환 (예: ["query_results/query_result_202
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
-    return {"selected_csv_paths": selected_paths}
+    return {"selected_file_paths": selected_paths}
 
 
 def should_use_csv(state):
