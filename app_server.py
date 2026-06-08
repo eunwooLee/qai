@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from qai_store import (
+    _SafeEncoder,
     append_message,
     create_session,
     create_thread,
@@ -328,7 +329,7 @@ async def post_message_stream(
                 if event is None:
                     break
                 if event["event"] == "stage":
-                    yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
@@ -340,7 +341,7 @@ async def post_message_stream(
                         "thread": get_thread(user_id, thread_id),
                         "threads": list_threads(user_id),
                     }
-                    yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
                 elif event["event"] == "__error__":
                     exc = event["exc"]
                     error_msg = f"AI 응답 오류: {exc}"
@@ -351,7 +352,7 @@ async def post_message_stream(
                         "thread": get_thread(user_id, thread_id),
                         "threads": list_threads(user_id),
                     }
-                    yield f"data: {json.dumps(final, ensure_ascii=False)}\n\n"
+                    yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         except Exception:
             task.cancel()
 

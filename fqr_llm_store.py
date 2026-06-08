@@ -6,8 +6,18 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+
+
+class _SafeEncoder(json.JSONEncoder):
+    def default(self, o: Any) -> Any:
+        if hasattr(o, "isoformat"):
+            return o.isoformat()
+        if isinstance(o, Decimal):
+            return float(o)
+        return super().default(o)
 
 DB_PATH = Path(__file__).with_name("fqr_llm_app.sqlite3")
 
@@ -302,7 +312,7 @@ def _update_thread_after_message(conn: sqlite3.Connection, thread_id: str, *, ti
 def append_message(thread_id: str, role: str, content: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
     created_at = utc_now()
-    payload_json = json.dumps(payload, ensure_ascii=True) if payload is not None else None
+    payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
     with get_conn() as conn:
         conn.execute(
             """

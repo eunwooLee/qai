@@ -164,10 +164,7 @@ async def sql_agent_wrapper(state):
     data            = result.get("data", pd.DataFrame())
     rows, columns   = [], []
     if data is not None and not data.empty:
-        rows    = [
-            {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in row.items()}
-            for row in data.to_dict(orient="records")
-        ]
+        rows    = data.to_dict(orient="records")
         columns = list(data.columns)
     selected_tables = result.get("selected_tables", [])
     error           = result.get("error")
