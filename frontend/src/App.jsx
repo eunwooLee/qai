@@ -1260,7 +1260,7 @@ function AlertModal({ message, onClose }) {
         </div>
         <p className="delete-modal-title" style={{ fontSize: "16px" }}>{message}</p>
         <div className="delete-modal-actions">
-          <button className="primary-button" onClick={onClose}>확인</button>
+          <button type="button" className="delete-modal-cancel" onClick={onClose} style={{ flex: "none", width: "100%" }}>확인</button>
         </div>
       </div>
     </div>,
