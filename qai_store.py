@@ -2,15 +2,25 @@ from __future__ import annotations
 
 import json
 import math
-import sqlite3
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
-DB_PATH = Path(__file__).with_name("qai_app.sqlite3")
+
+class _SafeEncoder(json.JSONEncoder):
+    def default(self, o: Any) -> Any:
+        if hasattr(o, "isoformat"):
+            return o.isoformat()
+        if isinstance(o, Decimal):
+            return float(o)
+        return super().default(o)
+
+from sqlalchemy import text
+
+from db_connect import get_engine
 
 
 def utc_now() -> str:
@@ -19,129 +29,145 @@ def utc_now() -> str:
 
 @contextmanager
 def get_conn():
-    conn = sqlite3.connect(DB_PATH, timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    try:
+    with get_engine().begin() as conn:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+
+
+def _col_exists(conn, table: str, column: str) -> bool:
+    row = conn.execute(
+        text("""
+            SELECT COUNT(*) AS cnt
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME = :table
+              AND COLUMN_NAME = :column
+        """),
+        {"table": table, "column": column},
+    ).fetchone()
+    return row.cnt > 0
 
 
 def init_db() -> None:
-    with get_conn() as conn:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS app_users (
-                id TEXT PRIMARY KEY,
-                username TEXT NOT NULL UNIQUE,
-                password TEXT NOT NULL,
-                loginid TEXT,
-                sabun TEXT,
-                deptname TEXT,
-                created_at TEXT NOT NULL
-            );
+    ddl_statements = [
+        """
+        CREATE TABLE IF NOT EXISTS app_users (
+            id VARCHAR(36) PRIMARY KEY,
+            username VARCHAR(255) NOT NULL,
+            password VARCHAR(255) NOT NULL,
+            loginid VARCHAR(255),
+            sabun VARCHAR(255),
+            deptname VARCHAR(255),
+            created_at VARCHAR(64) NOT NULL,
+            UNIQUE KEY uq_app_users_username (username)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS customers (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            name VARCHAR(255) NOT NULL,
+            segment VARCHAR(255) NOT NULL,
+            city VARCHAR(255) NOT NULL,
+            revenue INT NOT NULL,
+            last_order_date VARCHAR(32) NOT NULL
+        ) CHARACTER SET utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            token VARCHAR(64) PRIMARY KEY,
+            user_id VARCHAR(36) NOT NULL,
+            sso_token TEXT,
+            created_at VARCHAR(64) NOT NULL,
+            last_seen_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES app_users(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS chat_threads (
+            id VARCHAR(36) PRIMARY KEY,
+            user_id VARCHAR(36) NOT NULL,
+            username VARCHAR(255) NOT NULL DEFAULT '',
+            loginid VARCHAR(255) NOT NULL DEFAULT '',
+            sabun VARCHAR(255) NOT NULL DEFAULT '',
+            deptname VARCHAR(255) NOT NULL DEFAULT '',
+            title VARCHAR(255) NOT NULL,
+            last_preview TEXT NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            favorite TINYINT NOT NULL DEFAULT 0,
+            FOREIGN KEY (user_id) REFERENCES app_users(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS chat_messages (
+            id VARCHAR(36) PRIMARY KEY,
+            thread_id VARCHAR(36) NOT NULL,
+            user_id VARCHAR(255) NOT NULL DEFAULT '',
+            username VARCHAR(255) NOT NULL DEFAULT '',
+            loginid VARCHAR(255) NOT NULL DEFAULT '',
+            sabun VARCHAR(255) NOT NULL DEFAULT '',
+            deptname VARCHAR(255) NOT NULL DEFAULT '',
+            role VARCHAR(32) NOT NULL,
+            content LONGTEXT NOT NULL,
+            payload_json LONGTEXT,
+            created_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (thread_id) REFERENCES chat_threads(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS message_feedback (
+            id VARCHAR(36) PRIMARY KEY,
+            message_id VARCHAR(36) NOT NULL,
+            thread_id VARCHAR(36) NOT NULL,
+            user_id VARCHAR(36) NOT NULL,
+            username VARCHAR(255) NOT NULL DEFAULT '',
+            loginid VARCHAR(255) NOT NULL DEFAULT '',
+            sabun VARCHAR(255) NOT NULL DEFAULT '',
+            deptname VARCHAR(255) NOT NULL DEFAULT '',
+            question_id VARCHAR(36),
+            question_content LONGTEXT,
+            answer_content LONGTEXT,
+            reaction VARCHAR(32),
+            comment TEXT,
+            created_at VARCHAR(64) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            FOREIGN KEY (message_id) REFERENCES chat_messages(id)
+        ) CHARACTER SET utf8mb4
+        """,
+    ]
 
-            CREATE TABLE IF NOT EXISTS customers (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                segment TEXT NOT NULL,
-                city TEXT NOT NULL,
-                revenue INTEGER NOT NULL,
-                last_order_date TEXT NOT NULL
-            );
+    migrations: list[tuple[str, str, str]] = [
+        ("message_feedback", "question_id", "VARCHAR(36)"),
+        ("app_users", "loginid", "VARCHAR(255)"),
+        ("app_users", "sabun", "VARCHAR(255)"),
+        ("app_users", "deptname", "VARCHAR(255)"),
+        ("user_sessions", "sso_token", "TEXT"),
+        ("chat_threads", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_threads", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "user_id", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "question_content", "LONGTEXT"),
+        ("message_feedback", "answer_content", "LONGTEXT"),
+    ]
 
-            CREATE TABLE IF NOT EXISTS user_sessions (
-                token TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                sso_token TEXT,
-                created_at TEXT NOT NULL,
-                last_seen_at TEXT NOT NULL,
-                FOREIGN KEY (user_id) REFERENCES app_users(id)
-            );
+    # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
+    with get_engine().connect() as conn:
+        for stmt in ddl_statements:
+            conn.execute(text(stmt))
+            conn.commit()
+        for table, column, col_type in migrations:
+            if not _col_exists(conn, table, column):
+                conn.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_type}"))
+                conn.commit()
 
-            CREATE TABLE IF NOT EXISTS chat_threads (
-                id TEXT PRIMARY KEY,
-                user_id TEXT NOT NULL,
-                username TEXT NOT NULL DEFAULT '',
-                loginid TEXT NOT NULL DEFAULT '',
-                sabun TEXT NOT NULL DEFAULT '',
-                deptname TEXT NOT NULL DEFAULT '',
-                title TEXT NOT NULL,
-                last_preview TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                favorite INTEGER NOT NULL DEFAULT 0,
-                FOREIGN KEY (user_id) REFERENCES app_users(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS chat_messages (
-                id TEXT PRIMARY KEY,
-                thread_id TEXT NOT NULL,
-                user_id TEXT NOT NULL DEFAULT '',
-                username TEXT NOT NULL DEFAULT '',
-                loginid TEXT NOT NULL DEFAULT '',
-                sabun TEXT NOT NULL DEFAULT '',
-                deptname TEXT NOT NULL DEFAULT '',
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                payload_json TEXT,
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (thread_id) REFERENCES chat_threads(id)
-            );
-
-            CREATE TABLE IF NOT EXISTS message_feedback (
-                id TEXT PRIMARY KEY,
-                message_id TEXT NOT NULL,
-                thread_id TEXT NOT NULL,
-                user_id TEXT NOT NULL,
-                username TEXT NOT NULL DEFAULT '',
-                loginid TEXT NOT NULL DEFAULT '',
-                sabun TEXT NOT NULL DEFAULT '',
-                deptname TEXT NOT NULL DEFAULT '',
-                question_id TEXT,
-                question_content TEXT,
-                answer_content TEXT,
-                reaction TEXT,
-                comment TEXT,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                FOREIGN KEY (message_id) REFERENCES chat_messages(id)
-            );
-            """
-        )
-        # 기존 DB 마이그레이션
-        fb_cols = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
-        if "question_id" not in fb_cols:
-            conn.execute("ALTER TABLE message_feedback ADD COLUMN question_id TEXT")
-
-        user_cols = [r[1] for r in conn.execute("PRAGMA table_info(app_users)").fetchall()]
-        for col, col_type in [("loginid", "TEXT"), ("sabun", "TEXT"), ("deptname", "TEXT")]:
-            if col not in user_cols:
-                conn.execute(f"ALTER TABLE app_users ADD COLUMN {col} {col_type}")
-
-        sess_cols = [r[1] for r in conn.execute("PRAGMA table_info(user_sessions)").fetchall()]
-        if "sso_token" not in sess_cols:
-            conn.execute("ALTER TABLE user_sessions ADD COLUMN sso_token TEXT")
-
-        _user_snapshot_cols = [("username", "TEXT NOT NULL DEFAULT ''"), ("loginid", "TEXT NOT NULL DEFAULT ''"),
-                                ("sabun", "TEXT NOT NULL DEFAULT ''"), ("deptname", "TEXT NOT NULL DEFAULT ''")]
-        for tbl in ("chat_threads", "chat_messages", "message_feedback"):
-            existing = [r[1] for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()]
-            for col, col_type in _user_snapshot_cols:
-                if col not in existing:
-                    conn.execute(f"ALTER TABLE {tbl} ADD COLUMN {col} {col_type}")
-        msg_cols = [r[1] for r in conn.execute("PRAGMA table_info(chat_messages)").fetchall()]
-        if "user_id" not in msg_cols:
-            conn.execute("ALTER TABLE chat_messages ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
-        fb_cols2 = [r[1] for r in conn.execute("PRAGMA table_info(message_feedback)").fetchall()]
-        for col in ("question_content", "answer_content"):
-            if col not in fb_cols2:
-                conn.execute(f"ALTER TABLE message_feedback ADD COLUMN {col} TEXT")
     seed_demo_data()
     ensure_demo_user()
 
@@ -149,15 +175,14 @@ def init_db() -> None:
 def ensure_demo_user() -> None:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT id FROM app_users WHERE username = ?",
-            ("admin",),
+            text("SELECT id FROM app_users WHERE username = :u"),
+            {"u": "admin"},
         ).fetchone()
         if row:
             return
-
         conn.execute(
-            "INSERT INTO app_users (id, username, password, created_at) VALUES (?, ?, ?, ?)",
-            (str(uuid.uuid4()), "admin", "admin123", utc_now()),
+            text("INSERT INTO app_users (id, username, password, created_at) VALUES (:id, :u, :pw, :ca)"),
+            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": utc_now()},
         )
 
 
@@ -174,52 +199,49 @@ def seed_demo_data() -> None:
         ("Ion Works", "Manufacturing", "Ulsan", 510000, "2026-04-18"),
         ("Jupiter Stay", "Hospitality", "Jeju", 155000, "2026-04-14"),
     ]
-
     with get_conn() as conn:
-        count = conn.execute("SELECT COUNT(*) AS count FROM customers").fetchone()["count"]
-        if count:
+        cnt = conn.execute(text("SELECT COUNT(*) AS cnt FROM customers")).fetchone().cnt
+        if cnt:
             return
-        conn.executemany(
-            """
-            INSERT INTO customers (name, segment, city, revenue, last_order_date)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            rows,
+        conn.execute(
+            text("INSERT INTO customers (name, segment, city, revenue, last_order_date) VALUES (:n, :s, :c, :r, :d)"),
+            [{"n": n, "s": s, "c": c, "r": r, "d": d} for n, s, c, r, d in rows],
         )
 
 
 def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT id, username, created_at FROM app_users WHERE username = ? AND password = ?",
-            (username, password),
+            text("SELECT id, username, created_at FROM app_users WHERE username = :u AND password = :pw"),
+            {"u": username, "pw": password},
         ).fetchone()
-    return dict(row) if row else None
+    return row._asdict() if row else None
 
 
 def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT id FROM app_users WHERE loginid = ?", (loginid,)
+            text("SELECT id FROM app_users WHERE loginid = :lid"),
+            {"lid": loginid},
         ).fetchone()
         if row:
-            user_id = row["id"]
+            user_id = row.id
             conn.execute(
-                "UPDATE app_users SET username = ?, sabun = ?, deptname = ? WHERE id = ?",
-                (username, sabun, deptname, user_id),
+                text("UPDATE app_users SET username = :u, sabun = :s, deptname = :d WHERE id = :id"),
+                {"u": username, "s": sabun, "d": deptname, "id": user_id},
             )
         else:
             user_id = str(uuid.uuid4())
             conn.execute(
-                "INSERT INTO app_users (id, username, loginid, sabun, deptname, password, created_at) VALUES (?,?,?,?,?,?,?)",
-                (user_id, username, loginid, sabun, deptname, "", now),
+                text("INSERT INTO app_users (id, username, loginid, sabun, deptname, password, created_at) VALUES (:id,:u,:lid,:s,:d,:pw,:ca)"),
+                {"id": user_id, "u": username, "lid": loginid, "s": sabun, "d": deptname, "pw": "", "ca": now},
             )
         result = conn.execute(
-            "SELECT id, username, loginid, sabun, deptname, created_at FROM app_users WHERE id = ?",
-            (user_id,),
+            text("SELECT id, username, loginid, sabun, deptname, created_at FROM app_users WHERE id = :id"),
+            {"id": user_id},
         ).fetchone()
-    return dict(result)
+    return result._asdict()
 
 
 def create_session(user_id: str, sso_token: str | None = None) -> str:
@@ -227,39 +249,36 @@ def create_session(user_id: str, sso_token: str | None = None) -> str:
     now = utc_now()
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
-            (token, user_id, sso_token, now, now),
+            text("INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (:t,:uid,:st,:ca,:ls)"),
+            {"t": token, "uid": user_id, "st": sso_token, "ca": now, "ls": now},
         )
     return token
 
 
 def delete_session(token: str) -> None:
     with get_conn() as conn:
-        conn.execute("DELETE FROM user_sessions WHERE token = ?", (token,))
+        conn.execute(text("DELETE FROM user_sessions WHERE token = :t"), {"t": token})
 
 
 def get_user_by_session(token: str | None) -> dict[str, Any] | None:
     if not token:
         return None
-
     with get_conn() as conn:
         row = conn.execute(
-            """
-            SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at,
-                   s.sso_token
-            FROM user_sessions s
-            JOIN app_users u ON u.id = s.user_id
-            WHERE s.token = ?
-            """,
-            (token,),
+            text("""
+                SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at, s.sso_token
+                FROM user_sessions s
+                JOIN app_users u ON u.id = s.user_id
+                WHERE s.token = :t
+            """),
+            {"t": token},
         ).fetchone()
-
         if row:
             conn.execute(
-                "UPDATE user_sessions SET last_seen_at = ? WHERE token = ?",
-                (utc_now(), token),
+                text("UPDATE user_sessions SET last_seen_at = :ts WHERE token = :t"),
+                {"ts": utc_now(), "t": token},
             )
-    return dict(row) if row else None
+    return row._asdict() if row else None
 
 
 def derive_title(content: str) -> str:
@@ -282,11 +301,12 @@ def create_thread(
     now = utc_now()
     with get_conn() as conn:
         conn.execute(
-            """
-            INSERT INTO chat_threads (id, user_id, username, loginid, sabun, deptname, title, last_preview, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (thread_id, user_id, username, loginid, sabun, deptname, title, "No messages yet", now, now),
+            text("""
+                INSERT INTO chat_threads (id, user_id, username, loginid, sabun, deptname, title, last_preview, created_at, updated_at)
+                VALUES (:id,:uid,:un,:lid,:s,:d,:title,:lp,:ca,:ua)
+            """),
+            {"id": thread_id, "uid": user_id, "un": username, "lid": loginid,
+             "s": sabun, "d": deptname, "title": title, "lp": "No messages yet", "ca": now, "ua": now},
         )
     return get_thread(user_id, thread_id)
 
@@ -294,24 +314,18 @@ def create_thread(
 def list_threads(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
-            """
-            SELECT
-                t.id,
-                t.title,
-                t.last_preview,
-                t.created_at,
-                t.updated_at,
-                t.favorite,
-                COUNT(m.id) AS message_count
-            FROM chat_threads t
-            LEFT JOIN chat_messages m ON m.thread_id = t.id
-            WHERE t.user_id = ?
-            GROUP BY t.id
-            ORDER BY t.favorite DESC, t.updated_at DESC, t.created_at DESC
-            """,
-            (user_id,),
+            text("""
+                SELECT t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite,
+                       COUNT(m.id) AS message_count
+                FROM chat_threads t
+                LEFT JOIN chat_messages m ON m.thread_id = t.id
+                WHERE t.user_id = :uid
+                GROUP BY t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite
+                ORDER BY t.favorite DESC, t.updated_at DESC, t.created_at DESC
+            """),
+            {"uid": user_id},
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [row._asdict() for row in rows]
 
 
 def update_thread(
@@ -322,88 +336,89 @@ def update_thread(
     favorite: bool | None = None,
 ) -> dict[str, Any] | None:
     fields = []
-    values: list[Any] = []
+    params: dict[str, Any] = {}
     if title is not None:
-        fields.append("title = ?")
-        values.append(title.strip() or "New chat")
+        fields.append("title = :title")
+        params["title"] = title.strip() or "New chat"
     if favorite is not None:
-        fields.append("favorite = ?")
-        values.append(1 if favorite else 0)
+        fields.append("favorite = :favorite")
+        params["favorite"] = 1 if favorite else 0
     if not fields:
         return get_thread(user_id, thread_id)
-    fields.append("updated_at = ?")
-    values.append(utc_now())
-    values.extend([thread_id, user_id])
+    fields.append("updated_at = :ua")
+    params["ua"] = utc_now()
+    params["tid"] = thread_id
+    params["uid"] = user_id
     with get_conn() as conn:
         conn.execute(
-            f"UPDATE chat_threads SET {', '.join(fields)} WHERE id = ? AND user_id = ?",
-            values,
+            text(f"UPDATE chat_threads SET {', '.join(fields)} WHERE id = :tid AND user_id = :uid"),
+            params,
         )
     return get_thread(user_id, thread_id)
 
 
 def delete_thread(user_id: str, thread_id: str) -> bool:
     with get_conn() as conn:
-        cur = conn.execute(
-            "DELETE FROM chat_threads WHERE id = ? AND user_id = ?",
-            (thread_id, user_id),
+        result = conn.execute(
+            text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"),
+            {"tid": thread_id, "uid": user_id},
         )
-        conn.execute("DELETE FROM chat_messages WHERE thread_id = ?", (thread_id,))
-    return cur.rowcount > 0
+        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), {"tid": thread_id})
+    return result.rowcount > 0
 
 
 def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         thread = conn.execute(
-            """
-            SELECT id, title, last_preview, created_at, updated_at, favorite
-            FROM chat_threads
-            WHERE id = ? AND user_id = ?
-            """,
-            (thread_id, user_id),
+            text("""
+                SELECT id, title, last_preview, created_at, updated_at, favorite
+                FROM chat_threads
+                WHERE id = :tid AND user_id = :uid
+            """),
+            {"tid": thread_id, "uid": user_id},
         ).fetchone()
         if not thread:
             return None
 
         messages = conn.execute(
-            """
-            SELECT m.id, m.role, m.content, m.payload_json, m.created_at,
-                   f.reaction, f.comment
-            FROM chat_messages m
-            LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = ?
-            WHERE m.thread_id = ?
-            ORDER BY m.created_at ASC, m.id ASC
-            """,
-            (user_id, thread_id),
+            text("""
+                SELECT m.id, m.role, m.content, m.payload_json, m.created_at,
+                       f.reaction, f.comment
+                FROM chat_messages m
+                LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = :uid
+                WHERE m.thread_id = :tid
+                ORDER BY m.created_at ASC, m.id ASC
+            """),
+            {"uid": user_id, "tid": thread_id},
         ).fetchall()
 
-    result = dict(thread)
+    result = thread._asdict()
     result["messages"] = [
         {
-            "id": row["id"],
-            "role": row["role"],
-            "content": row["content"],
-            "payload": json.loads(row["payload_json"]) if row["payload_json"] else None,
-            "created_at": row["created_at"],
-            "reaction": row["reaction"],
-            "comment": row["comment"] or "",
+            "id": row.id,
+            "role": row.role,
+            "content": row.content,
+            "payload": json.loads(row.payload_json) if row.payload_json else None,
+            "created_at": row.created_at,
+            "reaction": row.reaction,
+            "comment": row.comment or "",
         }
         for row in messages
     ]
     return result
 
 
-def _update_thread_after_message(conn: sqlite3.Connection, thread_id: str, *, title: str | None, preview: str) -> None:
+def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
     now = utc_now()
     if title:
         conn.execute(
-            "UPDATE chat_threads SET title = ?, last_preview = ?, updated_at = ? WHERE id = ?",
-            (title, preview, now, thread_id),
+            text("UPDATE chat_threads SET title = :title, last_preview = :lp, updated_at = :ua WHERE id = :tid"),
+            {"title": title, "lp": preview, "ua": now, "tid": thread_id},
         )
     else:
         conn.execute(
-            "UPDATE chat_threads SET last_preview = ?, updated_at = ? WHERE id = ?",
-            (preview, now, thread_id),
+            text("UPDATE chat_threads SET last_preview = :lp, updated_at = :ua WHERE id = :tid"),
+            {"lp": preview, "ua": now, "tid": thread_id},
         )
 
 
@@ -421,22 +436,24 @@ def append_message(
 ) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
     created_at = utc_now()
-    payload_json = json.dumps(payload, ensure_ascii=True) if payload is not None else None
+    payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
     with get_conn() as conn:
         conn.execute(
-            """
-            INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (message_id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at),
+            text("""
+                INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
+                VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:ca)
+            """),
+            {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
+             "lid": loginid, "s": sabun, "d": deptname, "role": role,
+             "content": content, "pj": payload_json, "ca": created_at},
         )
 
         if role == "user":
-            first_user_count = conn.execute(
-                "SELECT COUNT(*) AS count FROM chat_messages WHERE thread_id = ? AND role = 'user'",
-                (thread_id,),
-            ).fetchone()["count"]
-            title = derive_title(content) if first_user_count == 1 else None
+            cnt = conn.execute(
+                text("SELECT COUNT(*) AS cnt FROM chat_messages WHERE thread_id = :tid AND role = 'user'"),
+                {"tid": thread_id},
+            ).fetchone().cnt
+            title = derive_title(content) if cnt == 1 else None
             _update_thread_after_message(conn, thread_id, title=title, preview=content[:120] or "User message")
         else:
             _update_thread_after_message(conn, thread_id, title=None, preview=content[:120] or "Assistant message")
@@ -464,42 +481,57 @@ def upsert_feedback(
 ) -> dict[str, Any]:
     now = utc_now()
     with get_conn() as conn:
-        # 답변 내용 조회
         ans_row = conn.execute(
-            "SELECT created_at, content FROM chat_messages WHERE id=?", (message_id,)
+            text("SELECT created_at, content FROM chat_messages WHERE id = :mid"),
+            {"mid": message_id},
         ).fetchone()
+
         question_id: str | None = None
         question_content: str | None = None
-        answer_content: str | None = ans_row["content"] if ans_row else None
+        answer_content: str | None = ans_row.content if ans_row else None
 
         if ans_row:
             q_row = conn.execute(
-                """
-                SELECT id, content FROM chat_messages
-                WHERE thread_id=? AND role='user' AND created_at <= ?
-                ORDER BY created_at DESC LIMIT 1
-                """,
-                (thread_id, ans_row["created_at"]),
+                text("""
+                    SELECT id, content FROM chat_messages
+                    WHERE thread_id = :tid AND role = 'user' AND created_at <= :ca
+                    ORDER BY created_at DESC LIMIT 1
+                """),
+                {"tid": thread_id, "ca": ans_row.created_at},
             ).fetchone()
             if q_row:
-                question_id = q_row["id"]
-                question_content = q_row["content"]
+                question_id = q_row.id
+                question_content = q_row.content
 
-        row = conn.execute(
-            "SELECT id FROM message_feedback WHERE message_id = ? AND user_id = ?",
-            (message_id, user_id),
+        existing = conn.execute(
+            text("SELECT id FROM message_feedback WHERE message_id = :mid AND user_id = :uid"),
+            {"mid": message_id, "uid": user_id},
         ).fetchone()
-        if row:
+
+        if existing:
             conn.execute(
-                "UPDATE message_feedback SET reaction=?, comment=?, question_id=?, question_content=?, answer_content=?, updated_at=? WHERE id=?",
-                (reaction, comment, question_id, question_content, answer_content, now, row["id"]),
+                text("""
+                    UPDATE message_feedback
+                    SET reaction=:reaction, comment=:comment, question_id=:qid,
+                        question_content=:qc, answer_content=:ac, updated_at=:ua
+                    WHERE id=:id
+                """),
+                {"reaction": reaction, "comment": comment, "qid": question_id,
+                 "qc": question_content, "ac": answer_content, "ua": now, "id": existing.id},
             )
-            fid = row["id"]
         else:
             fid = str(uuid.uuid4())
             conn.execute(
-                "INSERT INTO message_feedback (id, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (fid, message_id, thread_id, user_id, username, loginid, sabun, deptname, question_id, question_content, answer_content, reaction, comment, now, now),
+                text("""
+                    INSERT INTO message_feedback
+                    (id, message_id, thread_id, user_id, username, loginid, sabun, deptname,
+                     question_id, question_content, answer_content, reaction, comment, created_at, updated_at)
+                    VALUES (:id,:mid,:tid,:uid,:un,:lid,:s,:d,:qid,:qc,:ac,:reaction,:comment,:ca,:ua)
+                """),
+                {"id": fid, "mid": message_id, "tid": thread_id, "uid": user_id,
+                 "un": username, "lid": loginid, "s": sabun, "d": deptname,
+                 "qid": question_id, "qc": question_content, "ac": answer_content,
+                 "reaction": reaction, "comment": comment, "ca": now, "ua": now},
             )
     return get_feedback(message_id, user_id)
 
@@ -507,57 +539,59 @@ def upsert_feedback(
 def get_feedback(message_id: str, user_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
-            "SELECT * FROM message_feedback WHERE message_id = ? AND user_id = ?",
-            (message_id, user_id),
+            text("SELECT * FROM message_feedback WHERE message_id = :mid AND user_id = :uid"),
+            {"mid": message_id, "uid": user_id},
         ).fetchone()
-    return dict(row) if row else None
+    return row._asdict() if row else None
 
 
 def list_feedback(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
-            """
-            SELECT f.*,
-                   m.content AS message_content,
-                   q.content AS question_content,
-                   t.title   AS thread_title
-            FROM message_feedback f
-            JOIN chat_messages m ON m.id = f.message_id
-            LEFT JOIN chat_messages q ON q.id = f.question_id
-            JOIN chat_threads t ON t.id = f.thread_id
-            WHERE f.user_id = ?
-            ORDER BY f.updated_at DESC
-            """,
-            (user_id,),
+            text("""
+                SELECT f.*,
+                       m.content AS message_content,
+                       q.content AS question_content,
+                       t.title   AS thread_title
+                FROM message_feedback f
+                JOIN chat_messages m ON m.id = f.message_id
+                LEFT JOIN chat_messages q ON q.id = f.question_id
+                JOIN chat_threads t ON t.id = f.thread_id
+                WHERE f.user_id = :uid
+                ORDER BY f.updated_at DESC
+            """),
+            {"uid": user_id},
         ).fetchall()
-    return [dict(row) for row in rows]
+    return [row._asdict() for row in rows]
 
 
 def search_customers(keyword: str = "", segment: str = "", city: str = "") -> list[dict[str, Any]]:
     clauses: list[str] = []
-    params: list[Any] = []
+    params: dict[str, Any] = {}
 
     if keyword:
         like = f"%{keyword}%"
-        clauses.append("(name LIKE ? OR city LIKE ? OR segment LIKE ?)")
-        params.extend([like, like, like])
+        clauses.append("(name LIKE :kw1 OR city LIKE :kw2 OR segment LIKE :kw3)")
+        params.update({"kw1": like, "kw2": like, "kw3": like})
     if segment:
-        clauses.append("segment = ?")
-        params.append(segment)
+        clauses.append("segment = :segment")
+        params["segment"] = segment
     if city:
-        clauses.append("city = ?")
-        params.append(city)
+        clauses.append("city = :city")
+        params["city"] = city
 
     where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-    query = f"""
-        SELECT id, name, segment, city, revenue, last_order_date
-        FROM customers
-        {where}
-        ORDER BY revenue DESC, name ASC
-    """
     with get_conn() as conn:
-        rows = conn.execute(query, params).fetchall()
-    return [dict(row) for row in rows]
+        rows = conn.execute(
+            text(f"""
+                SELECT id, name, segment, city, revenue, last_order_date
+                FROM customers
+                {where}
+                ORDER BY revenue DESC, name ASC
+            """),
+            params,
+        ).fetchall()
+    return [row._asdict() for row in rows]
 
 
 def get_all_customers() -> list[dict[str, Any]]:
@@ -571,14 +605,14 @@ class DemoResponse:
 
 
 def build_demo_response(message: str) -> DemoResponse:
-    text = (message or "").strip()
-    lowered = text.lower()
+    text_msg = (message or "").strip()
+    lowered = text_msg.lower()
 
     if any(keyword in lowered for keyword in ("chart", "trend", "12 month", "12-month", "enterprise")):
-        return build_trend_response(text)
+        return build_trend_response(text_msg)
     if any(keyword in lowered for keyword in ("search", "customer", "seoul", "tech", "retail", "finance")):
-        return build_customer_search_response(text)
-    return build_segment_analysis_response(text)
+        return build_customer_search_response(text_msg)
+    return build_segment_analysis_response(text_msg)
 
 
 def build_customer_search_response(message: str) -> DemoResponse:

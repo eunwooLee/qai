@@ -58,6 +58,69 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
   );
 }
 
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // HTTPS가 아닌 환경 폴백
+    const el = document.createElement("textarea");
+    el.value = text;
+    el.style.cssText = "position:fixed;opacity:0";
+    document.body.appendChild(el);
+    el.focus();
+    el.select();
+    document.execCommand("copy");
+    document.body.removeChild(el);
+  }
+}
+
+// 마크다운 내 코드 블록 — SQL 카드와 동일한 SyntaxHighlighter 사용
+function MarkdownCodeBlock({ code, lang }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await copyToClipboard(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+  return (
+    <div className="md-code-wrap">
+      <div className="md-code-header">
+        {lang && <span className="md-code-lang">{lang}</span>}
+        <button type="button" className="md-copy-btn" onClick={copy} aria-label="코드 복사">
+          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+        </button>
+      </div>
+      <CodeBlock code={code} language={lang || "text"} preFormatted />
+    </div>
+  );
+}
+
+// 마크다운을 코드 블록과 텍스트로 분리해 렌더링
+function MarkdownContent({ content, style }) {
+  const segments = [];
+  const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
+  let last = 0;
+  let m;
+  while ((m = fence.exec(content)) !== null) {
+    if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
+    segments.push({ type: "code", lang: m[1], code: m[2].replace(/\n$/, "") });
+    last = m.index + m[0].length;
+  }
+  if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
+
+  return (
+    <div className="insight-markdown" style={style}>
+      {segments.map((seg, i) =>
+        seg.type === "code" ? (
+          <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
+        ) : (
+          <div key={i} dangerouslySetInnerHTML={{ __html: marked.parse(seg.value) }} />
+        )
+      )}
+    </div>
+  );
+}
+
 const initialState = {
   token: localStorage.getItem("qai_token") || "",
   user: null,
@@ -130,7 +193,7 @@ function SplitLabel({ value }) {
 
 function AssistantLabel({ value }) {
   const raw = value || "";
-  const separatorMatch = raw.match(/\s[·•]\s|\s쨌\s/);
+  const separatorMatch = raw.match(/\s[·•]\s/);
 
   if (!separatorMatch || separatorMatch.index == null) {
     return <span className="assistant-label">{raw}</span>;
@@ -176,22 +239,40 @@ function PendingMessage({ stage }) {
 
 function LimitColumnSelect({ value, onChange, options }) {
   const [open, setOpen] = useState(false);
+  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
   const ref = useRef(null);
+  const dropRef = useRef(null);
 
   useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      const insideTrigger = ref.current?.contains(e.target);
+      const insideDrop = dropRef.current?.contains(e.target);
+      if (!insideTrigger && !insideDrop) setOpen(false);
+    };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  const handleToggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      setDropPos({ top: r.bottom + 4, left: r.left, width: r.width });
+    }
+    setOpen((v) => !v);
+  };
+
   const selected = options.find((o) => o.value === value);
 
   return (
-    <div className={`limit-col-select ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+    <div className={`limit-col-select ${open ? "open" : ""}`} ref={ref} onClick={handleToggle}>
       <span className="limit-col-value">{selected?.label || "컬럼 선택..."}</span>
       <span className="material-symbols-outlined limit-col-chevron">expand_more</span>
-      {open && (
-        <div className="limit-col-dropdown">
+      {open && createPortal(
+        <div
+          ref={dropRef}
+          className="limit-col-dropdown"
+          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9999 }}
+        >
           {options.map((opt) => (
             <div
               key={opt.value}
@@ -201,7 +282,8 @@ function LimitColumnSelect({ value, onChange, options }) {
               {opt.label}
             </div>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -209,58 +291,259 @@ function LimitColumnSelect({ value, onChange, options }) {
 
 function StudioSelect({ label, icon, value, onChange, options }) {
   const [open, setOpen] = useState(false);
+  const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
   const ref = useRef(null);
+  const dropRef = useRef(null);
 
   useEffect(() => {
-    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const close = (e) => {
+      const insideTrigger = ref.current?.contains(e.target);
+      const insideDrop = dropRef.current?.contains(e.target);
+      if (!insideTrigger && !insideDrop) setOpen(false);
+    };
     document.addEventListener("mousedown", close);
     return () => document.removeEventListener("mousedown", close);
   }, []);
 
+  const handleToggle = () => {
+    if (!open && ref.current) {
+      const r = ref.current.getBoundingClientRect();
+      setDropPos({ top: r.bottom + 6, left: r.left, width: r.width });
+    }
+    setOpen((v) => !v);
+  };
+
   const selected = options.find((o) => o.value === value);
 
   return (
-    <div className={`studio-field studio-select-field ${open ? "open" : ""}`} ref={ref} onClick={() => setOpen((v) => !v)}>
+    <div className={`studio-field studio-select-field ${open ? "open" : ""}`} ref={ref} onClick={handleToggle}>
       <span className="material-symbols-outlined field-icon">{icon}</span>
       <div className="field-body">
         <span className="field-label">{label}</span>
         <span className="studio-select-value">{selected?.label || value || "—"}</span>
       </div>
       <span className="material-symbols-outlined studio-select-chevron">expand_more</span>
-      {open && (
-        <div className="studio-select-dropdown">
-          {options.map((opt) => (
-            <div
-              key={opt.value}
-              className={`studio-select-option ${opt.value === value ? "active" : ""}`}
-              onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
-            >
-              {opt.label}
-            </div>
-          ))}
-        </div>
+      {open && createPortal(
+        <div
+          ref={dropRef}
+          className="studio-select-dropdown"
+          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9999 }}
+        >
+          {options.length === 0 ? (
+            <div className="studio-select-option studio-select-empty">수치형 컬럼 없음</div>
+          ) : (
+            options.map((opt) => (
+              <div
+                key={opt.value}
+                className={`studio-select-option ${opt.value === value ? "active" : ""}`}
+                onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
+              >
+                <span className="opt-label-text">{opt.label}</span>
+                {opt.type && <span className={`field-type-tag field-type-${opt.type}`}>{opt.type}</span>}
+              </div>
+            ))
+          )}
+        </div>,
+        document.body,
       )}
     </div>
   );
 }
 
-const CHART_PALETTE = [
-  { fill: "rgba(0, 76, 202, 0.85)", line: "#004cca" },
+const SERIES_PALETTE = [
+  { fill: "rgba(0, 76, 202, 0.8)", line: "#004cca" },
   { fill: "rgba(16, 185, 129, 0.75)", line: "#10b981" },
   { fill: "rgba(245, 158, 11, 0.75)", line: "#f59e0b" },
+  { fill: "rgba(239, 68, 68, 0.75)", line: "#ef4444" },
+  { fill: "rgba(168, 85, 247, 0.75)", line: "#a855f7" },
+  { fill: "rgba(6, 182, 212, 0.75)", line: "#06b6d4" },
+  { fill: "rgba(132, 204, 22, 0.75)", line: "#84cc16" },
+  { fill: "rgba(249, 115, 22, 0.75)", line: "#f97316" },
 ];
 
-function ChartCanvas({ type, labels, datasets }) {
+const LIMIT_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
+
+function hexToRgba(hex, alpha = 0.8) {
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function tryParseDate(val) {
+  if (val == null || val === "") return null;
+  const s = String(val);
+  if (/^\d{1,8}$/.test(s)) return null; // 순수 숫자(ID 등) 제외
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function isDateField(rows, field) {
+  const sample = rows.slice(0, 5);
+  return sample.length > 0 && sample.every((r) => tryParseDate(r[field]) !== null);
+}
+
+function formatDateLabel(timestamp) {
+  const d = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function formatFullDate(timestamp) {
+  const d = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+function getFieldType(rows, field) {
+  if (!rows?.length) return "text";
+  const sample = rows.find((r) => r[field] != null);
+  if (!sample) return "text";
+  if (typeof sample[field] === "number") return "num";
+  if (isDateField(rows, field)) return "date";
+  return "text";
+}
+
+function aggregateRows(rows, xField, yFieldNames, groupField, mode) {
+  const keyFn = (r) => {
+    const x = String(r[xField] ?? "");
+    return groupField ? `${x}\0${String(r[groupField] ?? "")}` : x;
+  };
+  const buckets = new Map();
+  rows.forEach((r) => {
+    const k = keyFn(r);
+    if (!buckets.has(k)) buckets.set(k, []);
+    buckets.get(k).push(r);
+  });
+  return [...buckets.values()].map((grp) => {
+    const out = { ...grp[0] };
+    yFieldNames.forEach((field) => {
+      const vals = grp.map((r) => Number(r[field] || 0));
+      if (mode === "sum") out[field] = vals.reduce((a, b) => a + b, 0);
+      else if (mode === "avg") out[field] = vals.reduce((a, b) => a + b, 0) / vals.length;
+      else if (mode === "count") out[field] = grp.length;
+    });
+    return out;
+  });
+}
+
+function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) {
+  if (!rows.length || !xField || !yFields?.length) return null;
+  const isScatter = chartType === "scatter";
+
+  // 날짜 감지 및 정렬
+  const xIsDate = isDateField(rows, xField);
+  const useLinearX = xIsDate && chartType !== "bar";
+
+  let processed = xIsDate
+    ? [...rows].sort((a, b) => (tryParseDate(a[xField])?.getTime() ?? 0) - (tryParseDate(b[xField])?.getTime() ?? 0))
+    : rows;
+
+  // 집계 적용
+  if (aggregateMode && aggregateMode !== "none") {
+    const yNames = yFields.map((yf) => yf.field);
+    processed = aggregateRows(processed, xField, yNames, groupField, aggregateMode);
+    if (xIsDate) {
+      processed = processed.sort((a, b) => (tryParseDate(a[xField])?.getTime() ?? 0) - (tryParseDate(b[xField])?.getTime() ?? 0));
+    }
+  }
+
+  // 날짜 범위 (tick 포맷 결정용)
+  let dateSpanMs = 0;
+  if (xIsDate && processed.length > 1) {
+    const ts = processed.map((r) => tryParseDate(r[xField])?.getTime()).filter(Boolean);
+    dateSpanMs = Math.max(...ts) - Math.min(...ts);
+  }
+
+  if (chartType === "pie") {
+    const { field: yf0 } = yFields[0];
+    const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
+    return {
+      labels: processed.map((r) => String(r[xField] ?? "")),
+      datasets: [{
+        label: yLabel,
+        data: processed.map((r) => Number(r[yf0] || 0)),
+        backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
+      }],
+      xIsDate: false, useLinearX: false, dateSpanMs: 0,
+    };
+  }
+
+  const toXY = (r, field) =>
+    useLinearX
+      ? { x: tryParseDate(r[xField])?.getTime() ?? 0, y: Number(r[field] || 0) }
+      : Number(r[field] || 0);
+
+  let labels;
+  let mainDatasets;
+
+  if (groupField) {
+    const { field: yf0 } = yFields[0];
+    labels = useLinearX ? [] : [...new Set(processed.map((r) => String(r[xField] ?? "")))];
+    const groups = [...new Set(processed.map((r) => String(r[groupField] ?? "")))];
+    mainDatasets = groups.map((grp, i) => {
+      const pal = SERIES_PALETTE[i % SERIES_PALETTE.length];
+      const grpRows = processed.filter((r) => String(r[groupField] ?? "") === grp);
+      const data = useLinearX
+        ? grpRows.map((r) => toXY(r, yf0))
+        : labels.map((lbl) => {
+            const row = processed.find((r) => String(r[xField] ?? "") === lbl && String(r[groupField] ?? "") === grp);
+            return row != null ? Number(row[yf0] || 0) : null;
+          });
+      return {
+        label: grp, data,
+        backgroundColor: pal.fill, borderColor: pal.line,
+        borderRadius: isScatter ? 0 : 6, tension: isScatter ? 0 : 0.35,
+        fill: false, showLine: !isScatter,
+        pointRadius: 3, pointHoverRadius: isScatter ? 4 : 5,
+        pointBackgroundColor: pal.line,
+      };
+    });
+  } else {
+    labels = useLinearX ? [] : processed.map((r) => String(r[xField] ?? ""));
+    mainDatasets = yFields.map(({ field, color }) => {
+      const yLabel = allFields.find((c) => c.field === field)?.label || field;
+      return {
+        label: yLabel,
+        data: processed.map((r) => toXY(r, field)),
+        backgroundColor: hexToRgba(color, 0.75), borderColor: color,
+        borderRadius: isScatter ? 0 : 8, tension: isScatter ? 0 : 0.35,
+        fill: false, showLine: !isScatter,
+        pointRadius: 3, pointHoverRadius: isScatter ? 4 : 5,
+        pointBackgroundColor: color,
+      };
+    });
+  }
+
+  // 리밋 라인은 category 모드에서만 (linear X에서는 skip)
+  const limitDatasets = useLinearX ? [] : limits.map((lim, i) => {
+    const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
+    const data = lim.kind === "fixed"
+      ? labels.map(() => Number(lim.value))
+      : labels.map((lbl) => {
+          const row = processed.find((r) => String(r[xField] ?? "") === lbl);
+          return row ? Number(row[lim.value] || 0) : null;
+        });
+    return {
+      type: "line", label: lim.label, data,
+      borderColor: color, backgroundColor: "transparent",
+      borderDash: [6, 5], borderWidth: 2, pointRadius: 0, tension: 0.35, fill: false,
+    };
+  });
+
+  return { labels, datasets: [...mainDatasets, ...limitDatasets], xIsDate, useLinearX, dateSpanMs };
+}
+
+function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }) {
   const canvasRef = useRef(null);
 
   useEffect(() => {
     if (!canvasRef.current) return undefined;
 
     const isPie = type === "pie" || type === "doughnut";
-    const isScatter = type === "scatter";
 
     const config = {
-      type: isPie ? "doughnut" : isScatter ? "scatter" : type,
+      type: isPie ? "doughnut" : type === "scatter" ? "line" : type,
       data: { labels, datasets },
       options: {
         responsive: true,
@@ -268,27 +551,46 @@ function ChartCanvas({ type, labels, datasets }) {
         plugins: {
           legend: {
             position: isPie ? "right" : "top",
-            labels: { color: "#525252", boxWidth: 12, usePointStyle: true },
+            labels: {
+              color: "#525252",
+              boxWidth: compact ? 8 : 12,
+              usePointStyle: true,
+              font: { size: compact ? 10 : 12 },
+              padding: compact ? 8 : 12,
+            },
           },
+          tooltip: useLinearX
+            ? { callbacks: { title: (items) => items.length ? formatDateLabel(items[0].parsed.x) : "" } }
+            : {},
         },
         scales: isPie
           ? {}
           : {
               x: {
                 grid: { display: false },
-                ticks: { color: "#525252" },
-                type: isScatter ? "linear" : "category",
+                ticks: {
+                  color: "#737373",
+                  font: { size: compact ? 9 : 11 },
+                  maxRotation: 0,
+                  ...(useLinearX
+                    ? { callback: (val) => formatDateLabel(val) }
+                    : { maxTicksLimit: compact ? 6 : 10 }),
+                },
+                type: useLinearX ? "linear" : "category",
+                border: { display: false },
               },
               y: {
                 ticks: {
-                  color: "#525252",
+                  color: "#737373",
+                  font: { size: compact ? 9 : 11 },
                   callback(value) {
                     if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
                     if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
                     return value;
                   },
                 },
-                grid: { color: "rgba(229, 229, 229, 0.6)" },
+                grid: { color: "rgba(229, 229, 229, 0.5)" },
+                border: { display: false },
               },
             },
       },
@@ -296,7 +598,7 @@ function ChartCanvas({ type, labels, datasets }) {
 
     const instance = new Chart(canvasRef.current, config);
     return () => instance.destroy();
-  }, [type, labels, datasets]);
+  }, [type, labels, datasets, useLinearX, dateSpanMs, compact]);
 
   return <canvas ref={canvasRef}></canvas>;
 }
@@ -311,6 +613,11 @@ function ChartModal({ table, onClose }) {
   );
   const allFields = table?.columns || [];
 
+  const fieldOptions = useMemo(
+    () => allFields.map((c) => ({ value: c.field, label: c.label, type: getFieldType(table?.rows, c.field) })),
+    [allFields, table],
+  );
+
   const defaultX = (allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
     allFields.find((c) => c.field !== "id") ||
     allFields[0])?.field;
@@ -318,12 +625,40 @@ function ChartModal({ table, onClose }) {
 
   const [chartType, setChartType] = useState("bar");
   const [xField, setXField] = useState(defaultX);
-  const [yField, setYField] = useState(defaultY);
+  const [yFields, setYFields] = useState(
+    defaultY ? [{ field: defaultY, color: SERIES_PALETTE[0].line }] : [],
+  );
+  const [groupField, setGroupField] = useState("");
+  const [splitField, setSplitField] = useState("");
+  const [aggregateMode, setAggregateMode] = useState("none");
+
+  const handleChartTypeChange = (newType) => {
+    setChartType(newType);
+  };
+
+  const addYField = () => {
+    const used = new Set(yFields.map((yf) => yf.field));
+    const next = allFields.find((f) => !used.has(f.field));
+    if (!next) return;
+    setYFields((prev) => [
+      ...prev,
+      { field: next.field, color: SERIES_PALETTE[prev.length % SERIES_PALETTE.length].line },
+    ]);
+  };
+
+  const removeYField = (idx) => {
+    if (yFields.length <= 1) return;
+    setYFields((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const updateYFieldVal = (idx, field) =>
+    setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, field } : yf)));
+
+  const updateYFieldColor = (idx, color) =>
+    setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, color } : yf)));
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
   const [draftKind, setDraftKind] = useState("fixed");
   const [draftValue, setDraftValue] = useState("");
-
-  const LIMIT_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
 
   const addLimit = () => {
     const v = draftValue.trim();
@@ -342,70 +677,15 @@ function ChartModal({ table, onClose }) {
 
   const removeLimit = (idx) => setLimits((prev) => prev.filter((_, i) => i !== idx));
 
-  const chartData = useMemo(() => {
-    if (!table || !xField || !yField || !table.rows?.length) return null;
-    const labels = table.rows.map((r) => String(r[xField] ?? ""));
-    const yLabel = allFields.find((c) => c.field === yField)?.label || yField;
-    const palette = CHART_PALETTE[0];
+  const chartData = useMemo(
+    () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) : null),
+    [table, chartType, xField, yFields, groupField, allFields, limits, aggregateMode],
+  );
 
-    if (chartType === "pie") {
-      return {
-        labels,
-        datasets: [
-          {
-            label: yLabel,
-            data: table.rows.map((r) => Number(r[yField] || 0)),
-            backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
-          },
-        ],
-      };
-    }
-    if (chartType === "scatter") {
-      return {
-        labels: [],
-        datasets: [
-          {
-            label: `${xField} vs ${yLabel}`,
-            data: table.rows.map((r) => ({ x: Number(r[xField] || 0), y: Number(r[yField] || 0) })),
-            backgroundColor: palette.fill,
-            borderColor: palette.line,
-          },
-        ],
-      };
-    }
-    const baseDataset = {
-      label: yLabel,
-      data: table.rows.map((r) => Number(r[yField] || 0)),
-      backgroundColor: palette.fill,
-      borderColor: palette.line,
-      borderRadius: 8,
-      tension: 0.35,
-      fill: chartType === "line" ? false : undefined,
-      pointBackgroundColor: palette.line,
-    };
-
-    const limitDatasets = limits.map((lim, i) => {
-      const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
-      const data =
-        lim.kind === "fixed"
-          ? table.rows.map(() => Number(lim.value))
-          : table.rows.map((r) => Number(r[lim.value] || 0));
-      return {
-        type: "line",
-        label: lim.label,
-        data,
-        borderColor: color,
-        backgroundColor: "transparent",
-        borderDash: [6, 5],
-        borderWidth: 2,
-        pointRadius: 0,
-        tension: 0.35,
-        fill: false,
-      };
-    });
-
-    return { labels, datasets: [baseDataset, ...limitDatasets] };
-  }, [chartType, xField, yField, table, allFields, limits]);
+  const splitGroups = useMemo(
+    () => (splitField && table?.rows?.length ? [...new Set(table.rows.map((r) => String(r[splitField] ?? "")))] : null),
+    [splitField, table],
+  );
 
   if (!table) return null;
 
@@ -433,7 +713,7 @@ function ChartModal({ table, onClose }) {
                   key={t.id}
                   type="button"
                   className={`chart-type-btn ${chartType === t.id ? "active" : ""}`}
-                  onClick={() => setChartType(t.id)}
+                  onClick={() => handleChartTypeChange(t.id)}
                 >
                   <span className="material-symbols-outlined">{t.icon}</span>
                   <span>{t.label}</span>
@@ -449,14 +729,75 @@ function ChartModal({ table, onClose }) {
               icon="calendar_today"
               value={xField || ""}
               onChange={setXField}
-              options={allFields.map((c) => ({ value: c.field, label: c.label }))}
+              options={fieldOptions}
+            />
+            <div className="y-axis-label">Y-Axis</div>
+            {yFields.map((yf, i) => (
+              <div key={i} className="y-field-row">
+                <label className="y-color-btn" title="색상 선택">
+                  <span style={{ background: yf.color }} className="y-color-swatch" />
+                  <input type="color" value={yf.color} onChange={(e) => updateYFieldColor(i, e.target.value)} />
+                </label>
+                <div className="y-field-select">
+                  <StudioSelect
+                    label={`Y${i + 1}`}
+                    icon="payments"
+                    value={yf.field || ""}
+                    onChange={(val) => updateYFieldVal(i, val)}
+                    options={fieldOptions}
+                  />
+                </div>
+                {yFields.length > 1 && (
+                  <button type="button" className="y-field-remove" onClick={() => removeYField(i)}>
+                    <span className="material-symbols-outlined">close</span>
+                  </button>
+                )}
+              </div>
+            ))}
+            <button type="button" className="y-field-add" onClick={addYField}>
+              <span className="material-symbols-outlined">add</span>
+              Y 추가
+            </button>
+          </section>
+
+          {chartType !== "pie" && (
+            <section className="studio-section">
+              <label>데이터 표시</label>
+              <div className="agg-mode-row">
+                {[
+                  { id: "none", label: "원본" },
+                  { id: "sum", label: "합계" },
+                  { id: "avg", label: "평균" },
+                  { id: "count", label: "카운트" },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className={`agg-btn ${aggregateMode === m.id ? "active" : ""}`}
+                    onClick={() => setAggregateMode(m.id)}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="studio-section">
+            <label>Series</label>
+            <StudioSelect
+              label="Color By"
+              icon="palette"
+              value={groupField}
+              onChange={setGroupField}
+              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
             />
             <StudioSelect
-              label="Y-Axis"
-              icon="payments"
-              value={yField || ""}
-              onChange={setYField}
-              options={(chartType === "scatter" ? numericFields : allFields).map((c) => ({ value: c.field, label: c.label }))}
+              label="Split By"
+              icon="grid_view"
+              value={splitField}
+              onChange={setSplitField}
+              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
             />
           </section>
 
@@ -534,8 +875,29 @@ function ChartModal({ table, onClose }) {
             </div>
           </header>
           <div className="studio-chart-shell">
-            {chartData ? (
-              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} />
+            {splitGroups ? (() => {
+              const count = splitGroups.length;
+              const cols = count === 1 ? 1 : count <= 4 ? 2 : 3;
+              const itemHeight = count === 1 ? "100%" : count <= 2 ? 340 : count <= 6 ? 260 : 200;
+              return (
+                <div
+                  className="studio-split-grid"
+                  style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
+                >
+                  {splitGroups.map((grp) => {
+                    const filteredRows = table.rows.filter((r) => String(r[splitField] ?? "") === grp);
+                    const data = buildChartData({ rows: filteredRows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode });
+                    return data ? (
+                      <div key={grp} className="split-item" style={count === 1 ? { flex: 1 } : { height: itemHeight }}>
+                        <span className="split-item-title">{grp}</span>
+                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} />
+                      </div>
+                    ) : null;
+                  })}
+                </div>
+              );
+            })() : chartData ? (
+              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
             )}
@@ -559,13 +921,13 @@ function SqlCard({ sql }) {
   const displayCode = isLong && !expanded ? lines.slice(0, SQL_PREVIEW_LINES).join("\n") : formatted;
 
   const copySql = async () => {
-    await navigator.clipboard.writeText(sql);
+    await copyToClipboard(sql);
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   return (
-    <section className="sql-card card">
+    <section className={`sql-card card${isLong ? " sql-has-expand" : ""}`}>
       <div className="card-top-accent"></div>
       <div className="table-card-header sql-card-header">
         <h3>Code</h3>
@@ -955,10 +1317,7 @@ function InsightCard({ insights }) {
         <span className="material-symbols-outlined">insights</span>
         <div>
           <h4>AI Interpretation</h4>
-          <div
-            className="insight-markdown"
-            dangerouslySetInnerHTML={{ __html: marked.parse(combined) }}
-          />
+          <MarkdownContent content={combined} />
         </div>
       </div>
     </section>
@@ -1087,11 +1446,7 @@ function AssistantMessage({ message, token }) {
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
       {showRawContent ? (
-        <div
-          className="insight-markdown"
-          style={{ padding: "4px 16px 8px" }}
-          dangerouslySetInnerHTML={{ __html: marked.parse(message.content) }}
-        />
+        <MarkdownContent content={message.content} style={{ padding: "4px 16px 8px" }} />
       ) : null}
       {hasGroupContent ? (
         <div className="answer-group">
@@ -1110,7 +1465,7 @@ function AssistantMessage({ message, token }) {
   );
 }
 
-function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }) {
+function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename, onDelete }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
@@ -1136,15 +1491,15 @@ function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }
   return (
     <div
       ref={wrapRef}
-      className={`thread-item ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""}`}
+      className={`thread-item ${active ? "active" : ""} ${menuOpen ? "menu-open" : ""} ${streaming ? "streaming" : ""}`}
     >
       <button
         type="button"
         className="thread-item-main"
         onClick={() => !renaming && onSelect(thread.id)}
       >
-        <span className="material-symbols-outlined thread-icon">
-          {thread.favorite ? "star" : "chat"}
+        <span className={`material-symbols-outlined thread-icon ${streaming ? "thread-icon-spin" : ""}`}>
+          {streaming ? "sync" : thread.favorite ? "star" : "chat"}
         </span>
         <div className="thread-body">
           {renaming ? (
@@ -1238,7 +1593,7 @@ function ThreadItem({ thread, active, onSelect, onFavorite, onRename, onDelete }
   );
 }
 
-function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, onDelete, collapsed }) {
+function ThreadList({ threads, activeThreadId, streamingThreadIds, onSelect, onFavorite, onRename, onDelete, collapsed }) {
   const [expanded, setExpanded] = useState(false);
   const wrapRef = useRef(null);
 
@@ -1261,6 +1616,7 @@ function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, o
             key={thread.id}
             thread={thread}
             active={activeThreadId === thread.id}
+            streaming={streamingThreadIds?.has(thread.id) ?? false}
             onSelect={onSelect}
             onFavorite={onFavorite}
             onRename={onRename}
@@ -1294,7 +1650,7 @@ function ThreadList({ threads, activeThreadId, onSelect, onFavorite, onRename, o
               }}
             >
               <span className="material-symbols-outlined">
-                {t.favorite ? "star" : "chat"}
+                {streamingThreadIds?.has(t.id) ? "sync" : t.favorite ? "star" : "chat"}
               </span>
               <span className="title-text">{t.title}</span>
             </button>
@@ -1346,19 +1702,9 @@ function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
   const [password, setPassword] = useState("admin123");
 
   const handleSSORedirect = () => {
-    if (ssoLoginUrl) {
-      const redirect = encodeURIComponent(window.location.origin);
-      window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
-    } else {
-      // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
-      onSSOLogin({
-        token: "mock-sso-token-test-12345",
-        username: "홍길동",
-        loginid: "hong.gd",
-        sabun: "EMP001",
-        deptname: "IT개발팀",
-      });
-    }
+    if (!ssoLoginUrl) return;
+    const redirect = encodeURIComponent(window.location.origin);
+    window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
   };
 
   return (
@@ -1407,10 +1753,9 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [ssoLoginUrl, setSsoLoginUrl] = useState("");
   const [composerValue, setComposerValue] = useState("");
-  const [pendingUser, setPendingUser] = useState(null);
-  const [pendingStage, setPendingStage] = useState(null);
-  const [isStreaming, setIsStreaming] = useState(false);
-  const abortControllerRef = useRef(null);
+  // 스레드별 스트리밍 상태: { [threadId]: { pendingUser, pendingStage } }
+  const [streamingByThread, setStreamingByThread] = useState({});
+  const abortControllersRef = useRef({});
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -1449,6 +1794,13 @@ export default function App() {
   }, []);
 
   const messages = session.activeThread?.messages || [];
+
+  // 현재 활성 스레드의 스트리밍 상태 파생
+  const activeThreadId = session.activeThread?.id ?? null;
+  const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
+  const isStreaming = !!activeStreaming;
+  const pendingUser = activeStreaming?.pendingUser ?? null;
+  const pendingStage = activeStreaming?.pendingStage ?? null;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -1514,6 +1866,13 @@ export default function App() {
     composerRef.current.style.height = `${Math.min(composerRef.current.scrollHeight, 180)}px`;
   }, [composerValue]);
 
+  // 로그인 완료·New Chat·스레드 전환 시 인풋 자동 포커스
+  useEffect(() => {
+    if (session.user) {
+      composerRef.current?.focus();
+    }
+  }, [session.user, activeThreadId]);
+
   useEffect(() => {
     if (pendingUser) {
       pendingUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1539,7 +1898,12 @@ export default function App() {
         body: JSON.stringify({ token, username, loginid, sabun, deptname }),
       });
       setToken(data.token);
-      applyWorkspace(data);
+      setSession(prev => ({
+        ...prev,
+        user: data.user || prev.user,
+        threads: data.threads || prev.threads,
+        activeThread: null,
+      }));
     } catch (error) {
       setLoginError(error.message);
     }
@@ -1553,7 +1917,12 @@ export default function App() {
         body: JSON.stringify({ username, password }),
       });
       setToken(data.token);
-      applyWorkspace(data);
+      setSession(prev => ({
+        ...prev,
+        user: data.user || prev.user,
+        threads: data.threads || prev.threads,
+        activeThread: null,
+      }));
     } catch (error) {
       setLoginError(error.message);
     }
@@ -1619,13 +1988,18 @@ export default function App() {
   };
 
   const stopStreaming = () => {
-    abortControllerRef.current?.abort();
+    if (activeThreadId) {
+      abortControllersRef.current[activeThreadId]?.abort();
+      api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
+    }
   };
 
   const submitMessage = async (event) => {
     event.preventDefault();
     const content = composerValue.trim();
     if (!content || isStreaming) return;
+
+    setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
 
     // activeThread가 없으면 새 스레드 자동 생성
     let activeThread = session.activeThread;
@@ -1635,11 +2009,27 @@ export default function App() {
       activeThread = data.thread;
     }
 
-    setComposerValue("");
-    setPendingUser(content);
-    setPendingStage({ icon: "hourglass_empty", label: "요청 전송 중" });
-    setIsStreaming(true);
-    abortControllerRef.current = new AbortController();
+    const ctrl = new AbortController();
+    abortControllersRef.current[activeThread.id] = ctrl;
+    setStreamingByThread(prev => ({
+      ...prev,
+      [activeThread.id]: { pendingUser: content, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
+    }));
+
+    // 첫 질문이면 백엔드와 동일한 로직으로 제목을 즉시 낙관적 업데이트
+    if (activeThread.title === "New chat") {
+      const compact = content.replace(/\s+/g, " ").trim();
+      const derivedTitle = compact.length > 44 ? compact.slice(0, 44) + "..." : compact;
+      setSession(prev => ({
+        ...prev,
+        threads: prev.threads.map(t =>
+          t.id === activeThread.id ? { ...t, title: derivedTitle } : t
+        ),
+        activeThread: prev.activeThread?.id === activeThread.id
+          ? { ...prev.activeThread, title: derivedTitle }
+          : prev.activeThread,
+      }));
+    }
 
     try {
       const response = await fetch(
@@ -1651,7 +2041,7 @@ export default function App() {
             "X-Session-Token": session.token,
           },
           body: JSON.stringify({ content, model: selectedModel }),
-          signal: abortControllerRef.current.signal,
+          signal: ctrl.signal,
         },
       );
       if (!response.ok || !response.body) {
@@ -1677,9 +2067,19 @@ export default function App() {
             continue;
           }
           if (evt.event === "stage") {
-            setPendingStage({ icon: evt.icon, label: evt.label });
+            setStreamingByThread(prev => ({
+              ...prev,
+              [activeThread.id]: { ...prev[activeThread.id], pendingStage: { icon: evt.icon, label: evt.label } },
+            }));
           } else if (evt.event === "done") {
-            applyWorkspace({ thread: evt.thread, threads: evt.threads });
+            // activeThread를 강제 덮어쓰지 않음 - 사용자가 이동했으면 현재 위치 유지
+            setSession(prev => ({
+              ...prev,
+              threads: evt.threads || prev.threads,
+              activeThread: prev.activeThread?.id === activeThread.id
+                ? (evt.thread || prev.activeThread)
+                : prev.activeThread,
+            }));
           }
         }
       }
@@ -1693,14 +2093,24 @@ export default function App() {
           method: "POST",
           body: JSON.stringify(notePayload),
         });
-        applyWorkspace({ thread: data.thread, threads: data.threads });
+        setSession(prev => ({
+          ...prev,
+          threads: data.threads || prev.threads,
+          activeThread: prev.activeThread?.id === activeThread.id
+            ? (data.thread || prev.activeThread)
+            : prev.activeThread,
+        }));
       } catch {
         if (err.name !== "AbortError") console.error(err);
       }
     } finally {
-      setIsStreaming(false);
-      setPendingUser(null);
-      setPendingStage(null);
+      const tid = activeThread.id;
+      setStreamingByThread(prev => {
+        const next = { ...prev };
+        delete next[tid];
+        return next;
+      });
+      delete abortControllersRef.current[tid];
     }
   };
 
@@ -1777,6 +2187,7 @@ export default function App() {
             <ThreadList
               threads={session.threads}
               activeThreadId={session.activeThread?.id}
+              streamingThreadIds={new Set(Object.keys(streamingByThread))}
               onSelect={selectThread}
               onFavorite={favoriteThread}
               onRename={renameThread}
@@ -1906,13 +2317,16 @@ export default function App() {
                 })();
                 return messages.map((message, idx) =>
                   message.role === "user" ? (
-                    <div
-                      className="user-row"
-                      key={message.id}
-                      ref={idx === lastUserIdx ? lastUserRef : null}
-                    >
-                      <div className="user-bubble">{message.content}</div>
-                    </div>
+                    // pendingUser가 표시 중이면 마지막 user 메시지는 중복이므로 숨김
+                    pendingUser && idx === lastUserIdx ? null : (
+                      <div
+                        className="user-row"
+                        key={message.id}
+                        ref={idx === lastUserIdx ? lastUserRef : null}
+                      >
+                        <div className="user-bubble">{message.content}</div>
+                      </div>
+                    )
                   ) : (
                     <AssistantMessage key={message.id} message={message} token={session.token} />
                   ),
