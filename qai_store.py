@@ -29,8 +29,22 @@ def utc_now() -> str:
 
 @contextmanager
 def get_conn():
-    with get_engine().begin() as conn:
+    engine = get_engine()
+    with engine.begin() as conn:
         yield conn
+
+
+def _run_with_retry(fn):
+    """MySQL gone-away(2006/10053) 발생 시 커넥션 풀을 리셋하고 한 번 재시도."""
+    engine = get_engine()
+    try:
+        return fn()
+    except Exception as e:
+        s = str(e)
+        if "2006" in s or "gone away" in s.lower() or "10053" in s:
+            engine.dispose()
+            return fn()
+        raise
 
 
 def _col_exists(conn, table: str, column: str) -> bool:
@@ -437,26 +451,29 @@ def append_message(
     message_id = str(uuid.uuid4())
     created_at = utc_now()
     payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
-    with get_conn() as conn:
-        conn.execute(
-            text("""
-                INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
-                VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:ca)
-            """),
-            {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
-             "lid": loginid, "s": sabun, "d": deptname, "role": role,
-             "content": content, "pj": payload_json, "ca": created_at},
-        )
 
-        if role == "user":
-            cnt = conn.execute(
-                text("SELECT COUNT(*) AS cnt FROM chat_messages WHERE thread_id = :tid AND role = 'user'"),
-                {"tid": thread_id},
-            ).fetchone().cnt
-            title = derive_title(content) if cnt == 1 else None
-            _update_thread_after_message(conn, thread_id, title=title, preview=content[:120] or "User message")
-        else:
-            _update_thread_after_message(conn, thread_id, title=None, preview=content[:120] or "Assistant message")
+    def _do():
+        with get_conn() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
+                    VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:ca)
+                """),
+                {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
+                 "lid": loginid, "s": sabun, "d": deptname, "role": role,
+                 "content": content, "pj": payload_json, "ca": created_at},
+            )
+            if role == "user":
+                cnt = conn.execute(
+                    text("SELECT COUNT(*) AS cnt FROM chat_messages WHERE thread_id = :tid AND role = 'user'"),
+                    {"tid": thread_id},
+                ).fetchone().cnt
+                title = derive_title(content) if cnt == 1 else None
+                _update_thread_after_message(conn, thread_id, title=title, preview=content[:120] or "User message")
+            else:
+                _update_thread_after_message(conn, thread_id, title=None, preview=content[:120] or "Assistant message")
+
+    _run_with_retry(_do)
 
     return {
         "id": message_id,
