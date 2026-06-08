@@ -2,6 +2,23 @@ from __future__ import annotations
 import json
 import os
 import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+RESULT_DIR = Path(__file__).parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
+
+
+def _save_rows(rows: list, node: str = "sql") -> str:
+    """rows를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외)을 반환."""
+    rid = str(uuid.uuid4())
+    ts  = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    filename = f"{node}_{ts}_{rid}"
+    (RESULT_DIR / f"{filename}.json").write_text(
+        json.dumps(rows, ensure_ascii=False), encoding="utf-8"
+    )
+    return filename
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -111,80 +128,130 @@ tool_app = tool_graph.compile()
 
 # ── 2. SQL Agent ───────────────────────────────────────────────────────────────
 async def sql_agent_wrapper(state: State) -> dict:
-    ts = time.strftime("%H:%M:%S")
-    print(f"[{ts}] [sql_agent_wrapper] === SQL Agent 시작 ===")
+    """
+    Wrapper to integrate sql_agent_node with existing state format.
+    This function calls the new SQL agent node and formats the output.
+    """
+    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+    ts = time.strftime('%H:%M:%S')
+    print(f'[{ts}] [sql_agent_wrapper] === SQL Agent 시작 ===')
 
-    question           = state["messages"][-1].content
+    question = state["messages"][-1].content
+    print(f'[{ts}] [sql_agent_wrapper] 질문: {question[:100]}...')
+
     use_previous       = state.get("use_previous_result", False)
     selected_csv_paths = state.get("selected_csv_paths", [])
+    print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     if use_previous and selected_csv_paths:
+        csv_sections = []
         for idx, csv_path in enumerate(selected_csv_paths):
             if os.path.exists(csv_path):
                 try:
                     df = pd.read_excel(csv_path)
-                    print(f"[{ts}] [sql_agent_wrapper] 이전 결과 {idx+1}: {csv_path} ({df.shape})")
+                    csv_sections.append(f"### 이전 결과 {idx+1}: {csv_path}\n{df.head().to_string()}")
                 except Exception as e:
                     print(f"Warning: {csv_path} 읽기 실패 - {e}")
+        if csv_sections:
+            print(f'[{ts}] [sql_agent_wrapper] 지난 데이터 확인: {csv_sections}...')
 
-    result          = sql_agent_node({"question": question})
-    final_sql       = result.get("final_sql", "")
-    data            = result.get("data", pd.DataFrame())
-    rows, columns   = [], []
-    if data is not None and not data.empty:
+    model             = state.get("model", "GPT-OSS")
+    thread_id         = state.get("thread_id")
+    result            = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_csv_paths=selected_csv_paths)
+    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent: {result.get("final_answer", "")}...')
+
+    final_sql      = result.get("final_sql", "")
+    final_answer   = result.get("final_answer", "")
+    title          = result.get("title", "")
+    log_file_path  = result.get("log_file_path", "")
+    conclude_reason = result.get("conclude_reason", "")
+    keywords       = result.get("keywords", {})
+
+    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent({log_file_path})\n{title}\n{final_answer}\n{final_sql}\n{conclude_reason}...')
+
+    if conclude_reason == "time_limit_exceeded":
+        final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+    elif conclude_reason == "max_trial_exceeded":
+        final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+
+    data = result.get("dataframe", pd.DataFrame())
+    if data is None:
+        data = pd.DataFrame()
+    rows, columns = [], []
+    if not data.empty:
         rows    = data.to_dict(orient="records")
         columns = list(data.columns)
+
     selected_tables = result.get("selected_tables", [])
     error           = result.get("error")
 
+    print(f'[{ts}] [sql_agent_wrapper] Return data: {data.shape[0]} rows, {data.shape[1]} columns...')
+
     if error:
-        return {"messages": [AIMessage(content=f"SQL 생성 중 오류 발생: {error}")]}
+        print(f'[{ts}] [sql_agent_wrapper] 오류 발생: {error}')
+        print(result.get("traceback", ""))
+        error_answer = f"""[Generation Interrupted: SQL이 완전하지 않을 수 있음. 주의 필요]
 
-    print(f"[{ts}] [sql_agent_wrapper] 선택 테이블: {selected_tables}, rows: {len(rows)}")
+**에러 발생:**
+{error}
 
-    llm = _get_llm(state.get("model", ""))
-    explain_prompt = (
-        f"사용자 질문: {question}\n"
-        f"실행된 SQL:\n{final_sql}\n\n"
-        f"조회 결과: 총 {len(rows)}개 행, 컬럼: {', '.join(columns)}\n\n"
-        f"위 SQL 실행 결과를 한국어로 2~3문장으로 간결하게 설명해줘."
+**미완성 SQL:**
+
+```sql
+{final_sql}
+```
+
+미완성 SQL을 제공합니다. 수정하여 사용하세요."""
+        return {
+            "messages": [AIMessage(content=error_answer)],
+            "answer":   error_answer,
+            "sql":      final_sql,
+            "payload":  {
+                "status":       {"label": "Q:AI · SQL Error", "detail": f"SQL 생성 중 오류 발생 · {elapsed}s", "latency_ms": elapsed},
+                "insights":     [error_answer],
+                "sql":          final_sql,
+                "table":        None,
+                "log_file_path": str(log_file_path),
+            },
+        }
+
+    print(f'[{ts}] [sql_agent_wrapper] SQL 생성 완료')
+    print(f'[{ts}] [sql_agent_wrapper] 선택된 테이블: {selected_tables}')
+
+    result_id      = _save_rows(rows, node="sql") if rows else None
+    last_sql_summary = (
+        final_answer['answer']
+        + '\n\n[Keywords]\n' + str(keywords)
+        + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
     )
-    try:
-        resp        = await llm.ainvoke([HumanMessage(content=explain_prompt)])
-        explanation = resp.content.strip()
-    except Exception:
-        explanation = f"SQL 실행 완료: 총 {len(rows)}개 행이 조회되었습니다."
-
-    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     payload = {
-        "status": {
-            "label":      "Q:AI · SQL",
-            "detail":     f"SQL 데이터 응답 · {elapsed}s",
-            "latency_ms": elapsed,
-        },
-        "insights": [explanation],
+        "status":   {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
+        "insights": [last_sql_summary],
         "table": {
-            "title":    "쿼리 결과",
-            "subtitle": f"총 {len(rows)}개 결과",
-            "columns":  [{"field": c, "label": _col_label(c)} for c in columns],
-            "rows":     rows,
-            "csv_name": "query_result.csv",
+            "title":     title,
+            "subtitle":  f"총 {len(rows)}개 결과",
+            "columns":   [{"field": c, "label": _col_label(c)} for c in columns],
+            "result_id": result_id,
+            "csv_name":  "query_result.csv",
         },
-        "sql": final_sql,
+        "sql":           final_sql,
+        "log_file_path": str(log_file_path),
+        "keywords":      keywords,
     }
+
+    print(f'👌payload insight:{payload["insights"]} \n👌payload logfile path:{payload["log_file_path"]}')
     return {
-        "messages": [AIMessage(content=explanation)],
-        "answer":   explanation,
+        "messages": [AIMessage(content=last_sql_summary)],
+        "answer":   last_sql_summary,
         "payload":  payload,
         "rows":     rows,
         "columns":  columns,
         "sql":      final_sql,
     }
 
+
 sql_graph = StateGraph(State)
-sql_graph.add_node("agent", sql_agent_wrapper)
-sql_graph.set_entry_point("agent")
-sql_graph.add_edge("agent", END)
+sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge("agent", END)
 sql_app = sql_graph.compile()
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────────────────

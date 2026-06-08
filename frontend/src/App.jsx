@@ -1025,7 +1025,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-function TableModal({ table, onClose }) {
+function TableModal({ table, token, onClose }) {
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
@@ -1131,10 +1131,31 @@ function TableModal({ table, onClose }) {
                 Reset
               </button>
             ) : null}
-            <button type="button" className="explorer-btn" onClick={exportCsv}>
-              <span className="material-symbols-outlined">file_download</span>
-              Export CSV
-            </button>
+            {table.result_id ? (
+              <button type="button" className="explorer-btn" onClick={() => {
+                if (!token) return;
+                fetch(`/api/result/${table.result_id}/excel`, {
+                  headers: { "X-Session-Token": token },
+                })
+                  .then((res) => res.blob())
+                  .then((blob) => {
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = `${table.result_id}.xlsx`;
+                    link.click();
+                    URL.revokeObjectURL(url);
+                  });
+              }}>
+                <span className="material-symbols-outlined">file_download</span>
+                Export Excel
+              </button>
+            ) : (
+              <button type="button" className="explorer-btn" onClick={exportCsv}>
+                <span className="material-symbols-outlined">file_download</span>
+                Export CSV
+              </button>
+            )}
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
@@ -1226,29 +1247,44 @@ function TableModal({ table, onClose }) {
   );
 }
 
-function TableCard({ table }) {
+function TableCard({ table, token }) {
   const [open, setOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(false);
+  const [rows, setRows] = useState(table?.rows ?? null);
+  const [loadingRows, setLoadingRows] = useState(false);
+
+  useEffect(() => {
+    if (!table?.result_id || rows !== null) return;
+    setLoadingRows(true);
+    api(token, `/api/result/${table.result_id}`)
+      .then((data) => setRows(data))
+      .catch(() => setRows([]))
+      .finally(() => setLoadingRows(false));
+  }, [table?.result_id]);
 
   if (!table) return null;
 
-  const exportCsv = () => {
-    const lines = [
-      table.columns.map((column) => escapeCsv(column.label)).join(","),
-      ...table.rows.map((row) => table.columns.map((column) => escapeCsv(row[column.field])).join(",")),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = table.csv_name || "export.csv";
-    link.click();
-    URL.revokeObjectURL(url);
+  const safeRows = rows ?? [];
+
+  const exportExcel = () => {
+    if (!table.result_id || !token) return;
+    fetch(`/api/result/${table.result_id}/excel`, {
+      headers: { "X-Session-Token": token },
+    })
+      .then((res) => res.blob())
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `${table.result_id}.xlsx`;
+        link.click();
+        URL.revokeObjectURL(url);
+      });
   };
 
   const PREVIEW_LIMIT = 8;
-  const totalRows = table.rows.length;
-  const previewRows = table.rows.slice(0, PREVIEW_LIMIT);
+  const totalRows = safeRows.length;
+  const previewRows = safeRows.slice(0, PREVIEW_LIMIT);
   const hiddenCount = totalRows - previewRows.length;
 
   return (
@@ -1258,18 +1294,20 @@ function TableCard({ table }) {
         <div className="table-card-header">
           <div>
             <h3>{table.title}</h3>
-            <p>총 {totalRows}개의 결과</p>
+            <p>{loadingRows ? "데이터 로딩 중…" : `총 ${totalRows}개의 결과`}</p>
           </div>
           <div className="table-actions">
-            <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
+            <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={loadingRows}>
               Fullscreen
             </button>
-            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
+            <button type="button" className="secondary-button" onClick={() => setChartOpen(true)} disabled={loadingRows}>
               Chart
             </button>
-            <button type="button" className="secondary-button" onClick={exportCsv}>
-              Export CSV
-            </button>
+            {table.result_id ? (
+              <button type="button" className="secondary-button" onClick={exportExcel}>
+                Export Excel
+              </button>
+            ) : null}
           </div>
         </div>
         <div className="table-wrap">
@@ -1301,8 +1339,8 @@ function TableCard({ table }) {
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={table} onClose={() => setOpen(false)} /> : null}
-      {chartOpen ? <ChartModal table={table} onClose={() => setChartOpen(false)} /> : null}
+      {open ? <TableModal table={{...table, rows: safeRows}} token={token} onClose={() => setOpen(false)} /> : null}
+      {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );
 }
@@ -1451,7 +1489,7 @@ function AssistantMessage({ message, token }) {
       {hasGroupContent ? (
         <div className="answer-group">
           <SqlCard sql={payload.sql} />
-          <TableCard table={payload.table} />
+          <TableCard table={payload.table} token={token} />
           <InsightCard insights={payload.insights} />
         </div>
       ) : null}
