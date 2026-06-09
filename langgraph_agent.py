@@ -242,6 +242,18 @@ async def sql_agent_wrapper(state: State) -> dict:
     ] if rows else []
     result_id = _save_result(tabs, node="sql") if tabs else None
 
+    # 히스토리에 기록
+    if result_id and thread_id:
+        result_file = str(RESULT_DIR / f"{result_id}.json")
+        csv_manager.add_record(
+            file_path=result_file,
+            sql=final_sql,
+            description=title or "쿼리 결과",
+            table_name=", ".join(selected_tables) if selected_tables else "",
+            thread_id=thread_id,
+        )
+        csv_manager.trim_history(thread_id=thread_id, max_count=10)
+
     last_sql_summary = (
         final_answer['answer']
         + '\n\n[Keywords]\n' + str(keywords)
@@ -510,30 +522,22 @@ async def csv_selector(state: State) -> dict:
     question  = state["messages"][-1].content
     thread_id = state.get("thread_id", "default")
 
-    all_csv_info = csv_manager.get_all_paths(thread_id=thread_id)
-    print(f"[csv_selector] thread_id={thread_id}, 이전 결과 {len(all_csv_info)}개")
-    if not all_csv_info:
+    count = csv_manager.get_history_count(thread_id=thread_id)
+    print(f"[csv_selector] thread_id={thread_id}, 이전 결과 {count}개")
+    if count == 0:
         return {"selected_csv_paths": []}
 
-    recent    = all_csv_info[-5:]
-    hist_text = "\n".join([
-        f"[{i+1}] 경로: {info['path']}\n 테이블: {info.get('table_name','N/A')}\n SQL: {info.get('sql','N/A')[:150]}..."
-        for i, info in enumerate(recent)
-    ])
-    prompt = (
-        f"사용자 질문: {question}\n\n"
-        f"사용 가능한 이전 쿼리 결과 (최근 5개):\n{hist_text}\n\n"
-        f"위 목록 중 관련 있는 파일 경로를 최대 3개 선택하세요.\n"
-        f"JSON 배열 형식으로만 반환 (예: [\"path1.xlsx\"]). 다른 설명 없이 JSON만 출력:"
-    )
     try:
-        result         = await _llm_lite.ainvoke(prompt)
-        selected_paths = json.loads(result.content.strip())
-        if not isinstance(selected_paths, list):
-            selected_paths = []
+        selected_paths = csv_manager.select_relevant(
+            question=question,
+            top_n=3,
+            llm=_llm_lite,
+            thread_id=thread_id,
+        )
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+    print(f"[csv_selector] 선택된 경로: {selected_paths}")
     return {"selected_csv_paths": selected_paths}
 
 
