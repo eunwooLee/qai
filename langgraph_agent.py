@@ -113,6 +113,7 @@ def _record_result_history(
     table_name: str = "",
     question: str = "",
     answer: str = "",
+    tabs_summary: list | None = None,
     max_count: int = 10,
 ) -> None:
     if not (result_id and thread_id):
@@ -126,6 +127,7 @@ def _record_result_history(
         question=question,
         answer=answer,
         thread_id=thread_id,
+        tabs_summary=tabs_summary,
     )
     csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
 
@@ -162,14 +164,20 @@ async def tool_agent(state: State) -> dict:
 
     result_id   = _save_result(tabs, node="tool") if tabs else None
     thread_id   = state.get("thread_id")
-    question    = state["messages"][-1].content if state["messages"] else ""
+    human_msgs  = [m for m in state["messages"] if isinstance(m, HumanMessage)]
+    question    = human_msgs[-1].content if human_msgs else ""
     description = ", ".join(tool_names) if tool_names else "Tool 조회 결과"
+    tabs_summary = [
+        {"title": t["title"], "row_count": len(t.get("rows", [])), "columns": [c["field"] for c in t.get("columns", [])]}
+        for t in tabs
+    ]
 
     _record_result_history(
         result_id, thread_id,
         description=description,
         question=question,
         answer=answer,
+        tabs_summary=tabs_summary,
     )
 
     payload = {
