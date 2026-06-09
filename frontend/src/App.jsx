@@ -1307,25 +1307,25 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
     <>
       <section className="table-card card">
         <div className="card-top-accent"></div>
-        {tabs?.length > 1 ? (
-          <div className="table-tabs">
-            {tabs.map((t, i) => (
-              <button
-                key={i}
-                type="button"
-                className={`table-tab${i === activeTab ? " active" : ""}`}
-                onClick={() => onTabChange(i)}
-              >
-                {t.title || `결과 ${i + 1}`}
-              </button>
-            ))}
-          </div>
-        ) : null}
         <div className="table-card-header">
-          <div>
+          <div className="table-card-title">
             <h3>{table.title}</h3>
             <p>{`총 ${totalRows}개의 결과`}</p>
           </div>
+          {tabs?.length > 1 ? (
+            <div className="table-tabs">
+              {tabs.map((t, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  className={`table-tab${i === activeTab ? " active" : ""}`}
+                  onClick={() => onTabChange(i)}
+                >
+                  {t.title || `결과 ${i + 1}`}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="table-actions">
             <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
               Fullscreen
