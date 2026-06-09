@@ -28,82 +28,74 @@ class CSVHistoryManager:
                 json.dump([], f, ensure_ascii=False)
 
     def add_record(self, file_path: str, sql: str = "", description: str = "",
-                   table_name: str = "", thread_id: str = "default") -> str:
+                   table_name: str = "", thread_id: str = "default",
+                   question: str = "", answer: str = "",
+                   tabs_summary: list | None = None) -> str:
         self._ensure_history_file(thread_id)
-        history_file = self._get_history_file(thread_id)
 
         record = {
-            "path": file_path,
-            "sql": sql,
+            "path":        file_path,
+            "sql":         sql,
             "description": description,
-            "table_name": table_name,
-            "timestamp": datetime.now().isoformat(),
-            "row_count": None,
-            "columns": []
+            "table_name":  table_name,
+            "timestamp":   datetime.now().isoformat(),
+            "question":    question,
+            "answer":      answer,
         }
 
-        if os.path.exists(file_path):
-            try:
-                if file_path.endswith('.csv'):
-                    df = pd.read_csv(file_path)
-                else:
-                    df = pd.read_excel(file_path)
-                record["row_count"] = len(df)
-                record["columns"] = list(df.columns)
-            except Exception as e:
-                print(f"Warning: Could not read file {file_path}: {e}")
+        if tabs_summary is not None:
+            # tool agent: [{title, row_count, columns}, ...]
+            record["tabs_summary"] = tabs_summary
+        else:
+            # sql agent: 단일 테이블 → 파일에서 읽어 채움
+            record["row_count"] = None
+            record["columns"]   = []
+            if os.path.exists(file_path):
+                try:
+                    if file_path.endswith('.csv'):
+                        df = pd.read_csv(file_path)
+                    else:
+                        df = pd.read_excel(file_path)
+                    record["row_count"] = len(df)
+                    record["columns"]   = list(df.columns)
+                except Exception as e:
+                    print(f"Warning: Could not read file {file_path}: {e}")
 
         history = self._load_history(thread_id)
         history.append(record)
         self._save_history(history, thread_id)
-
         return file_path
 
+    def _format_record(self, item: dict) -> dict:
+        base = {
+            "path":        item["path"],
+            "sql":         item.get("sql", ""),
+            "description": item.get("description", ""),
+            "table_name":  item.get("table_name", ""),
+            "timestamp":   item.get("timestamp", ""),
+            "question":    item.get("question", ""),
+            "answer":      item.get("answer", ""),
+        }
+        if "tabs_summary" in item:
+            base["tabs_summary"] = item["tabs_summary"]
+        else:
+            base["row_count"] = item.get("row_count")
+            base["columns"]   = item.get("columns", [])
+        return base
+
     def get_all_paths(self, thread_id: str = "default") -> List[Dict]:
-        history = self._load_history(thread_id)
-        return [
-            {
-                "path": item["path"],
-                "sql": item.get("sql", ""),
-                "description": item.get("description", ""),
-                "table_name": item.get("table_name", ""),
-                "timestamp": item.get("timestamp", ""),
-                "row_count": item.get("row_count"),
-                "columns": item.get("columns", [])
-            }
-            for item in history
-        ]
+        return [self._format_record(item) for item in self._load_history(thread_id)]
 
     def get_recent_paths(self, thread_id: str = "default", limit: int = 3) -> List[Dict]:
         history = self._load_history(thread_id)
         recent = history[-limit:] if len(history) > limit else history
-        return [
-            {
-                "path": item["path"],
-                "sql": item.get("sql", ""),
-                "description": item.get("description", ""),
-                "table_name": item.get("table_name", ""),
-                "timestamp": item.get("timestamp", ""),
-                "row_count": item.get("row_count"),
-                "columns": item.get("columns", [])
-            }
-            for item in recent
-        ]
+        return [self._format_record(item) for item in recent]
 
     def get_latest_path(self, thread_id: str = "default") -> Optional[Dict]:
         history = self._load_history(thread_id)
         if not history:
             return None
-        item = history[-1]
-        return {
-            "path": item["path"],
-            "sql": item.get("sql", ""),
-            "description": item.get("description", ""),
-            "table_name": item.get("table_name", ""),
-            "timestamp": item.get("timestamp", ""),
-            "row_count": item.get("row_count"),
-            "columns": item.get("columns", [])
-        }
+        return self._format_record(history[-1])
 
     def trim_history(self, thread_id: str = "default", max_count: int = 5):
         history = self._load_history(thread_id)
