@@ -4,7 +4,7 @@ import pandas as pd
 from datetime import datetime
 from typing import List, Dict, Optional
 
-CSV_HISTORY_DIR = "csv_history_logs"
+CSV_HISTORY_DIR = "qai_csv_history"
 
 
 class CSVHistoryManager:
