@@ -1307,21 +1307,7 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
     <>
       <section className="table-card card">
         <div className="card-top-accent"></div>
-        {tabs?.length > 1 ? (
-          <div className="table-tabs">
-            {tabs.map((t, i) => (
-              <button
-                key={i}
-                type="button"
-                className={`table-tab${i === activeTab ? " active" : ""}`}
-                onClick={() => onTabChange(i)}
-              >
-                {t.title || `결과 ${i + 1}`}
-              </button>
-            ))}
-          </div>
-        ) : null}
-        <div className={`table-card-header${tabs?.length > 1 ? " has-tabs" : ""}`}>
+        <div className="table-card-header">
           <div>
             <h3>{table.title}</h3>
             <p>{`총 ${totalRows}개의 결과`}</p>
@@ -1340,6 +1326,20 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
             ) : null}
           </div>
         </div>
+        {tabs?.length > 1 ? (
+          <div className="table-tabs">
+            {tabs.map((t, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`table-tab${i === activeTab ? " active" : ""}`}
+                onClick={() => onTabChange(i)}
+              >
+                {t.title || `결과 ${i + 1}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="table-wrap">
           <table>
             <thead>

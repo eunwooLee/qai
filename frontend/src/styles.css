@@ -1242,10 +1242,19 @@ button {
   background: linear-gradient(90deg, var(--primary), var(--primary-strong));
 }
 
+.table-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px 16px;
+}
+
 .table-tabs {
   display: flex;
   gap: 4px;
-  padding: 14px 20px 0;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--outline);
 }
 
 .table-tab {
@@ -1269,24 +1278,11 @@ button {
 }
 
 .table-tab.active {
-  background: var(--surface);
+  background: #fff;
   color: var(--primary);
   font-weight: 600;
   border-color: var(--outline);
-  border-bottom-color: var(--surface);
-}
-
-.table-card-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 20px 24px 16px;
-}
-
-.table-card-header.has-tabs {
-  border-top: 1px solid var(--outline);
-  padding-top: 16px;
+  border-bottom-color: #fff;
 }
 
 .table-card-header h3,
