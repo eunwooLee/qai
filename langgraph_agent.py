@@ -133,6 +133,22 @@ async def tool_agent(state: State) -> dict:
 
     result_id = _save_result(tabs, node="tool") if tabs else None
 
+    thread_id = state.get("thread_id")
+    question  = state["messages"][-1].content if state["messages"] else ""
+
+    if result_id and thread_id:
+        result_file = str(RESULT_DIR / f"{result_id}.json")
+        csv_manager.add_record(
+            file_path=result_file,
+            sql="",
+            description="Tool 조회 결과",
+            table_name="",
+            question=question,
+            answer=answer,
+            thread_id=thread_id,
+        )
+        csv_manager.trim_history(thread_id=thread_id, max_count=10)
+
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
