@@ -9,14 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-
-class _SafeEncoder(json.JSONEncoder):
-    def default(self, o: Any) -> Any:
-        if hasattr(o, "isoformat"):
-            return o.isoformat()
-        if isinstance(o, Decimal):
-            return float(o)
-        return super().default(o)
+from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 from sqlalchemy import text
 
