@@ -131,12 +131,14 @@ async def tool_agent(state: State) -> dict:
             except (json.JSONDecodeError, TypeError):
                 pass
 
+    result_id = _save_result(tabs, node="tool") if tabs else None
+
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
     }
-    if tabs:
-        payload["tabs"] = tabs
+    if result_id:
+        payload["result_id"] = result_id
     return {"messages": [response], "answer": answer, "payload": payload}
 
 tool_graph = StateGraph(State)
