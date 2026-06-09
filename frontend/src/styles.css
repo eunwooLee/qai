@@ -1245,9 +1245,9 @@ button {
 .table-card-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-end;
   gap: 16px;
-  padding: 20px 24px 16px;
+  padding: 24px 28px 18px;
 }
 
 .table-tabs {
