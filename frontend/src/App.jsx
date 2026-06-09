@@ -1097,7 +1097,9 @@ function TableModal({ table, token, onClose }) {
     const link = document.createElement("a");
     link.href = url;
     link.download = table.csv_name || "export.csv";
+    document.body.appendChild(link);
     link.click();
+    document.body.removeChild(link);
     URL.revokeObjectURL(url);
   };
 
