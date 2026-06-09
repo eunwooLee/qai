@@ -12,11 +12,21 @@ _MOCK_LOT_DB = {
 }
 
 
-def _df_to_tab(df: pd.DataFrame, title: str) -> dict:
-    """pandas DataFrame을 table tab 형식으로 변환."""
-    columns = [{"field": str(c), "label": str(c)} for c in df.columns]
-    rows = df.to_dict(orient="records")
-    return {"title": title, "columns": columns, "rows": rows}
+def _summary_to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
+    """
+    {title: DataFrame} 형태의 dict를 tabs 리스트로 변환.
+    빈 DataFrame은 건너뜀.
+    """
+    tabs = []
+    for title, df in summary.items():
+        if df is None or df.empty:
+            continue
+        tabs.append({
+            "title":   title,
+            "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
+            "rows":    df.to_dict(orient="records"),
+        })
+    return tabs
 
 
 @tool
@@ -36,19 +46,29 @@ def get_lot_info(lot_id: str) -> str:
 
     d = _MOCK_LOT_DB[key]
 
-    # ── 실제 코드에서는 get_lot_info_from_DB(root_lot_id_str, call_table_list) 결과를 여기에 ──
-    summary_df = pd.DataFrame({
-        "LOT ID":    [key],
-        "상태":      [d["status"]],
-        "제품":      [d["product"]],
-        "공정 단계": [d["step"]],
-        "수량 (장)": [d["qty"]],
-        "불량률 (%)": [d["defect_rate"]],
-    })
+    # ── 실제 코드에서는 get_lot_info_from_DB() 결과로 교체 ──────────────────
+    # summary = {
+    #     "부적합":      tmp_alps_data,
+    #     "불발통":      tmp_bbt_data,
+    #     "SPC INTLK":  tmp_spc_intlk_data,
+    #     ...
+    # }
+    summary = {
+        "LOT 기본 정보": pd.DataFrame({
+            "LOT ID":    [key],
+            "상태":      [d["status"]],
+            "제품":      [d["product"]],
+            "공정 단계": [d["step"]],
+            "수량 (장)": [d["qty"]],
+            "불량률 (%)": [d["defect_rate"]],
+        }),
+    }
+    # ────────────────────────────────────────────────────────────────────────
 
-    tabs = [_df_to_tab(summary_df, f"LOT 조회 결과 · {key}")]
+    tabs = _summary_to_tabs(summary)
 
     return json.dumps({
-        "content": f"LOT {key} 조회 완료. 상태: {d['status']}, 제품: {d['product']}, 공정: {d['step']}, 수량: {d['qty']}장, 불량률: {d['defect_rate']}%",
+        "content": f"LOT {key} 조회 완료. {len(tabs)}개 테이블 반환.",
         "tabs": tabs,
     }, ensure_ascii=False)
+
