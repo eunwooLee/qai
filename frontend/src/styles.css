@@ -1242,70 +1242,58 @@ button {
   background: linear-gradient(90deg, var(--primary), var(--primary-strong));
 }
 
-.table-card-header {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  padding: 0 24px;
-  border-bottom: 1px solid var(--outline);
-  min-height: 58px;
-}
-
-.table-card-title {
-  flex-shrink: 0;
-  padding-right: 24px;
-}
-
-.table-card-title h3,
-.table-card-title p {
-  margin: 0;
-}
-
-.table-card-title h3 {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text);
-}
-
-.table-card-title p {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-
 .table-tabs {
   display: flex;
-  align-items: stretch;
-  gap: 0;
-  flex: 1;
-  height: 100%;
-  align-self: stretch;
+  gap: 4px;
+  padding: 12px 16px 0;
+  border-bottom: 1px solid var(--border);
 }
 
 .table-tab {
-  position: relative;
-  padding: 0 16px;
+  padding: 6px 14px;
   border: none;
+  border-radius: 6px 6px 0 0;
   background: transparent;
-  color: var(--text-soft);
+  color: var(--text-secondary);
   cursor: pointer;
   font-size: 13px;
   font-weight: 500;
-  white-space: nowrap;
-  transition: color 0.15s;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
+  transition: background 0.15s, color 0.15s;
 }
 
 .table-tab:hover {
-  color: var(--text);
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .table-tab.active {
-  color: var(--primary);
-  font-weight: 600;
-  border-bottom-color: var(--primary);
+  background: var(--accent);
+  color: #fff;
+}
+
+.table-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  padding: 24px 28px 18px;
+}
+
+.table-card-header h3,
+.table-card-header p {
+  margin: 0;
+}
+
+.table-card-header h3 {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.table-card-header p {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--text-soft);
 }
 
 .sql-card-header {
@@ -1357,24 +1345,22 @@ button {
 
 .table-actions {
   display: flex;
-  gap: 6px;
-  margin-left: auto;
-  flex-shrink: 0;
+  gap: 8px;
 }
 
 .secondary-button,
 .ghost-action {
-  padding: 6px 12px;
-  border-radius: 8px;
-  background: var(--surface-mid);
-  color: var(--text-soft);
-  font-size: 12.5px;
-  font-weight: 500;
-  transition: background 0.15s, color 0.15s;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--surface-strong);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.15s;
 }
 
 .table-actions .secondary-button:hover {
-  background: var(--surface-strong);
+  background: #dcdcdc;
   color: var(--text);
 }
 
