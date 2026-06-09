@@ -104,6 +104,32 @@ def _col_label(field: str) -> str:
 _tool_list = [calculator, get_lot_info]
 _tool_node  = ToolNode(_tool_list)
 
+def _record_result_history(
+    result_id: str,
+    thread_id: str,
+    *,
+    description: str = "",
+    sql: str = "",
+    table_name: str = "",
+    question: str = "",
+    answer: str = "",
+    max_count: int = 10,
+) -> None:
+    if not (result_id and thread_id):
+        return
+    result_file = str(RESULT_DIR / f"{result_id}.json")
+    csv_manager.add_record(
+        file_path=result_file,
+        sql=sql,
+        description=description,
+        table_name=table_name,
+        question=question,
+        answer=answer,
+        thread_id=thread_id,
+    )
+    csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
+
+
 SYSTEM_PROMPT_TOOL = (
     "너는 한국어로만 대답하는 최고의 Tool Agent다. "
     "사용자 요청에 맞는 Tool을 골라 사용하고, 항상 정확하고 자신감 있게 한국어로 답변한다."
@@ -136,18 +162,12 @@ async def tool_agent(state: State) -> dict:
     thread_id = state.get("thread_id")
     question  = state["messages"][-1].content if state["messages"] else ""
 
-    if result_id and thread_id:
-        result_file = str(RESULT_DIR / f"{result_id}.json")
-        csv_manager.add_record(
-            file_path=result_file,
-            sql="",
-            description="Tool 조회 결과",
-            table_name="",
-            question=question,
-            answer=answer,
-            thread_id=thread_id,
-        )
-        csv_manager.trim_history(thread_id=thread_id, max_count=10)
+    _record_result_history(
+        result_id, thread_id,
+        description="Tool 조회 결과",
+        question=question,
+        answer=answer,
+    )
 
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
@@ -267,16 +287,12 @@ async def sql_agent_wrapper(state: State) -> dict:
     result_id = _save_result(tabs, node="sql") if tabs else None
 
     # 히스토리에 기록
-    if result_id and thread_id:
-        result_file = str(RESULT_DIR / f"{result_id}.json")
-        csv_manager.add_record(
-            file_path=result_file,
-            sql=final_sql,
-            description=title or "쿼리 결과",
-            table_name=", ".join(selected_tables) if selected_tables else "",
-            thread_id=thread_id,
-        )
-        csv_manager.trim_history(thread_id=thread_id, max_count=10)
+    _record_result_history(
+        result_id, thread_id,
+        sql=final_sql,
+        description=title or "쿼리 결과",
+        table_name=", ".join(selected_tables) if selected_tables else "",
+    )
 
     last_sql_summary = (
         final_answer['answer']
