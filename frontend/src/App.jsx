@@ -1321,7 +1321,7 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
             ))}
           </div>
         ) : null}
-        <div className="table-card-header">
+        <div className={`table-card-header${tabs?.length > 1 ? " has-tabs" : ""}`}>
           <div>
             <h3>{table.title}</h3>
             <p>{`총 ${totalRows}개의 결과`}</p>
