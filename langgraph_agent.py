@@ -148,8 +148,11 @@ async def tool_agent(state: State) -> dict:
     answer  = response.content
 
     tabs = []
+    tool_names = []
     for m in state["messages"]:
         if isinstance(m, ToolMessage):
+            if m.name:
+                tool_names.append(m.name)
             try:
                 data = json.loads(m.content)
                 if isinstance(data, dict) and data.get("tabs"):
@@ -157,14 +160,14 @@ async def tool_agent(state: State) -> dict:
             except (json.JSONDecodeError, TypeError):
                 pass
 
-    result_id = _save_result(tabs, node="tool") if tabs else None
-
-    thread_id = state.get("thread_id")
-    question  = state["messages"][-1].content if state["messages"] else ""
+    result_id   = _save_result(tabs, node="tool") if tabs else None
+    thread_id   = state.get("thread_id")
+    question    = state["messages"][-1].content if state["messages"] else ""
+    description = ", ".join(tool_names) if tool_names else "Tool 조회 결과"
 
     _record_result_history(
         result_id, thread_id,
-        description="Tool 조회 결과",
+        description=description,
         question=question,
         answer=answer,
     )
