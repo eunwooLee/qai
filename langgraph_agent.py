@@ -117,23 +117,8 @@ SYSTEM_PROMPT_TOOL = (
     "사용자 요청에 맞는 Tool을 골라 사용하고, 항상 정확하고 자신감 있게 한국어로 답변한다."
 )
 
-def _collect_tabs_from_messages(messages: list) -> list:
-    """ToolMessage 중 JSON {"tabs": [...]} 형식을 반환한 것들에서 tabs를 수집."""
-    from langchain_core.messages import ToolMessage
-    tabs = []
-    for m in messages:
-        if not isinstance(m, ToolMessage):
-            continue
-        try:
-            data = json.loads(m.content)
-            if isinstance(data, dict) and data.get("tabs"):
-                tabs.extend(data["tabs"])
-        except (json.JSONDecodeError, TypeError):
-            pass
-    return tabs
-
-
 async def tool_agent(state: State) -> dict:
+    from langchain_core.messages import ToolMessage
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
@@ -143,7 +128,17 @@ async def tool_agent(state: State) -> dict:
         return {"messages": [response]}
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
-    tabs    = _collect_tabs_from_messages(messages + [response])
+
+    tabs = []
+    for m in state["messages"]:
+        if isinstance(m, ToolMessage):
+            try:
+                data = json.loads(m.content)
+                if isinstance(data, dict) and data.get("tabs"):
+                    tabs.extend(data["tabs"])
+            except (json.JSONDecodeError, TypeError):
+                pass
+
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
