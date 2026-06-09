@@ -1025,7 +1025,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-function TableModal({ table, token, onClose }) {
+function TableModal({ table, onExcelDownload, onClose }) {
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
@@ -1087,22 +1087,6 @@ function TableModal({ table, token, onClose }) {
 
   if (!table) return null;
 
-  const exportCsv = () => {
-    const lines = [
-      table.columns.map((c) => escapeCsv(c.label)).join(","),
-      ...processed.map((row) => table.columns.map((c) => escapeCsv(row[c.field])).join(",")),
-    ];
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = table.csv_name || "export.csv";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
   const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
   const activeFilters = Object.keys(filters).length;
   const hasAdjustments = sorts.length > 0 || activeFilters > 0;
@@ -1133,35 +1117,12 @@ function TableModal({ table, token, onClose }) {
                 Reset
               </button>
             ) : null}
-            {table.result_id ? (
-              <button type="button" className="explorer-btn" onClick={() => {
-                if (!token) return;
-                fetch(`/api/result/${table.result_id}/excel`, {
-                  headers: { "X-Session-Token": token },
-                })
-                  .then((res) => {
-                    if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
-                    return res.blob();
-                  })
-                  .then((blob) => {
-                    const url = URL.createObjectURL(blob);
-                    const link = document.createElement("a");
-                    link.href = url;
-                    link.download = `${table.result_id}.xlsx`;
-                    link.click();
-                    URL.revokeObjectURL(url);
-                  })
-                  .catch(() => alert("파일이 만기가 되었습니다."));
-              }}>
+            {onExcelDownload ? (
+              <button type="button" className="explorer-btn" onClick={onExcelDownload}>
                 <span className="material-symbols-outlined">file_download</span>
                 Export Excel
               </button>
-            ) : (
-              <button type="button" className="explorer-btn" onClick={exportCsv}>
-                <span className="material-symbols-outlined">file_download</span>
-                Export CSV
-              </button>
-            )}
+            ) : null}
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
@@ -1408,7 +1369,7 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={{...table, rows: safeRows}} token={token} onClose={() => setOpen(false)} /> : null}
+      {open ? <TableModal table={{...table, rows: safeRows}} onExcelDownload={onExcelDownload} onClose={() => setOpen(false)} /> : null}
       {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );
