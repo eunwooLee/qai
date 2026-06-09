@@ -1,33 +1,53 @@
-"""테스트용 mock LOT 조회 도구"""
+"""LOT 정보 조회 도구"""
+import json
+import pandas as pd
 from langchain_core.tools import tool
+from pydantic import BaseModel
 
-_MOCK_LOT_DB = {
-    "LOT001": {"status": "진행중", "product": "반도체A", "step": "노광",    "qty": 25, "defect_rate": 0.3},
-    "LOT002": {"status": "완료",   "product": "반도체B", "step": "검사",    "qty": 50, "defect_rate": 0.1},
-    "LOT003": {"status": "대기",   "product": "반도체C", "step": "증착",    "qty": 30, "defect_rate": 0.0},
-    "LOT004": {"status": "진행중", "product": "반도체A", "step": "식각",    "qty": 20, "defect_rate": 0.5},
-    "LOT005": {"status": "홀드",   "product": "반도체D", "step": "CMP",     "qty": 15, "defect_rate": 1.2},
-}
+# from tools.lot_utils import extract_root_lot_id, get_lot_info_from_DB  # 실제 import
 
 
-@tool
-def get_lot_info(lot_id: str) -> str:
-    """LOT ID로 반도체 LOT의 현재 상태, 제품, 공정 단계, 수량, 불량률 정보를 조회합니다.
+class LotInfoArgs(BaseModel):
+    input_root_lot_id: str
+    call_table_list: list
 
-    Args:
-        lot_id: 조회할 LOT ID (예: LOT001)
+
+def _summary_to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
     """
-    key = lot_id.strip().upper()
-    if key in _MOCK_LOT_DB:
-        d = _MOCK_LOT_DB[key]
-        return (
-            f"[LOT 조회 결과]\n"
-            f"  LOT ID    : {key}\n"
-            f"  상태      : {d['status']}\n"
-            f"  제품      : {d['product']}\n"
-            f"  공정 단계 : {d['step']}\n"
-            f"  수량      : {d['qty']} 장\n"
-            f"  불량률    : {d['defect_rate']}%"
-        )
-    available = ", ".join(_MOCK_LOT_DB.keys())
-    return f"LOT '{lot_id}'를 찾을 수 없습니다. 테스트 데이터: {available}"
+    {title: DataFrame} 형태의 dict를 tabs 리스트로 변환.
+    빈 DataFrame은 건너뜀.
+    """
+    tabs = []
+    for title, df in summary.items():
+        if df is None or df.empty:
+            continue
+        tabs.append({
+            "title":   title,
+            "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
+            "rows":    df.to_dict(orient="records"),
+        })
+    return tabs
+
+
+@tool(args_schema=LotInfoArgs)
+def get_lot_info(input_root_lot_id: str, call_table_list: list) -> str:
+    """Lot 이름으로 Lot정보를 조회하여 반환 합니다."""
+    print("검색 대상 LOT : ", input_root_lot_id)
+
+    if not input_root_lot_id:
+        return json.dumps({"content": "LOT ID가 입력되지 않았습니다.", "tabs": []}, ensure_ascii=False)
+
+    root_lot_id_str, status, tmp_message = extract_root_lot_id(input_root_lot_id)
+
+    if status != 'yes':
+        return json.dumps({"content": f"Lot 조회에 실패했습니다. {tmp_message}", "tabs": []}, ensure_ascii=False)
+
+    lot_info: dict[str, pd.DataFrame] = get_lot_info_from_DB(root_lot_id_str, call_table_list)
+    tabs = _summary_to_tabs(lot_info)
+
+    return json.dumps({
+        "content": f"**추출된 ROOT LOT ID**: {root_lot_id_str}. {len(tabs)}개 테이블 반환.",
+        "tabs": tabs,
+    }, ensure_ascii=False)
+
+

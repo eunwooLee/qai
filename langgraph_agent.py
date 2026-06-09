@@ -10,15 +10,7 @@ RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
 
-from decimal import Decimal
-
-class _SafeEncoder(json.JSONEncoder):
-    def default(self, o):
-        if hasattr(o, "isoformat"):
-            return o.isoformat()
-        if isinstance(o, Decimal):
-            return float(o)
-        return super().default(o)
+from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
 def _save_result(tabs: list[dict], node: str = "sql") -> str:
@@ -118,6 +110,7 @@ SYSTEM_PROMPT_TOOL = (
 )
 
 async def tool_agent(state: State) -> dict:
+    from langchain_core.messages import ToolMessage
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
@@ -127,10 +120,23 @@ async def tool_agent(state: State) -> dict:
         return {"messages": [response]}
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
+
+    tabs = []
+    for m in state["messages"]:
+        if isinstance(m, ToolMessage):
+            try:
+                data = json.loads(m.content)
+                if isinstance(data, dict) and data.get("tabs"):
+                    tabs.extend(data["tabs"])
+            except (json.JSONDecodeError, TypeError):
+                pass
+
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
     }
+    if tabs:
+        payload["tabs"] = tabs
     return {"messages": [response], "answer": answer, "payload": payload}
 
 tool_graph = StateGraph(State)
