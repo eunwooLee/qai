@@ -66,51 +66,36 @@ class CSVHistoryManager:
         self._save_history(history, thread_id)
         return file_path
 
+    def _format_record(self, item: dict) -> dict:
+        base = {
+            "path":        item["path"],
+            "sql":         item.get("sql", ""),
+            "description": item.get("description", ""),
+            "table_name":  item.get("table_name", ""),
+            "timestamp":   item.get("timestamp", ""),
+            "question":    item.get("question", ""),
+            "answer":      item.get("answer", ""),
+        }
+        if "tabs_summary" in item:
+            base["tabs_summary"] = item["tabs_summary"]
+        else:
+            base["row_count"] = item.get("row_count")
+            base["columns"]   = item.get("columns", [])
+        return base
+
     def get_all_paths(self, thread_id: str = "default") -> List[Dict]:
-        history = self._load_history(thread_id)
-        return [
-            {
-                "path": item["path"],
-                "sql": item.get("sql", ""),
-                "description": item.get("description", ""),
-                "table_name": item.get("table_name", ""),
-                "timestamp": item.get("timestamp", ""),
-                "row_count": item.get("row_count"),
-                "columns": item.get("columns", [])
-            }
-            for item in history
-        ]
+        return [self._format_record(item) for item in self._load_history(thread_id)]
 
     def get_recent_paths(self, thread_id: str = "default", limit: int = 3) -> List[Dict]:
         history = self._load_history(thread_id)
         recent = history[-limit:] if len(history) > limit else history
-        return [
-            {
-                "path": item["path"],
-                "sql": item.get("sql", ""),
-                "description": item.get("description", ""),
-                "table_name": item.get("table_name", ""),
-                "timestamp": item.get("timestamp", ""),
-                "row_count": item.get("row_count"),
-                "columns": item.get("columns", [])
-            }
-            for item in recent
-        ]
+        return [self._format_record(item) for item in recent]
 
     def get_latest_path(self, thread_id: str = "default") -> Optional[Dict]:
         history = self._load_history(thread_id)
         if not history:
             return None
-        item = history[-1]
-        return {
-            "path": item["path"],
-            "sql": item.get("sql", ""),
-            "description": item.get("description", ""),
-            "table_name": item.get("table_name", ""),
-            "timestamp": item.get("timestamp", ""),
-            "row_count": item.get("row_count"),
-            "columns": item.get("columns", [])
-        }
+        return self._format_record(history[-1])
 
     def trim_history(self, thread_id: str = "default", max_count: int = 5):
         history = self._load_history(thread_id)
