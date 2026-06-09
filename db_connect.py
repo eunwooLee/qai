@@ -8,6 +8,10 @@ from settings import settings
 _engine: Engine | None = None
 
 
+def get_engine_eve() -> Engine:
+    return get_engine()
+
+
 def get_engine() -> Engine:
     global _engine
     if _engine is None:

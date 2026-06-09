@@ -13,7 +13,7 @@ from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 from sqlalchemy import text
 
-from db_connect import get_engine
+from db_connect import get_engine_eve
 
 
 def utc_now() -> str:
@@ -22,14 +22,14 @@ def utc_now() -> str:
 
 @contextmanager
 def get_conn():
-    engine = get_engine()
+    engine = get_engine_eve()
     with engine.begin() as conn:
         yield conn
 
 
 def _run_with_retry(fn):
     """MySQL gone-away(2006/10053) 발생 시 커넥션 풀을 리셋하고 한 번 재시도."""
-    engine = get_engine()
+    engine = get_engine_eve()
     try:
         return fn()
     except Exception as e:
@@ -166,7 +166,7 @@ def init_db() -> None:
     ]
 
     # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
-    with get_engine().connect() as conn:
+    with get_engine_eve().connect() as conn:
         for stmt in ddl_statements:
             conn.execute(text(stmt))
             conn.commit()
