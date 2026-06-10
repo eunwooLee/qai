@@ -2959,8 +2959,37 @@ tbody tr:last-child td {
 }
 
 .explorer-tabs {
+  display: flex;
   background: var(--surface);
-  padding-top: 3px;
+  border-bottom: 1px solid var(--outline);
+  padding: 0 28px;
+  flex-shrink: 0;
+}
+
+.explorer-tab {
+  padding: 0 18px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.explorer-tab:hover {
+  color: var(--text);
+}
+
+.explorer-tab.active {
+  color: var(--primary);
+  font-weight: 600;
+  border-bottom-color: var(--primary);
 }
 
 .explorer-controls {

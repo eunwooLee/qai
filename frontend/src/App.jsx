@@ -1135,12 +1135,12 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
         </header>
 
         {tabs?.length > 1 ? (
-          <div className="table-tabs explorer-tabs">
+          <div className="explorer-tabs">
             {tabs.map((t, i) => (
               <button
                 key={i}
                 type="button"
-                className={`table-tab${i === activeTab ? " active" : ""}`}
+                className={`explorer-tab${i === activeTab ? " active" : ""}`}
                 onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); }}
               >
                 {t.title || `결과 ${i + 1}`}
