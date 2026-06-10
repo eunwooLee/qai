@@ -1254,13 +1254,12 @@ button {
   display: block;
   overflow: hidden;
   padding: 0;
-  border-bottom: 1px solid var(--outline);
 }
 
 .table-tab {
   padding: 10px 14px 10px 18px;
   background: var(--surface-strong);
-  color: var(--text-soft);
+  color: var(--text-muted);
   cursor: pointer;
   font-size: 13px;
   font-weight: 500;
@@ -1308,7 +1307,7 @@ button {
 
 .table-tab.active {
   top: -3px;
-  background: #fff;
+  background: var(--surface-mid);
   color: var(--primary);
   font-weight: 600;
   z-index: 3;
@@ -1316,7 +1315,7 @@ button {
 }
 
 .table-tab.active::after {
-  border-bottom-color: #fff;
+  border-bottom-color: var(--surface-mid);
 }
 
 .table-card-header h3,
