@@ -2958,6 +2958,11 @@ tbody tr:last-child td {
   margin: 0 4px;
 }
 
+.explorer-tabs {
+  background: var(--surface);
+  padding-top: 3px;
+}
+
 .explorer-controls {
   display: flex;
   align-items: center;
