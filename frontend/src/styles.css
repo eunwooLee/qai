@@ -1296,7 +1296,6 @@ button {
   top: 0;
   left: 100%;
   z-index: 1;
-  transition: border-bottom 0.3s ease;
 }
 
 .table-tab:first-child {
