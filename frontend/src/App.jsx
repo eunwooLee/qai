@@ -1034,7 +1034,6 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
   const [openMenu, setOpenMenu] = useState(null);
 
   const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
-  console.log('[TableModal] tabs:', tabs, 'tabs.length:', tabs?.length, 'activeTab:', activeTab);
 
   const setColumnSort = (field, dir) => {
     setSorts((prev) => {
@@ -1104,7 +1103,7 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
               <span className="material-symbols-outlined">table_chart</span>
               <span>Explorer Mode</span>
             </div>
-            <h1>{currentTable.title || "Data Explorer"}</h1>
+            <h1>{currentTable.title || (tabs?.length > 1 ? `결과 ${activeTab + 1}` : "Data Explorer")}</h1>
           </div>
           <div className="explorer-actions">
             {hasAdjustments ? (

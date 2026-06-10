@@ -2964,6 +2964,7 @@ tbody tr:last-child td {
   border-bottom: 1px solid var(--outline);
   padding: 0 28px;
   flex-shrink: 0;
+  margin-bottom: 8px;
 }
 
 .explorer-tab {
@@ -3061,7 +3062,7 @@ tbody tr:last-child td {
 }
 
 .explorer-table-wrap {
-  flex: 1;
+  flex: 0 1 auto;
   overflow: auto;
   margin: 0 32px;
   background: #fff;
