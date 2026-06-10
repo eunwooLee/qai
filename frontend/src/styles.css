@@ -1266,7 +1266,7 @@ button {
   padding: 0 12px 0 18px;
   height: 38px;
   line-height: 38px;
-  background-color: rgba(103, 118, 140, 0.45);
+  background-color: rgba(160, 174, 192, 1);
   color: rgba(255, 255, 255, 0.9);
   width: max-content;
   float: left;
@@ -1291,7 +1291,7 @@ button {
   width: 0;
   height: 0;
   border-right: 18px solid transparent;
-  border-bottom: 38px solid rgba(103, 118, 140, 0.45);
+  border-bottom: 38px solid rgba(160, 174, 192, 1);
   position: absolute;
   top: 0;
   left: 100%;
