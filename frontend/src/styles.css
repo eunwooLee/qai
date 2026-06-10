@@ -1252,26 +1252,33 @@ button {
 
 .table-tabs {
   display: block;
-  overflow: visible;
-  padding: 0;
-  margin-bottom: -3px;
+  padding: 3px 0 0 0;
+}
+
+.table-tabs::after {
+  content: '';
+  display: block;
+  clear: both;
 }
 
 .table-tab {
-  padding: 10px 14px 10px 18px;
-  background: rgba(103, 118, 140, 1);
+  padding: 10px 12px 10px 18px;
+  background-color: rgba(103, 118, 140, 1);
   color: rgba(255, 255, 255, 0.65);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
+  width: max-content;
   float: left;
   margin-left: -1px;
   position: relative;
   z-index: 0;
   top: 0;
   border: none;
-  border-radius: 0;
-  transition: top 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: top 0.4s ease,
+    color 0.4s ease,
+    background-color 0.4s ease,
+    border-top-left-radius 0.4s ease;
 }
 
 .table-tab::after {
@@ -1279,13 +1286,13 @@ button {
   display: block;
   width: 0;
   height: 0;
-  border-right: 16px solid transparent;
-  border-bottom: 42px solid rgba(103, 118, 140, 1);
+  border-right: 18px solid transparent;
+  border-bottom: 41px solid rgba(103, 118, 140, 1);
   position: absolute;
   top: 0;
   left: 100%;
   z-index: 1;
-  transition: border-bottom-color 0.2s ease;
+  transition: border-bottom 0.4s ease;
 }
 
 .table-tab:first-child {
@@ -1293,22 +1300,27 @@ button {
   border-top-left-radius: 5px;
 }
 
+.table-tab:focus {
+  outline: none;
+}
+
 .table-tab:hover {
   top: -3px;
-  background: var(--primary-soft);
+  background-color: var(--primary-soft);
   color: var(--primary);
   z-index: 2;
   border-top-left-radius: 5px;
 }
 
 .table-tab:hover::after {
-  border-bottom-color: var(--primary-soft);
+  border-right: 18px solid transparent;
+  border-bottom: 41px solid var(--primary-soft);
   z-index: 2;
 }
 
 .table-tab.active {
   top: -3px;
-  background: var(--surface-mid);
+  background-color: var(--surface-mid);
   color: var(--primary);
   font-weight: 600;
   z-index: 3;
@@ -1316,7 +1328,8 @@ button {
 }
 
 .table-tab.active::after {
-  border-bottom-color: var(--surface-mid);
+  border-right: 18px solid transparent;
+  border-bottom: 41px solid var(--surface-mid);
 }
 
 .table-card-header h3,
