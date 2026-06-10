@@ -1332,7 +1332,8 @@ button {
   border-top-left-radius: 5px;
 }
 
-.table-tab.active::after {
+.table-tab.active::after,
+.table-tab.active:hover::after {
   border-right: 18px solid transparent;
   border-bottom: 41px solid var(--surface-mid);
 }
