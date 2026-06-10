@@ -1034,6 +1034,7 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
   const [openMenu, setOpenMenu] = useState(null);
 
   const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
+  console.log('[TableModal] tabs:', tabs, 'tabs.length:', tabs?.length, 'activeTab:', activeTab);
 
   const setColumnSort = (field, dir) => {
     setSorts((prev) => {
