@@ -1252,14 +1252,15 @@ button {
 
 .table-tabs {
   display: block;
-  overflow: hidden;
+  overflow: visible;
   padding: 0;
+  margin-bottom: -3px;
 }
 
 .table-tab {
   padding: 10px 14px 10px 18px;
-  background: var(--surface-strong);
-  color: var(--text-muted);
+  background: rgba(103, 118, 140, 1);
+  color: rgba(255, 255, 255, 0.65);
   cursor: pointer;
   font-size: 13px;
   font-weight: 500;
@@ -1279,7 +1280,7 @@ button {
   width: 0;
   height: 0;
   border-right: 16px solid transparent;
-  border-bottom: 42px solid var(--surface-strong);
+  border-bottom: 42px solid rgba(103, 118, 140, 1);
   position: absolute;
   top: 0;
   left: 100%;
