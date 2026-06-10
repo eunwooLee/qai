@@ -1277,10 +1277,11 @@ button {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: top 0.4s ease,
-    color 0.4s ease,
-    background-color 0.4s ease,
-    border-top-left-radius 0.4s ease;
+  transition: margin-top 0.3s ease,
+    height 0.3s ease,
+    color 0.3s ease,
+    background-color 0.3s ease,
+    border-top-left-radius 0.3s ease;
 }
 
 .table-tab::after {
@@ -1307,7 +1308,8 @@ button {
 }
 
 .table-tab:hover {
-  top: -3px;
+  margin-top: -3px;
+  height: 41px;
   background-color: var(--primary-soft);
   color: var(--primary);
   z-index: 2;
@@ -1316,12 +1318,13 @@ button {
 
 .table-tab:hover::after {
   border-right: 18px solid transparent;
-  border-bottom: 38px solid var(--primary-soft);
+  border-bottom: 41px solid var(--primary-soft);
   z-index: 2;
 }
 
 .table-tab.active {
-  top: -3px;
+  margin-top: -3px;
+  height: 41px;
   background-color: var(--surface-mid);
   color: var(--primary);
   font-weight: 600;
@@ -1331,7 +1334,7 @@ button {
 
 .table-tab.active::after {
   border-right: 18px solid transparent;
-  border-bottom: 38px solid var(--surface-mid);
+  border-bottom: 41px solid var(--surface-mid);
 }
 
 .table-card-header h3,
