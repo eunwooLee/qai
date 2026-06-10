@@ -1266,8 +1266,8 @@ button {
   padding: 0 12px 0 18px;
   height: 38px;
   line-height: 38px;
-  background-color: rgba(103, 118, 140, 1);
-  color: rgba(255, 255, 255, 0.65);
+  background-color: rgba(160, 174, 192, 1);
+  color: rgba(255, 255, 255, 0.9);
   width: max-content;
   float: left;
   margin-left: -1px;
@@ -1291,7 +1291,7 @@ button {
   width: 0;
   height: 0;
   border-right: 18px solid transparent;
-  border-bottom: 38px solid rgba(103, 118, 140, 1);
+  border-bottom: 38px solid rgba(160, 174, 192, 1);
   position: absolute;
   top: 0;
   left: 100%;
@@ -2871,8 +2871,8 @@ tbody tr:last-child td {
 
 .explorer-modal {
   position: relative;
-  width: min(1320px, 100%);
-  height: calc(100vh - 48px);
+  width: min(1600px, 100%);
+  height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--bg);
@@ -2893,7 +2893,7 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
   color: var(--primary);
 }
 
@@ -2956,6 +2956,41 @@ tbody tr:last-child td {
   height: 28px;
   background: rgba(229, 229, 229, 0.6);
   margin: 0 4px;
+}
+
+.explorer-tabs {
+  display: flex;
+  background: var(--surface);
+  border-bottom: 1px solid var(--outline);
+  padding: 0 28px;
+  flex-shrink: 0;
+  margin-bottom: 15px;
+}
+
+.explorer-tab {
+  padding: 0 18px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.explorer-tab:hover {
+  color: var(--text);
+}
+
+.explorer-tab.active {
+  color: var(--primary);
+  font-weight: 600;
+  border-bottom-color: var(--primary);
 }
 
 .explorer-controls {
@@ -3027,7 +3062,7 @@ tbody tr:last-child td {
 }
 
 .explorer-table-wrap {
-  flex: 1;
+  flex: 0 1 auto;
   overflow: auto;
   margin: 0 32px;
   background: #fff;

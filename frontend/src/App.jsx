@@ -1025,12 +1025,15 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-function TableModal({ table, onExcelDownload, onClose }) {
+function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
+  const [activeTab, setActiveTab] = useState(initialTab ?? 0);
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
   const [filters, setFilters] = useState({});
   const [openMenu, setOpenMenu] = useState(null);
+
+  const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
 
   const setColumnSort = (field, dir) => {
     setSorts((prev) => {
@@ -1050,12 +1053,12 @@ function TableModal({ table, onExcelDownload, onClose }) {
   };
 
   const processed = useMemo(() => {
-    if (!table) return [];
-    let rows = table.rows;
+    if (!currentTable) return [];
+    let rows = currentTable.rows;
     const globalQ = search.trim().toLowerCase();
     if (globalQ) {
       rows = rows.filter((r) =>
-        table.columns.some((c) => String(r[c.field] ?? "").toLowerCase().includes(globalQ)),
+        currentTable.columns.some((c) => String(r[c.field] ?? "").toLowerCase().includes(globalQ)),
       );
     }
     const filterEntries = Object.entries(filters);
@@ -1083,9 +1086,9 @@ function TableModal({ table, onExcelDownload, onClose }) {
       });
     }
     return rows;
-  }, [table, search, sorts, filters]);
+  }, [currentTable, search, sorts, filters]);
 
-  if (!table) return null;
+  if (!currentTable) return null;
 
   const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
   const activeFilters = Object.keys(filters).length;
@@ -1100,7 +1103,7 @@ function TableModal({ table, onExcelDownload, onClose }) {
               <span className="material-symbols-outlined">table_chart</span>
               <span>Explorer Mode</span>
             </div>
-            <h1>{table.title || "Data Explorer"}</h1>
+            <h1>{currentTable.title || (tabs?.length > 1 ? `결과 ${activeTab + 1}` : "Data Explorer")}</h1>
           </div>
           <div className="explorer-actions">
             {hasAdjustments ? (
@@ -1131,6 +1134,20 @@ function TableModal({ table, onExcelDownload, onClose }) {
           </div>
         </header>
 
+        {tabs?.length > 1 ? (
+          <div className="explorer-tabs">
+            {tabs.map((t, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`explorer-tab${i === activeTab ? " active" : ""}`}
+                onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); }}
+              >
+                {t.title || `결과 ${i + 1}`}
+              </button>
+            ))}
+          </div>
+        ) : null}
         <div className="explorer-controls">
           <div className="explorer-search">
             <span className="material-symbols-outlined">search</span>
@@ -1163,7 +1180,7 @@ function TableModal({ table, onExcelDownload, onClose }) {
           <table className="explorer-table">
             <thead>
               <tr>
-                {table.columns.map((column) => {
+                {currentTable.columns.map((column) => {
                   const idx = sortIndexOf(column.field);
                   return (
                     <th key={column.field}>
@@ -1192,7 +1209,7 @@ function TableModal({ table, onExcelDownload, onClose }) {
             <tbody>
               {processed.map((row, rowIndex) => (
                 <tr key={row.id || rowIndex}>
-                  {table.columns.map((column) => (
+                  {currentTable.columns.map((column) => (
                     <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
                   ))}
                 </tr>
@@ -1203,7 +1220,7 @@ function TableModal({ table, onExcelDownload, onClose }) {
 
         <footer className="explorer-footer">
           <span>
-            Showing <strong>{processed.length}</strong> of {table.rows.length} rows
+            Showing <strong>{processed.length}</strong> of {currentTable.rows.length} rows
             {search ? ` · search "${search}"` : ""}
             {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
             {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
@@ -1369,7 +1386,7 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={{...table, rows: safeRows}} onExcelDownload={onExcelDownload} onClose={() => setOpen(false)} /> : null}
+      {open ? <TableModal table={{...table, rows: safeRows}} tabs={tabs} initialTab={activeTab} onExcelDownload={onExcelDownload} onClose={() => setOpen(false)} /> : null}
       {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );
