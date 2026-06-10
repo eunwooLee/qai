@@ -2871,8 +2871,8 @@ tbody tr:last-child td {
 
 .explorer-modal {
   position: relative;
-  width: min(1320px, 100%);
-  height: calc(100vh - 48px);
+  width: min(1600px, 100%);
+  height: calc(100vh - 32px);
   display: flex;
   flex-direction: column;
   background: var(--bg);
