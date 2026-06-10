@@ -1310,6 +1310,7 @@ button {
 .table-tab:not(.active):hover {
   margin-top: -3px;
   height: 41px;
+  line-height: 41px;
   background-color: var(--primary-soft);
   color: var(--primary);
   z-index: 2;
@@ -1325,6 +1326,7 @@ button {
 .table-tab.active {
   margin-top: -3px;
   height: 41px;
+  line-height: 41px;
   background-color: var(--surface-mid);
   color: var(--primary);
   font-weight: 600;
