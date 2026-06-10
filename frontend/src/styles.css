@@ -1251,92 +1251,40 @@ button {
 }
 
 .table-tabs {
-  display: block;
-  padding: 3px 0 0 0;
+  display: flex;
   background: var(--surface);
-}
-
-.table-tabs::after {
-  content: '';
-  display: block;
-  clear: both;
+  border-bottom: 1px solid var(--outline);
+  padding: 0;
+  flex-shrink: 0;
 }
 
 .table-tab {
-  padding: 0 12px 0 18px;
-  height: 38px;
-  line-height: 38px;
-  background-color: rgba(103, 118, 140, 1);
-  color: rgba(255, 255, 255, 0.65);
-  width: max-content;
-  float: left;
-  margin-left: -1px;
-  position: relative;
-  z-index: 0;
-  top: 0;
+  padding: 0 18px;
+  height: 40px;
   border: none;
+  background: transparent;
+  color: var(--text-soft);
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: margin-top 0.3s ease,
-    height 0.3s ease,
-    color 0.3s ease,
-    background-color 0.3s ease,
-    border-top-left-radius 0.3s ease;
-}
-
-.table-tab::after {
-  content: '';
-  display: block;
-  width: 0;
-  height: 0;
-  border-right: 18px solid transparent;
-  border-bottom: 38px solid rgba(103, 118, 140, 1);
-  position: absolute;
-  top: 0;
-  left: 100%;
-  z-index: 1;
-}
-
-.table-tab:first-child {
-  margin-left: 0;
-  border-top-left-radius: 5px;
+  white-space: nowrap;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  transition: color 0.15s;
 }
 
 .table-tab:focus {
   outline: none;
 }
 
-.table-tab:not(.active):hover {
-  margin-top: -3px;
-  height: 41px;
-  line-height: 41px;
-  background-color: var(--primary-soft);
-  color: var(--primary);
-  z-index: 2;
-  border-top-left-radius: 5px;
-}
-
-.table-tab:not(.active):hover::after {
-  border-right: 18px solid transparent;
-  border-bottom: 41px solid var(--primary-soft);
-  z-index: 2;
+.table-tab:hover {
+  color: var(--text);
 }
 
 .table-tab.active {
-  margin-top: -3px;
-  height: 41px;
-  line-height: 41px;
-  background-color: var(--surface-mid);
   color: var(--primary);
   font-weight: 600;
-  z-index: 3;
-  border-top-left-radius: 5px;
-}
-
-.table-tab.active::after {
-  border-right: 18px solid transparent;
-  border-bottom: 41px solid var(--surface-mid);
+  border-bottom-color: var(--primary);
 }
 
 .table-card-header h3,
