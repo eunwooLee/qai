@@ -1307,7 +1307,7 @@ button {
   outline: none;
 }
 
-.table-tab:hover {
+.table-tab:not(.active):hover {
   margin-top: -3px;
   height: 41px;
   background-color: var(--primary-soft);
@@ -1316,7 +1316,7 @@ button {
   border-top-left-radius: 5px;
 }
 
-.table-tab:hover::after {
+.table-tab:not(.active):hover::after {
   border-right: 18px solid transparent;
   border-bottom: 41px solid var(--primary-soft);
   z-index: 2;
@@ -1332,8 +1332,7 @@ button {
   border-top-left-radius: 5px;
 }
 
-.table-tab.active::after,
-.table-tab.active:hover::after {
+.table-tab.active::after {
   border-right: 18px solid transparent;
   border-bottom: 41px solid var(--surface-mid);
 }
