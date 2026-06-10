@@ -2893,7 +2893,7 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 4px;
+  margin-bottom: 10px;
   color: var(--primary);
 }
 
