@@ -522,3 +522,16 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         )
     except ImportError:
         raise HTTPException(status_code=501, detail="openpyxl not installed")
+
+
+_DOCS_DIR = Path(__file__).resolve().parent / "docs"
+
+@app.get("/api/docs/{filename}")
+def get_doc(filename: str, x_session_token: Optional[str] = Header(default=None)):
+    current_user(x_session_token)
+    if ".." in filename or "/" in filename or "\\" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    path = _DOCS_DIR / filename
+    if not path.exists() or path.suffix != ".md":
+        raise HTTPException(status_code=404, detail="Document not found")
+    return JSONResponse({"content": path.read_text(encoding="utf-8")})

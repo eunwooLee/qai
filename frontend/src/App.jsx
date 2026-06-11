@@ -1231,6 +1231,47 @@ function AlertModal({ message, onClose }) {
   );
 }
 
+function DocumentModal({ token, onClose }) {
+  const [content, setContent] = useState(null);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    api(token, "/api/docs/guide.md")
+      .then((data) => setContent(data.content))
+      .catch(() => setError("문서를 불러올 수 없습니다."));
+  }, [token]);
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="explorer-modal"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: "760px", width: "90vw", maxHeight: "85vh", display: "flex", flexDirection: "column" }}
+      >
+        <div className="explorer-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>menu_book</span>
+            <span>사용 가이드</span>
+          </div>
+          <button type="button" className="icon-button" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <div style={{ padding: "24px", overflowY: "auto", flex: 1 }}>
+          {error ? (
+            <p style={{ color: "var(--text-muted)" }}>{error}</p>
+          ) : content === null ? (
+            <p style={{ color: "var(--text-muted)" }}>불러오는 중...</p>
+          ) : (
+            <MarkdownContent content={content} />
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
   const [loading, setLoading] = useState(false);
@@ -1835,6 +1876,7 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
+  const [docOpen, setDocOpen] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("qai_model", selectedModel);
@@ -2266,7 +2308,7 @@ export default function App() {
           </div>
 
           <div className="sidebar-footer">
-            <button className="meta-link" type="button">
+            <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
               <span>Documentation</span>
             </button>
@@ -2417,6 +2459,7 @@ export default function App() {
       </div>
 
       {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
+      {docOpen ? <DocumentModal token={session.token} onClose={() => setDocOpen(false)} /> : null}
     </>
   );
 }
