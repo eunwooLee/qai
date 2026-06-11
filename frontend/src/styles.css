@@ -1615,6 +1615,7 @@ tbody tr:last-child td {
   padding: 6px 10px;
   border: 1px solid var(--outline);
   text-align: left;
+  white-space: nowrap;
 }
 
 .insight-markdown th {
