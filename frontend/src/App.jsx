@@ -1247,9 +1247,19 @@ function DocumentModal({ onClose }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="chart-studio" onClick={(e) => e.stopPropagation()} style={{ overflow: "visible" }}>
-        {/* 왼쪽 사이드바 — 페이지 탭 */}
-        <div className="studio-sidebar" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "min(1400px, 95vw)", height: "calc(100vh - 48px)",
+          display: "flex", background: "var(--bg)", borderRadius: "20px",
+          overflow: "hidden", boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
+        }}
+      >
+        {/* 왼쪽 사이드바 */}
+        <div style={{
+          width: "240px", flexShrink: 0, padding: "28px 20px",
+          borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
+        }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
             <span style={{ fontWeight: 700, fontSize: "16px", color: "var(--text)" }}>Documentation</span>
             <button type="button" className="icon-button" onClick={onClose}>
@@ -1279,7 +1289,7 @@ function DocumentModal({ onClose }) {
         </div>
 
         {/* 오른쪽 콘텐츠 */}
-        <div className="studio-canvas" style={{ flex: 1, overflow: "auto", padding: "32px 40px" }}>
+        <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
           <MarkdownContent content={current.content} />
         </div>
       </div>
