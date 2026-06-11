@@ -1279,7 +1279,7 @@ function DocumentModal({ onClose }) {
         </div>
 
         {/* 오른쪽 콘텐츠 */}
-        <div className="studio-canvas" style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
+        <div className="studio-canvas" style={{ flex: 1, overflow: "auto", padding: "32px 40px" }}>
           <MarkdownContent content={current.content} />
         </div>
       </div>
