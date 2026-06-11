@@ -249,7 +249,7 @@ async def sql_agent_wrapper(state: State) -> dict:
         data = pd.DataFrame()
     rows, columns = [], []
     if not data.empty:
-        rows    = data.to_dict(orient="records")
+        rows    = data.replace({float('inf'): None, float('-inf'): None}).where(data.notna(), None).to_dict(orient="records")
         columns = list(data.columns)
 
     selected_tables = result.get("selected_tables", [])

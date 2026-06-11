@@ -21,10 +21,11 @@ def _summary_to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
     for title, df in summary.items():
         if df is None or df.empty:
             continue
+        clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
         tabs.append({
             "title":   title,
             "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
-            "rows":    df.to_dict(orient="records"),
+            "rows":    clean.to_dict(orient="records"),
         })
     return tabs
 
