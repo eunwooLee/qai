@@ -1231,40 +1231,67 @@ function AlertModal({ message, onClose }) {
   );
 }
 
+const DOC_PAGES = [
+  { key: "guide", label: "사용 가이드", icon: "menu_book", file: "guide.md" },
+  { key: "data",  label: "사용 가능 데이터", icon: "database", file: "data.md" },
+];
+
 function DocumentModal({ token, onClose }) {
-  const [content, setContent] = useState(null);
-  const [error, setError] = useState(null);
+  const [activePage, setActivePage] = useState("guide");
+  const [pages, setPages] = useState({});
 
   useEffect(() => {
     if (!token) return;
-    api(token, "/api/docs/guide.md")
-      .then((data) => setContent(data.content))
-      .catch(() => setError("문서를 불러올 수 없습니다."));
+    DOC_PAGES.forEach(({ key, file }) => {
+      api(token, `/api/docs/${file}`)
+        .then((data) => setPages((prev) => ({ ...prev, [key]: { content: data.content } })))
+        .catch(() => setPages((prev) => ({ ...prev, [key]: { error: true } })));
+    });
   }, [token]);
+
+  const current = pages[activePage];
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="explorer-modal"
-        onClick={(e) => e.stopPropagation()}
-        style={{ maxWidth: "760px", width: "90vw", maxHeight: "85vh", display: "flex", flexDirection: "column" }}
-      >
-        <div className="explorer-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>menu_book</span>
-            <span>사용 가이드</span>
+      <div className="chart-studio" onClick={(e) => e.stopPropagation()}>
+        {/* 왼쪽 사이드바 — 페이지 탭 */}
+        <div className="studio-sidebar" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
+            <span style={{ fontWeight: 700, fontSize: "16px", color: "var(--text)" }}>Documentation</span>
+            <button type="button" className="icon-button" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+            </button>
           </div>
-          <button type="button" className="icon-button" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
+          <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {DOC_PAGES.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setActivePage(p.key)}
+                style={{
+                  display: "flex", alignItems: "center", gap: "10px",
+                  padding: "10px 14px", borderRadius: "10px", border: "none",
+                  background: activePage === p.key ? "var(--accent-soft, rgba(99,102,241,0.12))" : "transparent",
+                  color: activePage === p.key ? "var(--accent, #6366f1)" : "var(--text-muted)",
+                  fontWeight: activePage === p.key ? 600 : 400,
+                  fontSize: "14px", cursor: "pointer", textAlign: "left", transition: "all .15s",
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>{p.icon}</span>
+                {p.label}
+              </button>
+            ))}
+          </nav>
         </div>
-        <div style={{ padding: "24px", overflowY: "auto", flex: 1 }}>
-          {error ? (
-            <p style={{ color: "var(--text-muted)" }}>{error}</p>
-          ) : content === null ? (
+
+        {/* 오른쪽 콘텐츠 */}
+        <div className="studio-canvas" style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
+          {!current ? (
             <p style={{ color: "var(--text-muted)" }}>불러오는 중...</p>
+          ) : current.error ? (
+            <p style={{ color: "var(--text-muted)" }}>문서를 불러올 수 없습니다.</p>
           ) : (
-            <MarkdownContent content={content} />
+            <MarkdownContent content={current.content} />
           )}
         </div>
       </div>
