@@ -5,8 +5,8 @@ import Chart from "chart.js/auto";
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-import guideMarkdown from "./guide.md?raw";
-import dataMarkdown from "./data.md?raw";
+import guideMarkdown from "./docs/guide.md?raw";
+import dataMarkdown from "./docs/data.md?raw";
 
 marked.setOptions({ breaks: true });
 
