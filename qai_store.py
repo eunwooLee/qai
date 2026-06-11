@@ -366,11 +366,11 @@ def update_thread(
 
 def delete_thread(user_id: str, thread_id: str) -> bool:
     with get_conn() as conn:
+        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), {"tid": thread_id})
         result = conn.execute(
             text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"),
             {"tid": thread_id, "uid": user_id},
         )
-        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), {"tid": thread_id})
     return result.rowcount > 0
 
 

@@ -5,6 +5,8 @@ import Chart from "chart.js/auto";
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
+import guideMarkdown from "./docs/guide.md?raw";
+import dataMarkdown from "./docs/data.md?raw";
 
 marked.setOptions({ breaks: true });
 
@@ -114,7 +116,11 @@ function MarkdownContent({ content, style }) {
         seg.type === "code" ? (
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
-          <div key={i} dangerouslySetInnerHTML={{ __html: marked.parse(seg.value) }} />
+          <div key={i} dangerouslySetInnerHTML={{
+            __html: marked.parse(seg.value)
+              .split("<table>").join('<div class="table-scroll-wrap"><table>')
+              .split("</table>").join("</table></div>")
+          }} />
         )
       )}
     </div>
@@ -139,7 +145,9 @@ function api(token, path, options = {}) {
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.detail || "Request failed.");
+      const err = new Error(payload.detail || "Request failed.");
+      err.status = response.status;
+      throw err;
     }
     return response.json();
   });
@@ -1248,6 +1256,74 @@ function AlertModal({ message, onClose }) {
   );
 }
 
+const DOC_PAGES = [
+  { key: "guide", label: "사용 가이드", icon: "menu_book", content: guideMarkdown },
+  { key: "data",  label: "사용 가능 데이터", icon: "database", content: dataMarkdown },
+];
+
+function DocumentModal({ onClose }) {
+  const [activePage, setActivePage] = useState("guide");
+
+  const current = DOC_PAGES.find((p) => p.key === activePage);
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          position: "relative",
+          width: "min(1400px, 95vw)", height: "calc(100vh - 48px)",
+          display: "flex", background: "var(--bg)", borderRadius: "20px",
+          overflow: "hidden", boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
+        }}
+      >
+        {/* X 버튼 — 오른쪽 상단 */}
+        <button type="button" className="icon-button" onClick={onClose}
+          style={{ position: "absolute", top: "20px", right: "20px", zIndex: 1 }}>
+          <span className="material-symbols-outlined">close</span>
+        </button>
+
+        {/* 왼쪽 사이드바 */}
+        <div style={{
+          width: "240px", flexShrink: 0, padding: "28px 20px",
+          borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
+        }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
+            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
+            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
+          </div>
+          <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
+            {DOC_PAGES.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setActivePage(p.key)}
+                style={{
+                  display: "flex", alignItems: "center", gap: "10px",
+                  padding: "10px 14px", borderRadius: "10px", border: "none",
+                  background: activePage === p.key ? "var(--accent-soft, rgba(99,102,241,0.12))" : "transparent",
+                  color: activePage === p.key ? "var(--accent, #6366f1)" : "var(--text-muted)",
+                  fontWeight: activePage === p.key ? 600 : 400,
+                  fontSize: "14px", cursor: "pointer", textAlign: "left", transition: "all .15s",
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>{p.icon}</span>
+                {p.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+
+        {/* 오른쪽 콘텐츠 */}
+        <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
+          <MarkdownContent content={current.content} />
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
   const [loading, setLoading] = useState(false);
@@ -1852,6 +1928,7 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
+  const [docOpen, setDocOpen] = useState(false);
 
   useEffect(() => {
     localStorage.setItem("qai_model", selectedModel);
@@ -2283,7 +2360,7 @@ export default function App() {
           </div>
 
           <div className="sidebar-footer">
-            <button className="meta-link" type="button">
+            <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
               <span>Documentation</span>
             </button>
@@ -2434,6 +2511,7 @@ export default function App() {
       </div>
 
       {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
+      {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
 }
