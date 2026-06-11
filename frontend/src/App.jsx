@@ -1236,6 +1236,7 @@ function DocumentModal({ token, onClose }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (!token) return;
     api(token, "/api/docs/guide.md")
       .then((data) => setContent(data.content))
       .catch(() => setError("문서를 불러올 수 없습니다."));
