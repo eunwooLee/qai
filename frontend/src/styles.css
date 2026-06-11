@@ -1603,7 +1603,8 @@ tbody tr:last-child td {
 }
 
 .insight-markdown table {
-  width: 100%;
+  width: auto;
+  max-width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   margin: 8px 0;

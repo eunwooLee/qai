@@ -1250,21 +1250,27 @@ function DocumentModal({ onClose }) {
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
+          position: "relative",
           width: "min(1400px, 95vw)", height: "calc(100vh - 48px)",
           display: "flex", background: "var(--bg)", borderRadius: "20px",
           overflow: "hidden", boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
         }}
       >
+        {/* X 버튼 — 오른쪽 상단 */}
+        <button type="button" className="icon-button" onClick={onClose}
+          style={{ position: "absolute", top: "16px", right: "16px", zIndex: 1 }}>
+          <span className="material-symbols-outlined">close</span>
+        </button>
+
         {/* 왼쪽 사이드바 */}
         <div style={{
           width: "240px", flexShrink: 0, padding: "28px 20px",
           borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
         }}>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
+            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #6366f1)" }}>menu_book</span>
             <span style={{ fontWeight: 700, fontSize: "16px", color: "var(--text)" }}>Documentation</span>
-            <button type="button" className="icon-button" onClick={onClose}>
-              <span className="material-symbols-outlined">close</span>
-            </button>
+          </div>
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
             {DOC_PAGES.map((p) => (
