@@ -116,7 +116,12 @@ function MarkdownContent({ content, style }) {
         seg.type === "code" ? (
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
-          <div key={i} dangerouslySetInnerHTML={{ __html: marked.parse(seg.value) }} />
+          <div key={i} dangerouslySetInnerHTML={{
+            __html: marked.parse(seg.value).replace(
+              /<table>/g,
+              '<div class="table-scroll-wrap"><table>'
+            ).replace(/<\/table>/g, "</table></div>")
+          }} />
         )
       )}
     </div>
