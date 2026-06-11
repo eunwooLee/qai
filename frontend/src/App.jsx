@@ -117,10 +117,9 @@ function MarkdownContent({ content, style }) {
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
-            __html: marked.parse(seg.value).replace(
-              /<table>/g,
-              '<div class="table-scroll-wrap"><table>'
-            ).replace(/<\/table>/g, "</table></div>")
+            __html: marked.parse(seg.value)
+              .split("<table>").join('<div class="table-scroll-wrap"><table>')
+              .split("</table>").join("</table></div>")
           }} />
         )
       )}
@@ -1275,7 +1274,6 @@ function DocumentModal({ onClose }) {
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
             <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
             <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
-          </div>
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
             {DOC_PAGES.map((p) => (
