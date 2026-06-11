@@ -139,7 +139,9 @@ function api(token, path, options = {}) {
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.detail || "Request failed.");
+      const err = new Error(payload.detail || "Request failed.");
+      err.status = response.status;
+      throw err;
     }
     return response.json();
   });
@@ -1991,9 +1993,12 @@ export default function App() {
         }));
       })
       .catch((error) => {
-        localStorage.removeItem("qai_token");
-        setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
-        if (error?.message && error.message !== "Request failed.") {
+        // 401만 세션 만료로 처리, 네트워크/서버 오류는 무시
+        if (error?.status === 401) {
+          localStorage.removeItem("qai_token");
+          setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+        }
+        if (error?.message && error.message !== "Request failed." && error.message !== "Invalid or expired session.") {
           setLoginError(error.message);
         }
       });
