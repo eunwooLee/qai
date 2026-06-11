@@ -5,6 +5,8 @@ import Chart from "chart.js/auto";
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
+import guideMarkdown from "./guide.md?raw";
+import dataMarkdown from "./data.md?raw";
 
 marked.setOptions({ breaks: true });
 
@@ -1234,24 +1236,14 @@ function AlertModal({ message, onClose }) {
 }
 
 const DOC_PAGES = [
-  { key: "guide", label: "사용 가이드", icon: "menu_book", file: "guide.md" },
-  { key: "data",  label: "사용 가능 데이터", icon: "database", file: "data.md" },
+  { key: "guide", label: "사용 가이드", icon: "menu_book", content: guideMarkdown },
+  { key: "data",  label: "사용 가능 데이터", icon: "database", content: dataMarkdown },
 ];
 
-function DocumentModal({ token, onClose }) {
+function DocumentModal({ onClose }) {
   const [activePage, setActivePage] = useState("guide");
-  const [pages, setPages] = useState({});
 
-  useEffect(() => {
-    if (!token) return;
-    DOC_PAGES.forEach(({ key, file }) => {
-      api(token, `/api/docs/${file}`)
-        .then((data) => setPages((prev) => ({ ...prev, [key]: { content: data.content } })))
-        .catch(() => setPages((prev) => ({ ...prev, [key]: { error: true } })));
-    });
-  }, [token]);
-
-  const current = pages[activePage];
+  const current = DOC_PAGES.find((p) => p.key === activePage);
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
@@ -1288,13 +1280,7 @@ function DocumentModal({ token, onClose }) {
 
         {/* 오른쪽 콘텐츠 */}
         <div className="studio-canvas" style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
-          {!current ? (
-            <p style={{ color: "var(--text-muted)" }}>불러오는 중...</p>
-          ) : current.error ? (
-            <p style={{ color: "var(--text-muted)" }}>문서를 불러올 수 없습니다.</p>
-          ) : (
-            <MarkdownContent content={current.content} />
-          )}
+          <MarkdownContent content={current.content} />
         </div>
       </div>
     </div>,
@@ -1993,12 +1979,9 @@ export default function App() {
         }));
       })
       .catch((error) => {
-        // 401만 세션 만료로 처리, 네트워크/서버 오류는 무시
-        if (error?.status === 401) {
-          localStorage.removeItem("qai_token");
-          setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
-        }
-        if (error?.message && error.message !== "Request failed." && error.message !== "Invalid or expired session.") {
+        localStorage.removeItem("qai_token");
+        setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+        if (error?.message && error.message !== "Request failed.") {
           setLoginError(error.message);
         }
       });
@@ -2492,7 +2475,7 @@ export default function App() {
       </div>
 
       {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
-      {docOpen ? <DocumentModal token={session.token} onClose={() => setDocOpen(false)} /> : null}
+      {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
 }
