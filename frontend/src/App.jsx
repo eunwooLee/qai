@@ -1258,7 +1258,7 @@ function DocumentModal({ onClose }) {
       >
         {/* X 버튼 — 오른쪽 상단 */}
         <button type="button" className="icon-button" onClick={onClose}
-          style={{ position: "absolute", top: "16px", right: "16px", zIndex: 1 }}>
+          style={{ position: "absolute", top: "20px", right: "20px", zIndex: 1 }}>
           <span className="material-symbols-outlined">close</span>
         </button>
 
@@ -1268,8 +1268,8 @@ function DocumentModal({ onClose }) {
           borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
         }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #6366f1)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "16px", color: "var(--text)" }}>Documentation</span>
+            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
+            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
           </div>
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
