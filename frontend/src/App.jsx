@@ -1247,7 +1247,7 @@ function DocumentModal({ onClose }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="chart-studio" onClick={(e) => e.stopPropagation()}>
+      <div className="chart-studio" onClick={(e) => e.stopPropagation()} style={{ overflow: "visible" }}>
         {/* 왼쪽 사이드바 — 페이지 탭 */}
         <div className="studio-sidebar" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "28px" }}>
