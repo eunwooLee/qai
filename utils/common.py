@@ -1,18 +1,39 @@
+import json
+import uuid
 import pandas as pd
 import numpy as np
 import math
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+
+RESULT_DIR = Path(__file__).resolve().parent.parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
+
+from utils.json_encoder import SafeEncoder
+
+
+def save_result(tabs: list[dict], node: str = "tool") -> str:
+    """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
+    rid = str(uuid.uuid4())
+    KST = timezone(timedelta(hours=9))
+    ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
+    filename = f"{node}_{ts}_{rid}"
+    (RESULT_DIR / f"{filename}.json").write_text(
+        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=SafeEncoder), encoding="utf-8"
+    )
+    return filename
 
 
 def fmt_float(x):
     try:
         if pd.isna(x):
-            return None        # 'nan' 대신 None으로 통일 (JSON null)
+            return None
         f = float(x)
         if math.isinf(f):
-            return None        # inf도 None
+            return None
         return f"{round(f, 6):.6f}"
     except (TypeError, ValueError):
-        return x               # 문자열 등 변환 불가한 값은 그대로 반환
+        return x
 
 
 async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
@@ -20,9 +41,7 @@ async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
     for title, df in summary.items():
         if df is None or df.empty:
             continue
-        # clean 먼저 만들기
         clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
-        # fmt_float는 clean에 적용 (df가 아니라)
         for c in clean.columns:
             c_ = str(c).lower()
             if ('spec' in c_) or ('value' in c_) or (c_ in ['ucl', 'lcl', 'usl', 'lsl', 'target']):

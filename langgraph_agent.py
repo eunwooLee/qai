@@ -13,19 +13,7 @@ RESULT_DIR.mkdir(exist_ok=True)
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
-def _save_result(tabs: list[dict], node: str = "sql") -> str:
-    """
-    tabs = [{"title": str, "columns": [...], "rows": [...]}, ...]
-    qai_result/{node}_{timestamp}_{uuid}.json 에 저장하고 파일명(확장자 제외)을 반환.
-    """
-    rid = str(uuid.uuid4())
-    KST = timezone(timedelta(hours=9))
-    ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
-    filename = f"{node}_{ts}_{rid}"
-    (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8"
-    )
-    return filename
+from utils.common import save_result as _save_result
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -138,71 +126,40 @@ SYSTEM_PROMPT_TOOL = (
 )
 
 
-def _trim_tool_messages(messages: list) -> list:
-    """LLM 호출 전 ToolMessage의 rows를 요약으로 교체해 컨텍스트 절약."""
-    from langchain_core.messages import ToolMessage
-    trimmed = []
-    for m in messages:
-        if isinstance(m, ToolMessage):
-            try:
-                data = json.loads(m.content)
-                if isinstance(data, dict) and data.get("tabs"):
-                    summary = {
-                        "content": data.get("content", ""),
-                        "tabs": [
-                            {
-                                "title": t["title"],
-                                "row_count": len(t.get("rows", [])),
-                                "columns": [c["field"] for c in t.get("columns", [])]
-                            }
-                            for t in data["tabs"]
-                        ]
-                    }
-                    m = ToolMessage(
-                        content=json.dumps(summary, ensure_ascii=False),
-                        tool_call_id=m.tool_call_id,
-                        name=m.name,
-                    )
-            except (json.JSONDecodeError, TypeError):
-                pass
-        trimmed.append(m)
-    return trimmed
-
-
 async def tool_agent(state: State) -> dict:
     from langchain_core.messages import ToolMessage
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
-    response = await llm_tool.ainvoke(_trim_tool_messages(messages))
+    response = await llm_tool.ainvoke(messages)
     if getattr(response, "tool_calls", None):
         return {"messages": [response]}
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
 
-    tabs = []
+    # tool이 이미 파일 저장 후 result_id를 ToolMessage에 담아 전달
+    result_id  = None
     tool_names = []
+    tabs_summary = []
     for m in state["messages"]:
         if isinstance(m, ToolMessage):
             if m.name:
                 tool_names.append(m.name)
             try:
                 data = json.loads(m.content)
-                if isinstance(data, dict) and data.get("tabs"):
-                    tabs.extend(data["tabs"])
+                if isinstance(data, dict):
+                    if data.get("result_id"):
+                        result_id = data["result_id"]
+                    if data.get("summary"):
+                        tabs_summary.extend(data["summary"])
             except (json.JSONDecodeError, TypeError):
                 pass
 
-    result_id   = _save_result(tabs, node="tool") if tabs else None
     thread_id   = state.get("thread_id")
     human_msgs  = [m for m in state["messages"] if isinstance(m, HumanMessage)]
     question    = human_msgs[-1].content if human_msgs else ""
     description = ", ".join(tool_names) if tool_names else "Tool 조회 결과"
-    tabs_summary = [
-        {"title": t["title"], "row_count": len(t.get("rows", [])), "columns": [c["field"] for c in t.get("columns", [])]}
-        for t in tabs
-    ]
 
     _record_result_history(
         result_id, thread_id,
