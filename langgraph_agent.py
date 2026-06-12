@@ -131,6 +131,32 @@ async def tool_agent(state: State) -> dict:
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
+
+    # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool_call 응답 대기 중이 아닐 때만)
+    use_previous       = state.get("use_previous_result", False)
+    selected_csv_paths = state.get("selected_csv_paths", [])
+    has_tool_calls_pending = any(
+        isinstance(m, ToolMessage) for m in messages
+    )
+    if use_previous and selected_csv_paths and not has_tool_calls_pending:
+        ctx_sections = []
+        for csv_path in selected_csv_paths:
+            if os.path.exists(csv_path):
+                try:
+                    df = pd.read_excel(csv_path)
+                    ctx_sections.append(f"### 이전 결과: {csv_path}\n{df.head(10).to_string()}")
+                except Exception as e:
+                    print(f"[tool_agent] 이전 결과 로드 실패 {csv_path}: {e}")
+        if ctx_sections:
+            ctx_text = "\n\n".join(ctx_sections)
+            # 마지막 HumanMessage에 컨텍스트를 붙여서 교체
+            for i in range(len(messages) - 1, -1, -1):
+                if isinstance(messages[i], HumanMessage):
+                    messages[i] = HumanMessage(
+                        content=f"{messages[i].content}\n\n[이전 관련 쿼리 결과 참고]\n{ctx_text}"
+                    )
+                    break
+
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
     response = await llm_tool.ainvoke(messages)
     if getattr(response, "tool_calls", None):
