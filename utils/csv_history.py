@@ -162,5 +162,31 @@ JSON 배열 형식으로 경로만 반환 (예: ["/path/a.xlsx", "/path/b.xlsx"]
     def get_history_count(self, thread_id: str = "default") -> int:
         return len(self._load_history(thread_id))
 
+    def load_context_for_prompt(self, file_paths: List[str], max_rows: int = 10) -> str:
+        """파일 경로 목록을 읽어 LLM 프롬프트용 텍스트로 반환. json/xlsx/csv 지원."""
+        sections = []
+        for path in file_paths:
+            if not os.path.exists(path):
+                continue
+            try:
+                if path.endswith(".json"):
+                    with open(path, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    for tab in data.get("tabs", []):
+                        title = tab.get("title", "결과")
+                        cols  = [c["field"] for c in tab.get("columns", [])]
+                        rows  = tab.get("rows", [])[:max_rows]
+                        df    = pd.DataFrame(rows, columns=cols) if rows else pd.DataFrame(columns=cols)
+                        sections.append(f"### {title}\n{df.to_string(index=False)}")
+                elif path.endswith(".csv"):
+                    df = pd.read_csv(path)
+                    sections.append(f"### {path}\n{df.head(max_rows).to_string(index=False)}")
+                else:
+                    df = pd.read_excel(path)
+                    sections.append(f"### {path}\n{df.head(max_rows).to_string(index=False)}")
+            except Exception as e:
+                print(f"[csv_history] 파일 로드 실패 {path}: {e}")
+        return "\n\n".join(sections)
+
 
 csv_manager = CSVHistoryManager()
