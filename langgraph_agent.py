@@ -137,13 +137,45 @@ SYSTEM_PROMPT_TOOL = (
     "사용자 요청에 맞는 Tool을 골라 사용하고, 항상 정확하고 자신감 있게 한국어로 답변한다."
 )
 
+
+def _trim_tool_messages(messages: list) -> list:
+    """LLM 호출 전 ToolMessage의 rows를 요약으로 교체해 컨텍스트 절약."""
+    from langchain_core.messages import ToolMessage
+    trimmed = []
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            try:
+                data = json.loads(m.content)
+                if isinstance(data, dict) and data.get("tabs"):
+                    summary = {
+                        "content": data.get("content", ""),
+                        "tabs": [
+                            {
+                                "title": t["title"],
+                                "row_count": len(t.get("rows", [])),
+                                "columns": [c["field"] for c in t.get("columns", [])]
+                            }
+                            for t in data["tabs"]
+                        ]
+                    }
+                    m = ToolMessage(
+                        content=json.dumps(summary, ensure_ascii=False),
+                        tool_call_id=m.tool_call_id,
+                        name=m.name,
+                    )
+            except (json.JSONDecodeError, TypeError):
+                pass
+        trimmed.append(m)
+    return trimmed
+
+
 async def tool_agent(state: State) -> dict:
     from langchain_core.messages import ToolMessage
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
-    response = await llm_tool.ainvoke(messages)
+    response = await llm_tool.ainvoke(_trim_tool_messages(messages))
     if getattr(response, "tool_calls", None):
         return {"messages": [response]}
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
