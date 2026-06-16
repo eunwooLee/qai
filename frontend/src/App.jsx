@@ -2216,10 +2216,17 @@ export default function App() {
     const data = await api(session.token, `/api/threads/${threadId}/messages/${userMessageId}`, {
       method: "DELETE",
     });
-    setSession((prev) => ({
-      ...prev,
-      activeThread: data.thread || prev.activeThread,
-    }));
+    if (data.deleted_thread) {
+      // Thread is now empty — switch to new active thread and remove from list
+      setComposerValue("");
+      applyWorkspace({ thread: data.new_active, threads: data.threads });
+    } else {
+      setSession((prev) => ({
+        ...prev,
+        activeThread: data.thread || prev.activeThread,
+        threads: data.threads || prev.threads,
+      }));
+    }
   };
 
   const stopStreaming = () => {

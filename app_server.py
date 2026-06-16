@@ -311,7 +311,14 @@ async def remove_message_pair(
             csv_manager.remove_records_by_path(str(result_file), thread_id)
 
     thread = get_thread(user["id"], thread_id)
-    return {"thread": thread}
+    # If no messages remain, delete the thread entirely
+    if thread and not thread.get("messages"):
+        delete_thread(user["id"], thread_id)
+        threads = list_threads(user["id"])
+        active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+        return {"thread": None, "threads": list_threads(user["id"]), "deleted_thread": True, "new_active": active}
+
+    return {"thread": thread, "threads": list_threads(user["id"])}
 
 
 @app.post("/api/threads/{thread_id}/messages/stream")
