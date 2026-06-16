@@ -307,9 +307,8 @@ async def remove_message_pair(
         if _RESULT_ID_RE.fullmatch(result_id) and ".." not in result_id:
             result_file = RESULT_DIR / f"{result_id}.json"
             result_file.unlink(missing_ok=True)
-        # Remove from csv_history
-        csv_manager.remove_records_by_path(result_id, thread_id)
-        csv_manager.remove_records_by_path(f"{result_id}.json", thread_id)
+            # Remove from csv_history — path stored as absolute path
+            csv_manager.remove_records_by_path(str(result_file), thread_id)
 
     thread = get_thread(user["id"], thread_id)
     return {"thread": thread}
