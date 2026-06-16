@@ -1646,16 +1646,15 @@ function MessagePair({ pair, isLastPair, lastUserRef, hideUser, token, activeThr
       {!hideUser && (
         <div className="user-row" ref={lastUserRef}>
           <div className="user-bubble">{pair.user.content}</div>
-          {!streaming && (
-            <button
-              type="button"
-              className="message-pair-delete-btn"
-              title="이 질문·답변 삭제"
-              onClick={() => setDeleteConfirm(true)}
-            >
-              <span className="material-symbols-outlined">delete</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="message-pair-delete-btn"
+            title="이 질문·답변 삭제"
+            onClick={() => setDeleteConfirm(true)}
+            style={streaming ? { visibility: "hidden", pointerEvents: "none" } : undefined}
+          >
+            <span className="material-symbols-outlined">delete</span>
+          </button>
         </div>
       )}
       {pair.assistant && (
@@ -2563,8 +2562,9 @@ export default function App() {
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
-                  // Hide last user message when streaming (pendingUser is shown instead)
-                  const hideUser = pendingUser && isLastPair;
+                  // Only hide user bubble if it's a duplicate of pendingUser
+                  // (when messages state and pendingUser haven't batched yet)
+                  const hideUser = !!pendingUser && isLastPair && pair.user.content === pendingUser;
                   if (hideUser && !pair.assistant) return null;
                   return (
                     <MessagePair
@@ -2576,7 +2576,7 @@ export default function App() {
                       token={session.token}
                       activeThreadId={activeThreadId}
                       onDeletePair={deleteMessagePair}
-                      streaming={!!pendingUser && isLastPair}
+                      streaming={!!pendingUser}
                     />
                   );
                 });
