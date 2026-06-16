@@ -1055,8 +1055,6 @@ button {
 
 .user-message-wrap {
   position: relative;
-  display: inline-block;
-  max-width: 760px;
 }
 
 .message-pair:hover .message-pair-delete-btn {
@@ -1070,7 +1068,7 @@ button {
 }
 
 .user-bubble {
-  width: 100%;
+  max-width: 760px;
   padding: 18px 20px;
   border-radius: 24px 24px 6px 24px;
   color: #fff;
