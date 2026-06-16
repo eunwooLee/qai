@@ -22,6 +22,7 @@ from qai_store import (
     append_message,
     create_session,
     create_thread,
+    delete_message_pair,
     delete_session,
     delete_thread,
     get_feedback,
@@ -285,6 +286,33 @@ async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(
     threads = list_threads(user["id"])
     active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
     return {"thread": active, "threads": list_threads(user["id"])}
+
+
+@app.delete("/api/threads/{thread_id}/messages/{user_message_id}")
+async def remove_message_pair(
+    thread_id: str,
+    user_message_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    from utils.csv_history import csv_manager
+
+    user = current_user(x_session_token)
+    info = delete_message_pair(user["id"], thread_id, user_message_id)
+    if not info:
+        raise HTTPException(status_code=404, detail="Message pair not found.")
+
+    result_id = info.get("result_id")
+    if result_id:
+        # Delete result file
+        if _RESULT_ID_RE.fullmatch(result_id) and ".." not in result_id:
+            result_file = RESULT_DIR / f"{result_id}.json"
+            result_file.unlink(missing_ok=True)
+        # Remove from csv_history
+        csv_manager.remove_records_by_path(result_id, thread_id)
+        csv_manager.remove_records_by_path(f"{result_id}.json", thread_id)
+
+    thread = get_thread(user["id"], thread_id)
+    return {"thread": thread}
 
 
 @app.post("/api/threads/{thread_id}/messages/stream")

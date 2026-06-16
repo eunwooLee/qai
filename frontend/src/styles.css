@@ -1019,9 +1019,49 @@ button {
   }
 }
 
+.message-pair {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 0.2s;
+}
+
+.message-pair-deleting {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.message-pair:hover .message-pair-delete-btn {
+  opacity: 1;
+}
+
+.message-pair-delete-btn {
+  opacity: 0;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 4px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-muted, #888);
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.message-pair-delete-btn:hover {
+  color: #e53e3e;
+  background: rgba(229, 62, 62, 0.08);
+}
+
+.message-pair-delete-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
 .user-row {
   display: flex;
   justify-content: flex-end;
+  align-items: flex-start;
+  gap: 6px;
   scroll-margin-top: 84px;
 }
 

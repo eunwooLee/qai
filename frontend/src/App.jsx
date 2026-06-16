@@ -1627,6 +1627,68 @@ function AssistantMessage({ message, token }) {
   );
 }
 
+function MessagePair({ pair, isLastPair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
+  const [deleteConfirm, setDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleDelete = async () => {
+    setDeleting(true);
+    try {
+      await onDeletePair(activeThreadId, pair.user.id);
+    } finally {
+      setDeleting(false);
+      setDeleteConfirm(false);
+    }
+  };
+
+  return (
+    <div className={`message-pair ${deleting ? "message-pair-deleting" : ""}`}>
+      {!hideUser && (
+        <div className="user-row" ref={lastUserRef}>
+          <div className="user-bubble">{pair.user.content}</div>
+          {!streaming && (
+            <button
+              type="button"
+              className="message-pair-delete-btn"
+              title="이 질문·답변 삭제"
+              onClick={() => setDeleteConfirm(true)}
+            >
+              <span className="material-symbols-outlined">delete</span>
+            </button>
+          )}
+        </div>
+      )}
+      {pair.assistant && (
+        <AssistantMessage message={pair.assistant} token={token} />
+      )}
+      {deleteConfirm && createPortal(
+        <div className="modal-backdrop" onClick={() => setDeleteConfirm(false)}>
+          <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="delete-modal-icon">
+              <span className="material-symbols-outlined">delete_forever</span>
+            </div>
+            <h3 className="delete-modal-title">질문·답변 삭제</h3>
+            <p className="delete-modal-desc">
+              이 질문과 답변을 삭제할까요?<br />
+              관련 저장 파일 및 이력도 함께 삭제됩니다.
+            </p>
+            <div className="delete-modal-actions">
+              <button type="button" className="delete-modal-cancel" onClick={() => setDeleteConfirm(false)}>
+                취소
+              </button>
+              <button type="button" className="delete-modal-confirm" onClick={handleDelete} disabled={deleting}>
+                <span className="material-symbols-outlined">delete</span>
+                삭제
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}
+
 function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename, onDelete }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -2150,6 +2212,16 @@ export default function App() {
     applyWorkspace(data);
   };
 
+  const deleteMessagePair = async (threadId, userMessageId) => {
+    const data = await api(session.token, `/api/threads/${threadId}/messages/${userMessageId}`, {
+      method: "DELETE",
+    });
+    setSession((prev) => ({
+      ...prev,
+      activeThread: data.thread || prev.activeThread,
+    }));
+  };
+
   const stopStreaming = () => {
     if (activeThreadId) {
       abortControllersRef.current[activeThreadId]?.abort();
@@ -2472,28 +2544,35 @@ export default function App() {
 
             <div className="message-list">
               {(() => {
-                const lastUserIdx = (() => {
-                  for (let i = messages.length - 1; i >= 0; i--) {
-                    if (messages[i].role === "user") return i;
+                // Group messages into Q&A pairs: [userMessage, assistantMessage|null]
+                const pairs = [];
+                for (let i = 0; i < messages.length; i++) {
+                  if (messages[i].role === "user") {
+                    const assistant = messages[i + 1]?.role === "assistant" ? messages[i + 1] : null;
+                    pairs.push({ user: messages[i], assistant, userIdx: i });
+                    if (assistant) i++;
                   }
-                  return -1;
-                })();
-                return messages.map((message, idx) =>
-                  message.role === "user" ? (
-                    // pendingUser가 표시 중이면 마지막 user 메시지는 중복이므로 숨김
-                    pendingUser && idx === lastUserIdx ? null : (
-                      <div
-                        className="user-row"
-                        key={message.id}
-                        ref={idx === lastUserIdx ? lastUserRef : null}
-                      >
-                        <div className="user-bubble">{message.content}</div>
-                      </div>
-                    )
-                  ) : (
-                    <AssistantMessage key={message.id} message={message} token={session.token} />
-                  ),
-                );
+                }
+                const lastPairIdx = pairs.length - 1;
+                return pairs.map((pair, pairIdx) => {
+                  const isLastPair = pairIdx === lastPairIdx;
+                  // Hide last user message when streaming (pendingUser is shown instead)
+                  const hideUser = pendingUser && isLastPair;
+                  if (hideUser && !pair.assistant) return null;
+                  return (
+                    <MessagePair
+                      key={pair.user.id}
+                      pair={pair}
+                      isLastPair={isLastPair}
+                      lastUserRef={isLastPair ? lastUserRef : null}
+                      hideUser={hideUser}
+                      token={session.token}
+                      activeThreadId={activeThreadId}
+                      onDeletePair={deleteMessagePair}
+                      streaming={!!pendingUser && isLastPair}
+                    />
+                  );
+                });
               })()}
               {pendingUser ? (
                 <div className="user-row" ref={pendingUserRef}>
