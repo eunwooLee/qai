@@ -1645,16 +1645,18 @@ function MessagePair({ pair, isLastPair, lastUserRef, hideUser, token, activeThr
     <div className={`message-pair ${deleting ? "message-pair-deleting" : ""}`}>
       {!hideUser && (
         <div className="user-row" ref={lastUserRef}>
-          <div className="user-bubble">{pair.user.content}</div>
-          <button
-            type="button"
-            className="message-pair-delete-btn"
-            title="이 질문·답변 삭제"
-            onClick={() => setDeleteConfirm(true)}
-            style={streaming ? { visibility: "hidden", pointerEvents: "none" } : undefined}
-          >
-            <span className="material-symbols-outlined">delete</span>
-          </button>
+          <div className="user-message-wrap">
+            <button
+              type="button"
+              className="message-pair-delete-btn"
+              title="이 질문·답변 삭제"
+              onClick={() => setDeleteConfirm(true)}
+              style={streaming ? { visibility: "hidden", pointerEvents: "none" } : undefined}
+            >
+              <span className="material-symbols-outlined">delete</span>
+            </button>
+            <div className="user-bubble">{pair.user.content}</div>
+          </div>
         </div>
       )}
       {pair.assistant && (

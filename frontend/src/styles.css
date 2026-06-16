@@ -1030,15 +1030,11 @@ button {
   pointer-events: none;
 }
 
-.message-pair:hover .message-pair-delete-btn {
-  opacity: 1;
-}
-
 .message-pair-delete-btn {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 8px;
   opacity: 0;
-  flex-shrink: 0;
-  align-self: flex-start;
-  margin-top: 6px;
   padding: 4px;
   background: none;
   border: none;
@@ -1057,16 +1053,24 @@ button {
   font-size: 18px;
 }
 
+.user-message-wrap {
+  position: relative;
+  display: inline-block;
+  max-width: 760px;
+}
+
+.message-pair:hover .message-pair-delete-btn {
+  opacity: 1;
+}
+
 .user-row {
   display: flex;
   justify-content: flex-end;
-  align-items: flex-start;
-  gap: 6px;
   scroll-margin-top: 84px;
 }
 
 .user-bubble {
-  max-width: 760px;
+  width: 100%;
   padding: 18px 20px;
   border-radius: 24px 24px 6px 24px;
   color: #fff;
