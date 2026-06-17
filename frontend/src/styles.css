@@ -3175,14 +3175,28 @@ tbody tr:last-child td {
 
 .explorer-loading-overlay {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  padding: 16px;
-  text-align: center;
-  color: var(--text-muted);
-  background: rgba(255, 255, 255, 0.85);
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.6);
   pointer-events: none;
+  z-index: 5;
+}
+
+.explorer-loading-overlay .spinner {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 3px solid rgba(10, 10, 10, 0.12);
+  border-top-color: var(--text-muted);
+  animation: spinner-rotate 0.7s linear infinite;
+}
+
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .explorer-table-wrap.virtualized {

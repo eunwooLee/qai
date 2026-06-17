@@ -1437,7 +1437,9 @@ return (
             </table>
           )}
           {serverMode && loading ? (
-            <div className="explorer-loading-overlay">Loading…</div>
+            <div className="explorer-loading-overlay">
+              <span className="spinner" />
+            </div>
           ) : null}
         </div>
 
