@@ -3374,6 +3374,57 @@ tbody tr:last-child td {
   height: 18px;
 }
 
+.explorer-table-wrap.virtualized {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.explorer-thead-wrap {
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.explorer-thead-wrap .explorer-table {
+  width: auto;
+}
+
+.explorer-tbody-flex {
+  flex: 1;
+  min-height: 0;
+}
+
+.explorer-vrow {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--outline);
+  box-sizing: border-box;
+}
+
+.explorer-vrow.alt {
+  background: var(--surface-soft);
+}
+
+.explorer-vrow:hover {
+  background: #dce9ff;
+}
+
+.explorer-vcell {
+  padding: 14px 24px;
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.explorer-table-wrap.density-small .explorer-vcell {
+  padding: 8px 24px;
+  font-size: 12px;
+}
+
 .explorer-table-wrap.density-small .th-menu-btn .material-symbols-outlined {
   font-size: 14px;
 }

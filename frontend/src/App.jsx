@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
 import Chart from "chart.js/auto";
@@ -1069,6 +1070,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
 }
 
 const PAGE_SIZE_OPTIONS = [200, 500, 1000];
+const VIRTUAL_ROW_THRESHOLD = 80;
 
 function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
   const serverMode = Boolean(resultId);
@@ -1179,6 +1181,51 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
     return rows;
   }, [currentTable, serverMode, serverRows, search, sorts, filters]);
 
+  const useVirtual = processed.length > VIRTUAL_ROW_THRESHOLD;
+  const ROW_HEIGHT = density === "small" ? 33 : 45;
+
+  const colWidths = useMemo(() => {
+    if (!currentTable) return [];
+    return currentTable.columns.map((col) => {
+      let maxLen = (col.label || col.field).length;
+      const sampleSize = Math.min(processed.length, 50);
+      for (let i = 0; i < sampleSize; i++) {
+        const v = valueForField(col.field, processed[i][col.field]);
+        const len = String(v ?? "").length;
+        if (len > maxLen) maxLen = len;
+      }
+      return Math.min(420, Math.max(120, maxLen * 8 + 48));
+    });
+  }, [currentTable, processed]);
+  const totalColWidth = colWidths.reduce((sum, w) => sum + w, 0);
+
+  const headWrapRef = useRef(null);
+  const listOuterRef = useRef(null);
+  const bodyFlexRef = useRef(null);
+  const [bodyHeight, setBodyHeight] = useState(400);
+
+  useLayoutEffect(() => {
+    if (!useVirtual) return;
+    const el = bodyFlexRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver((entries) => {
+      const e = entries[0];
+      if (e) setBodyHeight(e.contentRect.height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [useVirtual]);
+
+  useEffect(() => {
+    const el = listOuterRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      if (headWrapRef.current) headWrapRef.current.scrollLeft = el.scrollLeft;
+    };
+    el.addEventListener("scroll", onScroll);
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [useVirtual]);
+
   if (!currentTable) return null;
 
   const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
@@ -1283,46 +1330,112 @@ return (
           </div>
         </div>
 
-        <div className={`explorer-table-wrap density-${density}`}>
-          <table className="explorer-table">
-            <thead>
-              <tr>
-                {currentTable.columns.map((column) => {
-                  const idx = sortIndexOf(column.field);
-                  return (
-                    <th key={column.field}>
-                      <ColumnHeader
-                        column={column}
-                        sortIndex={idx}
-                        sortDir={idx >= 0 ? sorts[idx].dir : null}
-                        filterValue={filters[column.field]}
-                        isOpen={openMenu === column.field}
-                        onToggle={setOpenMenu}
-                        onSort={(dir) => {
-                          setColumnSort(column.field, dir);
-                          setOpenMenu(null);
-                        }}
-                        onClearSort={() => {
-                          clearColumnSort(column.field);
-                          setOpenMenu(null);
-                        }}
-                        onFilterChange={(v) => setColumnFilter(column.field, v)}
-                      />
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {processed.map((row, rowIndex) => (
-                <tr key={row.id || rowIndex}>
-                  {currentTable.columns.map((column) => (
-                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
-                  ))}
+        <div className={`explorer-table-wrap density-${density}${useVirtual ? " virtualized" : ""}`}>
+          {useVirtual ? (
+            <>
+              <div className="explorer-thead-wrap" ref={headWrapRef}>
+                <table className="explorer-table" style={{ width: totalColWidth, tableLayout: "fixed" }}>
+                  <thead>
+                    <tr>
+                      {currentTable.columns.map((column, ci) => {
+                        const idx = sortIndexOf(column.field);
+                        return (
+                          <th key={column.field} style={{ width: colWidths[ci] }}>
+                            <ColumnHeader
+                              column={column}
+                              sortIndex={idx}
+                              sortDir={idx >= 0 ? sorts[idx].dir : null}
+                              filterValue={filters[column.field]}
+                              isOpen={openMenu === column.field}
+                              onToggle={setOpenMenu}
+                              onSort={(dir) => {
+                                setColumnSort(column.field, dir);
+                                setOpenMenu(null);
+                              }}
+                              onClearSort={() => {
+                                clearColumnSort(column.field);
+                                setOpenMenu(null);
+                              }}
+                              onFilterChange={(v) => setColumnFilter(column.field, v)}
+                            />
+                          </th>
+                        );
+                      })}
+                    </tr>
+                  </thead>
+                </table>
+              </div>
+              <div className="explorer-tbody-flex" ref={bodyFlexRef}>
+                <VirtualList
+                  outerRef={listOuterRef}
+                  height={bodyHeight}
+                  width="100%"
+                  itemCount={processed.length}
+                  itemSize={ROW_HEIGHT}
+                  onScroll={() => {
+                    const el = listOuterRef.current;
+                    if (el && headWrapRef.current) headWrapRef.current.scrollLeft = el.scrollLeft;
+                  }}
+                >
+                  {({ index, style }) => {
+                    const row = processed[index];
+                    return (
+                      <div
+                        style={{ ...style, width: totalColWidth }}
+                        className={`explorer-vrow${index % 2 === 1 ? " alt" : ""}`}
+                      >
+                        {currentTable.columns.map((column, ci) => (
+                          <div key={column.field} className="explorer-vcell" style={{ width: colWidths[ci] }}>
+                            {valueForField(column.field, row[column.field])}
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  }}
+                </VirtualList>
+              </div>
+            </>
+          ) : (
+            <table className="explorer-table">
+              <thead>
+                <tr>
+                  {currentTable.columns.map((column) => {
+                    const idx = sortIndexOf(column.field);
+                    return (
+                      <th key={column.field}>
+                        <ColumnHeader
+                          column={column}
+                          sortIndex={idx}
+                          sortDir={idx >= 0 ? sorts[idx].dir : null}
+                          filterValue={filters[column.field]}
+                          isOpen={openMenu === column.field}
+                          onToggle={setOpenMenu}
+                          onSort={(dir) => {
+                            setColumnSort(column.field, dir);
+                            setOpenMenu(null);
+                          }}
+                          onClearSort={() => {
+                            clearColumnSort(column.field);
+                            setOpenMenu(null);
+                          }}
+                          onFilterChange={(v) => setColumnFilter(column.field, v)}
+                        />
+                      </th>
+                    );
+                  })}
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {processed.map((row, rowIndex) => (
+                  <tr key={row.id || rowIndex}>
+                    {currentTable.columns.map((column) => (
+                      <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
           {serverMode && loading ? (
             <div style={{ padding: "16px", textAlign: "center", color: "var(--text-muted)" }}>로딩 중…</div>
           ) : null}
