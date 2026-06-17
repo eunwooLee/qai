@@ -10,32 +10,56 @@ import dataMarkdown from "./docs/data.md?raw";
 
 marked.setOptions({ breaks: true });
 
-function formatSql(sql) {
+function formatSql(sql) {  
   if (!sql) return "";
 
-  let s = sql.replace(/\s+/g, " ").trim();
+  // 1️⃣  한 줄·여러 줄 주석을 찾아서 임시 토큰으로 대체  
+  const commentMap = new Map();        // 토큰 → 원본 주석  
+  let commentIdx = 0;
 
-  const keywords = [
-    "SELECT", "FROM", "WHERE", "AND", "OR",
-    "GROUP BY", "ORDER BY", "HAVING",
-    "LIMIT", "OFFSET",
-    "UNION ALL", "UNION", "INTERSECT", "EXCEPT",
-    "LEFT JOIN", "RIGHT JOIN", "INNER JOIN",
-    "OUTER JOIN", "FULL JOIN", "CROSS JOIN", "JOIN",
+  const replaceComments = (match) => {  
+    const token = `/*__COMMENT_${commentIdx++}__*/`;  
+    commentMap.set(token, match);  
+    return token;  
+  };
+
+  //   -- single line comment  
+  //   /* block comment */  
+  const sqlWithoutComments = sql  
+    .replace(/(--[^\r\n]*($|\r?\n))/g, replaceComments)   // -- 주석  
+    .replace(/(\/\*[\s\S]*?\*\/)/g, replaceComments);    // /* … */ 주석
+
+  // 2️⃣  공백 정리  
+  let s = sqlWithoutComments.replace(/\s+/g, " ").trim();
+
+  // 3️⃣  키워드 목록 (대소문자 구분 없이 매칭)  
+  const keywords = [  
+    "SELECT", "FROM", "WHERE", "AND", "OR",  
+    "GROUP BY", "ORDER BY", "HAVING",  
+    "LIMIT", "OFFSET",  
+    "UNION ALL", "UNION", "INTERSECT", "EXCEPT",  
+    "LEFT JOIN", "RIGHT JOIN", "INNER JOIN",  
+    "OUTER JOIN", "FULL JOIN", "CROSS JOIN", "JOIN"  
   ];
 
-  const pattern = new RegExp(
-    `\\s*(${keywords.map(k => k.replace(/\s+/g, "\\s+")).join("|")})\\b`,
-    "gi"
+  //   키워드 앞에 개행 삽입 (주석 토큰은 이미 대체돼 있으므로 무시됨)  
+  const pattern = new RegExp(  
+    `\\s*(${keywords.map(k => k.replace(/\s+/g, "\\s+")).join("|")})\\b`,  
+    "gi"  
   );
 
   s = s.replace(pattern, (_, keyword) => `\n${keyword.toUpperCase()}`);
 
+  // 4️⃣  AND / OR 들여쓰기  
   s = s.replace(/\n(AND|OR)\b/gi, "\n  $1");
 
-  return s.trim();
-}
+  // 5️⃣  임시 토큰을 원래 주석으로 복원  
+  commentMap.forEach((original, token) => {  
+    s = s.replace(new RegExp(token, "g"), original);  
+  });
 
+  return s.trim();  
+}  
 function CodeBlock({ code, language = "sql", preFormatted = false }) {
   const formatted = preFormatted || language !== "sql" ? code : formatSql(code);
   return (
@@ -110,6 +134,7 @@ function MarkdownContent({ content, style }) {
   }
   if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
 
+
   return (
     <div className="insight-markdown" style={style}>
       {segments.map((seg, i) =>
@@ -117,9 +142,10 @@ function MarkdownContent({ content, style }) {
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
-            __html: marked.parse(seg.value)
-              .split("<table>").join('<div class="table-scroll-wrap"><table>')
-              .split("</table>").join("</table></div>")
+            __html: marked.parse(seg.value).replace(
+              /<table>/g,
+              '<div class="table-scroll-wrap"><table>'
+            ).replace(/<\/table>/g, "</table></div>")
           }} />
         )
       )}
@@ -320,7 +346,6 @@ function StudioSelect({ label, icon, value, onChange, options }) {
     }
     setOpen((v) => !v);
   };
-
   const selected = options.find((o) => o.value === value);
 
   return (
@@ -331,7 +356,7 @@ function StudioSelect({ label, icon, value, onChange, options }) {
         <span className="studio-select-value">{selected?.label || value || "—"}</span>
       </div>
       <span className="material-symbols-outlined studio-select-chevron">expand_more</span>
-      {open && createPortal(
+            {open && createPortal(
         <div
           ref={dropRef}
           className="studio-select-dropdown"
@@ -369,6 +394,7 @@ const SERIES_PALETTE = [
   { fill: "rgba(249, 115, 22, 0.75)", line: "#f97316" },
 ];
 
+
 const LIMIT_COLORS = ["#f43f5e", "#f59e0b", "#10b981", "#a855f7", "#06b6d4"];
 
 function hexToRgba(hex, alpha = 0.8) {
@@ -400,7 +426,7 @@ function formatDateLabel(timestamp) {
 function formatFullDate(timestamp) {
   const d = new Date(timestamp);
   const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${d.getFullYear()}년 ${pad(d.getMonth() + 1)}월 ${pad(d.getDate())}일  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 function getFieldType(rows, field) {
@@ -411,6 +437,7 @@ function getFieldType(rows, field) {
   if (isDateField(rows, field)) return "date";
   return "text";
 }
+
 
 function aggregateRows(rows, xField, yFieldNames, groupField, mode) {
   const keyFn = (r) => {
@@ -482,6 +509,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
       ? { x: tryParseDate(r[xField])?.getTime() ?? 0, y: Number(r[field] || 0) }
       : Number(r[field] || 0);
 
+
   let labels;
   let mainDatasets;
 
@@ -523,7 +551,6 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     });
   }
 
-  // 리밋 라인은 category 모드에서만 (linear X에서는 skip)
   const limitDatasets = useLinearX ? [] : limits.map((lim, i) => {
     const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
     const data = lim.kind === "fixed"
@@ -567,19 +594,29 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               padding: compact ? 8 : 12,
             },
           },
-          tooltip: useLinearX
-            ? { callbacks: { title: (items) => items.length ? formatDateLabel(items[0].parsed.x) : "" } }
-            : {},
+          
         },
+        tooltip: {
+            callbacks: {
+              title: (items) => {
+                if (!items.length) return "";
+                if (!useLinearX) return items[0].label || "";
+                const ts =
+                  (typeof items[0].raw === "object" && items[0].raw !== null ? items[0].raw.x : null) ??
+                  items[0].parsed?.x;
+                return ts != null && !Number.isNaN(Number(ts))
+                  ? formatDateLabel(Number(ts))
+                  : items[0].label || "";
+              },
+            },
+          },
         scales: isPie
           ? {}
           : {
               x: {
                 grid: { display: false },
                 ticks: {
-                  color: "#737373",
-                  font: { size: compact ? 9 : 11 },
-                  maxRotation: 0,
+                  color: "#525252",
                   ...(useLinearX
                     ? { callback: (val) => formatDateLabel(val) }
                     : { maxTicksLimit: compact ? 6 : 10 }),
@@ -591,6 +628,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
                 ticks: {
                   color: "#737373",
                   font: { size: compact ? 9 : 11 },
+                  maxRotation: 0,
                   callback(value) {
                     if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
                     if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
@@ -641,7 +679,7 @@ function ChartModal({ table, onClose }) {
   const [aggregateMode, setAggregateMode] = useState("none");
 
   const handleChartTypeChange = (newType) => {
-    setChartType(newType);
+    setChartType(newType);     
   };
 
   const addYField = () => {
@@ -664,9 +702,11 @@ function ChartModal({ table, onClose }) {
 
   const updateYFieldColor = (idx, color) =>
     setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, color } : yf)));
+
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
   const [draftKind, setDraftKind] = useState("fixed");
   const [draftValue, setDraftValue] = useState("");
+
 
   const addLimit = () => {
     const v = draftValue.trim();
@@ -690,7 +730,7 @@ function ChartModal({ table, onClose }) {
     [table, chartType, xField, yFields, groupField, allFields, limits, aggregateMode],
   );
 
-  const splitGroups = useMemo(
+    const splitGroups = useMemo(
     () => (splitField && table?.rows?.length ? [...new Set(table.rows.map((r) => String(r[splitField] ?? "")))] : null),
     [splitField, table],
   );
@@ -704,7 +744,7 @@ function ChartModal({ table, onClose }) {
     { id: "pie", label: "Pie", icon: "pie_chart" },
   ];
 
-  return (
+return (
     <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className="chart-studio">
         <aside className="studio-sidebar">
@@ -767,7 +807,7 @@ function ChartModal({ table, onClose }) {
               Y 추가
             </button>
           </section>
-
+          
           {chartType !== "pie" && (
             <section className="studio-section">
               <label>데이터 표시</label>
@@ -875,7 +915,7 @@ function ChartModal({ table, onClose }) {
           </button>
         </aside>
 
-        <main className="studio-canvas">
+<main className="studio-canvas">
           <header className="studio-canvas-header">
             <div>
               <span className="studio-eyebrow">Current Preview</span>
@@ -1036,22 +1076,22 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 
 function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
-  const [activeTab, setActiveTab] = useState(initialTab ?? 0);
   const serverMode = Boolean(resultId);
 
+  const [activeTab, setActiveTab] = useState(initialTab ?? 0);
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
   const [filters, setFilters] = useState({});
   const [openMenu, setOpenMenu] = useState(null);
 
-  const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
-
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [serverRows, setServerRows] = useState(table?.rows ?? []);
   const [serverTotal, setServerTotal] = useState(table?.total_rows ?? table?.rows?.length ?? 0);
   const [loading, setLoading] = useState(false);
+
+  const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
 
   const setColumnSort = (field, dir) => {
     if (serverMode) {
@@ -1105,6 +1145,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
     return () => clearTimeout(timer);
   }, [serverMode, resultId, activeTab, token, page, pageSize, search, sorts, filters]);
 
+
   const processed = useMemo(() => {
     if (!currentTable) return [];
     if (serverMode) return serverRows;
@@ -1151,7 +1192,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
   const totalRows  = serverMode ? serverTotal : currentTable.rows.length;
   const totalPages = serverMode ? Math.max(1, Math.ceil(serverTotal / pageSize)) : 1;
 
-  return (
+return (
     <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className="explorer-modal">
         <header className="explorer-header">
@@ -1377,6 +1418,7 @@ function DocumentModal({ onClose }) {
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
             <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
             <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
+            
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
             {DOC_PAGES.map((p) => (
@@ -1399,7 +1441,6 @@ function DocumentModal({ onClose }) {
             ))}
           </nav>
         </div>
-
         {/* 오른쪽 콘텐츠 */}
         <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
           <MarkdownContent content={current.content} />
@@ -1409,6 +1450,7 @@ function DocumentModal({ onClose }) {
     document.body
   );
 }
+
 
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
@@ -1452,7 +1494,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch(() => setAlertMsg("파일이 만기가 되었습니다."));
+      .catch(() => setAlertMsg("파일이 삭제 되었습니다."));
   };
 
   return (
@@ -1483,10 +1525,10 @@ function TableCard({ table, token, resultId, tabs, activeTab, onTabChange, onExc
   const previewRows = safeRows.slice(0, PREVIEW_LIMIT);
   const hiddenCount = totalRows - previewRows.length;
 
-  return (
+return (
     <>
       <section className="table-card card">
-        <div className="card-top-accent"></div>
+        <div className="card-top-accent"></div>        
         <div className="table-card-header">
           <div>
             <h3>{table.title}</h3>
@@ -1574,7 +1616,6 @@ function InsightCard({ insights }) {
       <div className="insight-row">
         <span className="material-symbols-outlined">insights</span>
         <div>
-          <h4>AI Interpretation</h4>
           <MarkdownContent content={combined} />
         </div>
       </div>
@@ -1597,7 +1638,7 @@ function AssistantStatus({ status }) {
           <span className="status-dot"></span>
           <span>
             {status.detail}
-            {status.latency_ms ? ` in ${status.latency_ms}ms` : ""}
+            {status.latency_ms ? ` in ${status.latency_ms}s` : ""}
           </span>
         </div>
       </div>
@@ -2024,9 +2065,19 @@ function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
   const [password, setPassword] = useState("admin123");
 
   const handleSSORedirect = () => {
-    if (!ssoLoginUrl) return;
-    const redirect = encodeURIComponent(window.location.origin);
-    window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
+    if (ssoLoginUrl) {
+      const redirect = encodeURIComponent(window.location.origin);
+      window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
+    } else {
+      // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
+      onSSOLogin({
+        token: "mock-sso-token-test-12345",
+        username: "홍길동",
+        loginid: "hong.gd",
+        sabun: "EMP001",
+        deptname: "IT개발팀",
+      });
+    }
   };
 
   return (
@@ -2075,6 +2126,8 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [ssoLoginUrl, setSsoLoginUrl] = useState("");
   const [composerValue, setComposerValue] = useState("");
+  // 토큰이 있으면 api/me 완료 전까지 초기화 중으로 간주 (hero 화면 깜빡임 방지)
+  const [initializing, setInitializing] = useState(() => !!localStorage.getItem("qai_token"));
   // 스레드별 스트리밍 상태: { [threadId]: { pendingUser, pendingStage } }
   const [streamingByThread, setStreamingByThread] = useState({});
   const abortControllersRef = useRef({});
@@ -2103,7 +2156,7 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  const MODELS = ["GPT-OSS", "GaussO4"];
+  const MODELS = ["GPT-OSS", "GaussO4.1"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {
@@ -2164,24 +2217,131 @@ export default function App() {
 
   useEffect(() => {
     if (!session.token) return;
-    api(session.token, "/api/me")
-      .then((data) => {
-        // 진입 시 항상 뉴챗 화면으로 (이전 대화 복원 안 함)
+    const token = session.token;
+    // localStorage를 동기적으로 먼저 읽어야 함 — await 이후에 읽으면
+    // save-activeThreadId effect가 먼저 실행되어 이미 지워진 상태가 됨
+    const savedThreadId = localStorage.getItem("qai_active_thread");
+
+    (async () => {
+      try {
+        const data = await api(token, "/api/me");
+        const threads = data.threads || [];
+        const exists = savedThreadId && threads.some((t) => t.id === savedThreadId);
+
+        let activeThread = null;
+        if (exists) {
+          try {
+            const threadData = await api(token, `/api/threads/${savedThreadId}`);
+            activeThread = threadData.thread || null;
+          } catch {
+            localStorage.removeItem("qai_active_thread");
+          }
+        }
         setSession((prev) => ({
           ...prev,
           user: data.user || prev.user,
-          threads: data.threads || prev.threads,
-          activeThread: null,
+          threads,
+          activeThread,
         }));
-      })
-      .catch((error) => {
+
+if (activeThread) {
+          const status = await api(token, `/api/threads/${activeThread.id}/messages/streaming`).catch(() => null);
+          if (status?.streaming) {
+            const threadId = activeThread.id;
+            const ctrl = new AbortController();
+            abortControllersRef.current[threadId] = ctrl;
+            setStreamingByThread((prev) => ({
+              ...prev,
+              [threadId]: { pendingUser: null, pendingStage: { icon: "hourglass_empty", label: "응답 생성 중" } },
+            }));
+            (async () => {
+              try {
+                const response = await fetch(`/api/threads/${threadId}/messages/reconnect`, {
+                  headers: { "X-Session-Token": token },
+                  signal: ctrl.signal,
+                });
+                if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let buffer = "";
+                try {
+                  while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    buffer += decoder.decode(value, { stream: true });
+                    const blocks = buffer.split("\n\n");
+                    buffer = blocks.pop() ?? "";
+                    for (const block of blocks) {
+                      if (!block.startsWith("data: ")) continue;
+                      let evt;
+                      try { evt = JSON.parse(block.slice(6)); } catch { continue; }
+                      if (evt.event === "stage") {
+                        setStreamingByThread((prev) => ({
+                          ...prev,
+                          [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
+                        }));
+                      } else if (evt.event === "done") {
+                        // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
+                        setSession((prev) => ({
+                          ...prev,
+                          threads: evt.threads || prev.threads,
+                          activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
+                        }));
+                        setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+                      }
+                    }
+                  }
+                } catch (err) {
+                  if (err.name === "AbortError") {
+                    // 중지 시 note 저장 후 session 업데이트
+                    try {
+                      const data = await api(token, `/api/threads/${threadId}/messages/note`, {
+                        method: "POST",
+                        body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
+                      });
+                      setSession((prev) => ({
+                        ...prev,
+                        threads: data.threads || prev.threads,
+                        activeThread: prev.activeThread?.id === threadId ? (data.thread || prev.activeThread) : prev.activeThread,
+                      }));
+                    } catch {}
+                  }
+                }
+                } catch {}
+              finally {
+                setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+                delete abortControllersRef.current[threadId];
+              }
+            })();
+          }
+        }
+      } catch (error) {
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
         if (error?.message && error.message !== "Request failed.") {
           setLoginError(error.message);
         }
-      });
-  }, []);
+        } finally {
+        setInitializing(false);
+       }
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+// activeThreadId가 처음 null인 초기 마운트 시에는 저장된 값을 지우지 않음
+  const threadSaveInitRef = useRef(false);
+  // 현재 스레드 ID를 저장해 새로고침 후 복원
+  useEffect(() => {
+    if (!threadSaveInitRef.current) {
+      if (activeThreadId) threadSaveInitRef.current = true;
+      else return;
+    }
+
+    if (activeThreadId) {
+      localStorage.setItem("qai_active_thread", activeThreadId);
+    } else {
+      localStorage.removeItem("qai_active_thread");
+    }
+  }, [activeThreadId]);
 
   useEffect(() => {
     if (!composerRef.current) return;
@@ -2213,7 +2373,7 @@ export default function App() {
     [session.user]
   );
 
-  const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
+const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setLoginError("");
     try {
       const data = await api("", "/api/sso/callback", {
@@ -2302,7 +2462,7 @@ export default function App() {
     }));
   };
 
-  const deleteThread = async (threadId) => {
+const deleteThread = async (threadId) => {
     const data = await api(session.token, `/api/threads/${threadId}`, {
       method: "DELETE",
     });
@@ -2356,6 +2516,7 @@ export default function App() {
       [activeThread.id]: { pendingUser: content, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
     }));
 
+
     // 첫 질문이면 백엔드와 동일한 로직으로 제목을 즉시 낙관적 업데이트
     if (activeThread.title === "New chat") {
       const compact = content.replace(/\s+/g, " ").trim();
@@ -2382,9 +2543,10 @@ export default function App() {
           },
           body: JSON.stringify({ content, model: selectedModel }),
           signal: ctrl.signal,
-        },
+                },
       );
-      if (!response.ok || !response.body) {
+
+if (!response.ok || !response.body) {
         throw new Error(`HTTP ${response.status}`);
       }
 
@@ -2412,7 +2574,7 @@ export default function App() {
               [activeThread.id]: { ...prev[activeThread.id], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
           } else if (evt.event === "done") {
-            // activeThread를 강제 덮어쓰지 않음 - 사용자가 이동했으면 현재 위치 유지
+
             setSession(prev => ({
               ...prev,
               threads: evt.threads || prev.threads,
@@ -2420,6 +2582,11 @@ export default function App() {
                 ? (evt.thread || prev.activeThread)
                 : prev.activeThread,
             }));
+            setStreamingByThread(prev => {
+              const next = { ...prev };
+              delete next[activeThread.id];
+              return next;
+            });
           }
         }
       }
@@ -2476,7 +2643,8 @@ export default function App() {
           }}
         />
       </div>
-      <div className="composer-actions">
+
+<div className="composer-actions">
         {isStreaming ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="Stop">
             <span className="material-symbols-outlined">stop</span>
@@ -2609,8 +2777,8 @@ export default function App() {
             </div>
           </header>
 
-          <main className={`canvas ${!messages.length && !pendingUser ? "canvas--hero" : ""}`}>
-            {!messages.length && !pendingUser ? (
+          <main className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>
+            {!messages.length && !pendingUser && !initializing ? (
               <div className="hero-state">
                 <div className="hero-upper">
                   <div className="hero-heading">
@@ -2622,10 +2790,11 @@ export default function App() {
                   <div className="hero-composer-wrap">{composerForm}</div>
                   <div className="prompt-grid">
                     {[
-                      { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 Web 검색.", icon: "chat", q: "거북선에 대해 웹 검색 해줘" },
-                      { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색.", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
-                      { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변.", icon: "build", q: "3+5는?" },
-                      { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용.", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
+
+{ label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 일상 질문", icon: "chat", q: "안녕하세요 반갑습니다!" },
+                      { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색", icon: "database", q: "SMAN의 PART ID 테이블에서 찾아줘" },
+                      { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변", icon: "build", q: "T12 랏 이력 검색해줘" },
+                      { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
                     ].map((item) => (
                       <button
                         key={item.q}
@@ -2694,7 +2863,7 @@ export default function App() {
           ) : null}
         </div>
       </div>
-
+      
       {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
