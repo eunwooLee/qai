@@ -234,6 +234,12 @@ class CSVHistoryManager:
         history = self._load_history(thread_id)
         return [item for item in history if table_name.lower() in item.get("table_name", "").lower()]
 
+    def remove_records_by_path(self, path: str, thread_id: str = "default"):
+        history = self._load_history(thread_id)
+        filtered = [r for r in history if r.get("path") != path]
+        if len(filtered) != len(history):
+            self._save_history(filtered, thread_id)
+
     def clear_history(self, thread_id: str = "default"):
         self._save_history([], thread_id)
 

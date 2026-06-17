@@ -1075,7 +1075,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
 
 const PAGE_SIZE_OPTIONS = [50, 100, 200];
 
-function TableModal({ table, resultId, tabIndex, token, onExcelDownload, onClose }) {
+function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
   const serverMode = Boolean(resultId);
 
   const [activeTab, setActiveTab] = useState(initialTab ?? 0);
@@ -1092,7 +1092,7 @@ function TableModal({ table, resultId, tabIndex, token, onExcelDownload, onClose
   const [loading, setLoading] = useState(false);
 
   const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
-  
+
   const setColumnSort = (field, dir) => {
     if (serverMode) {
       setSorts([{ field, dir }]);
@@ -1123,7 +1123,7 @@ function TableModal({ table, resultId, tabIndex, token, onExcelDownload, onClose
     setLoading(true);
     const timer = setTimeout(() => {
       const params = new URLSearchParams({
-        tab:       String(tabIndex ?? 0),
+        tab:       String(activeTab ?? 0),
         page:      String(page),
         page_size: String(pageSize),
       });
@@ -1143,7 +1143,7 @@ function TableModal({ table, resultId, tabIndex, token, onExcelDownload, onClose
         .finally(() => setLoading(false));
     }, 300);
     return () => clearTimeout(timer);
-  }, [serverMode, resultId, tabIndex, token, page, pageSize, search, sorts, filters]);
+  }, [serverMode, resultId, activeTab, token, page, pageSize, search, sorts, filters]);
 
 
   const processed = useMemo(() => {
@@ -1183,12 +1183,13 @@ function TableModal({ table, resultId, tabIndex, token, onExcelDownload, onClose
     }
     return rows;
   }, [currentTable, serverMode, serverRows, search, sorts, filters]);
+
   if (!currentTable) return null;
 
   const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
   const activeFilters = Object.keys(filters).length;
   const hasAdjustments = sorts.length > 0 || activeFilters > 0;
-  const totalRows  = serverMode ? serverTotal : table.rows.length;
+  const totalRows  = serverMode ? serverTotal : currentTable.rows.length;
   const totalPages = serverMode ? Math.max(1, Math.ceil(serverTotal / pageSize)) : 1;
 
 return (
@@ -1230,7 +1231,7 @@ return (
             </button>
           </div>
         </header>
-        
+
         {tabs?.length > 1 ? (
           <div className="explorer-tabs">
             {tabs.map((t, i) => (
@@ -1238,13 +1239,13 @@ return (
                 key={i}
                 type="button"
                 className={`explorer-tab${i === activeTab ? " active" : ""}`}
-                onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); }}
+                onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); setPage(1); }}
               >
                 {t.title || `결과 ${i + 1}`}
               </button>
             ))}
           </div>
-        ) : null}        
+        ) : null}
         <div className="explorer-controls">
           <div className="explorer-search">
             <span className="material-symbols-outlined">search</span>
@@ -1593,8 +1594,9 @@ return (
       {open ? (
         <TableModal
           table={{ ...table, rows: safeRows }}
+          tabs={tabs}
+          initialTab={activeTab}
           resultId={resultId}
-          tabIndex={activeTab}
           token={token}
           onExcelDownload={onExcelDownload}
           onClose={() => setOpen(false)}
@@ -2484,7 +2486,7 @@ const deleteThread = async (threadId) => {
       }));
     }
   };
-  
+
   const stopStreaming = () => {
     if (activeThreadId) {
       abortControllersRef.current[activeThreadId]?.abort();
@@ -2824,10 +2826,12 @@ if (!response.ok || !response.body) {
                     pairs.push({ user: messages[i], assistant, userIdx: i });
                     if (assistant) i++;
                   }
-                  }
+                }
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
+                  // Only hide user bubble if it's a duplicate of pendingUser
+                  // (when messages state and pendingUser haven't batched yet)
                   const hideUser = !!pendingUser && isLastPair && pair.user.content === pendingUser;
                   if (hideUser && !pair.assistant) return null;
                   return (
