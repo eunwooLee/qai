@@ -179,10 +179,6 @@ function api(token, path, options = {}) {
   });
 }
 
-function escapeCsv(value) {
-  return `"${String(value ?? "").replaceAll('"', '""')}"`;
-}
-
 function formatDate(value) {
   if (!value) return "";
   return new Date(value).toLocaleString("en-US", {
@@ -594,9 +590,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               padding: compact ? 8 : 12,
             },
           },
-          
-        },
-        tooltip: {
+          tooltip: {
             callbacks: {
               title: (items) => {
                 if (!items.length) return "";
@@ -610,6 +604,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               },
             },
           },
+        },
         scales: isPie
           ? {}
           : {
@@ -1765,7 +1760,7 @@ function AssistantMessage({ message, token }) {
   );
 }
 
-function MessagePair({ pair, isLastPair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
+function MessagePair({ pair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
