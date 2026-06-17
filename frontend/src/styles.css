@@ -3444,7 +3444,9 @@ tbody tr:last-child td {
 
 @media (max-width: 1100px) {
   .app-shell {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
   }
 
   .sidebar {
@@ -3455,12 +3457,23 @@ tbody tr:last-child td {
 
   .workspace {
     margin-left: 0;
+    height: auto;
+    flex: 1;
+    min-height: 0;
   }
 
   .composer-wrap {
-    left: 16px;
-    right: 16px;
-    bottom: 16px;
+    position: sticky;
+    left: auto;
+    right: auto;
+    bottom: 0;
+  }
+
+  .hero-state {
+    position: static;
+    margin-left: 0;
+    inset: auto;
+    flex: 1;
   }
 
   .canvas {
