@@ -1,31 +1,58 @@
-import os
+from __future__ import annotations
 import json
-import pandas as pd
+import os
 from datetime import datetime
 from typing import List, Dict, Optional
+from pathlib import Path
+import pandas as pd
+from utils.json_encoder import SafeEncoder as _SafeEncoder
 
-CSV_HISTORY_DIR = "qai_csv_history"
+
+_BASE_DIR = Path(__file__).resolve().parent.parent
+CSV_HISTORY_DIR = str(_BASE_DIR / "qai_csv_history")
 
 
 class CSVHistoryManager:
-    """
-    스레드별 CSV/Excel 파일 경로를 관리
-    thread_id 별로 별도 파일 생성
-    """
+    """thread_id 별로 qai_result JSON 파일 이력을 관리"""
 
     def __init__(self, history_dir: str = CSV_HISTORY_DIR):
-        self.history_dir = history_dir
-        os.makedirs(history_dir, exist_ok=True)
+        self.history_dir = Path(history_dir)
+        self.history_dir.mkdir(parents=True, exist_ok=True)
 
-    def _get_history_file(self, thread_id: str) -> str:
-        safe_thread_id = "".join(c for c in thread_id if c.isalnum() or c in '-_')
-        return os.path.join(self.history_dir, f"thread_{safe_thread_id}.json")
+    # ── 내부 헬퍼 ────────────────────────────────────────────────────────────
+    def _get_history_file(self, thread_id: str) -> Path:
+        safe = "".join(c for c in thread_id if c.isalnum() or c in "-_")
+        return self.history_dir / f"thread_{safe}.json"
+
+    def _load_history(self, thread_id: str) -> List[Dict]:
+        path = self._get_history_file(thread_id)
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+
+    def _save_history(self, history: List[Dict], thread_id: str):
+        path = self._get_history_file(thread_id)
+        path.write_text(json.dumps(history, ensure_ascii=False, cls=_SafeEncoder, indent=2), encoding="utf-8")
 
     def _ensure_history_file(self, thread_id: str):
         history_file = self._get_history_file(thread_id)
-        if not os.path.exists(history_file):
-            with open(history_file, 'w', encoding='utf-8') as f:
-                json.dump([], f, ensure_ascii=False)
+        if not history_file.exists():
+            history_file.write_text(json.dumps([], ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8")
+
+    def _build_history_text(self, recent: List[Dict]) -> str:
+        lines = []
+        for i, item in enumerate(recent):
+            lines.append(
+                f"[{i+1}] 경로: {item['path']}\n"
+                f"    테이블: {item.get('table_name', 'N/A')}\n"
+                f"    질문: {item.get('question', 'N/A')[:150]}\n"
+                f"    해석: {item.get('answer', 'N/A')[:200]}\n"
+                f"    SQL: {item.get('sql', '')[:200]}"
+            )
+        return "\n\n".join(lines)
+
+    # ── 공개 API ─────────────────────────────────────────────────────────────
 
     def add_record(self, file_path: str, sql: str = "", description: str = "",
                    table_name: str = "", thread_id: str = "default",
@@ -97,64 +124,115 @@ class CSVHistoryManager:
             return None
         return self._format_record(history[-1])
 
-    def trim_history(self, thread_id: str = "default", max_count: int = 5):
+    def trim_history(self, thread_id: str = "default", max_count: int = 10):
         history = self._load_history(thread_id)
         if len(history) > max_count:
             trimmed = history[-max_count:]
             self._save_history(trimmed, thread_id)
-            print(f"[csv_history] 히스토리 정리: {len(history)}개 → {len(trimmed)}개")
+            print(f"[csv_history] 정리: {len(history)}개 → {len(trimmed)}개")
 
-    def select_relevant(self, question: str, top_n: int = 3, llm=None, thread_id: str = "default") -> List[str]:
+    async def select_relevant_async(
+        self, question: str, top_n: int = 3, llm=None, thread_id: str = "default"
+    ) -> List[str]:
+        """async LLM(ainvoke)으로 관련 파일 경로 선택"""
         history = self._load_history(thread_id)
-
-        if not history:
+        if not history or llm is None:
             return []
 
-        if llm is None:
-            raise ValueError("LLM 인자가 필요합니다")
+        recent = history[-5:]
+        history_text = self._build_history_text(recent)
 
-        recent_history = history[-5:] if len(history) > 5 else history
+        prompt = (
+            f"현재 사용자 질문: {question}\n\n"
+            f"이전 쿼리 히스토리 (최근 {len(recent)}개):\n{history_text}\n\n"
+            f"위 히스토리 중 현재 질문에 가장 관련 있는 항목의 '경로'를 최대 {top_n}개 선택하세요.\n"
+            f"관련 없으면 빈 배열 반환.\n"
+            f"JSON 배열 형식으로 경로만 반환 (예: [\"/path/a.json\"]). 다른 텍스트 없이 JSON만 출력:"
+        )
+        try:
+            result = await llm.ainvoke(prompt)
+            selected = json.loads(result.content.strip())
+            return selected if isinstance(selected, list) else []
+        except Exception as e:
+            print(f"[csv_history] select_relevant_async 오류: {e}")
+            return []
 
-        history_text = "\n".join([
-            f"[{i+1}] 경로: {item['path']}\n    테이블: {item.get('table_name', 'N/A')}\n    SQL: {item.get('sql', 'N/A')[:200]}..."
-            for i, item in enumerate(recent_history)
-        ])
+    def select_relevant(
+        self, question: str, top_n: int = 3, llm=None, thread_id: str = "default"
+    ) -> List[str]:
+        """동기 LLM(invoke)으로 관련 파일 경로 선택"""
+        history = self._load_history(thread_id)
+        if not history or llm is None:
+            return []
 
-        prompt = f"""
-사용자 질문: {question}
+        recent = history[-5:]
+        history_text = self._build_history_text(recent)
 
-이전 쿼리 결과 히스토리 (최근 5 개):
-{history_text}
+        prompt = (
+            f"현재 사용자 질문: {question}\n\n"
+            f"이전 쿼리 히스토리 (최근 {len(recent)}개):\n{history_text}\n\n"
+            f"위 히스토리 중 현재 질문에 가장 관련 있는 항목의 '경로'를 최대 {top_n}개 선택하세요.\n"
+            f"관련 없으면 빈 배열 반환.\n"
+            f"JSON 배열 형식으로 경로만 반환 (예: [\"/path/a.json\"]). 다른 텍스트 없이 JSON만 출력:"
+        )
+        try:
+            result = llm.invoke(prompt)
+            selected = json.loads(result.content.strip())
+            return selected if isinstance(selected, list) else []
+        except Exception as e:
+            print(f"[csv_history] select_relevant 오류: {e}")
+            return []
 
-위 히스토리 중 사용자 질문에 가장 관련 있는 파일 경로를 최대 {top_n}개 선택하세요.
-없으면 빈 배열 반환.
-JSON 배열 형식으로 경로만 반환 (예: ["/path/a.xlsx", "/path/b.xlsx"])
-"""
+    def load_context_for_prompt(self, paths: List[str], max_rows: int = 10) -> str:
+        """선택된 파일 경로들에서 질문/답변/데이터 샘플을 읽어 LLM 주입용 컨텍스트 문자열로 반환"""
+        sections = []
+        history_map = {}
 
-        result = llm.invoke(prompt)
-        selected = json.loads(result.content)
-        return selected if isinstance(selected, list) else []
+        for hfile in self.history_dir.glob("thread_*.json"):
+            try:
+                records = json.loads(hfile.read_text(encoding="utf-8"))
+                for rec in records:
+                    history_map[rec["path"]] = rec
+            except Exception:
+                pass
+
+        for idx, path in enumerate(paths):
+            p = Path(path)
+            if not p.exists():
+                continue
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                tabs = data.get("tabs", [])
+                meta = history_map.get(str(p.resolve()), {})
+
+                section_lines = [f"### 이전 결과 {idx+1}"]
+                if meta.get("question"):
+                    section_lines.append(f"**질문:** {meta['question']}")
+                if meta.get("answer"):
+                    section_lines.append(f"**해석:** {meta['answer'][:300]}")
+                if meta.get("sql"):
+                    section_lines.append(f"**SQL:**\n```sql\n{meta['sql'][:500]}\n```")
+
+                for tab in tabs:
+                    rows = tab.get("rows", [])
+                    cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
+                    sample = rows[:max_rows]
+                    if sample:
+                        section_lines.append(
+                            f"**데이터 샘플 ({len(rows)}행 중 {len(sample)}행):**\n"
+                            + "| " + " | ".join(str(c) for c in cols) + " |\n"
+                            + "| " + " | ".join(["---"] * len(cols)) + " |\n"
+                            + "\n".join(f"| {' | '.join(str(r.get(c,'')) for c in cols)} |" for r in sample)
+                        )
+                sections.append("\n".join(section_lines))
+            except Exception as e:
+                print(f"[csv_history] load_context_for_prompt 오류 ({path}): {e}")
+
+        return "\n\n---\n\n".join(sections)
 
     def search_by_table(self, table_name: str, thread_id: str = "default") -> List[Dict]:
         history = self._load_history(thread_id)
-        return [
-            item for item in history
-            if table_name.lower() in item.get("table_name", "").lower()
-        ]
-
-    def _load_history(self, thread_id: str = "default") -> List[Dict]:
-        history_file = self._get_history_file(thread_id)
-        try:
-            with open(history_file, 'r', encoding='utf-8') as f:
-                return json.load(f)
-        except Exception as e:
-            print(f"Warning: Could not load history for thread {thread_id}: {e}")
-            return []
-
-    def _save_history(self, history: List[Dict], thread_id: str = "default"):
-        history_file = self._get_history_file(thread_id)
-        with open(history_file, 'w', encoding='utf-8') as f:
-            json.dump(history, f, ensure_ascii=False, indent=2)
+        return [item for item in history if table_name.lower() in item.get("table_name", "").lower()]
 
     def remove_records_by_path(self, path: str, thread_id: str = "default"):
         history = self._load_history(thread_id)

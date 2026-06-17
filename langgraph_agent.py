@@ -13,19 +13,7 @@ RESULT_DIR.mkdir(exist_ok=True)
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
-def _save_result(tabs: list[dict], node: str = "sql") -> str:
-    """
-    tabs = [{"title": str, "columns": [...], "rows": [...]}, ...]
-    qai_result/{node}_{timestamp}_{uuid}.json 에 저장하고 파일명(확장자 제외)을 반환.
-    """
-    rid = str(uuid.uuid4())
-    KST = timezone(timedelta(hours=9))
-    ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
-    filename = f"{node}_{ts}_{rid}"
-    (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8"
-    )
-    return filename
+from utils.common import save_result as _save_result
 from typing import Any, AsyncGenerator, List, Optional
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
@@ -135,11 +123,27 @@ SYSTEM_PROMPT_TOOL = (
     "사용자 요청에 맞는 Tool을 골라 사용하고, 항상 정확하고 자신감 있게 한국어로 답변한다."
 )
 
+
 async def tool_agent(state: State) -> dict:
     from langchain_core.messages import ToolMessage
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
+
+    # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
+    use_previous       = state.get("use_previous_result", False)
+    selected_csv_paths = state.get("selected_csv_paths", [])
+    has_tool_calls_pending = any(isinstance(m, ToolMessage) for m in messages)
+    if use_previous and selected_csv_paths and not has_tool_calls_pending:
+        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        if ctx:
+            for i in range(len(messages) - 1, -1, -1):
+                if isinstance(messages[i], HumanMessage):
+                    messages[i] = HumanMessage(
+                        content=f"{messages[i].content}\n\n[이전 관련 쿼리 결과 참고]\n{ctx}"
+                    )
+                    break
+
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
     response = await llm_tool.ainvoke(messages)
     if getattr(response, "tool_calls", None):
@@ -147,28 +151,28 @@ async def tool_agent(state: State) -> dict:
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer  = response.content
 
-    tabs = []
+    # tool이 이미 파일 저장 후 result_id를 ToolMessage에 담아 전달
+    result_id  = None
     tool_names = []
+    tabs_summary = []
     for m in state["messages"]:
         if isinstance(m, ToolMessage):
             if m.name:
                 tool_names.append(m.name)
             try:
                 data = json.loads(m.content)
-                if isinstance(data, dict) and data.get("tabs"):
-                    tabs.extend(data["tabs"])
+                if isinstance(data, dict):
+                    if data.get("result_id"):
+                        result_id = data["result_id"]
+                    if data.get("summary"):
+                        tabs_summary.extend(data["summary"])
             except (json.JSONDecodeError, TypeError):
                 pass
 
-    result_id   = _save_result(tabs, node="tool") if tabs else None
     thread_id   = state.get("thread_id")
     human_msgs  = [m for m in state["messages"] if isinstance(m, HumanMessage)]
     question    = human_msgs[-1].content if human_msgs else ""
     description = ", ".join(tool_names) if tool_names else "Tool 조회 결과"
-    tabs_summary = [
-        {"title": t["title"], "row_count": len(t.get("rows", [])), "columns": [c["field"] for c in t.get("columns", [])]}
-        for t in tabs
-    ]
 
     _record_result_history(
         result_id, thread_id,
@@ -212,16 +216,13 @@ async def sql_agent_wrapper(state: State) -> dict:
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     if use_previous and selected_csv_paths:
-        csv_sections = []
-        for idx, csv_path in enumerate(selected_csv_paths):
-            if os.path.exists(csv_path):
-                try:
-                    df = pd.read_excel(csv_path)
-                    csv_sections.append(f"### 이전 결과 {idx+1}: {csv_path}\n{df.head().to_string()}")
-                except Exception as e:
-                    print(f"Warning: {csv_path} 읽기 실패 - {e}")
-        if csv_sections:
-            print(f'[{ts}] [sql_agent_wrapper] 지난 데이터 확인: {csv_sections}...')
+        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        if ctx:
+            print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
+            question = (
+                f"{question}\n\n"
+                f"[이전 관련 쿼리 결과 참고]\n{ctx}"
+            )
 
     model             = state.get("model", "GPT-OSS")
     thread_id         = state.get("thread_id")
@@ -247,7 +248,7 @@ async def sql_agent_wrapper(state: State) -> dict:
         data = pd.DataFrame()
     rows, columns = [], []
     if not data.empty:
-        rows    = data.to_dict(orient="records")
+        rows    = data.replace({float('inf'): None, float('-inf'): None}).where(data.notna(), None).to_dict(orient="records")
         columns = list(data.columns)
 
     selected_tables = result.get("selected_tables", [])

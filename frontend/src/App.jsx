@@ -1033,8 +1033,12 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
+const PAGE_SIZE_OPTIONS = [50, 100, 200];
+
+function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
   const [activeTab, setActiveTab] = useState(initialTab ?? 0);
+  const serverMode = Boolean(resultId);
+
   const [search, setSearch] = useState("");
   const [density, setDensity] = useState("medium");
   const [sorts, setSorts] = useState([]);
@@ -1043,14 +1047,27 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
 
   const currentTable = tabs?.length > 1 ? { ...tabs[activeTab], rows: tabs[activeTab].rows ?? [] } : table;
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [serverRows, setServerRows] = useState(table?.rows ?? []);
+  const [serverTotal, setServerTotal] = useState(table?.total_rows ?? table?.rows?.length ?? 0);
+  const [loading, setLoading] = useState(false);
+
   const setColumnSort = (field, dir) => {
-    setSorts((prev) => {
-      const without = prev.filter((s) => s.field !== field);
-      return [...without, { field, dir }];
-    });
+    if (serverMode) {
+      setSorts([{ field, dir }]);
+    } else {
+      setSorts((prev) => {
+        const without = prev.filter((s) => s.field !== field);
+        return [...without, { field, dir }];
+      });
+    }
+    setPage(1);
   };
-  const clearColumnSort = (field) =>
+  const clearColumnSort = (field) => {
     setSorts((prev) => prev.filter((s) => s.field !== field));
+    setPage(1);
+  };
   const setColumnFilter = (field, value) => {
     setFilters((prev) => {
       const next = { ...prev };
@@ -1058,10 +1075,40 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
       else delete next[field];
       return next;
     });
+    setPage(1);
   };
+
+  useEffect(() => {
+    if (!serverMode) return;
+    setLoading(true);
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({
+        tab:       String(activeTab ?? 0),
+        page:      String(page),
+        page_size: String(pageSize),
+      });
+      if (search) params.set("search", search);
+      if (sorts.length) {
+        params.set("sort_field", sorts[0].field);
+        params.set("sort_dir", sorts[0].dir);
+      }
+      if (Object.keys(filters).length) params.set("filters", JSON.stringify(filters));
+
+      api(token, `/api/result/${resultId}/rows?${params.toString()}`)
+        .then((data) => {
+          setServerRows(data.rows ?? []);
+          setServerTotal(data.total ?? 0);
+        })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [serverMode, resultId, activeTab, token, page, pageSize, search, sorts, filters]);
 
   const processed = useMemo(() => {
     if (!currentTable) return [];
+    if (serverMode) return serverRows;
+
     let rows = currentTable.rows;
     const globalQ = search.trim().toLowerCase();
     if (globalQ) {
@@ -1094,13 +1141,15 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
       });
     }
     return rows;
-  }, [currentTable, search, sorts, filters]);
+  }, [currentTable, serverMode, serverRows, search, sorts, filters]);
 
   if (!currentTable) return null;
 
   const sortIndexOf = (field) => sorts.findIndex((s) => s.field === field);
   const activeFilters = Object.keys(filters).length;
   const hasAdjustments = sorts.length > 0 || activeFilters > 0;
+  const totalRows  = serverMode ? serverTotal : currentTable.rows.length;
+  const totalPages = serverMode ? Math.max(1, Math.ceil(serverTotal / pageSize)) : 1;
 
   return (
     <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
@@ -1149,7 +1198,7 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
                 key={i}
                 type="button"
                 className={`explorer-tab${i === activeTab ? " active" : ""}`}
-                onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); }}
+                onClick={() => { setActiveTab(i); setSorts([]); setFilters({}); setSearch(""); setPage(1); }}
               >
                 {t.title || `결과 ${i + 1}`}
               </button>
@@ -1163,9 +1212,22 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
               type="text"
               placeholder="Search records, columns, or values..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
           </div>
+          {serverMode ? (
+            <div className="explorer-density">
+              <select
+                value={pageSize}
+                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
+                style={{ border: "none", background: "transparent", font: "inherit", cursor: "pointer" }}
+              >
+                {PAGE_SIZE_OPTIONS.map((n) => (
+                  <option key={n} value={n}>{n}행씩</option>
+                ))}
+              </select>
+            </div>
+          ) : null}
           <div className="explorer-density">
             <button
               type="button"
@@ -1224,15 +1286,39 @@ function TableModal({ table, tabs, initialTab, onExcelDownload, onClose }) {
               ))}
             </tbody>
           </table>
+          {serverMode && loading ? (
+            <div style={{ padding: "16px", textAlign: "center", color: "var(--text-muted)" }}>로딩 중…</div>
+          ) : null}
         </div>
 
         <footer className="explorer-footer">
           <span>
-            Showing <strong>{processed.length}</strong> of {currentTable.rows.length} rows
+            Showing <strong>{processed.length}</strong> of {totalRows} rows
             {search ? ` · search "${search}"` : ""}
             {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
             {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
           </span>
+          {serverMode ? (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <button
+                type="button"
+                className="explorer-btn"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <span className="material-symbols-outlined">chevron_left</span>
+              </button>
+              <span>{page} / {totalPages}</span>
+              <button
+                type="button"
+                className="explorer-btn"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                <span className="material-symbols-outlined">chevron_right</span>
+              </button>
+            </div>
+          ) : null}
         </footer>
       </div>
     </div>
@@ -1375,6 +1461,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
       <TableCard
         table={currentTab}
         token={token}
+        resultId={resultId}
         tabs={tabs}
         activeTab={activeTab}
         onTabChange={setActiveTab}
@@ -1384,7 +1471,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
   );
 }
 
-function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload }) {
+function TableCard({ table, token, resultId, tabs, activeTab, onTabChange, onExcelDownload }) {
   const [open, setOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(false);
 
@@ -1392,7 +1479,7 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
 
   const safeRows = table.rows ?? [];
   const PREVIEW_LIMIT = 8;
-  const totalRows = safeRows.length;
+  const totalRows = table.total_rows ?? safeRows.length;
   const previewRows = safeRows.slice(0, PREVIEW_LIMIT);
   const hiddenCount = totalRows - previewRows.length;
 
@@ -1462,7 +1549,17 @@ function TableCard({ table, token, tabs, activeTab, onTabChange, onExcelDownload
           </div>
         ) : null}
       </section>
-      {open ? <TableModal table={{...table, rows: safeRows}} tabs={tabs} initialTab={activeTab} onExcelDownload={onExcelDownload} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <TableModal
+          table={{ ...table, rows: safeRows }}
+          tabs={tabs}
+          initialTab={activeTab}
+          resultId={resultId}
+          token={token}
+          onExcelDownload={onExcelDownload}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
       {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
     </>
   );

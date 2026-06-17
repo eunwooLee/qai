@@ -487,8 +487,14 @@ def get_all_feedback(x_session_token: Optional[str] = Header(default=None)) -> d
 
 
 import re as _re
+import pandas as pd
 
 _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
+
+PREVIEW_LIMIT = 200
+
+# result_id -> (mtime, raw_tabs(meta only, no rows), [DataFrame per tab])
+_RESULT_CACHE: dict[str, tuple[float, list, list]] = {}
 
 
 def _result_path(result_id: str) -> Path:
@@ -504,11 +510,89 @@ def _read_tabs(path: Path) -> list:
     return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
 
+def _load_cached(result_id: str, path: Path) -> tuple[list, list]:
+    """tabs(메타: title/columns만) + tab별 DataFrame을 캐싱해서 반환."""
+    mtime = path.stat().st_mtime
+    cached = _RESULT_CACHE.get(result_id)
+    if cached and cached[0] == mtime:
+        return cached[1], cached[2]
+
+    raw_tabs = _read_tabs(path)
+    dfs = [pd.DataFrame(t.get("rows", [])) for t in raw_tabs]
+    meta_tabs = [
+        {"title": t.get("title"), "columns": t.get("columns", [])}
+        for t in raw_tabs
+    ]
+    _RESULT_CACHE[result_id] = (mtime, meta_tabs, dfs)
+    return meta_tabs, dfs
+
+
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """탭별 메타데이터 + 상위 N건 미리보기만 반환 (전체 rows는 /rows 페이지네이션 API로 조회)."""
     current_user(x_session_token)
     path = _result_path(result_id)
-    return JSONResponse({"tabs": _read_tabs(path)})
+    meta_tabs, dfs = _load_cached(result_id, path)
+
+    tabs = []
+    for meta, df in zip(meta_tabs, dfs):
+        preview = df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else []
+        tabs.append({
+            "title":      meta["title"],
+            "columns":    meta["columns"],
+            "rows":       preview,
+            "total_rows": len(df),
+        })
+    return JSONResponse({"tabs": tabs})
+
+
+@app.get("/api/result/{result_id}/rows")
+def get_result_rows(
+    result_id: str,
+    tab: int = 0,
+    page: int = 1,
+    page_size: int = 50,
+    search: str = "",
+    sort_field: str = "",
+    sort_dir: str = "asc",
+    filters: str = "",
+    x_session_token: Optional[str] = Header(default=None),
+):
+    """테이블 탐색기용 서버사이드 검색/정렬/페이지네이션."""
+    current_user(x_session_token)
+    path = _result_path(result_id)
+    meta_tabs, dfs = _load_cached(result_id, path)
+
+    if tab < 0 or tab >= len(dfs):
+        raise HTTPException(status_code=400, detail="Invalid tab index")
+
+    df = dfs[tab]
+    page_size = max(1, min(page_size, 500))
+    page = max(1, page)
+
+    if not df.empty:
+        if search:
+            mask = df.astype(str).apply(lambda col: col.str.contains(search, case=False, na=False))
+            df = df[mask.any(axis=1)]
+
+        if filters:
+            try:
+                filter_map = json.loads(filters)
+            except (json.JSONDecodeError, TypeError):
+                filter_map = {}
+            for field, value in filter_map.items():
+                if value and field in df.columns:
+                    df = df[df[field].astype(str).str.contains(str(value), case=False, na=False)]
+
+        if sort_field and sort_field in df.columns:
+            df = df.sort_values(sort_field, ascending=(sort_dir != "desc"), kind="stable")
+
+    total = len(df)
+    start = (page - 1) * page_size
+    page_df = df.iloc[start:start + page_size]
+    rows = page_df.replace({float("inf"): None, float("-inf"): None}).where(page_df.notna(), None).to_dict(orient="records") if not page_df.empty else []
+
+    return JSONResponse({"rows": rows, "total": total, "page": page, "page_size": page_size})
 
 
 @app.get("/api/result/{result_id}/excel")
