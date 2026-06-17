@@ -428,6 +428,10 @@ button {
   cursor: pointer;
 }
 
+.thread-body {
+  min-width: 0;
+}
+
 .thread-icon {
   font-size: 22px;
   color: var(--text-soft);
@@ -554,6 +558,8 @@ button {
 .thread-item strong {
   font-size: 14px;
   font-weight: 700;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .thread-item p {
@@ -565,6 +571,8 @@ button {
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .thread-item time {
