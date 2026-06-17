@@ -1019,6 +1019,48 @@ button {
   }
 }
 
+.message-pair {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 0.2s;
+}
+
+.message-pair-deleting {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.message-pair-delete-btn {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 8px;
+  opacity: 0;
+  padding: 4px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-muted, #888);
+  transition: opacity 0.15s, color 0.15s, background 0.15s;
+}
+
+.message-pair-delete-btn:hover {
+  color: #e53e3e;
+  background: rgba(229, 62, 62, 0.08);
+}
+
+.message-pair-delete-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.user-message-wrap {
+  position: relative;
+}
+
+.message-pair:hover .message-pair-delete-btn {
+  opacity: 1;
+}
+
 .user-row {
   display: flex;
   justify-content: flex-end;

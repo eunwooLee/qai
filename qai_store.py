@@ -374,6 +374,69 @@ def delete_thread(user_id: str, thread_id: str) -> bool:
     return result.rowcount > 0
 
 
+def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> dict[str, Any]:
+    """Delete a Q&A pair (user message + following assistant message) and its feedback.
+
+    Returns {"assistant_message_id": ..., "result_id": ...} so the caller can clean up files.
+    """
+    with get_conn() as conn:
+        # Verify thread ownership
+        owner = conn.execute(
+            text("SELECT id FROM chat_threads WHERE id = :tid AND user_id = :uid"),
+            {"tid": thread_id, "uid": user_id},
+        ).fetchone()
+        if not owner:
+            return {}
+
+        # Load messages in order to find the assistant reply immediately after user_message_id
+        rows = conn.execute(
+            text("""
+                SELECT id, role, payload_json
+                FROM chat_messages
+                WHERE thread_id = :tid
+                ORDER BY created_at ASC, id ASC
+            """),
+            {"tid": thread_id},
+        ).fetchall()
+
+        ids_to_delete = []
+        result_id = None
+        assistant_message_id = None
+
+        for i, row in enumerate(rows):
+            if row.id == user_message_id and row.role == "user":
+                ids_to_delete.append(row.id)
+                # Check next message
+                if i + 1 < len(rows) and rows[i + 1].role == "assistant":
+                    assistant_message_id = rows[i + 1].id
+                    ids_to_delete.append(assistant_message_id)
+                    try:
+                        pj = json.loads(rows[i + 1].payload_json or "{}")
+                        result_id = pj.get("result_id")
+                    except Exception:
+                        pass
+                break
+
+        if not ids_to_delete:
+            return {}
+
+        # Delete feedback first (FK)
+        for mid in ids_to_delete:
+            conn.execute(
+                text("DELETE FROM message_feedback WHERE message_id = :mid"),
+                {"mid": mid},
+            )
+
+        # Delete messages one by one (safe with any count)
+        for mid in ids_to_delete:
+            conn.execute(
+                text("DELETE FROM chat_messages WHERE id = :mid"),
+                {"mid": mid},
+            )
+
+    return {"assistant_message_id": assistant_message_id, "result_id": result_id}
+
+
 def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         thread = conn.execute(

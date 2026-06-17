@@ -156,6 +156,12 @@ JSON 배열 형식으로 경로만 반환 (예: ["/path/a.xlsx", "/path/b.xlsx"]
         with open(history_file, 'w', encoding='utf-8') as f:
             json.dump(history, f, ensure_ascii=False, indent=2)
 
+    def remove_records_by_path(self, path: str, thread_id: str = "default"):
+        history = self._load_history(thread_id)
+        filtered = [r for r in history if r.get("path") != path]
+        if len(filtered) != len(history):
+            self._save_history(filtered, thread_id)
+
     def clear_history(self, thread_id: str = "default"):
         self._save_history([], thread_id)
 
