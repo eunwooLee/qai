@@ -1068,7 +1068,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-const PAGE_SIZE_OPTIONS = [50, 100, 200];
+const PAGE_SIZE_OPTIONS = [200, 500, 1000];
 
 function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
   const serverMode = Boolean(resultId);
@@ -1081,7 +1081,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
   const [openMenu, setOpenMenu] = useState(null);
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = useState(200);
   const [serverRows, setServerRows] = useState(table?.rows ?? []);
   const [serverTotal, setServerTotal] = useState(table?.total_rows ?? table?.rows?.length ?? 0);
   const [loading, setLoading] = useState(false);
@@ -1256,10 +1256,10 @@ return (
               <select
                 value={pageSize}
                 onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-                style={{ border: "none", background: "transparent", font: "inherit", cursor: "pointer" }}
+                style={{ border: "none", background: "transparent", font: "inherit", fontSize: "12px", cursor: "pointer" }}
               >
                 {PAGE_SIZE_OPTIONS.map((n) => (
-                  <option key={n} value={n}>{n}행씩</option>
+                  <option key={n} value={n}>{n} rows</option>
                 ))}
               </select>
             </div>
