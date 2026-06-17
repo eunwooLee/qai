@@ -1437,7 +1437,7 @@ return (
             </table>
           )}
           {serverMode && loading ? (
-            <div style={{ padding: "16px", textAlign: "center", color: "var(--text-muted)" }}>Loading…</div>
+            <div className="explorer-loading-overlay">Loading…</div>
           ) : null}
         </div>
 
