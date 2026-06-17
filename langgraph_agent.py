@@ -64,8 +64,6 @@ class State(TypedDict, total=False):
     route:               str
     sql:                 str
     answer:              str
-    rows:                list
-    columns:             list
     sql_error:           str
     payload:             dict
     t0:                  float
@@ -313,7 +311,6 @@ async def sql_agent_wrapper(state: State) -> dict:
     payload = {
         "status":    {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights":  [last_sql_summary],
-        "tabs":      tabs,
         "result_id": result_id,
         "sql":           final_sql,
         "log_file_path": str(log_file_path),
@@ -325,8 +322,6 @@ async def sql_agent_wrapper(state: State) -> dict:
         "messages": [AIMessage(content=last_sql_summary)],
         "answer":   last_sql_summary,
         "payload":  payload,
-        "rows":     rows,
-        "columns":  columns,
         "sql":      final_sql,
     }
 
