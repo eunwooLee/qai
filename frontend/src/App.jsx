@@ -1069,7 +1069,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
   );
 }
 
-const PAGE_SIZE_OPTIONS = [200, 500, 1000];
+const PAGE_SIZE_OPTIONS = [500, 1000, 5000];
 const VIRTUAL_ROW_THRESHOLD = 80;
 
 function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
@@ -1083,7 +1083,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
   const [openMenu, setOpenMenu] = useState(null);
 
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(200);
+  const [pageSize, setPageSize] = useState(500);
   const [serverRows, setServerRows] = useState(table?.rows ?? []);
   const [serverTotal, setServerTotal] = useState(table?.total_rows ?? table?.rows?.length ?? 0);
   const [loading, setLoading] = useState(false);

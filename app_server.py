@@ -639,7 +639,7 @@ def get_result_rows(
     result_id: str,
     tab: int = 0,
     page: int = 1,
-    page_size: int = 200,
+    page_size: int = 500,
     search: str = "",
     sort_field: str = "",
     sort_dir: str = "asc",
@@ -655,7 +655,7 @@ def get_result_rows(
         raise HTTPException(status_code=400, detail="Invalid tab index")
 
     df = dfs[tab]
-    page_size = max(1, min(page_size, 1000))
+    page_size = max(1, min(page_size, 5000))
     page = max(1, page)
 
     if not df.empty:
