@@ -37,6 +37,7 @@ from qai_store import (
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
+from bigdataquery_func import bdq_login
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -48,7 +49,6 @@ RESULT_DIR.mkdir(exist_ok=True)
 mode_flag = os.getenv('stage', 'dev')
 print(f'mode_flag : {mode_flag}')
 if mode_flag == 'prod':
-    from bigdataquery_func import bdq_login
     bdq_login()
 
 
@@ -592,12 +592,6 @@ def _result_path(result_id: str) -> Path:
     if not path.exists():
         raise HTTPException(status_code=404, detail="Result not found")
     return path
-
-
-def _read_csv_rows(path: Path) -> list:
-    import csv
-    with path.open(encoding="utf-8-sig") as f:
-        return list(csv.DictReader(f))
 
 
 def _read_tabs(path: Path) -> list:
