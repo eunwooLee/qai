@@ -1579,7 +1579,17 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
   if (loading) return (
     <section className="table-card card">
       <div className="card-top-accent" />
-      <p style={{ padding: "16px" }}>데이터 로딩 중…</p>
+      <div className="table-card-header">
+        <div>
+          <div className="skeleton-bar" style={{ width: "160px", height: "16px" }} />
+          <div className="skeleton-bar" style={{ width: "90px", height: "12px", marginTop: "8px" }} />
+        </div>
+      </div>
+      <div className="table-skeleton">
+        {Array.from({ length: 5 }).map((_, i) => (
+          <div className="skeleton-bar skeleton-row" key={i} />
+        ))}
+      </div>
     </section>
   );
   if (!tabs?.length) return null;
