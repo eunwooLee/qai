@@ -3122,6 +3122,14 @@ tbody tr:last-child td {
   box-shadow: 0 1px 3px rgba(10, 10, 10, 0.06);
 }
 
+.explorer-pagesize button {
+  width: auto;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
 .explorer-table-wrap {
   flex: 0 1 auto;
   overflow: auto;

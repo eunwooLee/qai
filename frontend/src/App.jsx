@@ -1252,16 +1252,17 @@ return (
             />
           </div>
           {serverMode ? (
-            <div className="explorer-density">
-              <select
-                value={pageSize}
-                onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
-                style={{ border: "none", background: "transparent", font: "inherit", fontSize: "12px", cursor: "pointer" }}
-              >
-                {PAGE_SIZE_OPTIONS.map((n) => (
-                  <option key={n} value={n}>{n} rows</option>
-                ))}
-              </select>
+            <div className="explorer-density explorer-pagesize">
+              {PAGE_SIZE_OPTIONS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={pageSize === n ? "active" : ""}
+                  onClick={() => { setPageSize(n); setPage(1); }}
+                >
+                  {n}
+                </button>
+              ))}
             </div>
           ) : null}
           <div className="explorer-density">
