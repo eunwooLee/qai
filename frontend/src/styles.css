@@ -3453,12 +3453,15 @@ tbody tr:last-child td {
     position: static;
     width: 100%;
     min-height: auto;
+    max-height: 40vh;
+    overflow-y: auto;
+    flex-shrink: 0;
   }
 
   .workspace {
     margin-left: 0;
     height: auto;
-    flex: 1;
+    flex: 1 1 0%;
     min-height: 0;
   }
 
