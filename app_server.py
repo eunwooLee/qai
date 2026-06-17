@@ -5,11 +5,12 @@ import os
 import traceback
 from pathlib import Path
 from typing import Optional
-
-RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
-RESULT_DIR.mkdir(exist_ok=True)
-
+import requests
+from urllib.parse import urlencode
+from dotenv import load_dotenv
+import re as _re
 import json
+import pandas as pd
 
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -18,7 +19,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from qai_store import (
-    _SafeEncoder,
     append_message,
     create_session,
     create_thread,
@@ -37,14 +37,64 @@ from qai_store import (
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
-from sample_db import init_sample_db
+from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
+RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
+
+mode_flag = os.getenv('stage', 'dev')
+print(f'mode_flag : {mode_flag}')
+if mode_flag == 'prod':
+    from bigdataquery_func import bdq_login
+    bdq_login()
+
 
 # thread_id -> asyncio.Task for active streaming jobs
-_active_tasks: dict[str, asyncio.Task] = {}
+class _StreamSession:
+    """Active LangGraph stream with event buffering for late-joining consumers."""
+
+    def __init__(self):
+        self.task: asyncio.Task | None = None
+        self._stage_events: list[dict] = []  # stage events buffered for replay on reconnect
+        self.done = False
+        self._waiters: list[asyncio.Queue] = []
+
+    def put(self, event: dict):
+        if event.get("event") == "stage":
+            self._stage_events.append(event)
+        for q in self._waiters:
+            q.put_nowait(event)
+
+    def close(self):
+        self.done = True
+        for q in self._waiters:
+            q.put_nowait(None)
+
+    async def subscribe(self):
+        for ev in list(self._stage_events):
+            yield ev
+        if self.done:
+            return
+        q: asyncio.Queue = asyncio.Queue()
+        self._waiters.append(q)
+        try:
+            while True:
+                ev = await q.get()
+                if ev is None:
+                    break
+                yield ev
+        finally:
+            try:
+                self._waiters.remove(q)
+            except ValueError:
+                pass
+
+
+# thread_id -> active _StreamSession
+_active_sessions: dict[str, _StreamSession] = {}
 
 app = FastAPI(title="Q:AI")
 app.add_middleware(
@@ -57,6 +107,7 @@ app.add_middleware(
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
+load_dotenv()
 
 SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
 SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
@@ -64,18 +115,24 @@ SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
 
 def _verify_sso_token(sso_token: str) -> tuple[str, str]:
     """SSO 토큰 유효성 검증. (permission, reason) 반환."""
-    # ── 실제 연동 시 아래 주석 해제 ──────────────────────────────────────────
-    # import httpx
-    # try:
-    #     resp = httpx.post(SSO_VERIFY_URL, json={"token": sso_token}, timeout=5)
-    #     result = resp.json()
-    #     return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
-    # except Exception as exc:
-    #     return "N", f"검증 서버 연결 실패: {exc}"
-    # ─────────────────────────────────────────────────────────────────────────
+    print('_verify_sso_token🤩')
+    print(sso_token)
+    query_dict = {"token": sso_token}
+    json_data = json.dumps(query_dict)
+    api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
+    try:
+        resp = requests.post(
+            api_url,
+            headers={'Content-Type': 'application/json'},
+            data=json_data,
+            verify=False  # 운영 시 True
+        )
 
-    # mock: 토큰이 있으면 Y
-    return ("Y", "") if sso_token else ("N", "SSO 토큰 없음")
+        result = resp.json()
+        print(result)
+        return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
+    except Exception as exc:
+        return "N", f"검증 서버 연결 실패: {exc}"
 
 
 class LoginRequest(BaseModel):
@@ -126,7 +183,6 @@ def _ui(user: dict) -> dict:
 @app.on_event("startup")
 def on_startup() -> None:
     init_db()
-    init_sample_db()
 
 
 @app.get("/")
@@ -187,14 +243,26 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
     try:
         print(f"[SSO] payload 수신: loginid={payload.loginid}, username={payload.username}")
 
-        # ── 토큰 검증 (실제 연동 시 아래 주석 해제) ──────────────────────────
-        # import httpx
-        # resp = httpx.post(SSO_VERIFY_URL, json={"token": payload.token}, timeout=5)
-        # result = resp.json()
-        # permission = result.get("permission", "N")
-        # ─────────────────────────────────────────────────────────────────────
+        print('sso_collback🤩')
+        print(payload)
 
-        permission = "Y" if payload.token else "N"
+        query_dict = {"token": payload.token}
+
+        json_data = json.dumps(query_dict, ensure_ascii=False, default=str)
+        api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
+        print(api_url)
+        resp = requests.post(
+            api_url,
+            headers={'Content-Type': 'application/json'},
+            data=json_data,
+            timeout=5,
+            verify=False
+        )
+        print('collback resp:')
+        print(resp.text)
+        result = resp.json()
+        permission = result.get("permission", "N")
+
         print(f"[SSO] permission={permission}")
 
         if permission != "Y":
@@ -277,9 +345,9 @@ def patch_thread(
 
 @app.delete("/api/threads/{thread_id}")
 async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    task = _active_tasks.pop(thread_id, None)
-    if task and not task.done():
-        task.cancel()
+    session_obj = _active_sessions.pop(thread_id, None)
+    if session_obj and session_obj.task and not session_obj.task.done():
+        session_obj.task.cancel()
     user = current_user(x_session_token)
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
@@ -321,6 +389,23 @@ async def remove_message_pair(
     return {"thread": thread, "threads": list_threads(user["id"])}
 
 
+async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thread_id: str):
+    """Async generator: consumes a _StreamSession and yields SSE-formatted strings."""
+    async for event in stream_session.subscribe():
+        if event["event"] == "stage":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "done":
+            final = {
+                "event": "done",
+                "thread": get_thread(user_id, thread_id),
+                "threads": list_threads(user_id),
+            }
+            yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+
+
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
 @app.post("/api/threads/{thread_id}/messages/stream")
 async def post_message_stream(
     thread_id: str,
@@ -342,61 +427,65 @@ async def post_message_stream(
     user_id = user["id"]
     selected_model = payload.model or "GPT-OSS"
 
-    queue: asyncio.Queue = asyncio.Queue()
+    stream_session = _StreamSession()
+    _active_sessions[thread_id] = stream_session
 
     async def producer():
         try:
-            async for event in stream_agent(content, model=selected_model, history=history):
-                await queue.put(event)
-        except asyncio.CancelledError:
-            pass
-        except Exception as exc:
-            queue.put_nowait({"event": "__error__", "exc": exc})
-        finally:
-            _active_tasks.pop(thread_id, None)
-            queue.put_nowait(None)  # sentinel — ends the consumer loop
-
-    task = asyncio.create_task(producer())
-    _active_tasks[thread_id] = task
-
-    async def event_stream():
-        try:
-            while True:
-                event = await queue.get()
-                if event is None:
-                    break
+            async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
                 if event["event"] == "stage":
-                    yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+                    stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
                     append_message(thread_id, "assistant", answer, agent_payload, user_id=user_id, **ui)
-                    final = {
-                        "event": "done",
-                        "thread": get_thread(user_id, thread_id),
-                        "threads": list_threads(user_id),
-                    }
-                    yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
-                elif event["event"] == "__error__":
-                    exc = event["exc"]
-                    error_msg = f"AI 응답 오류: {exc}"
-                    err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
-                    append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
-                    final = {
-                        "event": "done",
-                        "thread": get_thread(user_id, thread_id),
-                        "threads": list_threads(user_id),
-                    }
-                    yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
-        except Exception:
-            task.cancel()
+                    stream_session.put({"event": "done"})
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            error_msg = f"AI 응답 오류: {exc}"
+            err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
+            append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
+            stream_session.put({"event": "done"})
+        finally:
+            _active_sessions.pop(thread_id, None)
+            stream_session.close()
+
+    task = asyncio.create_task(producer())
+    stream_session.task = task
 
     return StreamingResponse(
-        event_stream(),
+        _sse_from_session(stream_session, user_id, thread_id),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers=_SSE_HEADERS,
+    )
+
+
+@app.get("/api/threads/{thread_id}/messages/streaming")
+def get_streaming_status(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    current_user(x_session_token)
+    return {"streaming": thread_id in _active_sessions}
+
+
+@app.get("/api/threads/{thread_id}/messages/reconnect")
+async def reconnect_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    user = current_user(x_session_token)
+    stream_session = _active_sessions.get(thread_id)
+    if not stream_session:
+        return JSONResponse({"streaming": False})
+
+    return StreamingResponse(
+        _sse_from_session(stream_session, user["id"], thread_id),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
     )
 
 
@@ -406,9 +495,9 @@ async def cancel_thread_stream(
     x_session_token: Optional[str] = Header(default=None),
 ):
     current_user(x_session_token)
-    task = _active_tasks.pop(thread_id, None)
-    if task and not task.done():
-        task.cancel()
+    session_obj = _active_sessions.pop(thread_id, None)
+    if session_obj and session_obj.task and not session_obj.task.done():
+        session_obj.task.cancel()
     return {"ok": True}
 
 
@@ -465,13 +554,14 @@ def post_feedback(
     user = current_user(x_session_token)
     # thread_id 조회
     from qai_store import get_conn
+    from sqlalchemy import text as sa_text
     with get_conn() as conn:
-        row = conn.execute("SELECT thread_id FROM chat_messages WHERE id=?", (message_id,)).fetchone()
+        row = conn.execute(sa_text("SELECT thread_id FROM chat_messages WHERE id = :mid"), {"mid": message_id}).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Message not found.")
     result = upsert_feedback(
         message_id=message_id,
-        thread_id=row["thread_id"],
+        thread_id=row.thread_id,
         user_id=user["id"],
         reaction=payload.reaction,
         comment=payload.comment,
@@ -486,9 +576,6 @@ def get_all_feedback(x_session_token: Optional[str] = Header(default=None)) -> d
     return {"feedback": list_feedback(user["id"])}
 
 
-import re as _re
-import pandas as pd
-
 _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 
 PREVIEW_LIMIT = 200
@@ -501,9 +588,16 @@ def _result_path(result_id: str) -> Path:
     if not _RESULT_ID_RE.fullmatch(result_id) or ".." in result_id:
         raise HTTPException(status_code=400, detail="Invalid result_id")
     path = RESULT_DIR / f"{result_id}.json"
+
     if not path.exists():
         raise HTTPException(status_code=404, detail="Result not found")
     return path
+
+
+def _read_csv_rows(path: Path) -> list:
+    import csv
+    with path.open(encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
 
 
 def _read_tabs(path: Path) -> list:
@@ -597,6 +691,7 @@ def get_result_rows(
 
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
+
     current_user(x_session_token)
     path = _result_path(result_id)
     tabs = _read_tabs(path)
@@ -610,22 +705,22 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         import io
 
         wb = openpyxl.Workbook()
-
         for i, tab in enumerate(tabs):
             if i == 0:
                 ws = wb.active
                 ws.title = (tab.get("title") or "결과")[:31]
             else:
                 ws = wb.create_sheet(title=(tab.get("title") or f"결과{i+1}")[:31])
-
             headers = [c["field"] for c in tab.get("columns", [])]
             labels  = [c.get("label", c["field"]) for c in tab.get("columns", [])]
 
+            # 헤더
             for col_idx, label in enumerate(labels, 1):
                 cell = ws.cell(row=1, column=col_idx, value=label)
                 cell.font = Font(bold=True, color="FFFFFF")
                 cell.fill = PatternFill("solid", fgColor="2563EB")
 
+            # 데이터
             for row_idx, row in enumerate(tab.get("rows", []), 2):
                 for col_idx, field in enumerate(headers, 1):
                     ws.cell(row=row_idx, column=col_idx, value=row.get(field))
@@ -633,6 +728,7 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         buf = io.BytesIO()
         wb.save(buf)
         buf.seek(0)
+
         return Response(
             content=buf.read(),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
