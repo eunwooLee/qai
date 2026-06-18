@@ -494,7 +494,13 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
   let dateSpanMs = 0;
   if (xIsDate && processed.length > 1) {
     const ts = processed.map((r) => tryParseDate(r[xField])?.getTime()).filter(Boolean);
-    dateSpanMs = Math.max(...ts) - Math.min(...ts);
+    let tsMin = Infinity;
+    let tsMax = -Infinity;
+    for (const t of ts) {
+      if (t < tsMin) tsMin = t;
+      if (t > tsMax) tsMax = t;
+    }
+    dateSpanMs = tsMax - tsMin;
   }
 
   if (chartType === "pie") {
