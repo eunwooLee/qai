@@ -655,7 +655,45 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
   return <canvas ref={canvasRef}></canvas>;
 }
 
-function ChartModal({ table, onClose }) {
+function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
+  const [fullRows, setFullRows] = useState(null);
+  const [loadingFull, setLoadingFull] = useState(false);
+
+  useEffect(() => {
+    setFullRows(null);
+    const totalRows = tableProp?.total_rows ?? 0;
+    const previewLen = tableProp?.rows?.length ?? 0;
+    if (!resultId || !token || totalRows <= previewLen) return;
+
+    let cancelled = false;
+    setLoadingFull(true);
+    const pageSize = 5000;
+
+    (async () => {
+      let page = 1;
+      let all = [];
+      while (true) {
+        const data = await api(token, `/api/result/${resultId}/rows?tab=${tab}&page=${page}&page_size=${pageSize}`);
+        all = all.concat(data.rows);
+        if (cancelled) return;
+        if (all.length >= data.total || data.rows.length < pageSize) {
+          setFullRows(all);
+          break;
+        }
+        page += 1;
+      }
+    })()
+      .catch(() => setFullRows(null))
+      .finally(() => { if (!cancelled) setLoadingFull(false); });
+
+    return () => { cancelled = true; };
+  }, [resultId, token, tab, tableProp]);
+
+  const table = useMemo(
+    () => (fullRows ? { ...tableProp, rows: fullRows } : tableProp),
+    [tableProp, fullRows],
+  );
+
   const numericFields = useMemo(
     () => (table?.columns || []).filter((c) => getFieldType(table?.rows, c.field) === "num"),
     [table],
@@ -926,6 +964,11 @@ return (
             </div>
           </header>
           <div className="studio-chart-shell">
+            {loadingFull ? (
+              <div className="explorer-loading-overlay">
+                <span className="spinner" />
+              </div>
+            ) : null}
             {splitGroups ? (() => {
               const count = splitGroups.length;
               const cols = count === 1 ? 1 : count <= 4 ? 2 : 3;
@@ -1749,7 +1792,15 @@ return (
           onClose={() => setOpen(false)}
         />
       ) : null}
-      {chartOpen ? <ChartModal table={{...table, rows: safeRows}} onClose={() => setChartOpen(false)} /> : null}
+      {chartOpen ? (
+        <ChartModal
+          table={{ ...table, rows: safeRows }}
+          resultId={resultId}
+          token={token}
+          tab={activeTab}
+          onClose={() => setChartOpen(false)}
+        />
+      ) : null}
     </>
   );
 }
