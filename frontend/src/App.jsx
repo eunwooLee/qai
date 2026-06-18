@@ -535,13 +535,25 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     const { field: yf0 } = yFields[0];
     labels = useLinearX ? [] : [...new Set(processed.map((r) => String(r[xField] ?? "")))];
     const groups = [...new Set(processed.map((r) => String(r[groupField] ?? "")))];
+    const byGroup = new Map();
+    for (const r of processed) {
+      const grp = String(r[groupField] ?? "");
+      if (!byGroup.has(grp)) byGroup.set(grp, useLinearX ? [] : new Map());
+      if (useLinearX) {
+        byGroup.get(grp).push(r);
+      } else {
+        const inner = byGroup.get(grp);
+        const k = String(r[xField] ?? "");
+        if (!inner.has(k)) inner.set(k, r);
+      }
+    }
     mainDatasets = groups.map((grp, i) => {
       const pal = SERIES_PALETTE[i % SERIES_PALETTE.length];
-      const grpRows = processed.filter((r) => String(r[groupField] ?? "") === grp);
+      const grpData = byGroup.get(grp);
       const data = useLinearX
-        ? grpRows.map((r) => toXY(r, yf0))
+        ? grpData.map((r) => toXY(r, yf0))
         : labels.map((lbl) => {
-            const row = processed.find((r) => String(r[xField] ?? "") === lbl && String(r[groupField] ?? "") === grp);
+            const row = grpData.get(lbl);
             return row != null ? Number(row[yf0] || 0) : null;
           });
       return {
@@ -569,12 +581,23 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     });
   }
 
+  const byLabel = useLinearX || !limits.some((lim) => lim.kind !== "fixed")
+    ? null
+    : (() => {
+        const m = new Map();
+        for (const r of processed) {
+          const k = String(r[xField] ?? "");
+          if (!m.has(k)) m.set(k, r);
+        }
+        return m;
+      })();
+
   const limitDatasets = useLinearX ? [] : limits.map((lim, i) => {
     const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
     const data = lim.kind === "fixed"
       ? labels.map(() => Number(lim.value))
       : labels.map((lbl) => {
-          const row = processed.find((r) => String(r[xField] ?? "") === lbl);
+          const row = byLabel.get(lbl);
           return row ? Number(row[lim.value] || 0) : null;
         });
     return {
