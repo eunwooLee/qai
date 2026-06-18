@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
 import * as echarts from "echarts/core";
-import { BarChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
+import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, PieChart, ScatterChart, BoxplotChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, CanvasRenderer]);
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
@@ -474,6 +474,20 @@ function aggregateRows(rows, xField, yFieldNames, groupField, mode) {
   });
 }
 
+function boxplotStats(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  const n = sorted.length;
+  if (!n) return null;
+  const pct = (p) => {
+    const idx = (n - 1) * p;
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+  };
+  return [sorted[0], pct(0.25), pct(0.5), pct(0.75), sorted[n - 1]];
+}
+
 function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) {
   if (!rows.length || !xField || !yFields?.length) return null;
   const isScatter = chartType === "scatter";
@@ -540,6 +554,28 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
         data: pieValues,
         backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
       }],
+      xIsDate: false, useLinearX: false, dateSpanMs: 0,
+    };
+  }
+
+  if (chartType === "boxplot") {
+    const { field: yf0 } = yFields[0];
+    const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
+
+    const byKey = new Map();
+    for (const r of processed) {
+      const k = xKey(r);
+      if (!byKey.has(k)) byKey.set(k, []);
+      const v = Number(r[yf0]);
+      if (Number.isFinite(v)) byKey.get(k).push(v);
+    }
+
+    const boxLabels = [...byKey.keys()];
+    const boxData = boxLabels.map((k) => boxplotStats(byKey.get(k)) || [0, 0, 0, 0, 0]);
+
+    return {
+      labels: boxLabels,
+      datasets: [{ label: yLabel, data: boxData, isBoxplot: true }],
       xIsDate: false, useLinearX: false, dateSpanMs: 0,
     };
   }
@@ -629,19 +665,66 @@ function yAxisTickFormatter(value) {
   return value;
 }
 
-function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0 }) {
+const ChartCanvas = forwardRef(function ChartCanvas(
+  { type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0 },
+  ref,
+) {
   const containerRef = useRef(null);
+  const chartRef = useRef(null);
+
+  useImperativeHandle(ref, () => ({
+    getDataURL: () => chartRef.current?.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: "#fff" }),
+  }));
 
   useEffect(() => {
     if (!containerRef.current) return undefined;
 
     const chart = echarts.init(containerRef.current);
+    chartRef.current = chart;
     const isPie = type === "pie" || type === "doughnut";
+    const isBoxplot = type === "boxplot";
     const isScatter = type === "scatter";
 
     let option;
 
-    if (isPie) {
+    if (isBoxplot) {
+      const ds = datasets[0];
+      const MAX_TICKS = compact ? 8 : 16;
+      const tickInterval = labels.length <= MAX_TICKS ? 0 : Math.ceil(labels.length / MAX_TICKS) - 1;
+      option = {
+        tooltip: { trigger: "item" },
+        toolbox: compact ? undefined : {
+          right: 10,
+          top: 4,
+          feature: {
+            dataZoom: { yAxisIndex: "none", title: { zoom: "드래그 줌", back: "줌 초기화" } },
+            restore: { title: "초기화" },
+          },
+        },
+        dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "filter" }],
+        grid: { left: 40, right: compact ? 20 : 60, top: compact ? 24 : 32, bottom: 32, containLabel: true },
+        xAxis: {
+          type: "category",
+          data: labels,
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { show: false },
+          axisLabel: { color: "#525252", rotate: xLabelRotate, interval: tickInterval },
+        },
+        yAxis: {
+          type: "value",
+          axisLine: { show: false },
+          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
+          splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
+        },
+        series: [{
+          name: ds.label,
+          type: "boxplot",
+          data: ds.data,
+          itemStyle: { color: "#fff", borderColor: "#004cca", borderWidth: 1.5 },
+        }],
+      };
+    } else if (isPie) {
       const ds = datasets[0];
       option = {
         tooltip: { trigger: "item" },
@@ -765,7 +848,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
   }, [type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate]);
 
   return <div ref={containerRef} className="chart-canvas-wrap" />;
-}
+});
 
 function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [fullRows, setFullRows] = useState(null);
@@ -831,6 +914,8 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [splitField, setSplitField] = useState("");
   const [aggregateMode, setAggregateMode] = useState("none");
   const [xLabelRotate, setXLabelRotate] = useState(0);
+  const [imgCopied, setImgCopied] = useState(false);
+  const chartCanvasRef = useRef(null);
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);     
@@ -879,6 +964,19 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
 
   const removeLimit = (idx) => setLimits((prev) => prev.filter((_, i) => i !== idx));
 
+  const copyChartImage = async () => {
+    const dataUrl = chartCanvasRef.current?.getDataURL();
+    if (!dataUrl) return;
+    try {
+      const blob = await (await fetch(dataUrl)).blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+      setImgCopied(true);
+      setTimeout(() => setImgCopied(false), 1500);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const chartData = useMemo(
     () => (table?.rows?.length ? buildChartData({ rows: table.rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) : null),
     [table, chartType, xField, yFields, groupField, allFields, limits, aggregateMode],
@@ -896,11 +994,26 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
     { id: "bar", label: "Bar", icon: "bar_chart" },
     { id: "scatter", label: "Scatter", icon: "scatter_plot" },
     { id: "pie", label: "Pie", icon: "pie_chart" },
+    { id: "boxplot", label: "Box Plot", icon: "candlestick_chart" },
   ];
 
 return (
-    <div className="modal-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
+    <div className="modal-backdrop chart-studio-backdrop" onClick={(event) => event.target === event.currentTarget && onClose()}>
       <div className="chart-studio">
+        <div className="studio-toolbar">
+          <button
+            type="button"
+            className="studio-toolbar-btn"
+            onClick={copyChartImage}
+            disabled={Boolean(splitGroups)}
+            title={splitGroups ? "분할 보기에서는 이미지 복사를 지원하지 않습니다" : (imgCopied ? "복사됨" : "이미지 복사")}
+          >
+            <span className="material-symbols-outlined">{imgCopied ? "check" : "content_copy"}</span>
+          </button>
+          <button type="button" className="studio-toolbar-btn" onClick={onClose} title="닫기">
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </div>
         <aside className="studio-sidebar">
           <div className="studio-sidebar-header">
             <h2>Visualization Studio</h2>
@@ -908,7 +1021,7 @@ return (
           </div>
 
           <section className="studio-section">
-            <label>Chart Type</label>
+            <label><span className="material-symbols-outlined studio-section-icon">insert_chart</span>Chart Type</label>
             <div className="chart-type-grid">
               {chartTypes.map((t) => (
                 <button
@@ -925,7 +1038,7 @@ return (
           </section>
 
           <section className="studio-section">
-            <label>Mapping &amp; Axes</label>
+            <label><span className="material-symbols-outlined studio-section-icon">tune</span>Mapping &amp; Axes</label>
             <StudioSelect
               label="X-Axis"
               icon="calendar_today"
@@ -979,7 +1092,7 @@ return (
           
           {chartType !== "pie" && (
             <section className="studio-section">
-              <label>데이터 표시</label>
+              <label><span className="material-symbols-outlined studio-section-icon">functions</span>데이터 표시</label>
               <div className="agg-mode-row">
                 {[
                   { id: "none", label: "원본" },
@@ -1001,7 +1114,7 @@ return (
           )}
 
           <section className="studio-section">
-            <label>Series</label>
+            <label><span className="material-symbols-outlined studio-section-icon">category</span>Series</label>
             <StudioSelect
               label="Color By"
               icon="palette"
@@ -1019,7 +1132,7 @@ return (
           </section>
 
           <section className="studio-section">
-            <label>Limit Lines</label>
+            <label><span className="material-symbols-outlined studio-section-icon">horizontal_rule</span>Limit Lines</label>
             {limits.length ? (
               <div className="limit-list">
                 {limits.map((lim, i) => (
@@ -1077,11 +1190,6 @@ return (
               </div>
             </div>
           </section>
-
-          <button type="button" className="studio-cta" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
-            Close
-          </button>
         </aside>
 
 <main className="studio-canvas">
@@ -1099,8 +1207,8 @@ return (
             ) : null}
             {splitGroups ? (() => {
               const count = splitGroups.length;
-              const cols = count === 1 ? 1 : count <= 4 ? 2 : 3;
-              const itemHeight = count === 1 ? "100%" : count <= 2 ? 340 : count <= 6 ? 260 : 200;
+              const cols = count === 1 ? 1 : 2;
+              const itemHeight = count === 1 ? "100%" : count === 2 ? 340 : 280;
               return (
                 <div
                   className="studio-split-grid"
@@ -1119,7 +1227,7 @@ return (
                 </div>
               );
             })() : chartData ? (
-              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
+              <ChartCanvas ref={chartCanvasRef} type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
             )}

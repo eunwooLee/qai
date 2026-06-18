@@ -2015,6 +2015,10 @@ tbody tr:last-child td {
 
 /* ── Chart Studio Modal (graph_sample.html style) ─────────────────────── */
 
+.chart-studio-backdrop {
+  background: rgba(10, 10, 10, 0.08);
+}
+
 .chart-studio {
   position: relative;
   width: min(1600px, 100%);
@@ -2024,6 +2028,50 @@ tbody tr:last-child td {
   border-radius: 20px;
   overflow: hidden;
   box-shadow: 0 30px 80px rgba(10, 10, 10, 0.18);
+}
+
+.studio-toolbar {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 20;
+  display: flex;
+  gap: 8px;
+}
+
+.studio-toolbar-btn {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 999px;
+  background: rgba(245, 245, 245, 0.95);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.studio-toolbar-btn:hover:not(:disabled) {
+  background: rgba(229, 229, 229, 0.95);
+  color: var(--text);
+}
+
+.studio-toolbar-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.studio-toolbar-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.studio-section-icon {
+  font-size: 14px;
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--primary);
 }
 
 .studio-sidebar {
