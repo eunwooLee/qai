@@ -3201,6 +3201,27 @@ tbody tr:last-child td {
   vertical-align: middle;
 }
 
+.btn-loadable {
+  position: relative;
+}
+
+.explorer-btn .btn-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-loadable.is-loading .btn-label {
+  visibility: hidden;
+}
+
+.btn-loadable .spinner-sm {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
 @keyframes spinner-rotate {
   to {
     transform: rotate(360deg);

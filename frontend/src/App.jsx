@@ -1261,15 +1261,17 @@ return (
               </button>
             ) : null}
             {onExcelDownload ? (
-              <button type="button" className="explorer-btn" onClick={onExcelDownload} disabled={downloading}>
-                {downloading ? (
-                  <span className="spinner spinner-sm" />
-                ) : (
-                  <>
-                    <span className="material-symbols-outlined">file_download</span>
-                    Export Excel
-                  </>
-                )}
+              <button
+                type="button"
+                className={`explorer-btn btn-loadable${downloading ? " is-loading" : ""}`}
+                onClick={onExcelDownload}
+                disabled={downloading}
+              >
+                <span className="btn-label">
+                  <span className="material-symbols-outlined">file_download</span>
+                  Export Excel
+                </span>
+                {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
             ) : null}
             <div className="explorer-divider"></div>
@@ -1673,8 +1675,14 @@ return (
               Chart
             </button>
             {onExcelDownload ? (
-              <button type="button" className="secondary-button" onClick={onExcelDownload} disabled={downloading}>
-                {downloading ? <span className="spinner spinner-sm" /> : "Export Excel"}
+              <button
+                type="button"
+                className={`secondary-button btn-loadable${downloading ? " is-loading" : ""}`}
+                onClick={onExcelDownload}
+                disabled={downloading}
+              >
+                <span className="btn-label">Export Excel</span>
+                {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
             ) : null}
           </div>
