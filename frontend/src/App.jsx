@@ -2,7 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
-import Chart from "chart.js/auto";
+import * as echarts from "echarts/core";
+import { BarChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
+import { GridComponent, TooltipComponent, LegendComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+
+echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
@@ -582,83 +587,121 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
   return { labels, datasets: [...mainDatasets, ...limitDatasets], xIsDate, useLinearX, dateSpanMs };
 }
 
+function yAxisTickFormatter(value) {
+  if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
+  return value;
+}
+
 function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }) {
-  const canvasRef = useRef(null);
+  const containerRef = useRef(null);
 
   useEffect(() => {
-    if (!canvasRef.current) return undefined;
+    if (!containerRef.current) return undefined;
 
+    const chart = echarts.init(containerRef.current);
     const isPie = type === "pie" || type === "doughnut";
+    const isScatter = type === "scatter";
 
-    const config = {
-      type: isPie ? "doughnut" : type === "scatter" ? "line" : type,
-      data: { labels, datasets },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: {
-            position: isPie ? "right" : "top",
-            labels: {
-              color: "#525252",
-              boxWidth: compact ? 8 : 12,
-              usePointStyle: true,
-              font: { size: compact ? 10 : 12 },
-              padding: compact ? 8 : 12,
-            },
-          },
-          tooltip: {
-            callbacks: {
-              title: (items) => {
-                if (!items.length) return "";
-                if (!useLinearX) return items[0].label || "";
-                const ts =
-                  (typeof items[0].raw === "object" && items[0].raw !== null ? items[0].raw.x : null) ??
-                  items[0].parsed?.x;
-                return ts != null && !Number.isNaN(Number(ts))
-                  ? formatDateLabel(Number(ts))
-                  : items[0].label || "";
-              },
-            },
+    let option;
+
+    if (isPie) {
+      const ds = datasets[0];
+      option = {
+        tooltip: { trigger: "item" },
+        legend: {
+          orient: "vertical",
+          right: 10,
+          top: "middle",
+          textStyle: { color: "#525252", fontSize: compact ? 10 : 12 },
+        },
+        series: [{
+          type: "pie",
+          radius: "70%",
+          data: labels.map((lbl, i) => ({
+            name: lbl,
+            value: ds.data[i],
+            itemStyle: { color: ds.backgroundColor[i % ds.backgroundColor.length] },
+          })),
+          label: { color: "#525252" },
+        }],
+      };
+    } else {
+      const series = datasets.map((ds) => {
+        const isLimit = Boolean(ds.borderDash);
+        const seriesType = isLimit ? "line" : isScatter ? "scatter" : type;
+        const data = ds.data.map((d) =>
+          useLinearX && d && typeof d === "object" ? [d.x, d.y] : d,
+        );
+        return {
+          name: ds.label,
+          type: seriesType,
+          data,
+          showSymbol: seriesType === "line" ? !isLimit : true,
+          symbolSize: isLimit ? 0 : seriesType === "scatter" ? 6 : 5,
+          smooth: isLimit ? false : (ds.tension ?? 0) > 0,
+          color: ds.borderColor,
+          lineStyle: isLimit
+            ? { color: ds.borderColor, type: "dashed", width: ds.borderWidth || 2 }
+            : { color: ds.borderColor, width: 2 },
+          itemStyle: { color: ds.pointBackgroundColor || ds.borderColor },
+        };
+      });
+
+      option = {
+        tooltip: {
+          trigger: "axis",
+          formatter: (params) => {
+            if (!params.length) return "";
+            const title = useLinearX
+              ? formatDateLabel(Number(Array.isArray(params[0].value) ? params[0].value[0] : params[0].axisValue))
+              : (params[0].axisValueLabel ?? params[0].name ?? "");
+            const lines = params.map((p) => {
+              const v = Array.isArray(p.value) ? p.value[1] : p.value;
+              return `${p.marker} ${p.seriesName}: ${v}`;
+            });
+            return [title, ...lines].join("<br/>");
           },
         },
-        scales: isPie
-          ? {}
-          : {
-              x: {
-                grid: { display: false },
-                ticks: {
-                  color: "#525252",
-                  ...(useLinearX
-                    ? { callback: (val) => formatDateLabel(val) }
-                    : { maxTicksLimit: compact ? 6 : 10 }),
-                },
-                type: useLinearX ? "linear" : "category",
-                border: { display: false },
-              },
-              y: {
-                ticks: {
-                  color: "#737373",
-                  font: { size: compact ? 9 : 11 },
-                  maxRotation: 0,
-                  callback(value) {
-                    if (Math.abs(value) >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-                    if (Math.abs(value) >= 1_000) return `${(value / 1_000).toFixed(0)}K`;
-                    return value;
-                  },
-                },
-                grid: { color: "rgba(229, 229, 229, 0.5)" },
-                border: { display: false },
-              },
-            },
-      },
-    };
+        legend: {
+          top: 0,
+          textStyle: { color: "#525252", fontSize: compact ? 10 : 12 },
+        },
+        grid: { left: 40, right: 20, top: compact ? 36 : 48, bottom: 32, containLabel: true },
+        xAxis: {
+          type: useLinearX ? "time" : "category",
+          data: useLinearX ? undefined : labels,
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { show: false },
+          axisLabel: {
+            color: "#525252",
+            ...(useLinearX ? { formatter: (val) => formatDateLabel(val) } : { interval: "auto" }),
+          },
+        },
+        yAxis: {
+          type: "value",
+          axisLine: { show: false },
+          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
+          splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
+        },
+        series,
+      };
+    }
 
-    const instance = new Chart(canvasRef.current, config);
-    return () => instance.destroy();
+    chart.setOption(option);
+
+    const resize = () => chart.resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(containerRef.current);
+
+    return () => {
+      ro.disconnect();
+      chart.dispose();
+    };
   }, [type, labels, datasets, useLinearX, dateSpanMs, compact]);
 
-  return <canvas ref={canvasRef}></canvas>;
+  return <div ref={containerRef} className="chart-canvas-wrap" />;
 }
 
 function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
