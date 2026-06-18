@@ -1072,7 +1072,7 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
 const PAGE_SIZE_OPTIONS = [500, 1000, 5000];
 const VIRTUAL_ROW_THRESHOLD = 80;
 
-function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, onClose }) {
+function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload, downloading, onClose }) {
   const serverMode = Boolean(resultId);
 
   const [activeTab, setActiveTab] = useState(initialTab ?? 0);
@@ -1261,9 +1261,15 @@ return (
               </button>
             ) : null}
             {onExcelDownload ? (
-              <button type="button" className="explorer-btn" onClick={onExcelDownload}>
-                <span className="material-symbols-outlined">file_download</span>
-                Export Excel
+              <button type="button" className="explorer-btn" onClick={onExcelDownload} disabled={downloading}>
+                {downloading ? (
+                  <span className="spinner spinner-sm" />
+                ) : (
+                  <>
+                    <span className="material-symbols-outlined">file_download</span>
+                    Export Excel
+                  </>
+                )}
               </button>
             ) : null}
             <div className="explorer-divider"></div>
@@ -1568,6 +1574,7 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState(0);
   const [alertMsg, setAlertMsg] = useState(null);
+  const [downloading, setDownloading] = useState(false);
 
   useEffect(() => {
     if (!resultId || tabs !== null) return;
@@ -1599,7 +1606,8 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
   const currentTab = tabs[activeTab] ?? tabs[0];
 
   const exportExcel = () => {
-    if (!resultId || !token) return;
+    if (!resultId || !token || downloading) return;
+    setDownloading(true);
     fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } })
       .then((res) => {
         if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
@@ -1615,7 +1623,8 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch(() => setAlertMsg("파일이 삭제 되었습니다."));
+      .catch(() => setAlertMsg("파일이 삭제 되었습니다."))
+      .finally(() => setDownloading(false));
   };
 
   return (
@@ -1629,12 +1638,13 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onExcelDownload={resultId ? exportExcel : null}
+        downloading={downloading}
       />
     </>
   );
 }
 
-function TableCard({ table, token, resultId, tabs, activeTab, onTabChange, onExcelDownload }) {
+function TableCard({ table, token, resultId, tabs, activeTab, onTabChange, onExcelDownload, downloading }) {
   const [open, setOpen] = useState(false);
   const [chartOpen, setChartOpen] = useState(false);
 
@@ -1663,8 +1673,8 @@ return (
               Chart
             </button>
             {onExcelDownload ? (
-              <button type="button" className="secondary-button" onClick={onExcelDownload}>
-                Export Excel
+              <button type="button" className="secondary-button" onClick={onExcelDownload} disabled={downloading}>
+                {downloading ? <span className="spinner spinner-sm" /> : "Export Excel"}
               </button>
             ) : null}
           </div>
@@ -1720,6 +1730,7 @@ return (
           resultId={resultId}
           token={token}
           onExcelDownload={onExcelDownload}
+          downloading={downloading}
           onClose={() => setOpen(false)}
         />
       ) : null}

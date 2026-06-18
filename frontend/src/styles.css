@@ -3184,13 +3184,21 @@ tbody tr:last-child td {
   z-index: 5;
 }
 
-.explorer-loading-overlay .spinner {
+.spinner {
+  display: inline-block;
   width: 32px;
   height: 32px;
   border-radius: 50%;
   border: 3px solid rgba(10, 10, 10, 0.12);
   border-top-color: var(--text-muted);
   animation: spinner-rotate 0.7s linear infinite;
+}
+
+.spinner-sm {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+  vertical-align: middle;
 }
 
 @keyframes spinner-rotate {
