@@ -695,14 +695,20 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
       const shownFields = new Set([xField, ...(yFieldNames || [])]);
       const extraCols = (allFields || []).filter((c) => !shownFields.has(c.field)).slice(0, 6);
 
+      const MAX_TICKS = compact ? 8 : 16;
+      const tickInterval = useLinearX || labels.length <= MAX_TICKS
+        ? 0
+        : Math.ceil(labels.length / MAX_TICKS) - 1;
+
       option = {
         tooltip: {
           trigger: "axis",
           formatter: (params) => {
             if (!params.length) return "";
-            const title = useLinearX
+            const xLabel = useLinearX
               ? formatDateLabel(Number(Array.isArray(params[0].value) ? params[0].value[0] : params[0].axisValue))
               : (params[0].axisValueLabel ?? params[0].name ?? "");
+            const title = `X: ${xLabel}`;
             const lines = params.map((p) => {
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
               const row = p.data && typeof p.data === "object" ? p.data.row : null;
@@ -742,7 +748,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
           axisLabel: {
             color: "#525252",
             rotate: xLabelRotate,
-            ...(useLinearX ? { formatter: (val) => formatDateLabel(val) } : { interval: "auto" }),
+            ...(useLinearX ? { formatter: (val) => formatDateLabel(val) } : { interval: tickInterval }),
           },
         },
         yAxis: {
