@@ -4,10 +4,10 @@ import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
-import { GridComponent, TooltipComponent, LegendComponent } from "echarts/components";
+import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
 
-echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, CanvasRenderer]);
+echarts.use([BarChart, LineChart, PieChart, ScatterChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, CanvasRenderer]);
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
@@ -545,8 +545,8 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
 
   const toXY = (r, field) =>
     useLinearX
-      ? { x: tryParseDate(r[xField])?.getTime() ?? 0, y: Number(r[field] || 0) }
-      : Number(r[field] || 0);
+      ? { value: [tryParseDate(r[xField])?.getTime() ?? 0, Number(r[field] || 0)], row: r }
+      : { value: Number(r[field] || 0), row: r };
 
 
   let labels;
@@ -575,7 +575,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
         ? grpData.map((r) => toXY(r, yf0))
         : labels.map((lbl) => {
             const row = grpData.get(lbl);
-            return row != null ? Number(row[yf0] || 0) : null;
+            return row != null ? { value: Number(row[yf0] || 0), row } : null;
           });
       return {
         label: grp, data,
@@ -637,7 +637,7 @@ function yAxisTickFormatter(value) {
   return value;
 }
 
-function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }) {
+function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0 }) {
   const containerRef = useRef(null);
 
   useEffect(() => {
@@ -674,13 +674,10 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       const series = datasets.map((ds) => {
         const isLimit = Boolean(ds.borderDash);
         const seriesType = isLimit ? "line" : isScatter ? "scatter" : type;
-        const data = ds.data.map((d) =>
-          useLinearX && d && typeof d === "object" ? [d.x, d.y] : d,
-        );
         return {
           name: ds.label,
           type: seriesType,
-          data,
+          data: ds.data,
           progressive: 0,
           large: true,
           largeThreshold: 2000,
@@ -695,6 +692,9 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
         };
       });
 
+      const shownFields = new Set([xField, ...(yFieldNames || [])]);
+      const extraCols = (allFields || []).filter((c) => !shownFields.has(c.field)).slice(0, 6);
+
       option = {
         tooltip: {
           trigger: "axis",
@@ -705,7 +705,14 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
               : (params[0].axisValueLabel ?? params[0].name ?? "");
             const lines = params.map((p) => {
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
-              return `${p.marker} ${p.seriesName}: ${v}`;
+              const row = p.data && typeof p.data === "object" ? p.data.row : null;
+              let extra = "";
+              if (row && extraCols.length) {
+                extra = extraCols
+                  .map((c) => `<br/>&nbsp;&nbsp;${c.label}: ${row[c.field] ?? "-"}`)
+                  .join("");
+              }
+              return `${p.marker} ${p.seriesName}: ${v}${extra}`;
             });
             return [title, ...lines].join("<br/>");
           },
@@ -714,7 +721,18 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
           top: 0,
           textStyle: { color: "#525252", fontSize: compact ? 10 : 12 },
         },
-        grid: { left: 40, right: 20, top: compact ? 36 : 48, bottom: 32, containLabel: true },
+        toolbox: compact ? undefined : {
+          right: 10,
+          top: 4,
+          feature: {
+            dataZoom: { yAxisIndex: "none", title: { zoom: "드래그 줌", back: "줌 초기화" } },
+            restore: { title: "초기화" },
+          },
+        },
+        dataZoom: [
+          { type: "inside", xAxisIndex: 0, filterMode: "filter" },
+        ],
+        grid: { left: 40, right: compact ? 20 : 60, top: compact ? 36 : 56, bottom: 32, containLabel: true },
         xAxis: {
           type: useLinearX ? "time" : "category",
           data: useLinearX ? undefined : labels,
@@ -723,6 +741,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
           splitLine: { show: false },
           axisLabel: {
             color: "#525252",
+            rotate: xLabelRotate,
             ...(useLinearX ? { formatter: (val) => formatDateLabel(val) } : { interval: "auto" }),
           },
         },
@@ -736,7 +755,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       };
     }
 
-    chart.setOption({ animation: false, ...option });
+    chart.setOption({ animation: false, ...option }, true);
 
     const resize = () => chart.resize();
     const ro = new ResizeObserver(resize);
@@ -746,7 +765,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       ro.disconnect();
       chart.dispose();
     };
-  }, [type, labels, datasets, useLinearX, dateSpanMs, compact]);
+  }, [type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate]);
 
   return <div ref={containerRef} className="chart-canvas-wrap" />;
 }
@@ -814,6 +833,7 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [groupField, setGroupField] = useState("");
   const [splitField, setSplitField] = useState("");
   const [aggregateMode, setAggregateMode] = useState("none");
+  const [xLabelRotate, setXLabelRotate] = useState(0);
 
   const handleChartTypeChange = (newType) => {
     setChartType(newType);     
@@ -916,6 +936,21 @@ return (
               onChange={setXField}
               options={fieldOptions}
             />
+            <div className="x-label-rotate-row">
+              <span className="x-label-rotate-title">X축 라벨 각도</span>
+              <div className="agg-mode-row">
+                {[0, 30, 45, 90].map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    className={`agg-btn ${xLabelRotate === deg ? "active" : ""}`}
+                    onClick={() => setXLabelRotate(deg)}
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="y-axis-label">Y-Axis</div>
             {yFields.map((yf, i) => (
               <div key={i} className="y-field-row">
@@ -1080,14 +1115,14 @@ return (
                     return data ? (
                       <div key={grp} className="split-item" style={count === 1 ? { flex: 1 } : { height: itemHeight }}>
                         <span className="split-item-title">{grp}</span>
-                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} />
+                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
                       </div>
                     ) : null;
                   })}
                 </div>
               );
             })() : chartData ? (
-              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} />
+              <ChartCanvas type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
             )}

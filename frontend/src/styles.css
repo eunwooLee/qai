@@ -2264,6 +2264,20 @@ tbody tr:last-child td {
   margin-top: 4px;
 }
 
+.x-label-rotate-row {
+  margin: 8px 0 12px;
+}
+
+.x-label-rotate-title {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-soft);
+  display: block;
+  margin-bottom: 6px;
+}
+
 .y-field-row {
   display: flex;
   align-items: stretch;
