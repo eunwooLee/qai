@@ -480,7 +480,8 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
 
   // 날짜 감지 및 정렬
   const xIsDate = isDateField(rows, xField);
-  const useLinearX = xIsDate && chartType !== "bar";
+  const useLinearX = false;
+  const xKey = (r) => (xIsDate ? formatDateLabel(tryParseDate(r[xField])?.getTime() ?? 0) : String(r[xField] ?? ""));
 
   let processed = xIsDate
     ? [...rows].sort((a, b) => (tryParseDate(a[xField])?.getTime() ?? 0) - (tryParseDate(b[xField])?.getTime() ?? 0))
@@ -514,7 +515,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
 
     const sums = new Map();
     for (const r of processed) {
-      const k = String(r[xField] ?? "");
+      const k = xKey(r);
       sums.set(k, (sums.get(k) || 0) + Number(r[yf0] || 0));
     }
     const entries = [...sums.entries()].sort((a, b) => b[1] - a[1]);
@@ -543,10 +544,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     };
   }
 
-  const toXY = (r, field) =>
-    useLinearX
-      ? { value: [tryParseDate(r[xField])?.getTime() ?? 0, Number(r[field] || 0)], row: r }
-      : { value: Number(r[field] || 0), row: r };
+  const toXY = (r, field) => ({ value: Number(r[field] || 0), row: r });
 
 
   let labels;
@@ -554,29 +552,23 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
 
   if (groupField) {
     const { field: yf0 } = yFields[0];
-    labels = useLinearX ? [] : [...new Set(processed.map((r) => String(r[xField] ?? "")))];
+    labels = [...new Set(processed.map((r) => xKey(r)))];
     const groups = [...new Set(processed.map((r) => String(r[groupField] ?? "")))];
     const byGroup = new Map();
     for (const r of processed) {
       const grp = String(r[groupField] ?? "");
-      if (!byGroup.has(grp)) byGroup.set(grp, useLinearX ? [] : new Map());
-      if (useLinearX) {
-        byGroup.get(grp).push(r);
-      } else {
-        const inner = byGroup.get(grp);
-        const k = String(r[xField] ?? "");
-        if (!inner.has(k)) inner.set(k, r);
-      }
+      if (!byGroup.has(grp)) byGroup.set(grp, new Map());
+      const inner = byGroup.get(grp);
+      const k = xKey(r);
+      if (!inner.has(k)) inner.set(k, r);
     }
     mainDatasets = groups.map((grp, i) => {
       const pal = SERIES_PALETTE[i % SERIES_PALETTE.length];
       const grpData = byGroup.get(grp);
-      const data = useLinearX
-        ? grpData.map((r) => toXY(r, yf0))
-        : labels.map((lbl) => {
-            const row = grpData.get(lbl);
-            return row != null ? { value: Number(row[yf0] || 0), row } : null;
-          });
+      const data = labels.map((lbl) => {
+        const row = grpData.get(lbl);
+        return row != null ? { value: Number(row[yf0] || 0), row } : null;
+      });
       return {
         label: grp, data,
         backgroundColor: pal.fill, borderColor: pal.line,
@@ -587,7 +579,7 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
       };
     });
   } else {
-    labels = useLinearX ? [] : processed.map((r) => String(r[xField] ?? ""));
+    labels = processed.map((r) => xKey(r));
     mainDatasets = yFields.map(({ field, color }) => {
       const yLabel = allFields.find((c) => c.field === field)?.label || field;
       return {
@@ -602,18 +594,18 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     });
   }
 
-  const byLabel = useLinearX || !limits.some((lim) => lim.kind !== "fixed")
+  const byLabel = !limits.some((lim) => lim.kind !== "fixed")
     ? null
     : (() => {
         const m = new Map();
         for (const r of processed) {
-          const k = String(r[xField] ?? "");
+          const k = xKey(r);
           if (!m.has(k)) m.set(k, r);
         }
         return m;
       })();
 
-  const limitDatasets = useLinearX ? [] : limits.map((lim, i) => {
+  const limitDatasets = limits.map((lim, i) => {
     const color = LIMIT_COLORS[i % LIMIT_COLORS.length];
     const data = lim.kind === "fixed"
       ? labels.map(() => Number(lim.value))
@@ -695,8 +687,10 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
       const shownFields = new Set([xField, ...(yFieldNames || [])]);
       const extraCols = (allFields || []).filter((c) => !shownFields.has(c.field)).slice(0, 6);
 
+      const xColLabel = (allFields || []).find((c) => c.field === xField)?.label || xField || "X";
+
       const MAX_TICKS = compact ? 8 : 16;
-      const tickInterval = useLinearX || labels.length <= MAX_TICKS
+      const tickInterval = labels.length <= MAX_TICKS
         ? 0
         : Math.ceil(labels.length / MAX_TICKS) - 1;
 
@@ -705,22 +699,19 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
           trigger: "axis",
           formatter: (params) => {
             if (!params.length) return "";
-            const xLabel = useLinearX
-              ? formatDateLabel(Number(Array.isArray(params[0].value) ? params[0].value[0] : params[0].axisValue))
-              : (params[0].axisValueLabel ?? params[0].name ?? "");
-            const title = `X: ${xLabel}`;
+            const xVal = params[0].axisValueLabel ?? params[0].name ?? "";
             const lines = params.map((p) => {
               const v = Array.isArray(p.value) ? p.value[1] : p.value;
               const row = p.data && typeof p.data === "object" ? p.data.row : null;
-              let extra = "";
+              let extra = `<br/>&nbsp;&nbsp;${xColLabel}: ${xVal}`;
               if (row && extraCols.length) {
-                extra = extraCols
+                extra += extraCols
                   .map((c) => `<br/>&nbsp;&nbsp;${c.label}: ${row[c.field] ?? "-"}`)
                   .join("");
               }
               return `${p.marker} ${p.seriesName}: ${v}${extra}`;
             });
-            return [title, ...lines].join("<br/>");
+            return lines.join("<br/>");
           },
         },
         legend: {
@@ -740,15 +731,15 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact, 
         ],
         grid: { left: 40, right: compact ? 20 : 60, top: compact ? 36 : 56, bottom: 32, containLabel: true },
         xAxis: {
-          type: useLinearX ? "time" : "category",
-          data: useLinearX ? undefined : labels,
+          type: "category",
+          data: labels,
           axisLine: { show: false },
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: {
             color: "#525252",
             rotate: xLabelRotate,
-            ...(useLinearX ? { formatter: (val) => formatDateLabel(val) } : { interval: tickInterval }),
+            interval: tickInterval,
           },
         },
         yAxis: {
