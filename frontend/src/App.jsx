@@ -426,11 +426,21 @@ function formatFullDate(timestamp) {
   return `${d.getFullYear()}년 ${pad(d.getMonth() + 1)}월 ${pad(d.getDate())}일  ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function isNumericLike(v) {
+  if (typeof v === "number") return Number.isFinite(v);
+  if (typeof v === "string") {
+    const t = v.trim();
+    if (t === "") return false;
+    return !Number.isNaN(Number(t));
+  }
+  return false;
+}
+
 function getFieldType(rows, field) {
   if (!rows?.length) return "text";
   const sample = rows.find((r) => r[field] != null);
   if (!sample) return "text";
-  if (typeof sample[field] === "number") return "num";
+  if (isNumericLike(sample[field])) return "num";
   if (isDateField(rows, field)) return "date";
   return "text";
 }
@@ -647,10 +657,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
 
 function ChartModal({ table, onClose }) {
   const numericFields = useMemo(
-    () =>
-      (table?.columns || []).filter((c) =>
-        table?.rows?.length ? typeof table.rows[0][c.field] === "number" : false,
-      ),
+    () => (table?.columns || []).filter((c) => getFieldType(table?.rows, c.field) === "num"),
     [table],
   );
   const allFields = table?.columns || [];
