@@ -682,6 +682,8 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
           type: seriesType,
           data,
           progressive: 0,
+          large: true,
+          largeThreshold: 2000,
           showSymbol: seriesType === "line" ? !isLimit : true,
           symbolSize: isLimit ? 0 : seriesType === "scatter" ? 6 : 5,
           smooth: isLimit ? false : (ds.tension ?? 0) > 0,
