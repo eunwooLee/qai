@@ -511,11 +511,32 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
   if (chartType === "pie") {
     const { field: yf0 } = yFields[0];
     const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
+
+    const sums = new Map();
+    for (const r of processed) {
+      const k = String(r[xField] ?? "");
+      sums.set(k, (sums.get(k) || 0) + Number(r[yf0] || 0));
+    }
+    const entries = [...sums.entries()].sort((a, b) => b[1] - a[1]);
+
+    const PIE_SLICE_LIMIT = 20;
+    let pieLabels;
+    let pieValues;
+    if (entries.length > PIE_SLICE_LIMIT) {
+      const top = entries.slice(0, PIE_SLICE_LIMIT);
+      const restSum = entries.slice(PIE_SLICE_LIMIT).reduce((acc, [, v]) => acc + v, 0);
+      pieLabels = [...top.map(([k]) => k), `기타 (${entries.length - PIE_SLICE_LIMIT}건)`];
+      pieValues = [...top.map(([, v]) => v), restSum];
+    } else {
+      pieLabels = entries.map(([k]) => k);
+      pieValues = entries.map(([, v]) => v);
+    }
+
     return {
-      labels: processed.map((r) => String(r[xField] ?? "")),
+      labels: pieLabels,
       datasets: [{
         label: yLabel,
-        data: processed.map((r) => Number(r[yf0] || 0)),
+        data: pieValues,
         backgroundColor: ["#004cca", "#10b981", "#f59e0b", "#f43f5e", "#06b6d4", "#a855f7", "#84cc16", "#525252"],
       }],
       xIsDate: false, useLinearX: false, dateSpanMs: 0,
@@ -712,7 +733,7 @@ function ChartCanvas({ type, labels, datasets, useLinearX, dateSpanMs, compact }
       };
     }
 
-    chart.setOption(option);
+    chart.setOption({ animation: false, ...option });
 
     const resize = () => chart.resize();
     const ro = new ResizeObserver(resize);
