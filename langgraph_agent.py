@@ -1,37 +1,40 @@
 from __future__ import annotations
+
 import json
 import os
+import re
 import time
 import uuid
+from typing import Annotated, Any, AsyncGenerator, List, Optional
+from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from decimal import Decimal
 
-RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
-RESULT_DIR.mkdir(exist_ok=True)
-
-
-from utils.json_encoder import SafeEncoder as _SafeEncoder
-
-
-from utils.common import save_result as _save_result
-from typing import Any, AsyncGenerator, List, Optional
-from dotenv import load_dotenv
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langgraph.graph import END, StateGraph
+from langchain_core.tools import tool
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
-from typing_extensions import Annotated, TypedDict
+from typing_extensions import TypedDict
+
+# ── 파일 의존 임포트 ─────────────────────────────────
+from langchain_openai import ChatOpenAI
 import pandas as pd
+import yaml
+from config import API_BASE_URL, CREDENTIAL_KEY, LLM_MODEL, SEND_SYSTEM_NAME
 from tools.calculator import calculator
 from tools.get_lot_info import get_lot_info
-from tools.web_search import web_search
+from tools.audit_alarm_tool import audit_alarm_tool
+from tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
 from utils.csv_history import csv_manager
-from utils.rag_api_utils import search_ragaas_docs
-from sql_agent_node import sql_agent_node
-
+from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
+from sql_agent_graph import run_sql_agent_graph
+from utils.json_encoder import SafeEncoder as _SafeEncoder
+from utils.common import save_result as _save_result
 # ── 설정 ──────────────────────────────────────────────────────────────────────
+
 NODE_LABELS = {
     "recall_router": ("psychology",    "질문 분석 중"),
     "route":         ("alt_route",     "라우팅 중"),
@@ -47,6 +50,7 @@ NODE_LABELS = {
 }
 
 # ── State ─────────────────────────────────────────────────────────────────────
+
 class State(TypedDict, total=False):
     question:            str
     route:               str
@@ -64,31 +68,62 @@ class State(TypedDict, total=False):
     thread_id:           str | None
     tool_calls:          Optional[list]
 
-# ── Gemini LLM 설정 ───────────────────────────────────────────────────────────
-load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
-_API_KEY = os.getenv("GOOGLE_API_KEY")
 
-_llm_flash = ChatGoogleGenerativeAI(model="gemini-2.5-flash",      google_api_key=_API_KEY)
-_llm_lite  = ChatGoogleGenerativeAI(model="gemini-2.5-flash-lite", google_api_key=_API_KEY)
+# ── OpenAI LLM 설정 ──────────────────────────────────────────
+load_dotenv()
 
-_MODEL_MAP = {
-    "GPT-OSS": _llm_lite,
-    "GaussO4": _llm_flash,
-}
+os.environ['OPENAI_API_KEY'] = 'api_key'
+RAG_API_KEY = os.getenv("RAG_API_KEY")
+X_DEP_TICKET_RAG = os.getenv("X_DEP_TICKET_RAG")
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL")
 
 def _get_llm(model: str):
-    return _MODEL_MAP.get(model, _llm_lite)
 
-router_llm = _llm_lite
+    if model == 'GaussO4' :
+        API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
+        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GAUSSO4.1")
+        LLM_MODEL =  os.getenv("LLM_MODEL_GAUSSO4.1")
+
+    else :
+        API_BASE_URL = os.getenv("API_BASE_URL_GPT_OSS")
+        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GPT_OSS")
+        LLM_MODEL =  os.getenv("LLM_MODEL_GPT_OSS")
+
+    USER_ID = os.getenv('USER_ID')
+    SEND_SYSTEM_NAME = os.getenv('SEND_SYSTEM_NAME')
+
+    llm = ChatOpenAI(
+        base_url=API_BASE_URL,
+        model=LLM_MODEL,
+        default_headers={"x-dep-ticket": CREDENTIAL_KEY,
+                        'Send-System-Name': SEND_SYSTEM_NAME,  # 전달받은 Send-System-Name
+                        "User-Id": USER_ID,
+                        "User-Type": USER_ID,  # 유저 AD ID
+                        "Prompt-Msg-Id": str(uuid.uuid4()),
+                        "Completion-Msg-Id": str(uuid.uuid4()),
+                        }
+    )
+    return llm
+
+router_llm = _get_llm(DEFAULT_MODEL).with_config(temperature=0)
+
+
+# config = Config()
+# embeddings = APIHubEmbeddings(
+#     api_url=os.getenv('EMBEDDING_URL'),
+#     api_token=os.getenv('X_DEP_TICKET'),  # 필요 없으면 None
+# )
 
 # ── 공통 유틸 ─────────────────────────────────────────────────────────────────
+
+RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
+RESULT_DIR.mkdir(exist_ok=True)
+
+
 def _col_label(field: str) -> str:
     return " ".join(w.capitalize() for w in field.replace("_", " ").split())
 
-# ── 1. Tool Agent ──────────────────────────────────────────────────────────────
-_tool_list = [calculator, get_lot_info]
-_tool_node  = ToolNode(_tool_list)
 
 def _record_result_history(
     result_id: str,
@@ -117,15 +152,19 @@ def _record_result_history(
     )
     csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
 
+# ── 1. Tool Agent ──────────────────────────────────────────────────
+_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool]
+_tool_node  = ToolNode(_tool_list)
 
 SYSTEM_PROMPT_TOOL = (
     "너는 한국어로만 대답하는 최고의 Tool Agent다. "
     "사용자 요청에 맞는 Tool을 골라 사용하고, 항상 정확하고 자신감 있게 한국어로 답변한다."
+    "과거 데이터가 있다면 과거 데이터를 tool의 input으로 사용하는 걸 적극 고려한다."
 )
 
 
 async def tool_agent(state: State) -> dict:
-    from langchain_core.messages import ToolMessage
+
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
@@ -134,8 +173,11 @@ async def tool_agent(state: State) -> dict:
     use_previous       = state.get("use_previous_result", False)
     selected_csv_paths = state.get("selected_csv_paths", [])
     has_tool_calls_pending = any(isinstance(m, ToolMessage) for m in messages)
+
+    print('status : ',use_previous,selected_csv_paths,has_tool_calls_pending)
     if use_previous and selected_csv_paths and not has_tool_calls_pending:
         ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        print('ctx : ',ctx)
         if ctx:
             for i in range(len(messages) - 1, -1, -1):
                 if isinstance(messages[i], HumanMessage):
@@ -143,6 +185,7 @@ async def tool_agent(state: State) -> dict:
                         content=f"{messages[i].content}\n\n[이전 관련 쿼리 결과 참고]\n{ctx}"
                     )
                     break
+
 
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
     response = await llm_tool.ainvoke(messages)
@@ -176,18 +219,32 @@ async def tool_agent(state: State) -> dict:
 
     _record_result_history(
         result_id, thread_id,
-        description=description,
+        description=description or "Tool 조회 결과",
         question=question,
         answer=answer,
         tabs_summary=tabs_summary,
     )
 
+    raw_data = None
+    if hasattr(response, 'additional_kwargs') and 'tool_calls' in response.additional_kwargs:
+        tool_results = response.additional_kwargs.get('tool_calls', [])
+        for tool_result in tool_results:
+            if tool_result.get('name') == 'calculate_cpk_ppk_tool':
+                # Handle CPK/PPK tool output
+                result_data = tool_result.get('result', {})
+                if isinstance(result_data, dict):
+                    raw_data = result_data.get('raw_data')
+
     payload = {
         "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
+        "cpk_ppk_raw_data": raw_data.to_dict(orient='records') if raw_data is not None and not raw_data.empty else None,
     }
+
     if result_id:
         payload["result_id"] = result_id
+    print('resultid',result_id)
+
     return {"messages": [response], "answer": answer, "payload": payload}
 
 tool_graph = StateGraph(State)
@@ -198,67 +255,80 @@ tool_graph.add_conditional_edges("agent", tools_condition)
 tool_graph.add_edge("tools", "agent")
 tool_app = tool_graph.compile()
 
-# ── 2. SQL Agent ───────────────────────────────────────────────────────────────
-async def sql_agent_wrapper(state: State) -> dict:
+# ── 2. SQL Agent (Mock 데이터) ─────────────────────────────────────────────────
+
+
+
+async def sql_agent_wrapper(state):
     """
     Wrapper to integrate sql_agent_node with existing state format.
     This function calls the new SQL agent node and formats the output.
     """
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+
+
     ts = time.strftime('%H:%M:%S')
     print(f'[{ts}] [sql_agent_wrapper] === SQL Agent 시작 ===')
 
     question = state["messages"][-1].content
     print(f'[{ts}] [sql_agent_wrapper] 질문: {question[:100]}...')
 
-    use_previous       = state.get("use_previous_result", False)
     selected_csv_paths = state.get("selected_csv_paths", [])
+    use_previous = state.get("use_previous_result", False)
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     if use_previous and selected_csv_paths:
         ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
         if ctx:
             print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
+            # question에 컨텍스트를 붙여서 SQL Agent에 전달
             question = (
                 f"{question}\n\n"
                 f"[이전 관련 쿼리 결과 참고]\n{ctx}"
             )
 
-    model             = state.get("model", "GPT-OSS")
-    thread_id         = state.get("thread_id")
-    result            = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_csv_paths=selected_csv_paths)
-    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent: {result.get("final_answer", "")}...')
+    # Call the SQL agent node
+    model = state.get("model","GPT-OSS")
+    thread_id = state.get("thread_id")
+    selected_csv_paths = state.get("selected_csv_paths")
+    result = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_csv_paths=selected_csv_paths)
+    ### result = sql_agent_node({"question": question})
+    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent: {result.get("final_answer","")}...')
 
-    final_sql      = result.get("final_sql", "")
-    final_answer   = result.get("final_answer", "")
-    title          = result.get("title", "")
-    log_file_path  = result.get("log_file_path", "")
+    # Extract results
+    ### CHANGE POINT : ADDED
+    final_sql = result.get("final_sql", "")
+    final_answer = result.get("final_answer", "")
+    title = result.get("title", "")
+    log_file_path = result.get("log_file_path", "")
     conclude_reason = result.get("conclude_reason", "")
-    keywords       = result.get("keywords", {})
+    keywords = result.get("keywords", {})
 
-    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent({log_file_path})\n{title}\n{final_answer}\n{final_sql}\n{conclude_reason}...')
+    print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent({log_file_path})\n{title}\n{final_answer}\n{final_sql}\n{conclude_reason}...) :')
 
-    if conclude_reason == "time_limit_exceeded":
+    if conclude_reason in ["time_limit_exceeded"]:
         final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
-    elif conclude_reason == "max_trial_exceeded":
+    elif conclude_reason in ["max_trial_exceeded"]:
         final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
 
+    #조회 결과 한개라서 단일 처리
     data = result.get("dataframe", pd.DataFrame())
     if data is None:
         data = pd.DataFrame()
     rows, columns = [], []
-    if not data.empty:
-        rows    = data.replace({float('inf'): None, float('-inf'): None}).where(data.notna(), None).to_dict(orient="records")
+    if data is not None and not data.empty:
+        rows = data.to_dict(orient="records")
         columns = list(data.columns)
 
     selected_tables = result.get("selected_tables", [])
-    error           = result.get("error")
+    error = result.get("error")
 
     print(f'[{ts}] [sql_agent_wrapper] Return data: {data.shape[0]} rows, {data.shape[1]} columns...')
 
     if error:
         print(f'[{ts}] [sql_agent_wrapper] 오류 발생: {error}')
-        print(result.get("traceback", ""))
+        print(result.get("traceback",""))
+        # 에러 메시지 생성
         error_answer = f"""[Generation Interrupted: SQL이 완전하지 않을 수 있음. 주의 필요]
 
 **에러 발생:**
@@ -287,16 +357,25 @@ async def sql_agent_wrapper(state: State) -> dict:
     print(f'[{ts}] [sql_agent_wrapper] SQL 생성 완료')
     print(f'[{ts}] [sql_agent_wrapper] 선택된 테이블: {selected_tables}')
 
+
+
     tabs = [
         {
-            "title":   title or "쿼리 결과",
+            "title":   title or "조회 결과",
             "columns": [{"field": c, "label": _col_label(c)} for c in columns],
             "rows":    rows,
         }
     ] if rows else []
     result_id = _save_result(tabs, node="sql") if tabs else None
 
-    # 히스토리에 기록
+
+    last_sql_summary = (
+        final_answer['answer']
+        + '\n\n[Keywords]\n' + str(keywords)
+        + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
+    )
+
+    # 히스토리에 기록 (질문 + 해석 포함)
     _record_result_history(
         result_id, thread_id,
         sql=final_sql,
@@ -304,78 +383,88 @@ async def sql_agent_wrapper(state: State) -> dict:
         table_name=", ".join(selected_tables) if selected_tables else "",
     )
 
-    last_sql_summary = (
-        final_answer['answer']
-        + '\n\n[Keywords]\n' + str(keywords)
-        + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
-    )
+
+
     payload = {
         "status":    {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
         "insights":  [last_sql_summary],
         "result_id": result_id,
-        "sql":           final_sql,
+        "sql": final_sql,
         "log_file_path": str(log_file_path),
-        "keywords":      keywords,
+        "keywords": keywords,  # Add keywords to payload for UI display
     }
+    # print(f'👌payload :{payload}')
 
     print(f'👌payload insight:{payload["insights"]} \n👌payload logfile path:{payload["log_file_path"]}')
     return {
         "messages": [AIMessage(content=last_sql_summary)],
-        "answer":   last_sql_summary,
-        "payload":  payload,
-        "sql":      final_sql,
+        "answer": last_sql_summary, # AI INTERPRETATION
+        "payload": payload, # Table, 코드블럭 생성용
+        "sql": final_sql,
     }
 
 
+# Simple SQL graph using the new agent
 sql_graph = StateGraph(State)
 sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge("agent", END)
 sql_app = sql_graph.compile()
 
-# ── 3. RAG Agent ───────────────────────────────────────────────────────────────
+
+
+# ── 3. RAG Agent ───────────────────────────────────────────────────
 RAG_CONFIG = {
     "standard": {
         "index": "fdry_qa_standard_m3_v20250729",
-        "name":  "Foundry 표준문서",
+        "name": "Foundry 표준문서"
     },
 }
 
-async def rag_agent(state: State) -> dict:
+async def rag_agent(state):
     if not RAG_CONFIG:
         return {"messages": [AIMessage(content="문서 DB 가 없습니다.")]}
 
     q = state["messages"][-1].content
+    llm  = _get_llm(state.get("model", ""))
 
-    chosen = await (
-        ChatPromptTemplate.from_template(
-            "질문: {q}\n가능한 키: {options}\n위 질문에 맞는 키 하나만 출력 (설명 없이):"
-        ) | router_llm
-    ).ainvoke({"q": q, "options": ", ".join(RAG_CONFIG.keys())})
+    # 키만 뽑기
+    chosen = (ChatPromptTemplate.from_template(
+        "질문: {q}\n가능한 키: {options}\n위 질문에 맞는 키 하나만 출력 (설명 없이):"
+    ) | router_llm).invoke({
+        "q": q,
+        "options": ", ".join(RAG_CONFIG.keys())
+    }).content.strip().lower()
 
-    db_key = next(
-        (k for k in RAG_CONFIG if k.lower() in chosen.content.strip().lower()),
-        list(RAG_CONFIG)[0],
-    )
+    # 키 매칭
+    db_key = next((k for k in RAG_CONFIG if k.lower() in chosen),
+                  list(RAG_CONFIG)[0])
 
-    n_num    = 5
-    doc_text = search_ragaas_docs(RAG_CONFIG[db_key]["index"], "", "", q, n_num)
-    context  = "\n\n".join([
-        doc_text["hits"]["hits"][i]["_source"]["merge_title_content"]
-        for i in range(n_num)
-    ])
+    n_num = 5
+    doc_text = search_ragaas_docs(RAG_CONFIG[db_key]['index'], X_DEP_TICKET_RAG, RAG_API_KEY, q, n_num)
+    print('🤩')
+    print(X_DEP_TICKET_RAG)
+    print(doc_text)
+    context = "\n\n".join([doc_text["hits"]["hits"][i]['_source']['merge_title_content'] for i in range(n_num)])
 
-    llm      = _get_llm(state.get("model", ""))
+
+    # 최종 답변
     response = await llm.ainvoke([
         SystemMessage(content=f"너는 {RAG_CONFIG[db_key]['name']} 전문가다. 아래 문서만 보고 한국어로 정확히 답해."),
         HumanMessage(content=q),
-        SystemMessage(content=f"참고 문서:\n{context}"),
+        SystemMessage(content=f"참고 문서:\n{context}")
     ])
 
+    response.additional_kwargs = {**response.additional_kwargs,"agent": "rag_agent", "agent_name": "RAG"}
+
+    # answer 와 payload 생성
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-    answer  = response.content
+
+    answer = response.content
     payload = {
-        "status":   {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": f"문서 검색 완료 · {elapsed}s", "latency_ms": elapsed},
+        "status": {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": f"문서 검색 완료 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
     }
+    print(f'👌payload :{payload}')
+
     return {"messages": [response], "answer": answer, "payload": payload}
 
 rag_graph = StateGraph(State)
@@ -384,185 +473,258 @@ rag_graph.set_entry_point("rag")
 rag_graph.add_edge("rag", END)
 rag_app = rag_graph.compile()
 
-# ── 4. Normal Agent ────────────────────────────────────────────────────────────
-WEAK_KEYWORDS = ["모르", "모름", "모르겠", "웹 검색", "구글 검색", "인터넷", "검색",
-                 "뉴스", "알 수 없", "확인", "ㅠ", "ㅋ", "ㅎ"]
 
-async def normal_agent(state: State) -> dict:
-    q        = state["messages"][-1].content
-    messages = list(state["messages"])
+# ── 4. Normal Agent ───────────────────────────────────────────────────────────
+
+WEAK_KEYWORDS = ["모르", "모름", "모르겠", "웹 검색", "구글 검색", "인터넷", "검색","뉴스", "알 수 없", "확인", "ㅠ", "ㅋ", "ㅎ"]
+
+async def normal_agent(state):
+    q = state["messages"][-1].content
+    messages = list(state["messages"])  # 🔥 복사
+
+    # ✅ SystemMessage는 처음에만
     if not any(isinstance(m, SystemMessage) for m in messages):
         messages.insert(0, SystemMessage(
             content="너는 친절하고 재치 있는 한국어 AI 어시스턴트야. 자연스럽게 대화하고, 3문장 이상으로 답변해."
         ))
     llm = _get_llm(state.get("model", ""))
+
     try:
-        response         = await llm.ainvoke(messages)
+        response = await llm.ainvoke(messages)
         response.content = response.content.strip()
-        if any(kw in response.content for kw in WEAK_KEYWORDS):
-            raise Exception("약한 답변 감지")
+        response.additional_kwargs = {
+            **response.additional_kwargs,
+            "agent": "normal_agent",
+            "agent_name": "Normal"
+        }
+
+        # # 🔥 약한 답변 필터
+        # if any(kw in response.content.lower() for kw in WEAK_KEYWORDS):
+        #     raise Exception("약한 답변 감지")
+
+        # payload 생성
         elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-        answer  = response.content
+        answer = response.content
+
         payload = {
-            "status":   {"label": "Q:AI · Conversation", "detail": f"일반 응답 · {elapsed}s", "latency_ms": elapsed},
+            "status": {"label": "Q:AI · Conversation", "detail": f"일반 응답 · {elapsed}s", "latency_ms": elapsed},
             "insights": [answer],
         }
-        return {"messages": [response], "answer": answer, "payload": payload}
+
+        # 🔥 핵심: response 그대로 넣기
+        return {
+            "messages": [response],   # ❗ AIMessage 새로 만들지 마라
+            "answer": answer,
+            "payload": payload
+        }
+
     except Exception:
-        print("Normal → 웹검색 폴백")
-        try:
-            search_result = web_search.invoke({"query": q})
-            prompt = (
-                f"사용자 질문: {q}\n\n"
-                f"아래는 실시간 검색 결과입니다:\n{search_result}\n\n"
-                f"이 결과를 보고:\n"
-                f"1. 가장 신뢰할 만한 정보 2~3개만 요약\n"
-                f"2. 핵심 결론\n"
-                f"3. 출처 링크 포함\n"
-                f"4. 자연스럽고 친절한 한국어로 답변:"
-            )
-            response         = await llm.ainvoke(prompt)
-            response.content += "\n\n**참고 링크**:\n" + str(search_result)
-            elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-            answer  = response.content
-            payload = {
-                "status":   {"label": "Q:AI · Web Search", "detail": f"웹검색 응답 · {elapsed}s", "latency_ms": elapsed},
-                "insights": [answer],
-            }
-            return {"messages": [response], "answer": answer, "payload": payload}
-        except Exception as e:
-            answer = f"검색 중 오류: {e}"
-            elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-            payload = {
-                "status":   {"label": "Q:AI · 오류", "detail": f"응답 생성 실패 · {elapsed}s", "latency_ms": elapsed},
-                "insights": [answer],
-            }
-            return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": payload}
+        print("Normal 답변 부족")
+
+#         try:
+#             search_result = await web_search.ainvoke({"query": q})
+
+#             prompt = f"""사용자 질문: {q}
+
+# 아래는 실시간 검색 결과입니다:
+
+# {search_result}
+
+# 이 결과를 보고:
+# 1. 가장 신뢰할 만한 정보 2~3개만 요약
+# 2. 핵심 결론
+# 3. 출처 링크 포함
+# 4. 자연스럽고 친절한 한국어로
+
+# 답변:"""
+
+#             response = await llm.ainvoke(prompt)
+#             response.additional_kwargs = {
+#                 **response.additional_kwargs,
+#                 "agent": "normal_agent",
+#                 "agent_name": "Web"
+#             }
+
+#             response.content += "\n\n**참고 링크**:\n" + str(search_result)
+
+#             elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+#             answer = response.content
+
+#             payload = {
+#                 "status": {"label": "Q:AI · Web Search", "detail": f"웹검색 응답 · {elapsed}s", "latency_ms": elapsed},
+#                 "insights": [answer],
+#             }
+
+#             return {
+#                 "messages": [response],
+#                 "answer": answer,
+#                 "payload": payload
+#             }
+
+#         except Exception as e:
+#             answer = f"검색 중 오류: {e}"
+#             return {
+#                 "messages": [AIMessage(content=answer)],
+#                 "answer": answer,
+#                 "payload": {}
+#             }
 
 normal_graph = StateGraph(State)
-normal_graph.add_node("web", normal_agent)
-normal_graph.set_entry_point("web")
-normal_graph.add_edge("web", END)
+normal_graph.add_node("normal", normal_agent).set_entry_point("normal").add_edge("normal", END)
 normal_app = normal_graph.compile()
 
-# ── 5. Aggregator ──────────────────────────────────────────────────────────────
-async def aggregator(state: State) -> dict:
+# ── 5. Aggregator ──────────────────────────────────────────────────
+async def aggregator(state):
+    """여러 에이전트의 결과를 합쳐서 최종 답변 생성"""
     messages = state.get("messages", [])
+
+    print('aggregator!!')
+    print(messages)
+
     if not messages:
-        answer = "결과가 없습니다."
-        return {"messages": [AIMessage(content=answer)], "answer": answer, "payload": {
-            "status":   {"label": "Q:AI · 오류", "detail": "에이전트 결과 없음"},
-            "insights": [answer],
-        }}
+        return {"messages": [AIMessage(content="결과가 없습니다.")], "answer": "결과가 없습니다.", "payload": {}}
 
-    results = [
-        {
-            "agent_type": msg.additional_kwargs.get("agent", "unknown"),
-            "agent_name": msg.additional_kwargs.get("agent_name", "Unknown"),
-            "content":    msg.content,
-        }
-        for msg in messages if isinstance(msg, AIMessage)
-    ]
+    # 각 에이전트 결과 추출
+    results = []
+    for msg in messages:
+        if isinstance(msg, AIMessage):
+            agent_type = msg.additional_kwargs.get("agent", "unknown")
+            agent_name = msg.additional_kwargs.get("agent_name", "Unknown")
+            content = msg.content
+            results.append({
+                "agent_type": agent_type,
+                "agent_name": agent_name,
+                "content": content
+            })
 
+    # 결과 합치기 프롬프트
     original_question = state["messages"][-1].content
+
     results_text = "\n\n".join([
         f"=== {r['agent_name']} Agent 결과 ===\n{r['content']}"
         for r in results
     ])
-    prompt = (
-        f"사용자 질문: {original_question}\n\n"
-        f"아래는 여러 에이전트가 제공한 결과입니다:\n{results_text}\n\n"
-        f"이 결과들을 종합하여:\n"
-        f"1. 각 에이전트의 핵심 정보를 요약\n"
-        f"2. 정보 간의 연관성을 찾아 통합\n"
-        f"3. 중복되는 내용은 정리\n"
-        f"4. 사용자 질문에 대한 완전한 답변 제공\n"
-        f"5. 자연스럽고 친절한 한국어로 답변\n\n"
-        f"답변:"
-    )
-    llm            = _get_llm(state.get("model", ""))
+
+    prompt = f"""사용자 질문: {original_question}
+
+아래는 여러 에이전트가 제공한 결과입니다:
+
+{results_text}
+
+이 결과들을 종합하여:
+1. 각 에이전트의 핵심 정보를 요약
+2. 정보 간의 연관성을 찾아 통합
+3. 중복되는 내용은 정리
+4. 사용자 질문에 대한 완전한 답변 제공
+5. 자연스럽고 친절한 한국어로 답변
+
+답변:"""
+    llm = _get_llm(state.get("model", ""))
+
     final_response = await llm.ainvoke(prompt)
     final_response.additional_kwargs = {
-        "agent":      "aggregator",
+        "agent": "aggregator",
         "agent_name": "Multi-Agent",
-        "sources":    results,
+        "sources": results
     }
 
+    # answer 와 payload 생성
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-    answer  = final_response.content
+    answer = final_response.content
     payload = {
-        "status":   {"label": "Q:AI · Multi-Agent", "detail": f"다중 에이전트 통합 · {elapsed}s", "latency_ms": elapsed},
+        "status": {"label": "Q:AI · Multi-Agent", "detail": f"다중 에이전트 통합 · {elapsed}s", "latency_ms": elapsed},
         "insights": [answer],
-        "sources":  results,
+        "sources": results,
     }
+
     return {"messages": [final_response], "answer": answer, "payload": payload}
 
-# ── 메인 라우터 ────────────────────────────────────────────────────────────────
+# ── 메인 라우터 ───────────────────────────────────────────────────────────────
+
 main_router = (ChatPromptTemplate.from_template(
     """다음 질문을 분류하여 필요한 에이전트를 선택하세요. 여러 에이전트를 선택해도 됩니다.
 
 [tool] - 다음 경우에 선택:
+- 설비 Alarm/알람 요약 정보 또는 전체 데이터
 - 계산 요청 (예: "100+200 계산", "(50*3)/2")
-- 수학 수식 계산
-- Lot, LOT, 랏 정보 조회
+- Lot, LOT, 랏 정보
+- CPK/PPK 계산
 
 [sql] - 다음 경우에 선택:
 - 데이터베이스 조회 요청
 - 테이블 데이터 검색
-- master list, fra, 설비 등 데이터 조회
+- SQL 쿼리 관련 질문
+- master list, fra 등 데이터 조회
 
 [rag] - 다음 경우에 선택:
-- 문서 검색 요청
+- 표준 문서기반 요청
 - Foundry 표준문서 관련 질문
 - QSS, BOB, WOW 기준 등 문서 내용 질문
 - 가이드, 매뉴얼 관련 질문
+- "표준" 이 질문이 언급될 때만 판단 후 호출
 
 [normal] - 다음 경우에 선택:
 - 일반 대화
-- 날씨, 뉴스, 시사 등 웹 검색이 필요한 질문
+- 날씨, 뉴스, 시사 등 웹 검색 필요한 질문
 - 위 카테고리에 속하지 않는 모든 질문
 
 질문: {q}
 
-답변 (필요한 에이전트를 쉼표로 구분, 예: tool,sql 또는 rag 또는 normal):"""
+답변 (필요한 에이전트를 쉼표로 구분하여 선택, 예: tool,sql 또는 rag 또는 normal):"""
 ) | router_llm)
 
-recall_router_prompt = (ChatPromptTemplate.from_template(
-    """사용자 질문을 분석하여 이전 쿼리 결과 (테이블/CSV)가 필요한지 판단하라.
 
-[Y라고 판단하는 경우]
+recall_router_prompt = (ChatPromptTemplate.from_template(
+"""
+사용자 질문을 분석하여 이전 쿼리 결과 (테이블/CSV) 가 필요한지 판단하라.
+
+[Y 라고 판단하는 경우]
 - "이어서", "그 중에서", "위 결과에서" 등 참조 표현
 - "정렬만 다시", "필터링해서", "추출해서" 등 재가공 요청
 - "비교해줘", "차이점이 뭐야", "변화량이 얼마야" 등 비교 분석
-- "1위만", "상위 10개만", "조건에 맞는 것만" 등 추가 필터링
+- "1 위만", "상위 10 개만", "조건에 맞는 것만" 등 추가 필터링
 
-[N라고 판단하는 경우]
+[N 라고 판단하는 경우]
 - 완전히 새로운 주제
 - 독립적인 조회 요청
 - 이전 결과와 무관한 질문
 
 질문: {q}
 
-답변 (Y 또는 N 만):"""
+답변 (Y 또는 N 만):
+"""
 ) | router_llm)
 
 
-async def recall_router_node(state: State) -> dict:
+async def recall_router_node(state):
+    """
+    [메인 라우터] 이전 결과 필요 여부만 빠르게 판단
+    SQL 그래프 진입 전에 메인 그래프에서 먼저 실행됨
+    """
+    print(state["messages"])
     question = state["messages"][-1].content
+
     try:
         response = await recall_router_prompt.ainvoke({"q": question})
-        recall   = response.content.strip().upper()
+        recall = response.content.strip().upper()
+
+        # Y/N 만 추출 (추가 텍스트 제거)
         if "Y" in recall and "N" not in recall:
             use_previous = True
         elif "N" in recall and "Y" not in recall:
             use_previous = False
         else:
+            # 기본값: N 으로 처리
             use_previous = False
-        print(f"[recall_router] '{question[:50]}' → {recall} → {'이전 결과 사용' if use_previous else '새 조회'}")
+
+        print(f"[recall_router] 질문: {question[:50]}... → 응답: '{recall}' → {'Y (이전 결과 사용)' if use_previous else 'N (새로운 조회)'}")
     except Exception as e:
         print(f"[recall_router] 오류: {e}")
-        use_previous = False
-    return {"use_previous_result": use_previous}
+        use_previous = False  # 오류 시 기본값
+
+    return {
+        "use_previous_result": use_previous
+    }
 
 
 async def csv_selector(state: State) -> dict:
@@ -575,10 +737,10 @@ async def csv_selector(state: State) -> dict:
         return {"selected_csv_paths": []}
 
     try:
-        selected_paths = csv_manager.select_relevant(
+        selected_paths = await csv_manager.select_relevant_async(
             question=question,
             top_n=3,
-            llm=_llm_lite,
+            llm = _get_llm(state.get("model", "")),
             thread_id=thread_id,
         )
     except Exception as e:
@@ -588,93 +750,149 @@ async def csv_selector(state: State) -> dict:
     return {"selected_csv_paths": selected_paths}
 
 
-def should_use_csv(state: State) -> str:
+def should_use_csv(state):
+    """조건부 라우팅: 이전 결과 사용 여부로 분기"""
     return "csv_selector" if state.get("use_previous_result") else "route"
 
-
-async def route(state: State) -> str:
+async def route(state):
+    """라우터: 질문에 따라 적절한 에이전트 (들) 로 라우팅"""
     try:
-        ans = (await main_router.ainvoke({"q": state["messages"][-1].content})).content.strip().lower()
+        ans = main_router.invoke({"q": state["messages"][-1].content}).content.strip().lower()
         print(f"[route] 라우팅 결과: {ans}")
     except Exception as e:
-        print(f"[route] 오류: {e}")
-        ans = "normal"
+        print(f"[route] 라우팅 오류: {e}")
+        ans = "normal"  # 오류 시 기본값
 
-    selected = []
-    if "tool"   in ans: selected.append("tool")
-    if "sql"    in ans: selected.append("sql")
-    if "rag"    in ans: selected.append("rag")
-    if "normal" in ans: selected.append("normal")
-    if not selected:
-        selected = ["normal"]
-
-    return selected[0] if len(selected) == 1 else "multi_agent"
-
-
-# ── multi_agent_executor ───────────────────────────────────────────────────────
-async def multi_agent_executor(state: State) -> dict:
-    question = state["messages"][-1].content
-    ans      = (await main_router.ainvoke({"q": question})).content.strip().lower()
-
+    # 여러 에이전트 선택 지원
     selected_agents = []
-    if "tool"   in ans: selected_agents.append("tool")
-    if "sql"    in ans: selected_agents.append("sql")
-    if "rag"    in ans: selected_agents.append("rag")
+
+    if "tool" in ans:   selected_agents.append("tool")
+    if "sql" in ans:    selected_agents.append("sql")
+    if "rag" in ans:    selected_agents.append("rag")
     if "normal" in ans: selected_agents.append("normal")
+
+    print('selected_agents!!')
+    print(selected_agents)
+
+    # 선택된 에이전트가 없으면 normal 로 기본
     if not selected_agents:
         selected_agents = ["normal"]
 
-    print(f"[multi_agent] 실행 에이전트: {selected_agents}")
+    # # 단일 에이전트인 경우 직접 라우팅
+    # if len(selected_agents) == 1:
+    #     return selected_agents[0]
 
-    agent_results            = []
-    last_answer: str | None  = None
-    last_payload: dict | None = None
+    # # 다중 에이전트인 경우 multi_agent 로 라우팅
+    # return "multi_agent"
+
+    #우선 단일로 고정
+    return selected_agents[0]
+
+
+# ── multi_agent_executor ───────────────────────────────────────────
+async def multi_agent_executor(state):
+    """여러 에이전트를 병렬로 실행하고 결과 수집"""
+    question = state["messages"][-1].content
+    ans = await main_router.ainvoke({"q": question}).content.strip().lower()
+
+    selected_agents = []
+    if "tool" in ans:   selected_agents.append("tool")
+    if "sql" in ans:    selected_agents.append("sql")
+    if "rag" in ans:    selected_agents.append("rag")
+    if "normal" in ans: selected_agents.append("normal")
+
+    print('multi_agent!!')
+    print(selected_agents)
+    if not selected_agents:
+        selected_agents = ["normal"]
+
+    # 각 에이전트 실행 (state 에는 use_previous_result, selected_csv_paths 가 포함됨)
+    agent_results = []
+    last_answer = None
+    last_payload = None
 
     for agent_type in selected_agents:
-        if   agent_type == "tool":   result = await tool_app.ainvoke(state)
-        elif agent_type == "sql":    result = await sql_app.ainvoke(state)
-        elif agent_type == "rag":    result = await rag_app.ainvoke(state)
-        elif agent_type == "normal": result = await normal_app.ainvoke(state)
-        else:                        continue
-        agent_results.extend(result.get("messages", []))
-        last_answer  = result.get("answer")
-        last_payload = result.get("payload")
+        if agent_type == "tool":
+            result = await tool_app.ainvoke(state)
+            agent_results.extend(result.get("messages", []))
+            last_answer = result.get("answer")
+            last_payload = result.get("payload")
+        elif agent_type == "sql":
+            result = await sql_app.ainvoke(state)
+            agent_results.extend(result.get("messages", []))
+            last_answer = result.get("answer")
+            last_payload = result.get("payload")
+        elif agent_type == "rag":
+            result = await rag_app.ainvoke(state)
+            agent_results.extend(result.get("messages", []))
+            last_answer = result.get("answer")
+            last_payload = result.get("payload")
+        elif agent_type == "normal":
+            result = await normal_app.ainvoke(state)
+            agent_results.extend(result.get("messages", []))
+            last_answer = result.get("answer")
+            last_payload = result.get("payload")
 
-    update: dict = {"messages": agent_results}
-    if last_answer:  update["answer"]  = last_answer
-    if last_payload: update["payload"] = last_payload
+    update = {"messages": agent_results}
+    if last_answer:
+        update["answer"] = last_answer
+    if last_payload:
+        update["payload"] = last_payload
+
     return update
+# ── 메인 그래프 ───────────────────────────────────────────────────────────────
 
 
-# ── 메인 그래프 ────────────────────────────────────────────────────────────────
 def _build_graph():
     graph = StateGraph(State)
-    graph.add_node("recall_router", recall_router_node)
-    graph.add_node("csv_selector",  csv_selector)
-    graph.add_node("route",         lambda s: s)
-    graph.add_node("tool",          tool_app)
-    graph.add_node("sql",           sql_app)
-    graph.add_node("rag",           rag_app)
-    graph.add_node("normal",        normal_app)
-    graph.add_node("multi_agent",   multi_agent_executor)
-    graph.add_node("aggregator",    aggregator)
+    # 노드 추가
+    graph.add_node("recall_router", recall_router_node)    # 1 단계: 이전 결과 필요 여부 판단
+    graph.add_node("csv_selector", csv_selector)           # 2 단계: 관련 CSV 선택 (선택적)
+    graph.add_node("route", lambda s: s)                   # 에이전트 라우팅
+    graph.add_node("tool",   tool_app)
+    graph.add_node("sql",    sql_app)
+    graph.add_node("rag",    rag_app)
+    graph.add_node("normal", normal_app)
+    graph.add_node("multi_agent", multi_agent_executor)
+    graph.add_node("aggregator", aggregator)
 
+    # 진입점: recall_router 에서 시작
     graph.set_entry_point("recall_router")
+
+    # 조건부 분기: 이전 결과 사용 여부에 따라 CSV 선택 또는 바로 라우팅
     graph.add_conditional_edges(
         "recall_router",
         should_use_csv,
-        {"csv_selector": "csv_selector", "route": "route"},
+        {
+            "csv_selector": "csv_selector",  # Y: CSV 선택 후 route
+            "route": "route"                 # N: 바로 라우팅
+        }
     )
+
+    # CSV 선택 후 라우팅으로
     graph.add_edge("csv_selector", "route")
+
+    # 라우팅에서 각 에이전트로
     graph.add_conditional_edges(
         "route",
         route,
-        {"tool": "tool", "sql": "sql", "rag": "rag", "normal": "normal", "multi_agent": "multi_agent"},
+        {
+            "tool": "tool",
+            "sql": "sql",
+            "rag": "rag",
+            "normal": "normal",
+            "multi_agent": "multi_agent"
+        }
     )
+
+    # 단일 에이전트는 바로 종료
     for n in ["tool", "sql", "rag", "normal"]:
         graph.add_edge(n, END)
+
+    # 다중 에이전트는 결과를 합친 후 종료
     graph.add_edge("multi_agent", "aggregator")
-    graph.add_edge("aggregator",  END)
+    graph.add_edge("aggregator", END)
+
     return graph.compile()
 
 _graph = _build_graph()
