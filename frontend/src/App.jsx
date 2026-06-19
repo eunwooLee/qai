@@ -1140,7 +1140,9 @@ return (
             <label><span className="material-symbols-outlined studio-section-icon">tune</span>Mapping &amp; Axes</label>
             <div className="axis-row">
               <span className="axis-badge">X</span>
-              <StudioSelect compact fitContent value={xField || ""} onChange={setXField} options={fieldOptions} />
+              <div className="x-field-pill">
+                <StudioSelect compact value={xField || ""} onChange={setXField} options={fieldOptions} />
+              </div>
             </div>
             <div className="axis-row">
               <span className="axis-badge">Y</span>
