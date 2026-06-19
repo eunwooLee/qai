@@ -2643,13 +2643,13 @@ tbody tr:last-child td {
 }
 
 .studio-select-option-muted {
-  color: var(--text-muted);
+  color: #c7c7c7;
   font-style: italic;
   border-bottom: 1px solid rgba(229, 229, 229, 0.7);
 }
 
 .studio-select-value-placeholder {
-  color: var(--text-muted);
+  color: #c7c7c7;
   font-style: italic;
   font-weight: 500;
 }
