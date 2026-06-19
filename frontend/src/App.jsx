@@ -1280,7 +1280,7 @@ return (
             <div className="field-row">
               <span className="field-row-label">Color</span>
               <div className="x-field-pill">
-                <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "-", muted: true }, ...fieldOptions]} />
+                <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
               {groupField && (
                 <button type="button" className="y-field-remove-sm" onClick={() => setGroupField("")} title="해제">
@@ -1291,7 +1291,7 @@ return (
             <div className="field-row">
               <span className="field-row-label">Split</span>
               <div className="x-field-pill">
-                <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "-", muted: true }, ...fieldOptions]} />
+                <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
               {splitField && (
                 <button type="button" className="y-field-remove-sm" onClick={() => setSplitField("")} title="해제">
