@@ -2135,20 +2135,21 @@ tbody tr:last-child td {
 
 .studio-section {
   background: #fff;
-  border: 1px solid rgba(229, 229, 229, 0.6);
-  border-radius: 14px;
-  padding: 14px 16px;
-  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.04);
+  border: 1px solid rgba(229, 229, 229, 0.55);
+  border-radius: 16px;
+  padding: 15px 16px;
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.03), 0 4px 16px -10px rgba(10, 10, 10, 0.08);
 }
 
 .studio-section > label {
-  display: block;
-  font-size: 11px;
-  font-weight: 800;
+  display: flex;
+  align-items: center;
+  font-size: 10.5px;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-soft);
-  margin-bottom: 10px;
+  letter-spacing: 0.09em;
+  color: var(--text-muted);
+  margin-bottom: 12px;
 }
 
 .chart-type-grid {
@@ -2163,15 +2164,15 @@ tbody tr:last-child td {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 7px 0;
-  border: 2px solid transparent;
-  border-radius: 10px;
+  padding: 9px 0;
+  border: 1px solid transparent;
+  border-radius: 11px;
   background: var(--surface-soft);
   color: var(--text-soft);
   font-size: 9px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
   white-space: nowrap;
   min-width: 0;
   overflow: hidden;
@@ -2179,11 +2180,13 @@ tbody tr:last-child td {
 
 .chart-type-btn:hover {
   background: var(--surface-mid);
+  color: var(--text);
+  transform: translateY(-1px);
 }
 
 .chart-type-btn.active {
-  background: var(--surface-mid);
-  border-color: var(--primary);
+  background: rgba(0, 76, 202, 0.07);
+  border-color: rgba(0, 76, 202, 0.35);
   color: var(--primary);
 }
 
@@ -2286,12 +2289,12 @@ tbody tr:last-child td {
 }
 
 .x-label-rotate-title {
-  font-size: 10px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
   color: var(--text-soft);
   flex-shrink: 0;
+  min-width: 52px;
 }
 
 .x-label-rotate-row .agg-mode-row {
@@ -2314,11 +2317,11 @@ tbody tr:last-child td {
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  margin-top: 2px;
-  border-radius: 7px;
-  background: rgba(0, 76, 202, 0.08);
+  width: 26px;
+  height: 26px;
+  margin-top: 3px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, rgba(0, 76, 202, 0.12), rgba(0, 98, 255, 0.06));
   color: var(--primary);
   font-size: 11px;
   font-weight: 800;
@@ -2374,20 +2377,26 @@ tbody tr:last-child td {
 .y-field-pill {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex: 1;
   min-width: 0;
   background: #fff;
   border: 1px solid rgba(229, 229, 229, 0.9);
-  border-radius: 8px;
-  padding: 3px 4px;
+  border-radius: 10px;
+  padding: 4px 5px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .x-field-pill:hover,
 .y-field-pill:hover {
-  border-color: #d4d4d4;
-  box-shadow: 0 1px 5px rgba(10, 10, 10, 0.06);
+  border-color: #c8c8c8;
+  box-shadow: 0 1px 6px rgba(10, 10, 10, 0.06);
+}
+
+.x-field-pill:has(.studio-select-field.open),
+.y-field-pill:has(.studio-select-field.open) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(0, 76, 202, 0.12);
 }
 
 .x-field-pill .studio-select-compact {
@@ -2426,12 +2435,18 @@ tbody tr:last-child td {
 .y-color-dot {
   position: relative;
   display: block;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   flex-shrink: 0;
   cursor: pointer;
   box-shadow: 0 0 0 1.5px rgba(10, 10, 10, 0.08), inset 0 0 0 1.5px rgba(255, 255, 255, 0.7);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.y-color-dot:hover {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 1.5px rgba(10, 10, 10, 0.12), inset 0 0 0 1.5px rgba(255, 255, 255, 0.8);
 }
 
 .y-color-dot input[type="color"] {
@@ -2840,34 +2855,37 @@ tbody tr:last-child td {
   outline: none;
 }
 
+/* 세그먼트 컨트롤 (집계 모드 · 라벨 각도) */
 .agg-mode-row {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   margin-top: 8px;
+  padding: 3px;
+  background: var(--surface-mid);
+  border-radius: 10px;
 }
 
 .agg-btn {
   flex: 1;
   padding: 5px 0;
   font-size: 11px;
-  font-weight: 500;
-  background: var(--surface-mid);
-  border: 1.5px solid var(--outline);
-  border-radius: 6px;
+  font-weight: 600;
+  background: transparent;
+  border: none;
+  border-radius: 7px;
   color: var(--text-soft);
   cursor: pointer;
-  transition: background 0.13s, border-color 0.13s, color 0.13s;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .agg-btn:hover {
-  background: var(--surface-strong);
-  border-color: #d4d4d4;
+  color: var(--text);
 }
 
 .agg-btn.active {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: #fff;
+  background: #fff;
+  color: var(--primary);
+  box-shadow: 0 1px 2px rgba(10, 10, 10, 0.07), 0 0 0 1px rgba(10, 10, 10, 0.03);
 }
 
 /* ── Feedback Bar ───────────────────────────────────────────────────────── */
