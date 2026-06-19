@@ -838,8 +838,6 @@ const ChartCanvas = forwardRef(function ChartCanvas(
             color: "#525252",
             rotate: xLabelRotate,
             interval: tickInterval,
-            align: xLabelRotate ? "center" : undefined,
-            verticalAlign: xLabelRotate ? "top" : undefined,
           },
         },
         yAxis: {
@@ -955,8 +953,6 @@ const ChartCanvas = forwardRef(function ChartCanvas(
             color: "#525252",
             rotate: xLabelRotate,
             interval: tickInterval,
-            align: xLabelRotate ? "center" : undefined,
-            verticalAlign: xLabelRotate ? "top" : undefined,
           },
         },
         yAxis: {
