@@ -1138,17 +1138,16 @@ return (
 
           <section className="studio-section">
             <label><span className="material-symbols-outlined studio-section-icon">tune</span>Mapping &amp; Axes</label>
-            <div className="axis-compact-row">
-              <span className="axis-compact-label">X</span>
+            <div className="axis-row">
+              <span className="axis-badge">X</span>
               <StudioSelect compact fitContent value={xField || ""} onChange={setXField} options={fieldOptions} />
             </div>
-            <div className="axis-compact-row y-field-chip-row">
-              <span className="axis-compact-label">Y</span>
+            <div className="axis-row">
+              <span className="axis-badge">Y</span>
               <div className="y-field-list">
                 {yFields.map((yf, i) => (
-                  <div key={i} className="y-field-chip">
-                    <label className="y-color-btn-sm" title="색상 선택">
-                      <span style={{ background: yf.color }} className="y-color-swatch-sm" />
+                  <div key={i} className="y-field-pill">
+                    <label className="y-color-dot" style={{ background: yf.color }} title="색상 선택">
                       <input type="color" value={yf.color} onChange={(e) => updateYFieldColor(i, e.target.value)} />
                     </label>
                     <StudioSelect compact value={yf.field || ""} onChange={(val) => updateYFieldVal(i, val)} options={fieldOptions} />
@@ -1159,8 +1158,9 @@ return (
                     )}
                   </div>
                 ))}
-                <button type="button" className="y-field-add-sm" onClick={addYField} title="Y 추가">
+                <button type="button" className="y-field-add-link" onClick={addYField}>
                   <span className="material-symbols-outlined">add</span>
+                  Y 추가
                 </button>
               </div>
             </div>
@@ -1186,6 +1186,7 @@ return (
                   </button>
                 ))}
               </div>
+              <div className="studio-subdivider" />
               <div className="x-label-rotate-row">
                 <span className="x-label-rotate-title">라벨 각도</span>
                 <div className="agg-mode-row">

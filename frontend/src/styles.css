@@ -2279,7 +2279,6 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 10px;
 }
 
 .x-label-rotate-title {
@@ -2296,27 +2295,30 @@ tbody tr:last-child td {
   flex: 1;
 }
 
-.axis-compact-row {
+.axis-row {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 10px;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 
-.axis-compact-label {
+.axis-row:last-child {
+  margin-bottom: 0;
+}
+
+.axis-badge {
   flex-shrink: 0;
-  font-size: 10px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+  border-radius: 7px;
+  background: rgba(0, 76, 202, 0.08);
+  color: var(--primary);
+  font-size: 11px;
   font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--text-muted);
-  width: 14px;
-}
-
-.axis-compact-row .studio-select-compact {
-  flex: 1;
-  min-width: 64px;
+  letter-spacing: 0.02em;
 }
 
 .studio-select-fit {
@@ -2326,35 +2328,34 @@ tbody tr:last-child td {
 
 .studio-select-compact {
   height: 28px;
-  padding: 0 8px;
+  padding: 0 9px;
   margin-bottom: 0;
   width: auto;
   background: var(--surface-mid);
-  border: 1.5px solid var(--outline);
-  border-radius: 6px;
+  border: 1px solid rgba(229, 229, 229, 0.9);
+  border-radius: 7px;
   box-sizing: border-box;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
 
 .studio-select-compact:hover {
-  background: var(--surface-strong);
+  background: #fff;
   border-color: #d4d4d4;
+  box-shadow: 0 1px 4px rgba(10, 10, 10, 0.06);
 }
 
 .studio-select-compact .studio-select-value {
   margin-top: 0;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
   white-space: nowrap;
 }
 
 .studio-select-compact .studio-select-chevron {
   font-size: 15px;
   margin-left: 2px;
-}
-
-.y-field-chip-row {
-  align-items: flex-start;
+  color: var(--text-muted);
 }
 
 .y-field-list {
@@ -2365,39 +2366,53 @@ tbody tr:last-child td {
   min-width: 0;
 }
 
-.y-field-chip {
+.y-field-pill {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+  background: #fff;
+  border: 1px solid rgba(229, 229, 229, 0.9);
+  border-radius: 8px;
+  padding: 3px 4px;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 
-.y-field-chip .studio-select-compact {
+.y-field-pill:hover {
+  border-color: #d4d4d4;
+  box-shadow: 0 1px 5px rgba(10, 10, 10, 0.06);
+}
+
+.y-field-pill .studio-select-compact {
   flex: 1;
   min-width: 0;
+  height: 24px;
+  padding: 0 2px;
+  background: transparent;
+  border: none;
 }
 
-.y-field-chip .studio-select-value {
+.y-field-pill .studio-select-compact:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
+.y-field-pill .studio-select-value {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.y-color-btn-sm {
-  display: flex;
-  align-items: center;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.y-color-swatch-sm {
+.y-color-dot {
+  position: relative;
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  border: 1px solid rgba(0, 0, 0, 0.12);
   flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: 0 0 0 1.5px rgba(10, 10, 10, 0.08), inset 0 0 0 1.5px rgba(255, 255, 255, 0.7);
 }
 
-.y-color-btn-sm input[type="color"] {
+.y-color-dot input[type="color"] {
   position: absolute;
   opacity: 0;
   width: 0;
@@ -2417,7 +2432,6 @@ tbody tr:last-child td {
   cursor: pointer;
   border-radius: 6px;
   padding: 0;
-  margin-left: -2px;
 }
 
 .y-field-remove-sm:hover {
@@ -2429,28 +2443,33 @@ tbody tr:last-child td {
   font-size: 14px;
 }
 
-.y-field-add-sm {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex-shrink: 0;
-  border: 1.5px dashed var(--outline);
-  border-radius: 6px;
-  box-sizing: border-box;
+.y-field-add-link {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  border: none;
   background: transparent;
   color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 2px;
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s;
+  transition: color 0.15s;
 }
 
-.y-field-add-sm:hover {
-  border-color: var(--primary);
+.y-field-add-link:hover {
   color: var(--primary);
 }
 
-.y-field-add-sm .material-symbols-outlined {
+.y-field-add-link .material-symbols-outlined {
   font-size: 16px;
+}
+
+.studio-subdivider {
+  height: 1px;
+  background: rgba(229, 229, 229, 0.7);
+  margin: 12px 0;
 }
 
 .studio-split-grid {
