@@ -2281,6 +2281,10 @@ tbody tr:last-child td {
   gap: 8px;
 }
 
+.x-label-rotate-row + .x-label-rotate-row {
+  margin-top: 10px;
+}
+
 .x-label-rotate-title {
   font-size: 10px;
   font-weight: 700;
