@@ -735,8 +735,22 @@ function yAxisTickFormatter(value) {
   return value;
 }
 
+function axisBottomMargin(rotate, compact) {
+  if (!rotate) return compact ? 24 : 32;
+  if (rotate <= 30) return compact ? 36 : 48;
+  if (rotate <= 45) return compact ? 44 : 60;
+  return compact ? 52 : 72;
+}
+
+function axisLeftMargin(rotate, compact) {
+  if (!rotate) return compact ? 28 : 40;
+  if (rotate <= 30) return compact ? 40 : 56;
+  if (rotate <= 45) return compact ? 48 : 68;
+  return compact ? 56 : 80;
+}
+
 const ChartCanvas = forwardRef(function ChartCanvas(
-  { type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0 },
+  { type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0, yLabelRotate = 0 },
   ref,
 ) {
   const containerRef = useRef(null);
@@ -807,7 +821,13 @@ const ChartCanvas = forwardRef(function ChartCanvas(
           },
         },
         dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "filter" }],
-        grid: { left: 40, right: compact ? 20 : 60, top: isGrouped ? (compact ? 40 : 48) : (compact ? 24 : 32), bottom: 32, containLabel: true },
+        grid: {
+          left: axisLeftMargin(yLabelRotate, compact),
+          right: compact ? 20 : 60,
+          top: isGrouped ? (compact ? 40 : 48) : (compact ? 24 : 32),
+          bottom: axisBottomMargin(xLabelRotate, compact),
+          containLabel: true,
+        },
         xAxis: {
           type: "category",
           data: labels,
@@ -819,7 +839,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
         yAxis: {
           type: "value",
           axisLine: { show: false },
-          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
+          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, rotate: yLabelRotate, formatter: yAxisTickFormatter },
           splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
         },
         series,
@@ -912,7 +932,13 @@ const ChartCanvas = forwardRef(function ChartCanvas(
         dataZoom: [
           { type: "inside", xAxisIndex: 0, filterMode: "filter" },
         ],
-        grid: { left: 40, right: compact ? 20 : 60, top: compact ? 36 : 56, bottom: 32, containLabel: true },
+        grid: {
+          left: axisLeftMargin(yLabelRotate, compact),
+          right: compact ? 20 : 60,
+          top: compact ? 36 : 56,
+          bottom: axisBottomMargin(xLabelRotate, compact),
+          containLabel: true,
+        },
         xAxis: {
           type: "category",
           data: labels,
@@ -928,7 +954,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
         yAxis: {
           type: "value",
           axisLine: { show: false },
-          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
+          axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, rotate: yLabelRotate, formatter: yAxisTickFormatter },
           splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
         },
         series,
@@ -945,7 +971,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
       ro.disconnect();
       chart.dispose();
     };
-  }, [type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate]);
+  }, [type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate, yLabelRotate]);
 
   return <div ref={containerRef} className="chart-canvas-wrap" />;
 });
@@ -1015,6 +1041,7 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [splitField, setSplitField] = useState("");
   const [aggregateMode, setAggregateMode] = useState("none");
   const [xLabelRotate, setXLabelRotate] = useState(0);
+  const [yLabelRotate, setYLabelRotate] = useState(0);
   const [imgCopied, setImgCopied] = useState(false);
   const chartCanvasRef = useRef(null);
 
@@ -1191,7 +1218,7 @@ return (
               </div>
               <div className="studio-subdivider" />
               <div className="x-label-rotate-row">
-                <span className="x-label-rotate-title">라벨 각도</span>
+                <span className="x-label-rotate-title">X축 라벨</span>
                 <div className="agg-mode-row">
                   {[0, 30, 45, 90].map((deg) => (
                     <button
@@ -1199,6 +1226,21 @@ return (
                       type="button"
                       className={`agg-btn ${xLabelRotate === deg ? "active" : ""}`}
                       onClick={() => setXLabelRotate(deg)}
+                    >
+                      {deg}°
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="x-label-rotate-row">
+                <span className="x-label-rotate-title">Y축 라벨</span>
+                <div className="agg-mode-row">
+                  {[0, 30, 45, 90].map((deg) => (
+                    <button
+                      key={deg}
+                      type="button"
+                      className={`agg-btn ${yLabelRotate === deg ? "active" : ""}`}
+                      onClick={() => setYLabelRotate(deg)}
                     >
                       {deg}°
                     </button>
@@ -1315,14 +1357,14 @@ return (
                     return data ? (
                       <div key={grp} className="split-item" style={count === 1 ? { flex: 1 } : { height: itemHeight }}>
                         <span className="split-item-title">{grp}</span>
-                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
+                        <ChartCanvas type={chartType} labels={data.labels} datasets={data.datasets} useLinearX={data.useLinearX} dateSpanMs={data.dateSpanMs} compact={count > 1} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} yLabelRotate={yLabelRotate} />
                       </div>
                     ) : null;
                   })}
                 </div>
               );
             })() : chartData ? (
-              <ChartCanvas ref={chartCanvasRef} type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} />
+              <ChartCanvas ref={chartCanvasRef} type={chartType} labels={chartData.labels} datasets={chartData.datasets} useLinearX={chartData.useLinearX} dateSpanMs={chartData.dateSpanMs} xField={xField} yFieldNames={yFields.map((yf) => yf.field)} allFields={allFields} xLabelRotate={xLabelRotate} yLabelRotate={yLabelRotate} />
             ) : (
               <p className="studio-empty">그래프로 변환 가능한 데이터가 없습니다.</p>
             )}
