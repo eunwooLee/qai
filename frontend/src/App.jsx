@@ -1005,6 +1005,31 @@ const ChartCanvas = forwardRef(function ChartCanvas(
   return <div ref={containerRef} className="chart-canvas-wrap" />;
 });
 
+function StudioGroup({ icon, title, children, collapsible = false, defaultOpen = true, count }) {
+  const [open, setOpen] = useState(defaultOpen);
+  const expanded = collapsible ? open : true;
+  return (
+    <section className={`studio-section ${collapsible ? "is-collapsible" : ""} ${expanded ? "open" : "collapsed"}`}>
+      {collapsible ? (
+        <button type="button" className="studio-section-head" onClick={() => setOpen((v) => !v)}>
+          <span className="studio-section-title">
+            <span className="material-symbols-outlined studio-section-icon">{icon}</span>
+            {title}
+          </span>
+          {count ? <span className="studio-section-count">{count}</span> : null}
+          <span className="material-symbols-outlined studio-section-chevron">expand_more</span>
+        </button>
+      ) : (
+        <label>
+          <span className="material-symbols-outlined studio-section-icon">{icon}</span>
+          {title}
+        </label>
+      )}
+      {expanded && <div className="studio-section-body">{children}</div>}
+    </section>
+  );
+}
+
 function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [fullRows, setFullRows] = useState(null);
   const [loadingFull, setLoadingFull] = useState(false);
@@ -1176,8 +1201,7 @@ return (
             <h2>Visualization Studio</h2>
           </div>
 
-          <section className="studio-section">
-            <label><span className="material-symbols-outlined studio-section-icon">insert_chart</span>Chart Type</label>
+          <StudioGroup icon="insert_chart" title="Chart Type">
             <div className="chart-type-grid">
               {chartTypes.map((t) => (
                 <button
@@ -1191,10 +1215,9 @@ return (
                 </button>
               ))}
             </div>
-          </section>
+          </StudioGroup>
 
-          <section className="studio-section">
-            <label><span className="material-symbols-outlined studio-section-icon">tune</span>Mapping &amp; Axes</label>
+          <StudioGroup icon="tune" title="Data">
             <div className="axis-row">
               <span className="axis-badge">X</span>
               <div className="x-field-pill">
@@ -1223,31 +1246,52 @@ return (
                 </button>
               </div>
             </div>
-          </section>
+            {chartType !== "pie" && (
+              <>
+                <div className="studio-subdivider" />
+                <div className="field-row">
+                  <span className="field-row-label">집계</span>
+                  <div className="agg-mode-row">
+                    {[
+                      { id: "none", label: "원본" },
+                      { id: "sum", label: "합계" },
+                      { id: "avg", label: "평균" },
+                      { id: "count", label: "카운트" },
+                    ].map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        className={`agg-btn ${aggregateMode === m.id ? "active" : ""}`}
+                        onClick={() => setAggregateMode(m.id)}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </StudioGroup>
+
+          <StudioGroup icon="hub" title="Breakdown">
+            <div className="field-row">
+              <span className="field-row-label">색상</span>
+              <div className="x-field-pill">
+                <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]} />
+              </div>
+            </div>
+            <div className="field-row">
+              <span className="field-row-label">분할</span>
+              <div className="x-field-pill">
+                <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]} />
+              </div>
+            </div>
+          </StudioGroup>
 
           {chartType !== "pie" && (
-            <section className="studio-section">
-              <label><span className="material-symbols-outlined studio-section-icon">functions</span>데이터 표시</label>
-              <div className="agg-mode-row">
-                {[
-                  { id: "none", label: "원본" },
-                  { id: "sum", label: "합계" },
-                  { id: "avg", label: "평균" },
-                  { id: "count", label: "카운트" },
-                ].map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    className={`agg-btn ${aggregateMode === m.id ? "active" : ""}`}
-                    onClick={() => setAggregateMode(m.id)}
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-              <div className="studio-subdivider" />
+            <StudioGroup icon="text_rotation_none" title="Axis Labels" collapsible defaultOpen={false}>
               <div className="x-label-rotate-row">
-                <span className="x-label-rotate-title">X축 라벨</span>
+                <span className="x-label-rotate-title">X축</span>
                 <div className="agg-mode-row">
                   {[0, 30, 45, 90].map((deg) => (
                     <button
@@ -1262,7 +1306,7 @@ return (
                 </div>
               </div>
               <div className="x-label-rotate-row">
-                <span className="x-label-rotate-title">Y축 라벨</span>
+                <span className="x-label-rotate-title">Y축</span>
                 <div className="agg-mode-row">
                   {[0, 30, 45, 90].map((deg) => (
                     <button
@@ -1276,29 +1320,10 @@ return (
                   ))}
                 </div>
               </div>
-            </section>
+            </StudioGroup>
           )}
 
-          <section className="studio-section">
-            <label><span className="material-symbols-outlined studio-section-icon">category</span>Series</label>
-            <StudioSelect
-              label="Color By"
-              icon="palette"
-              value={groupField}
-              onChange={setGroupField}
-              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
-            />
-            <StudioSelect
-              label="Split By"
-              icon="grid_view"
-              value={splitField}
-              onChange={setSplitField}
-              options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]}
-            />
-          </section>
-
-          <section className="studio-section">
-            <label><span className="material-symbols-outlined studio-section-icon">horizontal_rule</span>Limit Lines</label>
+          <StudioGroup icon="horizontal_rule" title="Reference Lines" collapsible defaultOpen={false} count={limits.length}>
             {limits.length ? (
               <div className="limit-list">
                 {limits.map((lim, i) => (
@@ -1355,7 +1380,7 @@ return (
                 </button>
               </div>
             </div>
-          </section>
+          </StudioGroup>
         </aside>
 
 <main className="studio-canvas">

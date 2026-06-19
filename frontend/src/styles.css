@@ -2149,7 +2149,89 @@ tbody tr:last-child td {
   text-transform: uppercase;
   letter-spacing: 0.09em;
   color: var(--text-muted);
-  margin-bottom: 12px;
+  margin-bottom: 0;
+}
+
+.studio-section-body {
+  margin-top: 12px;
+}
+
+/* 접이식 섹션 헤더 */
+.studio-section-head {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+}
+
+.studio-section-title {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--text-muted);
+  transition: color 0.15s ease;
+}
+
+.studio-section-head:hover .studio-section-title {
+  color: var(--text-soft);
+}
+
+.studio-section-chevron {
+  font-size: 18px;
+  color: var(--text-muted);
+  transition: transform 0.18s ease;
+}
+
+.studio-section.collapsed .studio-section-chevron {
+  transform: rotate(-90deg);
+}
+
+.studio-section-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-right: 8px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* 인라인 라벨 + 컨트롤 행 (집계 · 색상 · 분할) */
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.field-row:last-child {
+  margin-bottom: 0;
+}
+
+.field-row-label {
+  flex-shrink: 0;
+  min-width: 30px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.field-row .agg-mode-row,
+.field-row .x-field-pill {
+  margin-top: 0;
+  flex: 1;
 }
 
 .chart-type-grid {
