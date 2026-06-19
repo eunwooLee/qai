@@ -572,6 +572,46 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     const { field: yf0 } = yFields[0];
     const yLabel = allFields.find((c) => c.field === yf0)?.label || yf0;
 
+    if (groupField) {
+      const xKeysOrdered = [...new Set(processed.map((r) => xKey(r)))];
+      const groups = [...new Set(processed.map((r) => String(r[groupField] ?? "")))];
+
+      const categories = [];
+      const cellIndex = new Map();
+      xKeysOrdered.forEach((x) => {
+        groups.forEach((grp) => {
+          cellIndex.set(`${x}__${grp}`, categories.length);
+          categories.push(x);
+        });
+      });
+
+      const byCell = new Map();
+      for (const r of processed) {
+        const k = `${xKey(r)}__${String(r[groupField] ?? "")}`;
+        if (!byCell.has(k)) byCell.set(k, []);
+        const v = Number(r[yf0]);
+        if (Number.isFinite(v)) byCell.get(k).push(v);
+      }
+
+      const datasets = groups.map((grp, gi) => {
+        const pal = SERIES_PALETTE[gi % SERIES_PALETTE.length];
+        const data = categories.map(() => undefined);
+        const outliers = [];
+        xKeysOrdered.forEach((x) => {
+          const idx = cellIndex.get(`${x}__${grp}`);
+          const vals = byCell.get(`${x}__${grp}`) || [];
+          const s = vals.length ? boxplotStats(vals) : null;
+          if (s) {
+            data[idx] = s.box;
+            s.outliers.forEach((v) => outliers.push([idx, v]));
+          }
+        });
+        return { label: grp, data, isBoxplot: true, outliers, color: pal.line };
+      });
+
+      return { labels: categories, datasets, xIsDate: false, useLinearX: false, dateSpanMs: 0 };
+    }
+
     const byKey = new Map();
     for (const r of processed) {
       const k = xKey(r);
@@ -704,11 +744,46 @@ const ChartCanvas = forwardRef(function ChartCanvas(
     let option;
 
     if (isBoxplot) {
-      const ds = datasets[0];
+      const isGrouped = datasets.length > 1;
       const MAX_TICKS = compact ? 8 : 16;
       const tickInterval = labels.length <= MAX_TICKS ? 0 : Math.ceil(labels.length / MAX_TICKS) - 1;
+      const series = isGrouped
+        ? datasets.flatMap((ds) => [
+            {
+              name: ds.label,
+              type: "boxplot",
+              data: ds.data,
+              itemStyle: { color: "#fff", borderColor: ds.color, borderWidth: 1.5 },
+            },
+            {
+              name: `${ds.label} 이상치`,
+              type: "scatter",
+              data: ds.outliers || [],
+              symbolSize: 6,
+              itemStyle: { color: ds.color },
+              legendHoverLink: false,
+            },
+          ])
+        : [
+            {
+              name: datasets[0].label,
+              type: "boxplot",
+              data: datasets[0].data,
+              itemStyle: { color: "#fff", borderColor: "#004cca", borderWidth: 1.5 },
+            },
+            {
+              name: "이상치",
+              type: "scatter",
+              data: datasets[0].outliers || [],
+              symbolSize: 6,
+              itemStyle: { color: "#f43f5e" },
+            },
+          ];
       option = {
         tooltip: { trigger: "item" },
+        legend: isGrouped
+          ? { top: 0, data: datasets.map((ds) => ds.label), textStyle: { color: "#525252", fontSize: 11 } }
+          : undefined,
         toolbox: compact ? undefined : {
           right: 10,
           top: 4,
@@ -718,7 +793,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
           },
         },
         dataZoom: [{ type: "inside", xAxisIndex: 0, filterMode: "filter" }],
-        grid: { left: 40, right: compact ? 20 : 60, top: compact ? 24 : 32, bottom: 32, containLabel: true },
+        grid: { left: 40, right: compact ? 20 : 60, top: isGrouped ? (compact ? 40 : 48) : (compact ? 24 : 32), bottom: 32, containLabel: true },
         xAxis: {
           type: "category",
           data: labels,
@@ -733,21 +808,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
           axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
           splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
         },
-        series: [
-          {
-            name: ds.label,
-            type: "boxplot",
-            data: ds.data,
-            itemStyle: { color: "#fff", borderColor: "#004cca", borderWidth: 1.5 },
-          },
-          {
-            name: "이상치",
-            type: "scatter",
-            data: ds.outliers || [],
-            symbolSize: 6,
-            itemStyle: { color: "#f43f5e" },
-          },
-        ],
+        series,
       };
     } else if (isPie) {
       const ds = datasets[0];
