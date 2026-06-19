@@ -2642,6 +2642,18 @@ tbody tr:last-child td {
   gap: 8px;
 }
 
+.studio-select-option-muted {
+  color: var(--text-muted);
+  font-style: italic;
+  border-bottom: 1px solid rgba(229, 229, 229, 0.7);
+}
+
+.studio-select-value-placeholder {
+  color: var(--text-muted);
+  font-style: italic;
+  font-weight: 500;
+}
+
 .opt-label-text {
   flex: 1;
   min-width: 0;

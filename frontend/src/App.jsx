@@ -364,13 +364,13 @@ function StudioSelect({ label, icon, value, onChange, options, compact = false, 
       onClick={handleToggle}
     >
       {compact ? (
-        <span className="studio-select-value">{selected?.label || value || label || "—"}</span>
+        <span className={`studio-select-value ${!value ? "studio-select-value-placeholder" : ""}`}>{selected?.label || value || label || "—"}</span>
       ) : (
         <>
           <span className="material-symbols-outlined field-icon">{icon}</span>
           <div className="field-body">
             <span className="field-label">{label}</span>
-            <span className="studio-select-value">{selected?.label || value || "—"}</span>
+            <span className={`studio-select-value ${!value ? "studio-select-value-placeholder" : ""}`}>{selected?.label || value || "—"}</span>
           </div>
         </>
       )}
@@ -387,7 +387,7 @@ function StudioSelect({ label, icon, value, onChange, options, compact = false, 
             options.map((opt) => (
               <div
                 key={opt.value}
-                className={`studio-select-option ${opt.value === value ? "active" : ""}`}
+                className={`studio-select-option ${opt.value === value ? "active" : ""} ${opt.muted ? "studio-select-option-muted" : ""}`}
                 onClick={(e) => { e.stopPropagation(); onChange(opt.value); setOpen(false); }}
               >
                 <span className="opt-label-text">{opt.label}</span>
@@ -1097,7 +1097,7 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
   const [groupField, setGroupField] = useState("");
   const [splitField, setSplitField] = useState("");
   const [aggregateMode, setAggregateMode] = useState("none");
-  const [xLabelRotate, setXLabelRotate] = useState(0);
+  const [xLabelRotate, setXLabelRotate] = useState(30);
   const [yLabelRotate, setYLabelRotate] = useState(0);
   const [imgCopied, setImgCopied] = useState(false);
   const chartCanvasRef = useRef(null);
@@ -1280,14 +1280,24 @@ return (
             <div className="field-row">
               <span className="field-row-label">색상</span>
               <div className="x-field-pill">
-                <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]} />
+                <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "선택 안 함", muted: true }, ...fieldOptions]} />
               </div>
+              {groupField && (
+                <button type="button" className="y-field-remove-sm" onClick={() => setGroupField("")} title="해제">
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              )}
             </div>
             <div className="field-row">
               <span className="field-row-label">분할</span>
               <div className="x-field-pill">
-                <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "— 없음 —" }, ...fieldOptions]} />
+                <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "선택 안 함", muted: true }, ...fieldOptions]} />
               </div>
+              {splitField && (
+                <button type="button" className="y-field-remove-sm" onClick={() => setSplitField("")} title="해제">
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              )}
             </div>
           </StudioGroup>
 
