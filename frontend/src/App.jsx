@@ -749,6 +749,25 @@ function axisLeftMargin(rotate, compact) {
   return compact ? 56 : 80;
 }
 
+// 회전된 X축 라벨을 틱 중앙(align:center, verticalAlign:middle)에 두면서
+// 라벨 윗부분이 축선(그래프 영역)을 침범하지 않도록 필요한 margin을 계산한다.
+// 라벨을 중심점 기준으로 회전하면 모서리가 중심보다 위로 (W/2)|sinθ| + (H/2)|cosθ| 만큼 올라가므로
+// 그만큼 라벨 중심을 축선 아래로 내려준다.
+function xLabelMargin(labels, rotate, compact) {
+  if (!rotate) return 8;
+  const fontSize = compact ? 10 : 12;
+  const maxChars = (labels || []).reduce(
+    (m, l) => Math.max(m, String(l ?? "").length),
+    0,
+  );
+  const W = maxChars * fontSize * 0.62;
+  const H = fontSize * 1.2;
+  const rad = (rotate * Math.PI) / 180;
+  const topExtent =
+    (W / 2) * Math.abs(Math.sin(rad)) + (H / 2) * Math.abs(Math.cos(rad));
+  return Math.round(topExtent + 4);
+}
+
 const ChartCanvas = forwardRef(function ChartCanvas(
   { type, labels, datasets, useLinearX, dateSpanMs, compact, xField, yFieldNames, allFields, xLabelRotate = 0, yLabelRotate = 0 },
   ref,
@@ -840,7 +859,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
             interval: tickInterval,
             align: xLabelRotate ? "center" : undefined,
             verticalAlign: xLabelRotate ? "middle" : undefined,
-            margin: xLabelRotate ? 18 : 8,
+            margin: xLabelMargin(labels, xLabelRotate, compact),
           },
         },
         yAxis: {
@@ -958,7 +977,7 @@ const ChartCanvas = forwardRef(function ChartCanvas(
             interval: tickInterval,
             align: xLabelRotate ? "center" : undefined,
             verticalAlign: xLabelRotate ? "middle" : undefined,
-            margin: xLabelRotate ? 18 : 8,
+            margin: xLabelMargin(labels, xLabelRotate, compact),
           },
         },
         yAxis: {
