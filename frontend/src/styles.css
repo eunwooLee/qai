@@ -2280,7 +2280,7 @@ tbody tr:last-child td {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
 }
 
 .axis-compact-label {
@@ -2289,7 +2289,7 @@ tbody tr:last-child td {
   font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.06em;
-  color: var(--text-soft);
+  color: var(--text-muted);
   width: 14px;
 }
 
@@ -2301,41 +2301,52 @@ tbody tr:last-child td {
 .x-label-rotate-inline {
   display: flex;
   flex-shrink: 0;
-  gap: 4px;
+  gap: 3px;
+}
+
+.x-label-rotate-inline .agg-btn {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  box-sizing: border-box;
 }
 
 .studio-select-compact {
-  padding: 6px 10px;
+  height: 28px;
+  padding: 0 8px;
   margin-bottom: 0;
   width: auto;
+  background: var(--surface-mid);
+  border: 1.5px solid var(--outline);
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+
+.studio-select-compact:hover {
+  background: var(--surface-strong);
+  border-color: #d4d4d4;
 }
 
 .studio-select-compact .studio-select-value {
   margin-top: 0;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  color: var(--text-soft);
 }
 
 .studio-select-compact .studio-select-chevron {
-  font-size: 16px;
+  font-size: 15px;
+  margin-left: 2px;
 }
 
 .y-field-chip-row {
-  align-items: stretch;
+  align-items: center;
 }
 
 .y-field-chip {
   display: flex;
   align-items: center;
   gap: 4px;
-  background: var(--surface-soft);
-  border-radius: 10px;
-  padding: 3px;
-}
-
-.y-field-chip .studio-select-compact {
-  background: transparent;
-  padding: 6px 6px;
 }
 
 .y-color-btn-sm {
@@ -2347,10 +2358,10 @@ tbody tr:last-child td {
 
 .y-color-swatch-sm {
   display: block;
-  width: 16px;
-  height: 16px;
-  border-radius: 6px;
-  border: 1px solid rgba(0, 0, 0, 0.1);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.12);
   flex-shrink: 0;
 }
 
@@ -2374,6 +2385,7 @@ tbody tr:last-child td {
   cursor: pointer;
   border-radius: 6px;
   padding: 0;
+  margin-left: -2px;
 }
 
 .y-field-remove-sm:hover {
@@ -2388,11 +2400,12 @@ tbody tr:last-child td {
 .y-field-add-sm {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-  border: 1px dashed var(--outline);
-  border-radius: 8px;
+  border: 1.5px dashed var(--outline);
+  border-radius: 6px;
+  box-sizing: border-box;
   background: transparent;
   color: var(--text-soft);
   cursor: pointer;
