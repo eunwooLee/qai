@@ -2131,8 +2131,9 @@ tbody tr:last-child td {
 
 .chart-type-grid {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 5px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
 }
 
 .chart-type-btn {
@@ -2140,7 +2141,7 @@ tbody tr:last-child td {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  padding: 7px 2px;
+  padding: 7px 0;
   border: 2px solid transparent;
   border-radius: 10px;
   background: var(--surface-soft);
@@ -2150,6 +2151,8 @@ tbody tr:last-child td {
   cursor: pointer;
   transition: all 0.15s ease;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .chart-type-btn:hover {

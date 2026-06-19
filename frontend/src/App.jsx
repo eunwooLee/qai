@@ -485,7 +485,17 @@ function boxplotStats(values) {
     if (lo === hi) return sorted[lo];
     return sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
   };
-  return [sorted[0], pct(0.25), pct(0.5), pct(0.75), sorted[n - 1]];
+  const q1 = pct(0.25);
+  const median = pct(0.5);
+  const q3 = pct(0.75);
+  const iqr = q3 - q1;
+  const lowBound = q1 - 1.5 * iqr;
+  const highBound = q3 + 1.5 * iqr;
+  const within = sorted.filter((v) => v >= lowBound && v <= highBound);
+  const whiskerLow = within.length ? within[0] : sorted[0];
+  const whiskerHigh = within.length ? within[within.length - 1] : sorted[n - 1];
+  const outliers = sorted.filter((v) => v < lowBound || v > highBound);
+  return { box: [whiskerLow, q1, median, q3, whiskerHigh], outliers };
 }
 
 function buildChartData({ rows, chartType, xField, yFields, groupField, allFields, limits, aggregateMode }) {
@@ -571,11 +581,17 @@ function buildChartData({ rows, chartType, xField, yFields, groupField, allField
     }
 
     const boxLabels = [...byKey.keys()];
-    const boxData = boxLabels.map((k) => boxplotStats(byKey.get(k)) || [0, 0, 0, 0, 0]);
+    const stats = boxLabels.map((k) => boxplotStats(byKey.get(k)));
+    const boxData = stats.map((s) => (s ? s.box : [0, 0, 0, 0, 0]));
+    const outlierPoints = [];
+    stats.forEach((s, i) => {
+      if (!s) return;
+      s.outliers.forEach((v) => outlierPoints.push([i, v]));
+    });
 
     return {
       labels: boxLabels,
-      datasets: [{ label: yLabel, data: boxData, isBoxplot: true }],
+      datasets: [{ label: yLabel, data: boxData, isBoxplot: true, outliers: outlierPoints }],
       xIsDate: false, useLinearX: false, dateSpanMs: 0,
     };
   }
@@ -717,12 +733,21 @@ const ChartCanvas = forwardRef(function ChartCanvas(
           axisLabel: { color: "#737373", fontSize: compact ? 9 : 11, formatter: yAxisTickFormatter },
           splitLine: { lineStyle: { color: "rgba(229, 229, 229, 0.5)" } },
         },
-        series: [{
-          name: ds.label,
-          type: "boxplot",
-          data: ds.data,
-          itemStyle: { color: "#fff", borderColor: "#004cca", borderWidth: 1.5 },
-        }],
+        series: [
+          {
+            name: ds.label,
+            type: "boxplot",
+            data: ds.data,
+            itemStyle: { color: "#fff", borderColor: "#004cca", borderWidth: 1.5 },
+          },
+          {
+            name: "이상치",
+            type: "scatter",
+            data: ds.outliers || [],
+            symbolSize: 6,
+            itemStyle: { color: "#f43f5e" },
+          },
+        ],
       };
     } else if (isPie) {
       const ds = datasets[0];
