@@ -1000,7 +1000,8 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
     [allFields, table],
   );
 
-  const defaultX = (allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
+  const defaultX = (allFields.find((c) => getFieldType(table?.rows, c.field) === "date") ||
+    allFields.find((c) => !numericFields.find((n) => n.field === c.field) && c.field !== "id") ||
     allFields.find((c) => c.field !== "id") ||
     allFields[0])?.field;
   const defaultY = numericFields[0]?.field;
