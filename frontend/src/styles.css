@@ -2648,9 +2648,10 @@ tbody tr:last-child td {
   border-bottom: 1px solid rgba(229, 229, 229, 0.7);
 }
 
-.studio-select-value-placeholder {
-  color: #c7c7c7;
-  font-style: italic;
+.studio-select-value-placeholder,
+.studio-select-compact .studio-select-value-placeholder {
+  color: #d4d4d4 !important;
+  font-style: normal;
   font-weight: 500;
 }
 
