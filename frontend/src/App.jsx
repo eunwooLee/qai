@@ -1042,7 +1042,6 @@ return (
         <aside className="studio-sidebar">
           <div className="studio-sidebar-header">
             <h2>Visualization Studio</h2>
-            <span className="studio-tag">AI Assisted</span>
           </div>
 
           <section className="studio-section">
