@@ -292,7 +292,10 @@ function LimitColumnSelect({ value, onChange, options }) {
   const handleToggle = () => {
     if (!open && ref.current) {
       const r = ref.current.getBoundingClientRect();
-      setDropPos({ top: r.bottom + 4, left: r.left, width: r.width });
+      const estHeight = Math.min(options.length * 32 + 8, 200);
+      const openUpward = r.bottom + estHeight + 8 > window.innerHeight;
+      const top = openUpward ? Math.max(8, r.top - estHeight - 4) : r.bottom + 4;
+      setDropPos({ top, left: r.left, width: r.width });
     }
     setOpen((v) => !v);
   };
@@ -307,7 +310,7 @@ function LimitColumnSelect({ value, onChange, options }) {
         <div
           ref={dropRef}
           className="limit-col-dropdown"
-          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, zIndex: 9999 }}
+          style={{ position: "fixed", top: dropPos.top, left: dropPos.left, width: dropPos.width, maxHeight: 200, zIndex: 9999 }}
         >
           {options.map((opt) => (
             <div
@@ -1125,7 +1128,7 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
     setYFields((prev) => prev.map((yf, i) => (i === idx ? { ...yf, color } : yf)));
 
   const [limits, setLimits] = useState([]); // [{kind:'column'|'fixed', value, label}]
-  const [draftKind, setDraftKind] = useState("fixed");
+  const [draftKind, setDraftKind] = useState("column");
   const [draftValue, setDraftValue] = useState("");
 
 
@@ -1346,17 +1349,17 @@ return (
               <div className="limit-kind">
                 <button
                   type="button"
-                  className={draftKind === "fixed" ? "active" : ""}
-                  onClick={() => { setDraftKind("fixed"); setDraftValue(""); }}
-                >
-                  Fixed
-                </button>
-                <button
-                  type="button"
                   className={draftKind === "column" ? "active" : ""}
                   onClick={() => { setDraftKind("column"); setDraftValue(""); }}
                 >
                   Column
+                </button>
+                <button
+                  type="button"
+                  className={draftKind === "fixed" ? "active" : ""}
+                  onClick={() => { setDraftKind("fixed"); setDraftValue(""); }}
+                >
+                  Fixed
                 </button>
               </div>
               <div className="limit-input-row">
