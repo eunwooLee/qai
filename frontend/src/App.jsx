@@ -994,7 +994,7 @@ function ChartModal({ table: tableProp, resultId, token, tab = 0, onClose }) {
     { id: "bar", label: "Bar", icon: "bar_chart" },
     { id: "scatter", label: "Scatter", icon: "scatter_plot" },
     { id: "pie", label: "Pie", icon: "pie_chart" },
-    { id: "boxplot", label: "Box Plot", icon: "candlestick_chart" },
+    { id: "boxplot", label: "Box", icon: "candlestick_chart" },
   ];
 
 return (
@@ -1047,7 +1047,7 @@ return (
               options={fieldOptions}
             />
             <div className="x-label-rotate-row">
-              <span className="x-label-rotate-title">X축 라벨 각도</span>
+              <span className="x-label-rotate-title">라벨 각도</span>
               <div className="agg-mode-row">
                 {[0, 30, 45, 90].map((deg) => (
                   <button

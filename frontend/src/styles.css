@@ -2131,24 +2131,25 @@ tbody tr:last-child td {
 
 .chart-type-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 6px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
 }
 
 .chart-type-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 7px 4px;
+  gap: 4px;
+  padding: 7px 2px;
   border: 2px solid transparent;
   border-radius: 10px;
   background: var(--surface-soft);
   color: var(--text-soft);
-  font-size: 10px;
+  font-size: 9px;
   font-weight: 500;
   cursor: pointer;
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .chart-type-btn:hover {
@@ -2162,7 +2163,7 @@ tbody tr:last-child td {
 }
 
 .chart-type-btn .material-symbols-outlined {
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .studio-field {
@@ -2171,8 +2172,8 @@ tbody tr:last-child td {
   align-items: center;
   background: var(--surface-soft);
   border-radius: 10px;
-  padding: 10px 14px;
-  margin-bottom: 12px;
+  padding: 7px 12px;
+  margin-bottom: 8px;
 }
 
 .studio-field:last-child {
@@ -2181,8 +2182,8 @@ tbody tr:last-child td {
 
 .studio-field .field-icon {
   color: var(--primary);
-  font-size: 18px;
-  margin-right: 10px;
+  font-size: 16px;
+  margin-right: 8px;
 }
 
 .field-body {
@@ -2308,12 +2309,15 @@ tbody tr:last-child td {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-soft);
-  margin-bottom: 8px;
-  margin-top: 4px;
+  margin-bottom: 6px;
+  margin-top: 2px;
 }
 
 .x-label-rotate-row {
-  margin: 8px 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
 }
 
 .x-label-rotate-title {
@@ -2322,8 +2326,12 @@ tbody tr:last-child td {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-soft);
-  display: block;
-  margin-bottom: 6px;
+  flex-shrink: 0;
+}
+
+.x-label-rotate-row .agg-mode-row {
+  margin-top: 0;
+  flex: 1;
 }
 
 .y-field-row {
