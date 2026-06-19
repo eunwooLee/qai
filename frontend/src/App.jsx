@@ -325,7 +325,7 @@ function LimitColumnSelect({ value, onChange, options }) {
   );
 }
 
-function StudioSelect({ label, icon, value, onChange, options, compact = false }) {
+function StudioSelect({ label, icon, value, onChange, options, compact = false, fitContent = false }) {
   const [open, setOpen] = useState(false);
   const [dropPos, setDropPos] = useState({ top: 0, left: 0, width: 0 });
   const ref = useRef(null);
@@ -344,7 +344,11 @@ function StudioSelect({ label, icon, value, onChange, options, compact = false }
   const handleToggle = () => {
     if (!open && ref.current) {
       const r = ref.current.getBoundingClientRect();
-      setDropPos({ top: r.bottom + 6, left: r.left, width: r.width });
+      const dropWidth = compact ? Math.max(r.width, 200) : r.width;
+      let left = r.left;
+      const maxLeft = window.innerWidth - dropWidth - 8;
+      if (left > maxLeft) left = Math.max(8, maxLeft);
+      setDropPos({ top: r.bottom + 6, left, width: dropWidth });
     }
     setOpen((v) => !v);
   };
@@ -352,7 +356,7 @@ function StudioSelect({ label, icon, value, onChange, options, compact = false }
 
   return (
     <div
-      className={`studio-field studio-select-field ${compact ? "studio-select-compact" : ""} ${open ? "open" : ""}`}
+      className={`studio-field studio-select-field ${compact ? "studio-select-compact" : ""} ${fitContent ? "studio-select-fit" : ""} ${open ? "open" : ""}`}
       ref={ref}
       onClick={handleToggle}
     >
@@ -1136,42 +1140,32 @@ return (
             <label><span className="material-symbols-outlined studio-section-icon">tune</span>Mapping &amp; Axes</label>
             <div className="axis-compact-row">
               <span className="axis-compact-label">X</span>
-              <StudioSelect compact value={xField || ""} onChange={setXField} options={fieldOptions} />
-              <div className="x-label-rotate-inline">
-                {[0, 30, 45, 90].map((deg) => (
-                  <button
-                    key={deg}
-                    type="button"
-                    className={`agg-btn ${xLabelRotate === deg ? "active" : ""}`}
-                    onClick={() => setXLabelRotate(deg)}
-                  >
-                    {deg}°
-                  </button>
-                ))}
-              </div>
+              <StudioSelect compact fitContent value={xField || ""} onChange={setXField} options={fieldOptions} />
             </div>
             <div className="axis-compact-row y-field-chip-row">
               <span className="axis-compact-label">Y</span>
-              {yFields.map((yf, i) => (
-                <div key={i} className="y-field-chip">
-                  <label className="y-color-btn-sm" title="색상 선택">
-                    <span style={{ background: yf.color }} className="y-color-swatch-sm" />
-                    <input type="color" value={yf.color} onChange={(e) => updateYFieldColor(i, e.target.value)} />
-                  </label>
-                  <StudioSelect compact value={yf.field || ""} onChange={(val) => updateYFieldVal(i, val)} options={fieldOptions} />
-                  {yFields.length > 1 && (
-                    <button type="button" className="y-field-remove-sm" onClick={() => removeYField(i)}>
-                      <span className="material-symbols-outlined">close</span>
-                    </button>
-                  )}
-                </div>
-              ))}
-              <button type="button" className="y-field-add-sm" onClick={addYField} title="Y 추가">
-                <span className="material-symbols-outlined">add</span>
-              </button>
+              <div className="y-field-list">
+                {yFields.map((yf, i) => (
+                  <div key={i} className="y-field-chip">
+                    <label className="y-color-btn-sm" title="색상 선택">
+                      <span style={{ background: yf.color }} className="y-color-swatch-sm" />
+                      <input type="color" value={yf.color} onChange={(e) => updateYFieldColor(i, e.target.value)} />
+                    </label>
+                    <StudioSelect compact value={yf.field || ""} onChange={(val) => updateYFieldVal(i, val)} options={fieldOptions} />
+                    {yFields.length > 1 && (
+                      <button type="button" className="y-field-remove-sm" onClick={() => removeYField(i)}>
+                        <span className="material-symbols-outlined">close</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <button type="button" className="y-field-add-sm" onClick={addYField} title="Y 추가">
+                  <span className="material-symbols-outlined">add</span>
+                </button>
+              </div>
             </div>
           </section>
-          
+
           {chartType !== "pie" && (
             <section className="studio-section">
               <label><span className="material-symbols-outlined studio-section-icon">functions</span>데이터 표시</label>
@@ -1191,6 +1185,21 @@ return (
                     {m.label}
                   </button>
                 ))}
+              </div>
+              <div className="x-label-rotate-row">
+                <span className="x-label-rotate-title">라벨 각도</span>
+                <div className="agg-mode-row">
+                  {[0, 30, 45, 90].map((deg) => (
+                    <button
+                      key={deg}
+                      type="button"
+                      className={`agg-btn ${xLabelRotate === deg ? "active" : ""}`}
+                      onClick={() => setXLabelRotate(deg)}
+                    >
+                      {deg}°
+                    </button>
+                  ))}
+                </div>
               </div>
             </section>
           )}
