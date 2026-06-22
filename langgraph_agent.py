@@ -927,10 +927,17 @@ async def _drain_outer_graph(initial: dict, event_queue: "asyncio.Queue") -> dic
     누적된 state를 반환한다."""
     accumulated: dict = dict(initial)
     last_node: str | None = None
+    prev_node: str | None = None
+    prev_ts: float = time.monotonic()
 
     async for namespace, mode, data in _graph.astream(initial, stream_mode=["updates", "debug"], subgraphs=True):
         if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
             node_name = data["payload"]["name"]
+            now = time.monotonic()
+            if prev_node is not None:
+                print(f"[PROGRESS][timing][outer] node={prev_node} duration={now - prev_ts:.2f}s")
+            prev_node = node_name
+            prev_ts = now
             last_node = node_name
             if node_name in NODE_LABELS:
                 icon, label = NODE_LABELS[node_name]
@@ -941,6 +948,9 @@ async def _drain_outer_graph(initial: dict, event_queue: "asyncio.Queue") -> dic
                 if isinstance(partial, dict):
                     accumulated.update(partial)
 
+    if prev_node is not None:
+        print(f"[PROGRESS][timing][outer] node={prev_node} duration={time.monotonic() - prev_ts:.2f}s (final)")
+
     accumulated["_last_node"] = last_node
     return accumulated
 
@@ -948,12 +958,21 @@ async def _drain_outer_graph(initial: dict, event_queue: "asyncio.Queue") -> dic
 async def _drain_sql_progress_queue(sql_queue: "asyncio.Queue", event_queue: "asyncio.Queue") -> None:
     """SQL Agent 내부 진행 큐를 읽어 event_queue로 릴레이한다.
     None sentinel을 받으면 종료한다."""
+    prev_node: str | None = None
+    prev_ts: float = time.monotonic()
     while True:
         ev = await sql_queue.get()
         if ev is None:
+            if prev_node is not None:
+                print(f"[PROGRESS][timing][sql] node={prev_node} duration={time.monotonic() - prev_ts:.2f}s (final)")
             print("[PROGRESS][stream_agent] relay got sentinel, stopping")
             return
         node_name = ev.get("node")
+        now = time.monotonic()
+        if prev_node is not None:
+            print(f"[PROGRESS][timing][sql] node={prev_node} duration={now - prev_ts:.2f}s")
+        prev_node = node_name
+        prev_ts = now
         print(f"[PROGRESS][stream_agent] relay node={node_name} in_labels={node_name in NODE_LABELS}")
         if node_name in NODE_LABELS:
             icon, label = NODE_LABELS[node_name]
