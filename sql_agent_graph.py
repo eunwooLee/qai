@@ -2622,6 +2622,27 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     return graph
 
 
+# =========================================================
+# SQL Agent internal progress queue (for UI stage streaming)
+# =========================================================
+_progress_queues: Dict[str, asyncio.Queue] = {}
+
+
+def get_progress_queue(thread_id: str) -> asyncio.Queue:
+    """Get or create the progress queue for a given thread_id."""
+    if thread_id not in _progress_queues:
+        _progress_queues[thread_id] = asyncio.Queue()
+    return _progress_queues[thread_id]
+
+
+def _close_progress_queue(thread_id: str) -> None:
+    """Push the termination sentinel and drop the queue from the registry."""
+    queue = _progress_queues.get(thread_id)
+    if queue is not None:
+        queue.put_nowait(None)
+    _progress_queues.pop(thread_id, None)
+
+
 # Global graph instance
 _graph_instance = None
 def get_or_initialize_graph():
@@ -2654,6 +2675,10 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     # Initialize logger with thread_id
     logger = GraphAgentLogger(question, thread_id=thread_id)
     logger.log("graph", "start", {"question": question, "thread_id": thread_id})
+
+    # Progress queue key shared with the outer agent's stream_agent()
+    progress_thread_id = thread_id or "default"
+    progress_queue = get_progress_queue(progress_thread_id)
     
     # Extract CSV column values if CSV paths are provided
     csv_column_values = None
@@ -2703,15 +2728,45 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     }
     
     try:
+        return await _run_sql_agent_graph_inner(
+            question, model, thread_id, initial_state, logger, progress_queue
+        )
+    finally:
+        _close_progress_queue(progress_thread_id)
+
+
+async def _run_sql_agent_graph_inner(
+    question: str,
+    model: str,
+    thread_id: Optional[str],
+    initial_state: "SQLAgentGraphState",
+    logger: "GraphAgentLogger",
+    progress_queue: asyncio.Queue,
+) -> Dict[str, Any]:
+    final_state: Dict[str, Any] = dict(initial_state)
+    try:
         # Get graph and dependencies
         graph, dependencies = initialize_sql_agent_graph(model)
         
         # Add dependencies to initial state
         initial_state.update(dependencies)
         
-        # Run graph with timeout check
-        final_state = await graph.ainvoke(initial_state, config={"recursion_limit": 100})
-        
+        # Run graph with timeout check, streaming internal node transitions
+        # to the progress queue so the outer UI can show granular stages.
+        async for ns, mode, data in graph.astream(
+            initial_state,
+            stream_mode=["updates", "debug"],
+            config={"recursion_limit": 100},
+        ):
+            if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
+                node_name = data.get("payload", {}).get("name")
+                if node_name:
+                    progress_queue.put_nowait({"node": node_name})
+            elif mode == "updates" and isinstance(data, dict):
+                for partial in data.values():
+                    if isinstance(partial, dict):
+                        final_state.update(partial)
+
         # Extract results
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = final_state.get("keyword_collector_output", {}).get("keyword", {})
