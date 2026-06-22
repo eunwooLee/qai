@@ -2723,9 +2723,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     # Progress queue key shared with the outer agent's stream_agent()
     progress_thread_id = thread_id or "default"
     progress_queue = get_progress_queue(progress_thread_id)
-    print(f"[PROGRESS][sql_graph] thread_id={thread_id!r} key={progress_thread_id!r} "
-          f"queue_id={id(progress_queue)} keys={list(_progress_queues.keys())}")
-    
+
     # Extract CSV column values if CSV paths are provided
     csv_column_values = None
     if selected_csv_paths:
