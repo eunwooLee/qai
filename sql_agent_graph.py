@@ -2679,6 +2679,8 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     # Progress queue key shared with the outer agent's stream_agent()
     progress_thread_id = thread_id or "default"
     progress_queue = get_progress_queue(progress_thread_id)
+    print(f"[PROGRESS][sql_graph] thread_id={thread_id!r} key={progress_thread_id!r} "
+          f"queue_id={id(progress_queue)} keys={list(_progress_queues.keys())}")
     
     # Extract CSV column values if CSV paths are provided
     csv_column_values = None
@@ -2761,12 +2763,14 @@ async def _run_sql_agent_graph_inner(
             if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
                 node_name = data.get("payload", {}).get("name")
                 if node_name:
+                    print(f"[PROGRESS][sql_graph] push(debug) node={node_name} queue_id={id(progress_queue)}")
                     progress_queue.put_nowait({"node": node_name})
             elif mode == "updates" and isinstance(data, dict):
                 for node_name, partial in data.items():
                     # updates 모드의 key가 곧 방금 실행된 노드 이름이므로
                     # debug 이벤트가 안 잡혀도 진행 단계를 보낼 수 있다.
                     if node_name:
+                        print(f"[PROGRESS][sql_graph] push(updates) node={node_name} queue_id={id(progress_queue)}")
                         progress_queue.put_nowait({"node": node_name})
                     if isinstance(partial, dict):
                         final_state.update(partial)

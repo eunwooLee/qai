@@ -966,8 +966,10 @@ async def _drain_sql_progress_queue(sql_queue: "asyncio.Queue", event_queue: "as
     while True:
         ev = await sql_queue.get()
         if ev is None:
+            print("[PROGRESS][stream_agent] relay got sentinel, stopping")
             return
         node_name = ev.get("node")
+        print(f"[PROGRESS][stream_agent] relay node={node_name} in_labels={node_name in NODE_LABELS}")
         if node_name in NODE_LABELS:
             icon, label = NODE_LABELS[node_name]
             event_queue.put_nowait({"event": "stage", "node": node_name, "icon": icon, "label": label})
@@ -998,6 +1000,7 @@ async def stream_agent(
 
     event_queue: asyncio.Queue = asyncio.Queue()
     sql_queue = get_progress_queue(thread_id)
+    print(f"[PROGRESS][stream_agent] thread_id={thread_id!r} sql_queue_id={id(sql_queue)}")
 
     async def _run_outer_graph() -> dict:
         try:
