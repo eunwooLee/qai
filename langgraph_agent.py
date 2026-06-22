@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -28,9 +29,11 @@ from tools.calculator import calculator
 from tools.get_lot_info import get_lot_info
 from tools.audit_alarm_tool import audit_alarm_tool
 from tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
+from tools.spc_grade_item import get_spc_grade_item_tool
+from tools.spc_integrated_setting import get_spc_integrated_setting_tool
 from utils.csv_history import csv_manager
 from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
-from sql_agent_graph import run_sql_agent_graph
+from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 # ── 설정 ──────────────────────────────────────────────────────────────────────
@@ -47,6 +50,18 @@ NODE_LABELS = {
     "aggregator":    ("merge",         "결과 통합 중"),
     "agent":         ("psychology",    "LLM 추론 중"),
     "tools":         ("handyman",      "도구 실행 중"),
+    # SQL Agent 내부 노드 (asyncio.Queue로 흘려들어오는 progress 이벤트)
+    "keyword_collector":   ("key",           "키워드 추출 중"),
+    "selector":            ("table_view",    "테이블 선정 중"),
+    "table_validator":     ("fact_check",    "테이블 검증 중"),
+    "selector_retry_all":  ("replay",        "테이블 재탐색 중"),
+    "column_selector":     ("view_column",   "컬럼 선정 중"),
+    "generator":           ("code",          "SQL 생성 중"),
+    "validator":           ("rule",          "SQL 검증 중"),
+    "patcher":             ("build_circle",  "SQL 수정 중"),
+    "executor":            ("play_circle",   "쿼리 실행 중"),
+    "result_evaluator":    ("fact_check",    "결과 평가 중"),
+    "concluder":           ("summarize",     "결과 정리 중"),
 }
 
 # ── State ─────────────────────────────────────────────────────────────────────
@@ -152,8 +167,9 @@ def _record_result_history(
     )
     csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
 
+
 # ── 1. Tool Agent ──────────────────────────────────────────────────
-_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool]
+_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool, get_spc_grade_item_tool, get_spc_integrated_setting_tool]
 _tool_node  = ToolNode(_tool_list)
 
 SYSTEM_PROMPT_TOOL = (
@@ -257,8 +273,6 @@ tool_app = tool_graph.compile()
 
 # ── 2. SQL Agent (Mock 데이터) ─────────────────────────────────────────────────
 
-
-
 async def sql_agent_wrapper(state):
     """
     Wrapper to integrate sql_agent_node with existing state format.
@@ -311,19 +325,12 @@ async def sql_agent_wrapper(state):
     elif conclude_reason in ["max_trial_exceeded"]:
         final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
 
-    #조회 결과 한개라서 단일 처리
-    data = result.get("dataframe", pd.DataFrame())
-    if data is None:
-        data = pd.DataFrame()
-    rows, columns = [], []
-    if data is not None and not data.empty:
-        rows = data.to_dict(orient="records")
-        columns = list(data.columns)
+    result_id = result.get("result_id", "")
 
     selected_tables = result.get("selected_tables", [])
     error = result.get("error")
 
-    print(f'[{ts}] [sql_agent_wrapper] Return data: {data.shape[0]} rows, {data.shape[1]} columns...')
+    print(f'[{ts}] [sql_agent_wrapper] Return qai_result path: {result_id}')
 
     if error:
         print(f'[{ts}] [sql_agent_wrapper] 오류 발생: {error}')
@@ -356,17 +363,6 @@ async def sql_agent_wrapper(state):
 
     print(f'[{ts}] [sql_agent_wrapper] SQL 생성 완료')
     print(f'[{ts}] [sql_agent_wrapper] 선택된 테이블: {selected_tables}')
-
-
-
-    tabs = [
-        {
-            "title":   title or "조회 결과",
-            "columns": [{"field": c, "label": _col_label(c)} for c in columns],
-            "rows":    rows,
-        }
-    ] if rows else []
-    result_id = _save_result(tabs, node="sql") if tabs else None
 
 
     last_sql_summary = (
@@ -408,8 +404,6 @@ async def sql_agent_wrapper(state):
 sql_graph = StateGraph(State)
 sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge("agent", END)
 sql_app = sql_graph.compile()
-
-
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────
 RAG_CONFIG = {
@@ -472,7 +466,6 @@ rag_graph.add_node("rag", rag_agent)
 rag_graph.set_entry_point("rag")
 rag_graph.add_edge("rag", END)
 rag_app = rag_graph.compile()
-
 
 # ── 4. Normal Agent ───────────────────────────────────────────────────────────
 
@@ -649,19 +642,23 @@ main_router = (ChatPromptTemplate.from_template(
 - 계산 요청 (예: "100+200 계산", "(50*3)/2")
 - Lot, LOT, 랏 정보
 - CPK/PPK 계산
+- SPC 특정 GRADE 항목, ITEM 요청
+- SPC 통합 기준정보 요청
+- "Tool로 조회" 요청할 때
 
 [sql] - 다음 경우에 선택:
 - 데이터베이스 조회 요청
 - 테이블 데이터 검색
 - SQL 쿼리 관련 질문
 - master list, fra 등 데이터 조회
+- "데이터로 추출" 요청
 
 [rag] - 다음 경우에 선택:
 - 표준 문서기반 요청
 - Foundry 표준문서 관련 질문
 - QSS, BOB, WOW 기준 등 문서 내용 질문
 - 가이드, 매뉴얼 관련 질문
-- "표준" 이 질문이 언급될 때만 판단 후 호출
+- 반드시 "표준" 이 질문이 언급될 때만 판단 후 호출
 
 [normal] - 다음 경우에 선택:
 - 일반 대화
@@ -739,7 +736,7 @@ async def csv_selector(state: State) -> dict:
     try:
         selected_paths = await csv_manager.select_relevant_async(
             question=question,
-            top_n=3,
+            top_n=1,
             llm = _get_llm(state.get("model", "")),
             thread_id=thread_id,
         )
@@ -897,6 +894,7 @@ def _build_graph():
 
 _graph = _build_graph()
 
+
 # ── 공개 API ───────────────────────────────────────────────────────────────────
 async def run_agent(question: str, model: str = "GPT-OSS") -> tuple[str, dict[str, Any]]:
     state = await _graph.ainvoke({
@@ -921,13 +919,81 @@ def _build_messages(history: list, question: str) -> list[BaseMessage]:
     return msgs
 
 
+_STREAM_DONE_SENTINEL = object()
+
+
+async def _drain_outer_graph(initial: dict, event_queue: "asyncio.Queue") -> dict:
+    """외부 그래프를 astream으로 돌면서 stage 이벤트를 event_queue로 흘려보내고,
+    누적된 state를 반환한다."""
+    accumulated: dict = dict(initial)
+    last_node: str | None = None
+    prev_node: str | None = None
+    prev_ts: float = time.monotonic()
+
+    async for namespace, mode, data in _graph.astream(initial, stream_mode=["updates", "debug"], subgraphs=True):
+        if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
+            node_name = data["payload"]["name"]
+            now = time.monotonic()
+            if prev_node is not None:
+                print(f"[PROGRESS][timing][outer] node={prev_node} duration={now - prev_ts:.2f}s")
+            prev_node = node_name
+            prev_ts = now
+            last_node = node_name
+            if node_name in NODE_LABELS:
+                icon, label = NODE_LABELS[node_name]
+                event_queue.put_nowait({"event": "stage", "node": node_name, "icon": icon, "label": label})
+
+        elif mode == "updates" and isinstance(data, dict) and not namespace:
+            for partial in data.values():
+                if isinstance(partial, dict):
+                    accumulated.update(partial)
+
+    if prev_node is not None:
+        print(f"[PROGRESS][timing][outer] node={prev_node} duration={time.monotonic() - prev_ts:.2f}s (final)")
+
+    accumulated["_last_node"] = last_node
+    return accumulated
+
+
+async def _drain_sql_progress_queue(sql_queue: "asyncio.Queue", event_queue: "asyncio.Queue") -> None:
+    """SQL Agent 내부 진행 큐를 읽어 event_queue로 릴레이한다.
+    None sentinel을 받으면 종료한다."""
+    prev_node: str | None = None
+    prev_ts: float = time.monotonic()
+    while True:
+        ev = await sql_queue.get()
+        if ev is None:
+            if prev_node is not None:
+                print(f"[PROGRESS][timing][sql] node={prev_node} duration={time.monotonic() - prev_ts:.2f}s (final)")
+            print("[PROGRESS][stream_agent] relay got sentinel, stopping")
+            return
+        node_name = ev.get("node")
+        now = time.monotonic()
+        if prev_node is not None:
+            print(f"[PROGRESS][timing][sql] node={prev_node} duration={now - prev_ts:.2f}s")
+        prev_node = node_name
+        prev_ts = now
+        print(f"[PROGRESS][stream_agent] relay node={node_name} in_labels={node_name in NODE_LABELS}")
+        if node_name in NODE_LABELS:
+            icon, label = NODE_LABELS[node_name]
+            event_queue.put_nowait({"event": "stage", "node": node_name, "icon": icon, "label": label})
+
+
 async def stream_agent(
     question: str,
     model: str = "GPT-OSS",
     history: list | None = None,
     thread_id: str = "default",
 ) -> AsyncGenerator[dict, None]:
-    """각 노드 진행 stage 이벤트를 yield하고 마지막에 done 이벤트를 yield한다."""
+    """각 노드 진행 stage 이벤트를 yield하고 마지막에 done 이벤트를 yield한다.
+
+    외부 그래프의 진행 이벤트와 SQL Agent 내부 진행 이벤트(asyncio.Queue로 전달됨)를
+    하나의 event_queue로 합쳐서(producer-consumer) 순서대로 yield한다.
+    """
+    # SQL Agent 쪽과 동일한 키 규칙(thread_id or "default")으로 정규화해야
+    # 같은 progress 큐를 공유한다.
+    thread_id = thread_id or "default"
+
     initial = {
         "question":  question,
         "messages":  _build_messages(history or [], question),
@@ -935,21 +1001,36 @@ async def stream_agent(
         "model":     model,
         "thread_id": thread_id,
     }
-    accumulated: dict     = dict(initial)
-    last_node: str | None = None
 
-    async for namespace, mode, data in _graph.astream(initial, stream_mode=["updates", "debug"], subgraphs=True):
-        if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
-            node_name = data["payload"]["name"]
-            last_node = node_name
-            if node_name in NODE_LABELS:
-                icon, label = NODE_LABELS[node_name]
-                yield {"event": "stage", "node": node_name, "icon": icon, "label": label}
+    event_queue: asyncio.Queue = asyncio.Queue()
+    sql_queue = get_progress_queue(thread_id)
+    print(f"[PROGRESS][stream_agent] thread_id={thread_id!r} sql_queue_id={id(sql_queue)}")
 
-        elif mode == "updates" and isinstance(data, dict) and not namespace:
-            for partial in data.values():
-                if isinstance(partial, dict):
-                    accumulated.update(partial)
+    async def _run_outer_graph() -> dict:
+        try:
+            return await _drain_outer_graph(initial, event_queue)
+        finally:
+            event_queue.put_nowait(_STREAM_DONE_SENTINEL)
+
+    outer_task = asyncio.create_task(_run_outer_graph())
+    sql_task = asyncio.create_task(_drain_sql_progress_queue(sql_queue, event_queue))
+
+    try:
+        while True:
+            item = await event_queue.get()
+            if item is _STREAM_DONE_SENTINEL:
+                break
+            yield item
+    finally:
+        # 외부 그래프가 끝났으므로 SQL 진행 큐 relay도 정리한다.
+        sql_task.cancel()
+        try:
+            await sql_task
+        except asyncio.CancelledError:
+            pass
+
+    accumulated = await outer_task
+    last_node = accumulated.pop("_last_node", None)
 
     yield {
         "event":     "done",

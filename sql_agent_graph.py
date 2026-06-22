@@ -697,23 +697,40 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Create structured LLM for selector
         selector_llm = create_structured_llm(llm, PydanticSelectorOutput)
         
-        table_in_docs = 1
-        while table_in_docs > 0:
+        max_attempts = 2
+        for attempt in range(1, max_attempts + 1):
             # Invoke with structured output
             selector_output_pydantic = await selector_llm.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt)
             ])
-            
+
             if logger:
                 logger.log("selector", "llm_response", {"response_type": type(selector_output_pydantic).__name__})
-            
+
             # Convert to dictionary for state management
             selector_output = model_to_dict(selector_output_pydantic)
-            
+
+            # 존재하지 않는(환각) 테이블명만 걸러내고, 실존 테이블은 그대로 유지한다.
+            valid_table_names = set(selector_repo.docs.keys())
+            hallucinated = [
+                t.get("table_name", "") for t in selector_output["selected_tables"]
+                if t.get("table_name", "") not in valid_table_names
+            ]
+            if hallucinated:
+                if logger:
+                    logger.log("selector", "filtered_hallucinated_tables", {"removed": hallucinated, "attempt": attempt})
+                selector_output["selected_tables"] = [
+                    t for t in selector_output["selected_tables"]
+                    if t.get("table_name", "") in valid_table_names
+                ]
+
             selected_table_names = [t.get("table_name", "") for t in selector_output["selected_tables"]]
             print(selected_table_names)
-            table_in_docs = sum([stbl not in list(selector_repo.docs.keys()) for stbl in selected_table_names])
+
+            # 유효한 테이블이 하나라도 남으면 재호출하지 않고 그대로 진행한다.
+            if selected_table_names or attempt == max_attempts:
+                break
 
 
         if logger:
@@ -2446,9 +2463,18 @@ def build_sql_agent_graph(
     # Keyword Collector → Selector
     graph.add_edge("keyword_collector", "selector")
     
-    # Selector → Table Validator
-    graph.add_edge("selector", "table_validator")
-    
+    # Selector → Table Validator (전체 테이블 재탐색 패스에서는 validator를 건너뛴다.
+    # use_core_tables=False면 승급 분기(core→all)가 더 이상 의미가 없으므로
+    # LLM 호출 1회를 절약할 수 있다.)
+    graph.add_conditional_edges(
+        "selector",
+        lambda state: "table_validator" if state.get("use_core_tables", True) else "column_selector",
+        {
+            "table_validator": "table_validator",
+            "column_selector": "column_selector",
+        }
+    )
+
     # Table Validator → Column Selector or Selector (retry with all tables)
     graph.add_conditional_edges(
         "table_validator",
@@ -2622,6 +2648,27 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     return graph
 
 
+# =========================================================
+# SQL Agent internal progress queue (for UI stage streaming)
+# =========================================================
+_progress_queues: Dict[str, asyncio.Queue] = {}
+
+
+def get_progress_queue(thread_id: str) -> asyncio.Queue:
+    """Get or create the progress queue for a given thread_id."""
+    if thread_id not in _progress_queues:
+        _progress_queues[thread_id] = asyncio.Queue()
+    return _progress_queues[thread_id]
+
+
+def _close_progress_queue(thread_id: str) -> None:
+    """Push the termination sentinel and drop the queue from the registry."""
+    queue = _progress_queues.get(thread_id)
+    if queue is not None:
+        queue.put_nowait(None)
+    _progress_queues.pop(thread_id, None)
+
+
 # Global graph instance
 _graph_instance = None
 def get_or_initialize_graph():
@@ -2654,6 +2701,12 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     # Initialize logger with thread_id
     logger = GraphAgentLogger(question, thread_id=thread_id)
     logger.log("graph", "start", {"question": question, "thread_id": thread_id})
+
+    # Progress queue key shared with the outer agent's stream_agent()
+    progress_thread_id = thread_id or "default"
+    progress_queue = get_progress_queue(progress_thread_id)
+    print(f"[PROGRESS][sql_graph] thread_id={thread_id!r} key={progress_thread_id!r} "
+          f"queue_id={id(progress_queue)} keys={list(_progress_queues.keys())}")
     
     # Extract CSV column values if CSV paths are provided
     csv_column_values = None
@@ -2703,18 +2756,54 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     }
     
     try:
+        return await _run_sql_agent_graph_inner(
+            question, model, thread_id, initial_state, logger, progress_queue
+        )
+    finally:
+        _close_progress_queue(progress_thread_id)
+
+
+async def _run_sql_agent_graph_inner(
+    question: str,
+    model: str,
+    thread_id: Optional[str],
+    initial_state: "SQLAgentGraphState",
+    logger: "GraphAgentLogger",
+    progress_queue: asyncio.Queue,
+) -> Dict[str, Any]:
+    final_state: Dict[str, Any] = dict(initial_state)
+    try:
         # Get graph and dependencies
         graph, dependencies = initialize_sql_agent_graph(model)
         
         # Add dependencies to initial state
         initial_state.update(dependencies)
         
-        # Run graph with timeout check
-        final_state = await graph.ainvoke(initial_state, config={"recursion_limit": 100})
-        
+        # Run graph with timeout check, streaming internal node transitions
+        # to the progress queue so the outer UI can show granular stages.
+        async for mode, data in graph.astream(
+            initial_state,
+            stream_mode=["updates", "debug"],
+            config={"recursion_limit": 100},
+        ):
+            if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
+                node_name = data.get("payload", {}).get("name")
+                if node_name:
+                    print(f"[PROGRESS][sql_graph] push(debug) node={node_name} queue_id={id(progress_queue)}")
+                    progress_queue.put_nowait({"node": node_name})
+            elif mode == "updates" and isinstance(data, dict):
+                for node_name, partial in data.items():
+                    # updates 모드의 key가 곧 방금 실행된 노드 이름이므로
+                    # debug 이벤트가 안 잡혀도 진행 단계를 보낼 수 있다.
+                    if node_name:
+                        print(f"[PROGRESS][sql_graph] push(updates) node={node_name} queue_id={id(progress_queue)}")
+                        progress_queue.put_nowait({"node": node_name})
+                    if isinstance(partial, dict):
+                        final_state.update(partial)
+
         # Extract results
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = final_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (final_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and
                            (((isinstance(v, list) and len(v) > 0)) or (isinstance(v, str)))
                            }
@@ -2767,7 +2856,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
         print('resulttest2')
 
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = initial_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
         
         return {
@@ -2793,7 +2882,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
         result_id = save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
         print('resulttest2')
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = initial_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
         
         return {
