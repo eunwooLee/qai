@@ -984,6 +984,10 @@ async def stream_agent(
     외부 그래프의 진행 이벤트와 SQL Agent 내부 진행 이벤트(asyncio.Queue로 전달됨)를
     하나의 event_queue로 합쳐서(producer-consumer) 순서대로 yield한다.
     """
+    # SQL Agent 쪽과 동일한 키 규칙(thread_id or "default")으로 정규화해야
+    # 같은 progress 큐를 공유한다.
+    thread_id = thread_id or "default"
+
     initial = {
         "question":  question,
         "messages":  _build_messages(history or [], question),

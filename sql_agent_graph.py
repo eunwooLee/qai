@@ -2763,7 +2763,11 @@ async def _run_sql_agent_graph_inner(
                 if node_name:
                     progress_queue.put_nowait({"node": node_name})
             elif mode == "updates" and isinstance(data, dict):
-                for partial in data.values():
+                for node_name, partial in data.items():
+                    # updates 모드의 key가 곧 방금 실행된 노드 이름이므로
+                    # debug 이벤트가 안 잡혀도 진행 단계를 보낼 수 있다.
+                    if node_name:
+                        progress_queue.put_nowait({"node": node_name})
                     if isinstance(partial, dict):
                         final_state.update(partial)
 
