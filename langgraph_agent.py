@@ -49,6 +49,7 @@ NODE_LABELS = {
     "agent":         ("psychology",    "LLM 추론 중"),
     "tools":         ("handyman",      "도구 실행 중"),
     # SQL Agent 내부 노드 (asyncio.Queue로 흘려들어오는 progress 이벤트)
+    "keyword_collector":   ("key",           "키워드 추출 중"),
     "selector":            ("table_view",    "테이블 선정 중"),
     "table_validator":     ("fact_check",    "테이블 검증 중"),
     "selector_retry_all":  ("replay",        "테이블 재탐색 중"),
