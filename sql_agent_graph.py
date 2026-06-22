@@ -697,23 +697,40 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Create structured LLM for selector
         selector_llm = create_structured_llm(llm, PydanticSelectorOutput)
         
-        table_in_docs = 1
-        while table_in_docs > 0:
+        max_attempts = 2
+        for attempt in range(1, max_attempts + 1):
             # Invoke with structured output
             selector_output_pydantic = await selector_llm.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt)
             ])
-            
+
             if logger:
                 logger.log("selector", "llm_response", {"response_type": type(selector_output_pydantic).__name__})
-            
+
             # Convert to dictionary for state management
             selector_output = model_to_dict(selector_output_pydantic)
-            
+
+            # 존재하지 않는(환각) 테이블명만 걸러내고, 실존 테이블은 그대로 유지한다.
+            valid_table_names = set(selector_repo.docs.keys())
+            hallucinated = [
+                t.get("table_name", "") for t in selector_output["selected_tables"]
+                if t.get("table_name", "") not in valid_table_names
+            ]
+            if hallucinated:
+                if logger:
+                    logger.log("selector", "filtered_hallucinated_tables", {"removed": hallucinated, "attempt": attempt})
+                selector_output["selected_tables"] = [
+                    t for t in selector_output["selected_tables"]
+                    if t.get("table_name", "") in valid_table_names
+                ]
+
             selected_table_names = [t.get("table_name", "") for t in selector_output["selected_tables"]]
             print(selected_table_names)
-            table_in_docs = sum([stbl not in list(selector_repo.docs.keys()) for stbl in selected_table_names])
+
+            # 유효한 테이블이 하나라도 남으면 재호출하지 않고 그대로 진행한다.
+            if selected_table_names or attempt == max_attempts:
+                break
 
 
         if logger:
@@ -2446,9 +2463,18 @@ def build_sql_agent_graph(
     # Keyword Collector → Selector
     graph.add_edge("keyword_collector", "selector")
     
-    # Selector → Table Validator
-    graph.add_edge("selector", "table_validator")
-    
+    # Selector → Table Validator (전체 테이블 재탐색 패스에서는 validator를 건너뛴다.
+    # use_core_tables=False면 승급 분기(core→all)가 더 이상 의미가 없으므로
+    # LLM 호출 1회를 절약할 수 있다.)
+    graph.add_conditional_edges(
+        "selector",
+        lambda state: "table_validator" if state.get("use_core_tables", True) else "column_selector",
+        {
+            "table_validator": "table_validator",
+            "column_selector": "column_selector",
+        }
+    )
+
     # Table Validator → Column Selector or Selector (retry with all tables)
     graph.add_conditional_edges(
         "table_validator",
