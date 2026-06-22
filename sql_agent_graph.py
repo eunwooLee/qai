@@ -2753,7 +2753,7 @@ async def _run_sql_agent_graph_inner(
         
         # Run graph with timeout check, streaming internal node transitions
         # to the progress queue so the outer UI can show granular stages.
-        async for ns, mode, data in graph.astream(
+        async for mode, data in graph.astream(
             initial_state,
             stream_mode=["updates", "debug"],
             config={"recursion_limit": 100},
@@ -2769,7 +2769,7 @@ async def _run_sql_agent_graph_inner(
 
         # Extract results
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = final_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (final_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and
                            (((isinstance(v, list) and len(v) > 0)) or (isinstance(v, str)))
                            }
@@ -2822,7 +2822,7 @@ async def _run_sql_agent_graph_inner(
         print('resulttest2')
 
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = initial_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
         
         return {
@@ -2848,7 +2848,7 @@ async def _run_sql_agent_graph_inner(
         result_id = save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
         print('resulttest2')
         # Filter keywords to only include valid ones (with non-empty values)
-        raw_keywords = initial_state.get("keyword_collector_output", {}).get("keyword", {})
+        raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
         
         return {
