@@ -697,19 +697,25 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Create structured LLM for selector
         selector_llm = create_structured_llm(llm, PydanticSelectorOutput)
         
+        input_chars = len(system_prompt) + len(user_prompt)
         max_attempts = 2
         for attempt in range(1, max_attempts + 1):
             # Invoke with structured output
+            _t0 = time.monotonic()
             selector_output_pydantic = await selector_llm.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt)
             ])
+            _llm_time = time.monotonic() - _t0
 
             if logger:
                 logger.log("selector", "llm_response", {"response_type": type(selector_output_pydantic).__name__})
 
             # Convert to dictionary for state management
             selector_output = model_to_dict(selector_output_pydantic)
+            _output_chars = len(json.dumps(selector_output, ensure_ascii=False, default=str))
+            print(f"[PROGRESS][measure] node=selector attempt={attempt} "
+                  f"input_chars={input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
 
             # 존재하지 않는(환각) 테이블명만 걸러내고, 실존 테이블은 그대로 유지한다.
             valid_table_names = set(selector_repo.docs.keys())
@@ -856,18 +862,24 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         
         # Create structured LLM for table validator
         table_validator_llm = create_structured_llm(llm, PydanticTableValidatorOutput)
-        
+
         # Invoke with structured output
+        _input_chars = len(system_prompt) + len(user_prompt)
+        _t0 = time.monotonic()
         table_validator_output_pydantic = await table_validator_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+        _llm_time = time.monotonic() - _t0
+
         if logger:
             logger.log("table_validator", "llm_response", {"response_type": type(table_validator_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         table_validator_output = model_to_dict(table_validator_output_pydantic)
+        _output_chars = len(json.dumps(table_validator_output, ensure_ascii=False, default=str))
+        print(f"[PROGRESS][measure] node=table_validator "
+              f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
         
         if logger:
             logger.log("table_validator", "success", {
@@ -1028,18 +1040,24 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
         
         # Create structured LLM for column selector
         column_selector_llm = llm.with_structured_output(PydanticColumnSelectorOutput)
-        
+
         # Invoke with structured output
+        _input_chars = len(system_prompt) + len(user_prompt)
+        _t0 = time.monotonic()
         column_selector_output_pydantic = await column_selector_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+        _llm_time = time.monotonic() - _t0
+
         if logger:
             logger.log("column_selector", "llm_response", {"response_type": type(column_selector_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         column_selector_output = model_to_dict(column_selector_output_pydantic)
+        _output_chars = len(json.dumps(column_selector_output, ensure_ascii=False, default=str))
+        print(f"[PROGRESS][measure] node=column_selector "
+              f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
         
         if logger:
             logger.log("column_selector", "success", {
