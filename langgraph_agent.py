@@ -29,6 +29,8 @@ from tools.calculator import calculator
 from tools.get_lot_info import get_lot_info
 from tools.audit_alarm_tool import audit_alarm_tool
 from tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
+from tools.spc_grade_item import get_spc_grade_item_tool
+from tools.spc_integrated_setting import get_spc_integrated_setting_tool
 from utils.csv_history import csv_manager
 from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
@@ -165,8 +167,9 @@ def _record_result_history(
     )
     csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
 
+
 # ── 1. Tool Agent ──────────────────────────────────────────────────
-_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool]
+_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool, get_spc_grade_item_tool, get_spc_integrated_setting_tool]
 _tool_node  = ToolNode(_tool_list)
 
 SYSTEM_PROMPT_TOOL = (
@@ -270,8 +273,6 @@ tool_app = tool_graph.compile()
 
 # ── 2. SQL Agent (Mock 데이터) ─────────────────────────────────────────────────
 
-
-
 async def sql_agent_wrapper(state):
     """
     Wrapper to integrate sql_agent_node with existing state format.
@@ -324,19 +325,12 @@ async def sql_agent_wrapper(state):
     elif conclude_reason in ["max_trial_exceeded"]:
         final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
 
-    #조회 결과 한개라서 단일 처리
-    data = result.get("dataframe", pd.DataFrame())
-    if data is None:
-        data = pd.DataFrame()
-    rows, columns = [], []
-    if data is not None and not data.empty:
-        rows = data.to_dict(orient="records")
-        columns = list(data.columns)
+    result_id = result.get("result_id", "")
 
     selected_tables = result.get("selected_tables", [])
     error = result.get("error")
 
-    print(f'[{ts}] [sql_agent_wrapper] Return data: {data.shape[0]} rows, {data.shape[1]} columns...')
+    print(f'[{ts}] [sql_agent_wrapper] Return qai_result path: {result_id}')
 
     if error:
         print(f'[{ts}] [sql_agent_wrapper] 오류 발생: {error}')
@@ -369,17 +363,6 @@ async def sql_agent_wrapper(state):
 
     print(f'[{ts}] [sql_agent_wrapper] SQL 생성 완료')
     print(f'[{ts}] [sql_agent_wrapper] 선택된 테이블: {selected_tables}')
-
-
-
-    tabs = [
-        {
-            "title":   title or "조회 결과",
-            "columns": [{"field": c, "label": _col_label(c)} for c in columns],
-            "rows":    rows,
-        }
-    ] if rows else []
-    result_id = _save_result(tabs, node="sql") if tabs else None
 
 
     last_sql_summary = (
@@ -421,8 +404,6 @@ async def sql_agent_wrapper(state):
 sql_graph = StateGraph(State)
 sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge("agent", END)
 sql_app = sql_graph.compile()
-
-
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────
 RAG_CONFIG = {
@@ -485,7 +466,6 @@ rag_graph.add_node("rag", rag_agent)
 rag_graph.set_entry_point("rag")
 rag_graph.add_edge("rag", END)
 rag_app = rag_graph.compile()
-
 
 # ── 4. Normal Agent ───────────────────────────────────────────────────────────
 
@@ -662,19 +642,23 @@ main_router = (ChatPromptTemplate.from_template(
 - 계산 요청 (예: "100+200 계산", "(50*3)/2")
 - Lot, LOT, 랏 정보
 - CPK/PPK 계산
+- SPC 특정 GRADE 항목, ITEM 요청
+- SPC 통합 기준정보 요청
+- "Tool로 조회" 요청할 때
 
 [sql] - 다음 경우에 선택:
 - 데이터베이스 조회 요청
 - 테이블 데이터 검색
 - SQL 쿼리 관련 질문
 - master list, fra 등 데이터 조회
+- "데이터로 추출" 요청
 
 [rag] - 다음 경우에 선택:
 - 표준 문서기반 요청
 - Foundry 표준문서 관련 질문
 - QSS, BOB, WOW 기준 등 문서 내용 질문
 - 가이드, 매뉴얼 관련 질문
-- "표준" 이 질문이 언급될 때만 판단 후 호출
+- 반드시 "표준" 이 질문이 언급될 때만 판단 후 호출
 
 [normal] - 다음 경우에 선택:
 - 일반 대화
@@ -752,7 +736,7 @@ async def csv_selector(state: State) -> dict:
     try:
         selected_paths = await csv_manager.select_relevant_async(
             question=question,
-            top_n=3,
+            top_n=1,
             llm = _get_llm(state.get("model", "")),
             thread_id=thread_id,
         )
@@ -909,6 +893,7 @@ def _build_graph():
     return graph.compile()
 
 _graph = _build_graph()
+
 
 # ── 공개 API ───────────────────────────────────────────────────────────────────
 async def run_agent(question: str, model: str = "GPT-OSS") -> tuple[str, dict[str, Any]]:
