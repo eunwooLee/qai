@@ -671,7 +671,8 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         table_context = ""
         for table_name in CORE_AND_COMMON_TABLES:
             if table_name in selector_repo.docs:
-                table_context += f"\n{selector_repo.docs[table_name]}\n"
+                doc = selector_repo.docs[table_name]
+                table_context += f"\n[테이블명] {doc.table_name}\n{doc.raw_text}\n"
         table_info = f"[Core & Common Tables Only (First Attempt)]\n{table_context}"
     else:
         # Show all tables
@@ -811,7 +812,8 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     selected_table_docs_text = ""
     for table_name in selected_table_names:
         if table_name in selector_repo.docs:
-            selected_table_docs_text += f"\n{selector_repo.docs[table_name]}\n"
+            doc = selector_repo.docs[table_name]
+            selected_table_docs_text += f"\n[테이블명] {doc.table_name}\n{doc.raw_text}\n"
     
     # Load system prompt from file
     system_prompt = load_table_validator_prompt()
