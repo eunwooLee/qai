@@ -278,9 +278,6 @@ async def sql_agent_wrapper(state):
     Wrapper to integrate sql_agent_node with existing state format.
     This function calls the new SQL agent node and formats the output.
     """
-    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
-
-
     ts = time.strftime('%H:%M:%S')
     print(f'[{ts}] [sql_agent_wrapper] === SQL Agent 시작 ===')
 
@@ -306,6 +303,7 @@ async def sql_agent_wrapper(state):
     thread_id = state.get("thread_id")
     selected_csv_paths = state.get("selected_csv_paths")
     result = await run_sql_agent_graph(question, model=model, thread_id=thread_id, selected_csv_paths=selected_csv_paths)
+    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     ### result = sql_agent_node({"question": question})
     print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent: {result.get("final_answer","")}...')
 
