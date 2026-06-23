@@ -65,6 +65,17 @@ NODE_LABELS = {
     "concluder":           ("summarize",     "결과 정리 중"),
 }
 
+# 개별 tool 노드(ToolNode) 실행 중 어떤 tool이 호출됐는지 보여주기 위한 라벨
+TOOL_LABELS: dict[str, tuple[str, str]] = {
+    "calculator":                    ("calculate",     "계산 중"),
+    "get_lot_info":                  ("inventory",     "Lot 정보 조회 중"),
+    "calculate_cpk_ppk_tool":        ("query_stats",    "CPK/PPK 계산 중"),
+    "audit_alarm_tool":              ("warning",       "설비 알람 조회 중"),
+    "get_spc_grade_item_tool":       ("grade",         "SPC GRADE 항목 조회 중"),
+    "get_spc_integrated_setting_tool": ("settings",     "SPC 통합 기준정보 조회 중"),
+    "execute_bigdataquery_tool":     ("database",      "SQL 실행 중"),
+}
+
 # ── State ─────────────────────────────────────────────────────────────────────
 
 class State(TypedDict, total=False):
@@ -919,6 +930,24 @@ def _build_messages(history: list, question: str) -> list[BaseMessage]:
     return msgs
 
 
+def _tool_stage_label(debug_task_data: dict) -> tuple[str, str]:
+    """ToolNode가 시작될 때 debug task의 input messages에서 호출 예정인 tool 이름을 읽어
+    구체적인 (icon, label)을 만든다. 추출에 실패하면 기존 일반 라벨로 degrade한다."""
+    fallback_icon, fallback_label = NODE_LABELS["tools"]
+    try:
+        messages = debug_task_data["payload"]["input"]["messages"]
+        last = messages[-1]
+        tool_calls = getattr(last, "tool_calls", None) or []
+        names = [tc.get("name") for tc in tool_calls if tc.get("name")]
+        if not names:
+            return fallback_icon, fallback_label
+        labels = [TOOL_LABELS.get(n, (fallback_icon, n))[1] for n in names]
+        icon = TOOL_LABELS.get(names[0], (fallback_icon, fallback_label))[0]
+        return icon, " / ".join(labels)
+    except (KeyError, IndexError, TypeError):
+        return fallback_icon, fallback_label
+
+
 _STREAM_DONE_SENTINEL = object()
 
 
@@ -939,7 +968,10 @@ async def _drain_outer_graph(initial: dict, event_queue: "asyncio.Queue") -> dic
             prev_node = node_name
             prev_ts = now
             last_node = node_name
-            if node_name in NODE_LABELS:
+            if node_name == "tools":
+                icon, label = _tool_stage_label(data)
+                event_queue.put_nowait({"event": "stage", "node": node_name, "icon": icon, "label": label})
+            elif node_name in NODE_LABELS:
                 icon, label = NODE_LABELS[node_name]
                 event_queue.put_nowait({"event": "stage", "node": node_name, "icon": icon, "label": label})
 
