@@ -671,7 +671,8 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         table_context = ""
         for table_name in CORE_AND_COMMON_TABLES:
             if table_name in selector_repo.docs:
-                table_context += f"\n{selector_repo.docs[table_name]}\n"
+                doc = selector_repo.docs[table_name]
+                table_context += f"\n[테이블명] {doc.table_name}\n{doc.raw_text}\n"
         table_info = f"[Core & Common Tables Only (First Attempt)]\n{table_context}"
     else:
         # Show all tables
@@ -697,19 +698,25 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Create structured LLM for selector
         selector_llm = create_structured_llm(llm, PydanticSelectorOutput)
         
+        input_chars = len(system_prompt) + len(user_prompt)
         max_attempts = 2
         for attempt in range(1, max_attempts + 1):
             # Invoke with structured output
+            _t0 = time.monotonic()
             selector_output_pydantic = await selector_llm.ainvoke([
                 SystemMessage(content=system_prompt),
                 HumanMessage(content=user_prompt)
             ])
+            _llm_time = time.monotonic() - _t0
 
             if logger:
                 logger.log("selector", "llm_response", {"response_type": type(selector_output_pydantic).__name__})
 
             # Convert to dictionary for state management
             selector_output = model_to_dict(selector_output_pydantic)
+            _output_chars = len(json.dumps(selector_output, ensure_ascii=False, default=str))
+            print(f"[PROGRESS][measure] node=selector attempt={attempt} "
+                  f"input_chars={input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
 
             # 존재하지 않는(환각) 테이블명만 걸러내고, 실존 테이블은 그대로 유지한다.
             valid_table_names = set(selector_repo.docs.keys())
@@ -805,7 +812,8 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     selected_table_docs_text = ""
     for table_name in selected_table_names:
         if table_name in selector_repo.docs:
-            selected_table_docs_text += f"\n{selector_repo.docs[table_name]}\n"
+            doc = selector_repo.docs[table_name]
+            selected_table_docs_text += f"\n[테이블명] {doc.table_name}\n{doc.raw_text}\n"
     
     # Load system prompt from file
     system_prompt = load_table_validator_prompt()
@@ -856,18 +864,24 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         
         # Create structured LLM for table validator
         table_validator_llm = create_structured_llm(llm, PydanticTableValidatorOutput)
-        
+
         # Invoke with structured output
+        _input_chars = len(system_prompt) + len(user_prompt)
+        _t0 = time.monotonic()
         table_validator_output_pydantic = await table_validator_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+        _llm_time = time.monotonic() - _t0
+
         if logger:
             logger.log("table_validator", "llm_response", {"response_type": type(table_validator_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         table_validator_output = model_to_dict(table_validator_output_pydantic)
+        _output_chars = len(json.dumps(table_validator_output, ensure_ascii=False, default=str))
+        print(f"[PROGRESS][measure] node=table_validator "
+              f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
         
         if logger:
             logger.log("table_validator", "success", {
@@ -1028,18 +1042,24 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
         
         # Create structured LLM for column selector
         column_selector_llm = llm.with_structured_output(PydanticColumnSelectorOutput)
-        
+
         # Invoke with structured output
+        _input_chars = len(system_prompt) + len(user_prompt)
+        _t0 = time.monotonic()
         column_selector_output_pydantic = await column_selector_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+        _llm_time = time.monotonic() - _t0
+
         if logger:
             logger.log("column_selector", "llm_response", {"response_type": type(column_selector_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         column_selector_output = model_to_dict(column_selector_output_pydantic)
+        _output_chars = len(json.dumps(column_selector_output, ensure_ascii=False, default=str))
+        print(f"[PROGRESS][measure] node=column_selector "
+              f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
         
         if logger:
             logger.log("column_selector", "success", {
@@ -2705,9 +2725,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     # Progress queue key shared with the outer agent's stream_agent()
     progress_thread_id = thread_id or "default"
     progress_queue = get_progress_queue(progress_thread_id)
-    print(f"[PROGRESS][sql_graph] thread_id={thread_id!r} key={progress_thread_id!r} "
-          f"queue_id={id(progress_queue)} keys={list(_progress_queues.keys())}")
-    
+
     # Extract CSV column values if CSV paths are provided
     csv_column_values = None
     if selected_csv_paths:
@@ -2789,14 +2807,12 @@ async def _run_sql_agent_graph_inner(
             if mode == "debug" and isinstance(data, dict) and data.get("type") == "task":
                 node_name = data.get("payload", {}).get("name")
                 if node_name:
-                    print(f"[PROGRESS][sql_graph] push(debug) node={node_name} queue_id={id(progress_queue)}")
                     progress_queue.put_nowait({"node": node_name})
             elif mode == "updates" and isinstance(data, dict):
                 for node_name, partial in data.items():
                     # updates 모드의 key가 곧 방금 실행된 노드 이름이므로
                     # debug 이벤트가 안 잡혀도 진행 단계를 보낼 수 있다.
                     if node_name:
-                        print(f"[PROGRESS][sql_graph] push(updates) node={node_name} queue_id={id(progress_queue)}")
                         progress_queue.put_nowait({"node": node_name})
                     if isinstance(partial, dict):
                         final_state.update(partial)
