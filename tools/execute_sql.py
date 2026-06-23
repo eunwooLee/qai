@@ -1,0 +1,44 @@
+"""SQL문을 그대로 실행하는 도구"""
+import json
+from langchain_core.tools import tool
+from pydantic import BaseModel
+from utils.common import _to_tabs, save_result
+from bigdataquery_func import bdq_getData
+
+
+class ExecuteSQLArgs(BaseModel):
+    sql_query: str
+
+
+@tool(args_schema=ExecuteSQLArgs)
+async def execute_sql_tool(sql_query: str) -> str:
+    """사용자가 제공한 SQL문을 그대로 DB에 실행하여 결과를 반환합니다. SQL을 직접 생성하지 않고, 주어진 쿼리를 곧바로 실행할 때 사용합니다."""
+    if not sql_query or not sql_query.strip():
+        return json.dumps({"content": "실행할 SQL이 입력되지 않았습니다.", "result_id": None}, ensure_ascii=False)
+
+    try:
+        df = await bdq_getData(sql_query, convert_type=True)
+    except Exception as e:
+        return json.dumps({
+            "content": f"SQL 실행 중 오류가 발생했습니다: {e}",
+            "result_id": None,
+            "sql": sql_query,
+        }, ensure_ascii=False)
+
+    if df is None or df.empty:
+        return json.dumps({
+            "content": "쿼리 실행 결과가 없습니다 (0 rows).",
+            "result_id": None,
+            "sql": sql_query,
+        }, ensure_ascii=False)
+
+    tabs = await _to_tabs({"실행 결과": df})
+    result_id = save_result(tabs, node="tool")
+
+    return json.dumps({
+        "content": f"SQL 실행 완료. {len(df)}행, {len(df.columns)}열 반환.",
+        "result_id": result_id,
+        "sql": sql_query,
+        "row_count": len(df),
+        "column_count": len(df.columns),
+    }, ensure_ascii=False)
