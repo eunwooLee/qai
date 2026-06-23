@@ -31,7 +31,7 @@ from tools.audit_alarm_tool import audit_alarm_tool
 from tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
 from tools.spc_grade_item import get_spc_grade_item_tool
 from tools.spc_integrated_setting import get_spc_integrated_setting_tool
-from tools.execute_bigdataquery import execute_sql_tool
+from tools.execute_bigdataquery import execute_bigdataquery_tool
 from utils.csv_history import csv_manager
 from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
@@ -170,7 +170,7 @@ def _record_result_history(
 
 
 # ── 1. Tool Agent ──────────────────────────────────────────────────
-_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool, get_spc_grade_item_tool, get_spc_integrated_setting_tool, execute_sql_tool]
+_tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool, get_spc_grade_item_tool, get_spc_integrated_setting_tool, execute_bigdataquery_tool]
 _tool_node  = ToolNode(_tool_list)
 
 SYSTEM_PROMPT_TOOL = (

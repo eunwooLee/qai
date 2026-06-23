@@ -6,12 +6,12 @@ from utils.common import _to_tabs, save_result
 from bigdataquery_func import bdq_getData
 
 
-class ExecuteSQLArgs(BaseModel):
+class ExecuteBigDataQueryArgs(BaseModel):
     sql_query: str
 
 
-@tool(args_schema=ExecuteSQLArgs)
-async def execute_sql_tool(sql_query: str) -> str:
+@tool(args_schema=ExecuteBigDataQueryArgs)
+async def execute_bigdataquery_tool(sql_query: str) -> str:
     """사용자가 제공한 SQL문을 그대로 DB에 실행하여 결과를 반환합니다. SQL을 직접 생성하지 않고, 주어진 쿼리를 곧바로 실행할 때 사용합니다."""
     if not sql_query or not sql_query.strip():
         return json.dumps({"content": "실행할 SQL이 입력되지 않았습니다.", "result_id": None}, ensure_ascii=False)
