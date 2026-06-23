@@ -678,9 +678,28 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Show all tables
         table_info = f"[사용 가능한 테이블 context]\n{selector_repo.all_docs_text()}"
     
+    # 키워드 추출을 selector 호출에 통합한다(별도 keyword_collector LLM 호출 제거).
+    # 모델이 먼저 질문에서 반도체 제조 관련 키워드를 추출하고, 그 키워드를 근거로
+    # 테이블을 선정하도록 지시한다. 추출 결과는 keyword/group_by/want_to_know/intent_type
+    # 필드로 함께 출력되어 다운스트림(table_validator/column_selector/generator)에서 재사용된다.
+    keyword_instruction = """
+[1단계: 키워드 추출]
+테이블을 선정하기 전에, 먼저 "사용자 질문"(그리고 있다면 "이전 결과기반 선수조건")에서
+답변에 필요한 반도체 제조 관련 키워드를 추출하여 출력의 keyword 필드에 채우세요.
+- group_by: 그룹화 대상 컬럼/항목
+- want_to_know: 사용자가 알고 싶어하는 데이터 주제
+- intent_type: 질문의 의도 타입(lookup/aggregation/comparison/latest_status/trend/anomaly_check/unknown)
+빈 값이거나 UNCLASSIFIED인 키워드는 포함하지 마세요.
+
+[2단계: 테이블 선정]
+위에서 추출한 키워드를 반드시 활용하여 테이블을 선정하세요.
+""".strip()
+
     user_prompt = f"""
 [사용자 질문]
 {question}
+
+{keyword_instruction}
 
 {keyword_context}
 
@@ -740,21 +759,42 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 break
 
 
+        # selector 출력에 통합된 키워드 추출 결과를 다운스트림이 기대하는
+        # keyword_collector_output 형태로 정규화한다(빈 값/UNCLASSIFIED 제거).
+        raw_keywords = selector_output.get("keyword", {}) or {}
+        filtered_keywords = {}
+        for key, value in raw_keywords.items():
+            if not value or (isinstance(value, list) and len(value) == 0):
+                continue
+            if key == 'UNCLASSIFIED':
+                continue
+            filtered_keywords[key] = value
+        keyword_collector_output = {
+            "keyword": filtered_keywords,
+            "group_by": selector_output.get("group_by", []),
+            "want_to_know": selector_output.get("want_to_know", []),
+            "intent_type": selector_output.get("intent_type", "unknown"),
+        }
+        print("="*5 + f'SELECTED KEYWORDS (via selector): \n{filtered_keywords}' + "="*5)
+
         if logger:
             logger.log("selector", "success", {
                 "selected_tables": selected_table_names,
                 "task_type": selector_output["task_type"],
                 "required_operations": selector_output["required_operations"],
-                "join_plan": selector_output["join_plan"]
+                "join_plan": selector_output["join_plan"],
+                "keyword": filtered_keywords,
+                "intent_type": keyword_collector_output["intent_type"],
             })
-        
+
         # If this is a retry (use_core_tables is False), keep it False
         # Otherwise, set it to True for the next attempt
         new_use_core_tables = use_core_tables
-        
+
         return {
             **state,
             "selector_output": selector_output,
+            "keyword_collector_output": keyword_collector_output,
             "selector_count": selector_count + 1,
             "selected_tables": selected_table_names,
             "sql_agent_start_time": sql_agent_start_time,
@@ -2465,7 +2505,7 @@ def build_sql_agent_graph(
     graph = StateGraph(SQLAgentGraphState)
     
     # Add nodes (dependencies are now extracted from state)
-    graph.add_node("keyword_collector", keyword_collector_node)
+    # keyword_collector는 selector에 통합되어 더 이상 별도 노드로 실행하지 않는다.
     graph.add_node("selector", selector_node)
     graph.add_node("table_validator", table_validator_node)
     graph.add_node("selector_retry_all", selector_retry_all_node)
@@ -2478,11 +2518,9 @@ def build_sql_agent_graph(
     graph.add_node("concluder", concluder_node)
     
     # Add edges
-    graph.set_entry_point("keyword_collector")
-    
-    # Keyword Collector → Selector
-    graph.add_edge("keyword_collector", "selector")
-    
+    # selector가 키워드 추출까지 겸하므로 entry point는 selector.
+    graph.set_entry_point("selector")
+
     # Selector → Table Validator (전체 테이블 재탐색 패스에서는 validator를 건너뛴다.
     # use_core_tables=False면 승급 분기(core→all)가 더 이상 의미가 없으므로
     # LLM 호출 1회를 절약할 수 있다.)
