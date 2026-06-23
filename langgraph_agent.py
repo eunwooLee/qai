@@ -643,6 +643,7 @@ main_router = (ChatPromptTemplate.from_template(
 - CPK/PPK 계산
 - SPC 특정 GRADE 항목, ITEM 요청
 - SPC 통합 기준정보 요청
+- SQL문 자체가 들어와서 실행을 요청
 - "Tool로 조회" 요청할 때
 
 [sql] - 다음 경우에 선택:
