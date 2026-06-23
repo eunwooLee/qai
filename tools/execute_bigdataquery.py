@@ -1,13 +1,21 @@
 """SQL문을 그대로 실행하는 도구"""
 import json
 from langchain_core.tools import tool
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from utils.common import _to_tabs, save_result
 from bigdataquery_func import bdq_getData
 
 
 class ExecuteBigDataQueryArgs(BaseModel):
-    sql_query: str
+    sql_query: str = Field(
+        ...,
+        description=(
+            "실행할 SQL 쿼리문만 추출하여 전달합니다. "
+            "사용자 메시지에 설명·요청 등 다른 텍스트가 섞여 있어도 순수한 SQL 구문만 포함해야 하며, "
+            "마크다운 코드펜스(```sql```)나 주석, 자연어 설명은 제외합니다. "
+            "예: 'SELECT col1, col2 FROM table_a WHERE date >= '2024-01-01''"
+        ),
+    )
 
 
 @tool(args_schema=ExecuteBigDataQueryArgs)
