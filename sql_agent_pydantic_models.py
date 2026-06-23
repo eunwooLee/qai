@@ -58,21 +58,6 @@ class JoinPlan(BaseModel):
 
 class SelectorOutput(BaseModel):
     """Model for selector agent output."""
-    # --- Keyword extraction (merged from keyword_collector to save one LLM call) ---
-    keyword: Dict[str, Union[List[str], str]] = Field(
-        default_factory=dict,
-        description="Extracted semiconductor-manufacturing keywords from the question"
-    )
-    group_by: List[str] = Field(default_factory=list, description="Columns to group by")
-    want_to_know: List[str] = Field(
-        default_factory=list,
-        description="Business Data themes the user wants to know"
-    )
-    intent_type: Literal['lookup', 'aggregation', 'comparison', 'latest_status', 'trend', 'anomaly_check', 'unknown'] = Field(
-        default="unknown",
-        description="Intent logic type of the question to obtain proper answer by data from SQL"
-    )
-    # --- Table selection ---
     task_type: str = Field(description="Type of task (e.g., 'query', 'aggregation', 'join')")
     selected_tables: List[SelectedTable] = Field(default_factory=list, description="List of selected tables")
     required_operations: List[str] = Field(default_factory=list, description="Required operations (e.g., 'aggregation', 'filter')")
