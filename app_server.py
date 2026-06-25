@@ -266,7 +266,7 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
         print(f"[SSO] permission={permission}")
 
         if permission != "Y":
-            raise HTTPException(status_code=403, detail="권한이 없습니다. 필요 시 eunwooo.lee에게 문의 주세요")
+            raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
         print("[SSO] upsert_sso_user 시작")
         user = upsert_sso_user(
@@ -307,7 +307,7 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
         permission, reason = _verify_sso_token(user["sso_token"])
         if permission != "Y":
             delete_session(x_session_token)
-            raise HTTPException(status_code=403, detail="권한이 없습니다. 필요 시 eunwooo.lee에게 문의 주세요")
+            raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
     threads = list_threads(user["id"])
     active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))

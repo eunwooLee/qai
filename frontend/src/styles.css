@@ -1929,12 +1929,16 @@ tbody tr:last-child td {
 
 .login-loading {
   margin-top: 18px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(0, 76, 202, 0.08);
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  color: var(--text-soft);
+  color: var(--primary);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .login-spinner {
@@ -1959,6 +1963,7 @@ tbody tr:last-child td {
   font-weight: 600;
   line-height: 1.6;
   text-align: center;
+  white-space: pre-line;
 }
 
 .modal-backdrop {

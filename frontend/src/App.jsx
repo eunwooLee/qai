@@ -3293,9 +3293,12 @@ if (!response.ok || !response.body) {
   );
 
   // 로그인 전에는 메인 화면을 그리지 않는다(자동 SSO 리다이렉트 직전 메인이 깜빡이는 것 방지).
-  // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고, 그 외에는 빈 화면을 유지한다.
+  // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고,
+  // SSO에서 막 돌아온 직후(처리 중)에는 로딩 표시 없이 빈 화면만 유지하다가 바로 메인으로 넘어간다.
   if (!session.token) {
-    return <LoginOverlay error={loginError} />;
+    if (loginError) return <LoginOverlay error={loginError} />;
+    const returningFromSso = new URLSearchParams(window.location.search).has("token");
+    return returningFromSso ? null : <LoginOverlay error="" />;
   }
 
   return (
