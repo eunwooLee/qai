@@ -1913,6 +1913,7 @@ tbody tr:last-child td {
   gap: 12px;
   color: var(--text-soft);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .login-spinner {
@@ -1937,6 +1938,7 @@ tbody tr:last-child td {
   font-weight: 600;
   line-height: 1.6;
   text-align: center;
+  white-space: pre-line;
 }
 
 .modal-backdrop {
