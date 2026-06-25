@@ -111,7 +111,6 @@ load_dotenv()
 
 SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
 SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
-SSO_LOGOUT_URL = os.getenv("SSO_LOGOUT_URL", "")
 
 
 def _verify_sso_token(sso_token: str) -> tuple[str, str]:
@@ -236,7 +235,7 @@ def logout(x_session_token: Optional[str] = Header(default=None)) -> dict[str, b
 
 @app.get("/api/config")
 def get_config() -> dict:
-    return {"sso_login_url": SSO_LOGIN_URL, "sso_logout_url": SSO_LOGOUT_URL}
+    return {"sso_login_url": SSO_LOGIN_URL}
 
 
 @app.post("/api/sso/callback")

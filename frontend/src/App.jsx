@@ -2302,7 +2302,8 @@ export default function App() {
   useEffect(() => {
     api("", "/api/config").then((cfg) => {
       const url = cfg.sso_login_url || "";
-      ssoLogoutUrlRef.current = cfg.sso_logout_url || "";
+      // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
+      ssoLogoutUrlRef.current = url;
 
       const params = new URLSearchParams(window.location.search);
       const ssoToken = params.get("token");
