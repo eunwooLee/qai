@@ -2786,6 +2786,12 @@ if (!response.ok || !response.body) {
     </form>
   );
 
+  // 로그인 전에는 메인 화면을 그리지 않는다(자동 SSO 리다이렉트 직전 메인이 깜빡이는 것 방지).
+  // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고, 그 외에는 빈 화면을 유지한다.
+  if (!session.token) {
+    return loginError ? <LoginOverlay error={loginError} /> : null;
+  }
+
   return (
     <>
       <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
@@ -2991,8 +2997,7 @@ if (!response.ok || !response.body) {
           ) : null}
         </div>
       </div>
-      
-      {!session.token && loginError ? <LoginOverlay error={loginError} /> : null}
+
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
