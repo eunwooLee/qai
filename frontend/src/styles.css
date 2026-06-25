@@ -1905,6 +1905,29 @@ tbody tr:last-child td {
   min-height: 18px;
 }
 
+.login-loading {
+  margin-top: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--text-soft);
+  font-size: 14px;
+}
+
+.login-spinner {
+  width: 22px;
+  height: 22px;
+  border: 3px solid rgba(0, 76, 202, 0.18);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: login-spin 0.8s linear infinite;
+}
+
+@keyframes login-spin {
+  to { transform: rotate(360deg); }
+}
+
 .login-error--blocking {
   margin-top: 18px;
   padding: 16px 18px;

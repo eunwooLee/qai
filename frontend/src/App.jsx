@@ -2202,7 +2202,8 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
 
 function LoginOverlay({ error }) {
   // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
-  // 이 오버레이는 권한이 없는 등 에러가 있을 때만 표시된다.
+  // 에러가 없으면 SSO 처리 중을 의미하므로 로딩 표시,
+  // 권한 없음 등 에러가 있으면 에러 메시지를 보여준다.
   return (
     <div className="login-overlay">
       <div className="login-card">
@@ -2212,7 +2213,14 @@ function LoginOverlay({ error }) {
           </div>
           <h3>Q:AI</h3>
         </div>
-        <div className="login-error login-error--blocking">{error}</div>
+        {error ? (
+          <div className="login-error login-error--blocking">{error}</div>
+        ) : (
+          <div className="login-loading">
+            <span className="login-spinner" />
+            <span>로그인 중입니다...</span>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -2789,7 +2797,7 @@ if (!response.ok || !response.body) {
   // 로그인 전에는 메인 화면을 그리지 않는다(자동 SSO 리다이렉트 직전 메인이 깜빡이는 것 방지).
   // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고, 그 외에는 빈 화면을 유지한다.
   if (!session.token) {
-    return loginError ? <LoginOverlay error={loginError} /> : null;
+    return <LoginOverlay error={loginError} />;
   }
 
   return (
