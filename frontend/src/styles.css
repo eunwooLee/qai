@@ -1861,21 +1861,6 @@ tbody tr:last-child td {
   50%       { box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
 }
 
-.login-submit {
-  padding: 14px 18px;
-  border: none;
-  border-radius: 16px;
-  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  color: #fff;
-  font-weight: 900;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  box-shadow: 0 12px 24px rgba(0, 76, 202, 0.18);
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .login-overlay {
   position: fixed;
   inset: 0;
@@ -1935,32 +1920,6 @@ tbody tr:last-child td {
   line-height: 1.6;
 }
 
-.login-card label {
-  display: block;
-  margin-top: 16px;
-}
-
-.login-card span {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.login-card input {
-  width: 100%;
-  padding: 14px 16px;
-  border-radius: 14px;
-  border: 1px solid rgba(229, 229, 229, 0.7);
-  background: rgba(248, 249, 255, 0.9);
-}
-
-.login-submit {
-  width: 100%;
-  justify-content: center;
-  margin-top: 22px;
-}
-
 .login-error {
   margin-top: 12px;
   color: var(--danger);
@@ -1968,30 +1927,38 @@ tbody tr:last-child td {
   min-height: 18px;
 }
 
-.login-sso {
-  background: linear-gradient(135deg, #1a6f3c, #28a85a);
-  box-shadow: 0 12px 24px rgba(26, 111, 60, 0.22);
+.login-loading {
   margin-top: 18px;
-}
-
-.login-divider {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 12px;
-  margin-top: 18px;
   color: var(--text-soft);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 14px;
 }
 
-.login-divider::before,
-.login-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: rgba(0, 0, 0, 0.08);
+.login-spinner {
+  width: 22px;
+  height: 22px;
+  border: 3px solid rgba(0, 76, 202, 0.18);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: login-spin 0.8s linear infinite;
+}
+
+@keyframes login-spin {
+  to { transform: rotate(360deg); }
+}
+
+.login-error--blocking {
+  margin-top: 18px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(220, 53, 69, 0.08);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+  text-align: center;
 }
 
 .modal-backdrop {
