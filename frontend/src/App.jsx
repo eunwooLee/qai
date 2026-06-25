@@ -2526,10 +2526,11 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
 
     // 사내 SSO 단일 로그아웃(SLO)으로 보내 SSO 세션까지 정리한다.
-    // furl을 붙이면 곧바로 재로그인되므로 login_url/slo 로만 보낸다.
-    const baseUrl = ssoLogoutUrlRef.current;
-    if (baseUrl) {
-      window.location.href = `${baseUrl.replace(/\/+$/, "")}/slo`;
+    // 로그인 URL은 .../sso 이고 로그아웃은 .../slo 이므로 끝의 /sso 를 /slo 로 교체한다.
+    // (furl을 붙이면 곧바로 재로그인되므로 붙이지 않는다.)
+    const loginUrl = ssoLogoutUrlRef.current;
+    if (loginUrl) {
+      window.location.href = loginUrl.replace(/\/+$/, "").replace(/\/sso$/, "/slo");
     }
   };
 
