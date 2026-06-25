@@ -2232,7 +2232,6 @@ export default function App() {
   const [streamingByThread, setStreamingByThread] = useState({});
   const abortControllersRef = useRef({});
   const ssoLogoutUrlRef = useRef("");
-  const [loggingOut, setLoggingOut] = useState(false);
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -2517,23 +2516,24 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
   };
 
 
-  const logout = async () => {
-    setLoggingOut(true);
-    try {
-      await api(session.token, "/api/logout", { method: "POST" });
-    } catch {
-      // Ignore logout failures in demo mode.
-    }
-    setToken("");
-    setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
+  const logout = () => {
+    // 로컬 세션은 백엔드에 fire-and-forget으로 정리 요청만 보낸다.
+    api(session.token, "/api/logout", { method: "POST" }).catch(() => {});
+    localStorage.removeItem("qai_token");
 
-    // 사내 SSO 단일 로그아웃(SLO)으로 보내 SSO 세션까지 정리한다.
-    // 로그인 URL은 .../sso 이고 로그아웃은 .../slo 이므로 끝의 /sso 를 /slo 로 교체한다.
+    // 사내 SSO 단일 로그아웃(SLO)으로 곧바로 리다이렉트한다.
+    // 로그인 URL은 .../sso, 로그아웃은 .../slo 이므로 끝의 /sso 를 /slo 로 교체한다.
     // (furl을 붙이면 곧바로 재로그인되므로 붙이지 않는다.)
+    // 상태를 비우면 리렌더로 화면이 깜빡이므로 건드리지 않고 즉시 페이지를 떠난다.
     const loginUrl = ssoLogoutUrlRef.current;
     if (loginUrl) {
       window.location.href = loginUrl.replace(/\/+$/, "").replace(/\/sso$/, "/slo");
+      return;
     }
+
+    // SSO URL이 없는 로컬/테스트 환경에서는 로컬 상태만 비운다.
+    setToken("");
+    setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
   };
 
   const createThread = async () => {
@@ -2979,7 +2979,7 @@ if (!response.ok || !response.body) {
         </div>
       </div>
       
-      {!session.token && !loggingOut ? <LoginOverlay error={loginError} /> : null}
+      {!session.token ? <LoginOverlay error={loginError} /> : null}
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
