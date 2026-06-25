@@ -2232,6 +2232,7 @@ export default function App() {
   const [streamingByThread, setStreamingByThread] = useState({});
   const abortControllersRef = useRef({});
   const ssoLogoutUrlRef = useRef("");
+  const [loggingOut, setLoggingOut] = useState(false);
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -2517,6 +2518,7 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
 
 
   const logout = async () => {
+    setLoggingOut(true);
     try {
       await api(session.token, "/api/logout", { method: "POST" });
     } catch {
@@ -2977,7 +2979,7 @@ if (!response.ok || !response.body) {
         </div>
       </div>
       
-      {!session.token ? <LoginOverlay error={loginError} /> : null}
+      {!session.token && !loggingOut ? <LoginOverlay error={loginError} /> : null}
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
