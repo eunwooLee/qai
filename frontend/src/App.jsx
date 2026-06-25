@@ -2231,6 +2231,7 @@ export default function App() {
   // 스레드별 스트리밍 상태: { [threadId]: { pendingUser, pendingStage } }
   const [streamingByThread, setStreamingByThread] = useState({});
   const abortControllersRef = useRef({});
+  const ssoLogoutUrlRef = useRef("");
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -2301,6 +2302,7 @@ export default function App() {
   useEffect(() => {
     api("", "/api/config").then((cfg) => {
       const url = cfg.sso_login_url || "";
+      ssoLogoutUrlRef.current = cfg.sso_logout_url || "";
 
       const params = new URLSearchParams(window.location.search);
       const ssoToken = params.get("token");
@@ -2521,6 +2523,13 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     }
     setToken("");
     setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
+
+    // 사내 SSO 단일 로그아웃(SLO)으로 보내 SSO 세션까지 정리한다.
+    const sloUrl = ssoLogoutUrlRef.current;
+    if (sloUrl) {
+      const redirect = encodeURIComponent(window.location.origin);
+      window.location.href = `${sloUrl}?furl=${redirect}`;
+    }
   };
 
   const createThread = async () => {
