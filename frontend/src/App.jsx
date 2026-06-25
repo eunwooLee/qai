@@ -2202,7 +2202,7 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
 
 function LoginOverlay({ error }) {
   // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
-  // 권한이 없는 경우에만 안내 메시지를 보여준다.
+  // 이 오버레이는 권한이 없는 등 에러가 있을 때만 표시된다.
   return (
     <div className="login-overlay">
       <div className="login-card">
@@ -2212,11 +2212,7 @@ function LoginOverlay({ error }) {
           </div>
           <h3>Q:AI</h3>
         </div>
-        {error ? (
-          <div className="login-error login-error--blocking">{error}</div>
-        ) : (
-          <p>로그인 중입니다...</p>
-        )}
+        <div className="login-error login-error--blocking">{error}</div>
       </div>
     </div>
   );
@@ -2996,7 +2992,7 @@ if (!response.ok || !response.body) {
         </div>
       </div>
       
-      {!session.token ? <LoginOverlay error={loginError} /> : null}
+      {!session.token && loginError ? <LoginOverlay error={loginError} /> : null}
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
