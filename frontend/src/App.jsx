@@ -2493,7 +2493,7 @@ if (activeThread) {
   }, [session.activeThread?.messages?.length, pendingUser]);
 
   const currentUserName = useMemo(
-    () => (session.user ? session.user.username : "Admin Curator"),
+    () => (session.user ? session.user.username : ""),
     [session.user]
   );
 
