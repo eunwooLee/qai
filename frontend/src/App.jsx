@@ -2200,63 +2200,24 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   );
 }
 
-function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
-  const [username, setUsername] = useState("admin");
-  const [password, setPassword] = useState("admin123");
-
-  const handleSSORedirect = () => {
-    if (ssoLoginUrl) {
-      const redirect = encodeURIComponent(window.location.origin);
-      window.location.href = `${ssoLoginUrl}?furl=${redirect}`;
-    } else {
-      // 테스트용 mock: 가상 SSO 콜백 파라미터로 직접 로그인
-      onSSOLogin({
-        token: "mock-sso-token-test-12345",
-        username: "홍길동",
-        loginid: "hong.gd",
-        sabun: "EMP001",
-        deptname: "IT개발팀",
-      });
-    }
-  };
-
+function LoginOverlay({ error }) {
+  // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
+  // 권한이 없는 경우에만 안내 메시지를 보여준다.
   return (
     <div className="login-overlay">
-      <form
-        className="login-card"
-        onSubmit={(event) => {
-          event.preventDefault();
-          onLogin(username, password);
-        }}
-      >
+      <div className="login-card">
         <div className="login-header">
           <div className="login-mark">
             <Bot size={32} strokeWidth={1.75} />
           </div>
           <h3>Q:AI</h3>
         </div>
-        <p>Sign in to restore thread history and structured analysis cards.</p>
-        <button
-          type="button"
-          className="login-submit login-sso"
-          onClick={handleSSORedirect}
-        >
-          사내 자동로그인
-        </button>
-        <div className="login-divider"><span>또는</span></div>
-        <label>
-          <span>Username</span>
-          <input value={username} onChange={(event) => setUsername(event.target.value)} required />
-        </label>
-        <label>
-          <span>Password</span>
-          <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required />
-        </label>
-        <button type="submit" className="login-submit">
-          Login
-        </button>
-        <div className="login-error">{error}</div>
-      </form>
+        {error ? (
+          <div className="login-error login-error--blocking">{error}</div>
+        ) : (
+          <p>로그인 중입니다...</p>
+        )}
+      </div>
     </div>
   );
 }
@@ -2264,7 +2225,6 @@ function LoginOverlay({ onLogin, onSSOLogin, ssoLoginUrl, error }) {
 export default function App() {
   const [session, setSession] = useState(initialState);
   const [loginError, setLoginError] = useState("");
-  const [ssoLoginUrl, setSsoLoginUrl] = useState("");
   const [composerValue, setComposerValue] = useState("");
   // 토큰이 있으면 api/me 완료 전까지 초기화 중으로 간주 (hero 화면 깜빡임 방지)
   const [initializing, setInitializing] = useState(() => !!localStorage.getItem("qai_token"));
@@ -2336,23 +2296,43 @@ export default function App() {
     setSession((prev) => ({ ...prev, token: token || "" }));
   };
 
-  // SSO config 로드 및 URL 파라미터 감지
+  // SSO config 로드 및 URL 파라미터 감지. 저장된 세션이 없으면 로그인 화면을 보여주지 않고
+  // 곧바로 사내 SSO로 리다이렉트(또는 SSO 설정이 없는 로컬 환경에서는 mock 토큰)한다.
   useEffect(() => {
-    api("", "/api/config").then((cfg) => setSsoLoginUrl(cfg.sso_login_url || "")).catch(() => {});
+    api("", "/api/config").then((cfg) => {
+      const url = cfg.sso_login_url || "";
 
-    const params = new URLSearchParams(window.location.search);
-    const ssoToken = params.get("token");
-    const loginid = params.get("loginid");
-    if (ssoToken && loginid) {
-      ssoLogin({
-        token: ssoToken,
-        username: params.get("username") || "",
-        loginid,
-        sabun: params.get("sabun") || "",
-        deptname: params.get("deptname") || "",
-      });
-      window.history.replaceState({}, document.title, window.location.pathname);
-    }
+      const params = new URLSearchParams(window.location.search);
+      const ssoToken = params.get("token");
+      const loginid = params.get("loginid");
+      if (ssoToken && loginid) {
+        ssoLogin({
+          token: ssoToken,
+          username: params.get("username") || "",
+          loginid,
+          sabun: params.get("sabun") || "",
+          deptname: params.get("deptname") || "",
+        });
+        window.history.replaceState({}, document.title, window.location.pathname);
+        return;
+      }
+
+      if (session.token) return;
+
+      if (url) {
+        const redirect = encodeURIComponent(window.location.origin);
+        window.location.href = `${url}?furl=${redirect}`;
+      } else {
+        // 테스트용 mock: SSO 설정이 없는 환경에서는 가상 SSO 콜백으로 자동 로그인
+        ssoLogin({
+          token: "mock-sso-token-test-12345",
+          username: "홍길동",
+          loginid: "hong.gd",
+          sabun: "EMP001",
+          deptname: "IT개발팀",
+        });
+      }
+    }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -2532,24 +2512,6 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     }
   };
 
-  const login = async (username, password) => {
-    setLoginError("");
-    try {
-      const data = await api("", "/api/login", {
-        method: "POST",
-        body: JSON.stringify({ username, password }),
-      });
-      setToken(data.token);
-      setSession(prev => ({
-        ...prev,
-        user: data.user || prev.user,
-        threads: data.threads || prev.threads,
-        activeThread: null,
-      }));
-    } catch (error) {
-      setLoginError(error.message);
-    }
-  };
 
   const logout = async () => {
     try {
@@ -3004,7 +2966,7 @@ if (!response.ok || !response.body) {
         </div>
       </div>
       
-      {!session.token ? <LoginOverlay onLogin={login} onSSOLogin={ssoLogin} ssoLoginUrl={ssoLoginUrl} error={loginError} /> : null}
+      {!session.token ? <LoginOverlay error={loginError} /> : null}
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
     </>
   );
