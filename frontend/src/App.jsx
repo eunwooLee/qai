@@ -2232,6 +2232,7 @@ export default function App() {
   const [streamingByThread, setStreamingByThread] = useState({});
   const abortControllersRef = useRef({});
   const ssoLogoutUrlRef = useRef("");
+  const didInitAuthRef = useRef(false);
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -2300,6 +2301,11 @@ export default function App() {
   // SSO config 로드 및 URL 파라미터 감지. 저장된 세션이 없으면 로그인 화면을 보여주지 않고
   // 곧바로 사내 SSO로 리다이렉트(또는 SSO 설정이 없는 로컬 환경에서는 mock 토큰)한다.
   useEffect(() => {
+    // StrictMode(개발)에서 effect가 두 번 실행되어 SSO 콜백/리다이렉트가
+    // 중복 호출되는 것을 막는다.
+    if (didInitAuthRef.current) return;
+    didInitAuthRef.current = true;
+
     api("", "/api/config").then((cfg) => {
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
