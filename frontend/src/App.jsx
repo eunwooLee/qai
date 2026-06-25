@@ -2309,6 +2309,8 @@ export default function App() {
       const ssoToken = params.get("token");
       const loginid = params.get("loginid");
       if (ssoToken && loginid) {
+        // SSO에서 정상 복귀 — 로그인 처리하고 리다이렉트 가드를 해제한다.
+        sessionStorage.removeItem("qai_sso_redirecting");
         ssoLogin({
           token: ssoToken,
           username: params.get("username") || "",
@@ -2323,6 +2325,14 @@ export default function App() {
       if (session.token) return;
 
       if (url) {
+        // 이미 한 번 SSO로 보냈는데 토큰 없이 돌아왔다면(파라미터 누락 등) 무한 루프를
+        // 막기 위해 다시 리다이렉트하지 않고 로그인 화면을 유지한다.
+        if (sessionStorage.getItem("qai_sso_redirecting")) {
+          sessionStorage.removeItem("qai_sso_redirecting");
+          setLoginError("로그인에 실패했습니다. 다시 시도해 주세요.");
+          return;
+        }
+        sessionStorage.setItem("qai_sso_redirecting", "1");
         const redirect = encodeURIComponent(window.location.origin);
         window.location.href = `${url}?furl=${redirect}`;
       } else {
@@ -2503,6 +2513,7 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
         method: "POST",
         body: JSON.stringify({ token, username, loginid, sabun, deptname }),
       });
+      sessionStorage.removeItem("qai_sso_redirecting");
       setToken(data.token);
       setSession(prev => ({
         ...prev,
