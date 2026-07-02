@@ -1,4 +1,5 @@
 """SQL문을 그대로 실행하는 도구"""
+import asyncio
 import json
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
@@ -41,7 +42,8 @@ async def execute_bigdataquery_tool(sql_query: str) -> str:
         }, ensure_ascii=False)
 
     tabs = await _to_tabs({"실행 결과": df})
-    result_id = save_result(tabs, node="tool")
+    # save_result는 json.dumps + 파일쓰기(동기)라 결과가 크면 루프를 막으므로 스레드로 offload.
+    result_id = await asyncio.to_thread(save_result, tabs, node="tool")
 
     return json.dumps({
         "content": f"SQL 실행 완료. {len(df)}행, {len(df.columns)}열 반환.",
