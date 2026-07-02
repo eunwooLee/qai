@@ -1,3 +1,4 @@
+import asyncio
 import json
 import uuid
 import pandas as pd
@@ -36,7 +37,7 @@ def fmt_float(x):
         return x
 
 
-async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
+def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
     tabs = []
     for title, df in summary.items():
         if df is None or df.empty:
@@ -52,3 +53,9 @@ async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
             "rows":    clean.to_dict(orient="records"),
         })
     return tabs
+
+
+async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
+    # pandas 변환은 순수 동기 CPU 작업이라 결과가 크면 이벤트 루프를 오래 막는다.
+    # 스레드로 offload해 동시 요청(SSE 스트림)이 멈추지 않게 한다.
+    return await asyncio.to_thread(_to_tabs_sync, summary)

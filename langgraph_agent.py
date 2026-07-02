@@ -431,19 +431,24 @@ async def rag_agent(state):
     llm  = _get_llm(state.get("model", ""))
 
     # 키만 뽑기
-    chosen = (ChatPromptTemplate.from_template(
+    chosen_resp = await (ChatPromptTemplate.from_template(
         "질문: {q}\n가능한 키: {options}\n위 질문에 맞는 키 하나만 출력 (설명 없이):"
-    ) | router_llm).invoke({
+    ) | router_llm).ainvoke({
         "q": q,
         "options": ", ".join(RAG_CONFIG.keys())
-    }).content.strip().lower()
+    })
+    chosen = chosen_resp.content.strip().lower()
 
     # 키 매칭
     db_key = next((k for k in RAG_CONFIG if k.lower() in chosen),
                   list(RAG_CONFIG)[0])
 
     n_num = 5
-    doc_text = search_ragaas_docs(RAG_CONFIG[db_key]['index'], X_DEP_TICKET_RAG, RAG_API_KEY, q, n_num)
+    # search_ragaas_docs는 동기(blocking) HTTP 호출이므로 스레드로 offload해
+    # 검색 동안 이벤트 루프(=다른 사용자 스트림)가 멈추지 않게 한다.
+    doc_text = await asyncio.to_thread(
+        search_ragaas_docs, RAG_CONFIG[db_key]['index'], X_DEP_TICKET_RAG, RAG_API_KEY, q, n_num
+    )
     print('🤩')
     print(X_DEP_TICKET_RAG)
     print(doc_text)
@@ -765,7 +770,8 @@ def should_use_csv(state):
 async def route(state):
     """라우터: 질문에 따라 적절한 에이전트 (들) 로 라우팅"""
     try:
-        ans = main_router.invoke({"q": state["messages"][-1].content}).content.strip().lower()
+        response = await main_router.ainvoke({"q": state["messages"][-1].content})
+        ans = response.content.strip().lower()
         print(f"[route] 라우팅 결과: {ans}")
     except Exception as e:
         print(f"[route] 라우팅 오류: {e}")
