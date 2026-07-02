@@ -2751,6 +2751,94 @@ export default function App() {
     localStorage.setItem("qai_model", selectedModel);
   }, [selectedModel]);
 
+  // streamingByThread의 최신값을 이벤트 핸들러(visibilitychange 등)에서 읽기 위한 ref
+  const streamingByThreadRef = useRef({});
+  useEffect(() => { streamingByThreadRef.current = streamingByThread; }, [streamingByThread]);
+  // 같은 스레드에 재접속을 중복으로 걸지 않기 위한 가드
+  const reattachingRef = useRef(new Set());
+
+  // 끊겼거나 백그라운드에서 멎은 스트림에 다시 붙어 답변을 이어받는다.
+  // 서버는 _active_sessions로 작업을 유지하고 stage 이벤트를 버퍼링하므로 중단 없이 재개된다.
+  const reattachStream = async (threadId) => {
+    if (!threadId || reattachingRef.current.has(threadId)) return;
+    const token = localStorage.getItem("qai_token");
+    if (!token) return;
+    reattachingRef.current.add(threadId);
+    try {
+      let streaming = false;
+      try {
+        const st = await api(token, `/api/threads/${threadId}/messages/streaming`);
+        streaming = !!st?.streaming;
+      } catch { streaming = false; }
+
+      if (!streaming) {
+        // 서버 작업이 이미 끝났으면 최종 답변을 다시 불러와 반영한다.
+        try {
+          const data = await api(token, `/api/threads/${threadId}`);
+          setSession((prev) => ({
+            ...prev,
+            activeThread: prev.activeThread?.id === threadId ? (data.thread || prev.activeThread) : prev.activeThread,
+          }));
+        } catch {}
+        setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+        return;
+      }
+
+      const ctrl = new AbortController();
+      abortControllersRef.current[threadId] = ctrl;
+      const response = await fetch(`/api/threads/${threadId}/messages/reconnect`, {
+        headers: { "X-Session-Token": token },
+        signal: ctrl.signal,
+      });
+      if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          if (!block.startsWith("data: ")) continue;
+          let evt;
+          try { evt = JSON.parse(block.slice(6)); } catch { continue; }
+          if (evt.event === "stage") {
+            setStreamingByThread((prev) => ({
+              ...prev,
+              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
+            }));
+          } else if (evt.event === "done") {
+            setSession((prev) => ({
+              ...prev,
+              threads: evt.threads || prev.threads,
+              activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
+            }));
+            setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+          }
+        }
+      }
+    } catch {
+      // 재접속 실패는 조용히 넘긴다(다음 visibility 복귀나 상호작용에서 재시도).
+    } finally {
+      reattachingRef.current.delete(threadId);
+    }
+  };
+
+  // 탭을 백그라운드로 내리면 브라우저가 열린 스트림을 멈춰(throttling) 연결이 끊길 수 있다.
+  // 다시 앞으로 돌아온 순간, 아직 서버에서 스트리밍 중인 스레드에 재접속한다.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      for (const id of Object.keys(streamingByThreadRef.current || {})) {
+        reattachStream(id);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!modelMenuOpen) return undefined;
     const handler = (e) => {
