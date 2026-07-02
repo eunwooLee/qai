@@ -73,7 +73,7 @@ class _StreamSession:
         for q in self._waiters:
             q.put_nowait(None)
 
-    async def subscribe(self):
+    async def subscribe(self, heartbeat: float | None = None):
         for ev in list(self._stage_events):
             yield ev
         if self.done:
@@ -82,7 +82,16 @@ class _StreamSession:
         self._waiters.append(q)
         try:
             while True:
-                ev = await q.get()
+                if heartbeat:
+                    # 이벤트가 heartbeat초 동안 없으면 keepalive(ping)를 흘려보내
+                    # 중간 프록시가 유휴 연결로 판단해 끊는 것을 막는다.
+                    try:
+                        ev = await asyncio.wait_for(q.get(), timeout=heartbeat)
+                    except asyncio.TimeoutError:
+                        yield {"event": "ping"}
+                        continue
+                else:
+                    ev = await q.get()
                 if ev is None:
                     break
                 yield ev
@@ -391,8 +400,11 @@ async def remove_message_pair(
 
 async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thread_id: str):
     """Async generator: consumes a _StreamSession and yields SSE-formatted strings."""
-    async for event in stream_session.subscribe():
-        if event["event"] == "stage":
+    async for event in stream_session.subscribe(heartbeat=15):
+        if event["event"] == "ping":
+            # SSE 주석(comment) 라인 — 클라이언트는 무시하지만 연결은 살아있게 유지된다.
+            yield ": ping\n\n"
+        elif event["event"] == "stage":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "done":
             final = {
