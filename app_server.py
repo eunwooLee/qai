@@ -282,6 +282,11 @@ def health() -> dict[str, str]:
 
 @app.post("/api/login")
 def login(payload: LoginRequest) -> dict:
+    # admin id/pw 로그인은 SSO 권한체크를 우회하므로 기본 차단.
+    # 환경변수 ENABLE_ADMIN_LOGIN == "Y" 일 때만 허용(디버그용).
+    if os.getenv("ENABLE_ADMIN_LOGIN", "") != "Y":
+        raise HTTPException(status_code=403, detail="비활성화된 로그인 방식입니다.")
+
     user = verify_user(payload.username.strip(), payload.password)
     if not user:
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
