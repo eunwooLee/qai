@@ -37,6 +37,7 @@ from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
+from utils.llm_diag import llm_timing_handler
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -121,6 +122,7 @@ def _get_llm(model: str):
     llm = ChatOpenAI(
         base_url=API_BASE_URL,
         model=LLM_MODEL,
+        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={"x-dep-ticket": CREDENTIAL_KEY,
                         'Send-System-Name': SEND_SYSTEM_NAME,  # 전달받은 Send-System-Name
                         "User-Id": USER_ID,
