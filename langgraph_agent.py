@@ -37,6 +37,7 @@ from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
+from utils.llm_diag import llm_timing_handler
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -60,7 +61,7 @@ NODE_LABELS = {
     "generator":           ("code",          "SQL 생성 중"),
     "validator":           ("rule",          "SQL 검증 중"),
     "patcher":             ("build_circle",  "SQL 수정 중"),
-    "executor":            ("play_circle",   "쿼리 실행 중"),
+    "executor":            ("play_circle",   "빅데이터쿼리 실행 중"),
     "result_evaluator":    ("fact_check",    "결과 평가 중"),
     "concluder":           ("summarize",     "결과 정리 중"),
 }
@@ -102,19 +103,17 @@ load_dotenv()
 
 os.environ['OPENAI_API_KEY'] = 'api_key'
 RAG_API_KEY = os.getenv("RAG_API_KEY")
-X_DEP_TICKET_RAG = os.getenv("X_DEP_TICKET_RAG")
+CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY")
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL")
 
 def _get_llm(model: str):
 
-    if model == 'GaussO4' :
+    if model == 'GaussO4.1' :
         API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
-        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GAUSSO4.1")
         LLM_MODEL =  os.getenv("LLM_MODEL_GAUSSO4.1")
 
     else :
         API_BASE_URL = os.getenv("API_BASE_URL_GPT_OSS")
-        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GPT_OSS")
         LLM_MODEL =  os.getenv("LLM_MODEL_GPT_OSS")
 
     USER_ID = os.getenv('USER_ID')
@@ -123,6 +122,7 @@ def _get_llm(model: str):
     llm = ChatOpenAI(
         base_url=API_BASE_URL,
         model=LLM_MODEL,
+        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={"x-dep-ticket": CREDENTIAL_KEY,
                         'Send-System-Name': SEND_SYSTEM_NAME,  # 전달받은 Send-System-Name
                         "User-Id": USER_ID,
@@ -178,7 +178,6 @@ def _record_result_history(
         tabs_summary=tabs_summary,
     )
     csv_manager.trim_history(thread_id=thread_id, max_count=max_count)
-
 
 # ── 1. Tool Agent ──────────────────────────────────────────────────
 _tool_list = [calculator, get_lot_info, calculate_cpk_ppk_tool, audit_alarm_tool, get_spc_grade_item_tool, get_spc_integrated_setting_tool, execute_bigdataquery_tool]
@@ -447,10 +446,9 @@ async def rag_agent(state):
     # search_ragaas_docs는 동기(blocking) HTTP 호출이므로 스레드로 offload해
     # 검색 동안 이벤트 루프(=다른 사용자 스트림)가 멈추지 않게 한다.
     doc_text = await asyncio.to_thread(
-        search_ragaas_docs, RAG_CONFIG[db_key]['index'], X_DEP_TICKET_RAG, RAG_API_KEY, q, n_num
+        search_ragaas_docs, RAG_CONFIG[db_key]['index'], CREDENTIAL_KEY, RAG_API_KEY, q, n_num
     )
     print('🤩')
-    print(X_DEP_TICKET_RAG)
     print(doc_text)
     context = "\n\n".join([doc_text["hits"]["hits"][i]['_source']['merge_title_content'] for i in range(n_num)])
 
@@ -668,6 +666,8 @@ main_router = (ChatPromptTemplate.from_template(
 - SQL 쿼리 관련 질문
 - master list, fra 등 데이터 조회
 - "데이터로 추출" 요청
+- "SQL로 추출" 요청
+
 
 [rag] - 다음 경우에 선택:
 - 표준 문서기반 요청
@@ -738,7 +738,6 @@ async def recall_router_node(state):
     return {
         "use_previous_result": use_previous
     }
-
 
 async def csv_selector(state: State) -> dict:
     question  = state["messages"][-1].content
@@ -854,6 +853,7 @@ async def multi_agent_executor(state):
         update["payload"] = last_payload
 
     return update
+
 # ── 메인 그래프 ───────────────────────────────────────────────────────────────
 
 

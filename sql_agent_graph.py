@@ -29,6 +29,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from utils.llm_diag import llm_timing_handler
 
 from sql_agent import (
     TableDocRepository,
@@ -2619,6 +2620,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
+        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY,
             'Send-System-Name': SEND_SYSTEM_NAME,
@@ -2632,6 +2634,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
+        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY,
             'Send-System-Name': SEND_SYSTEM_NAME,

@@ -2751,6 +2751,94 @@ export default function App() {
     localStorage.setItem("qai_model", selectedModel);
   }, [selectedModel]);
 
+  // streamingByThread의 최신값을 이벤트 핸들러(visibilitychange 등)에서 읽기 위한 ref
+  const streamingByThreadRef = useRef({});
+  useEffect(() => { streamingByThreadRef.current = streamingByThread; }, [streamingByThread]);
+  // 같은 스레드에 재접속을 중복으로 걸지 않기 위한 가드
+  const reattachingRef = useRef(new Set());
+
+  // 끊겼거나 백그라운드에서 멎은 스트림에 다시 붙어 답변을 이어받는다.
+  // 서버는 _active_sessions로 작업을 유지하고 stage 이벤트를 버퍼링하므로 중단 없이 재개된다.
+  const reattachStream = async (threadId) => {
+    if (!threadId || reattachingRef.current.has(threadId)) return;
+    const token = localStorage.getItem("qai_token");
+    if (!token) return;
+    reattachingRef.current.add(threadId);
+    try {
+      let streaming = false;
+      try {
+        const st = await api(token, `/api/threads/${threadId}/messages/streaming`);
+        streaming = !!st?.streaming;
+      } catch { streaming = false; }
+
+      if (!streaming) {
+        // 서버 작업이 이미 끝났으면 최종 답변을 다시 불러와 반영한다.
+        try {
+          const data = await api(token, `/api/threads/${threadId}`);
+          setSession((prev) => ({
+            ...prev,
+            activeThread: prev.activeThread?.id === threadId ? (data.thread || prev.activeThread) : prev.activeThread,
+          }));
+        } catch {}
+        setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+        return;
+      }
+
+      const ctrl = new AbortController();
+      abortControllersRef.current[threadId] = ctrl;
+      const response = await fetch(`/api/threads/${threadId}/messages/reconnect`, {
+        headers: { "X-Session-Token": token },
+        signal: ctrl.signal,
+      });
+      if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split("\n\n");
+        buffer = blocks.pop() ?? "";
+        for (const block of blocks) {
+          if (!block.startsWith("data: ")) continue;
+          let evt;
+          try { evt = JSON.parse(block.slice(6)); } catch { continue; }
+          if (evt.event === "stage") {
+            setStreamingByThread((prev) => ({
+              ...prev,
+              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
+            }));
+          } else if (evt.event === "done") {
+            setSession((prev) => ({
+              ...prev,
+              threads: evt.threads || prev.threads,
+              activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
+            }));
+            setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+          }
+        }
+      }
+    } catch {
+      // 재접속 실패는 조용히 넘긴다(다음 visibility 복귀나 상호작용에서 재시도).
+    } finally {
+      reattachingRef.current.delete(threadId);
+    }
+  };
+
+  // 탭을 백그라운드로 내리면 브라우저가 열린 스트림을 멈춰(throttling) 연결이 끊길 수 있다.
+  // 다시 앞으로 돌아온 순간, 아직 서버에서 스트리밍 중인 스레드에 재접속한다.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      for (const id of Object.keys(streamingByThreadRef.current || {})) {
+        reattachStream(id);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!modelMenuOpen) return undefined;
     const handler = (e) => {
@@ -3166,28 +3254,14 @@ const deleteThread = async (threadId) => {
       }));
     }
 
-    try {
-      const response = await fetch(
-        `/api/threads/${activeThread.id}/messages/stream`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Session-Token": session.token,
-          },
-          body: JSON.stringify({ content, model: selectedModel }),
-          signal: ctrl.signal,
-                },
-      );
+    const threadId = activeThread.id;
+    let sawDone = false;
 
-if (!response.ok || !response.body) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-
-      const reader = response.body.getReader();
+    // 하나의 SSE reader를 끝까지 소비하며 stage/done 이벤트를 처리한다.
+    // done 이벤트를 받으면 sawDone=true로 표시한다.
+    const consume = async (reader) => {
       const decoder = new TextDecoder();
       let buffer = "";
-
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -3205,44 +3279,132 @@ if (!response.ok || !response.body) {
           if (evt.event === "stage") {
             setStreamingByThread(prev => ({
               ...prev,
-              [activeThread.id]: { ...prev[activeThread.id], pendingStage: { icon: evt.icon, label: evt.label } },
+              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
           } else if (evt.event === "done") {
-
+            sawDone = true;
             setSession(prev => ({
               ...prev,
               threads: evt.threads || prev.threads,
-              activeThread: prev.activeThread?.id === activeThread.id
+              activeThread: prev.activeThread?.id === threadId
                 ? (evt.thread || prev.activeThread)
                 : prev.activeThread,
             }));
             setStreamingByThread(prev => {
               const next = { ...prev };
-              delete next[activeThread.id];
+              delete next[threadId];
               return next;
             });
           }
         }
       }
-    } catch (err) {
-      try {
-        const isAbort = err.name === "AbortError";
-        const notePayload = isAbort
-          ? { content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }
-          : { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
-        const data = await api(session.token, `/api/threads/${activeThread.id}/messages/note`, {
+    };
+
+    // 스트림이 done 없이 끊겼을 때(네트워크 단절 등), 서버에서 계속 도는 작업에
+    // 재접속해서 답변을 이어받는다. 서버는 _active_sessions로 작업을 유지하고
+    // stage 이벤트를 버퍼링하므로 중단 없이 재개할 수 있다.
+    const resumeFromServer = async () => {
+      for (let attempt = 0; attempt < 40 && !sawDone && !ctrl.signal.aborted; attempt++) {
+        let streaming = false;
+        try {
+          const st = await api(session.token, `/api/threads/${threadId}/messages/streaming`);
+          streaming = !!st?.streaming;
+        } catch {
+          streaming = false;
+        }
+
+        if (!streaming) {
+          // 서버 작업이 이미 끝났을 수 있으니 스레드를 다시 불러 최종 답변을 확인한다.
+          try {
+            const data = await api(session.token, `/api/threads/${threadId}`);
+            const msgs = data?.thread?.messages || data?.messages || [];
+            const last = msgs[msgs.length - 1];
+            if (last && last.role === "assistant") {
+              sawDone = true;
+              setSession(prev => ({
+                ...prev,
+                activeThread: prev.activeThread?.id === threadId
+                  ? (data.thread || data || prev.activeThread)
+                  : prev.activeThread,
+              }));
+              return;
+            }
+          } catch {}
+          // 아직 작업 등록 전이거나 정보가 없으면 잠깐 대기 후 재확인
+          await new Promise(r => setTimeout(r, 1000));
+          continue;
+        }
+
+        // 서버가 아직 돌고 있으면 reconnect 스트림에 붙어 이어받는다.
+        try {
+          const resp = await fetch(`/api/threads/${threadId}/messages/reconnect`, {
+            headers: { "X-Session-Token": session.token },
+            signal: ctrl.signal,
+          });
+          if (resp.ok && resp.body && resp.headers.get("content-type")?.includes("text/event-stream")) {
+            await consume(resp.body.getReader());
+          } else {
+            await new Promise(r => setTimeout(r, 1000));
+          }
+        } catch (e) {
+          if (e.name === "AbortError") return;
+          await new Promise(r => setTimeout(r, 1000));  // reconnect도 끊김 → 재시도
+        }
+      }
+    };
+
+    try {
+      const response = await fetch(
+        `/api/threads/${activeThread.id}/messages/stream`,
+        {
           method: "POST",
-          body: JSON.stringify(notePayload),
-        });
-        setSession(prev => ({
-          ...prev,
-          threads: data.threads || prev.threads,
-          activeThread: prev.activeThread?.id === activeThread.id
-            ? (data.thread || prev.activeThread)
-            : prev.activeThread,
-        }));
-      } catch {
-        if (err.name !== "AbortError") console.error(err);
+          headers: {
+            "Content-Type": "application/json",
+            "X-Session-Token": session.token,
+          },
+          body: JSON.stringify({ content, model: selectedModel }),
+          signal: ctrl.signal,
+                },
+      );
+
+      if (!response.ok || !response.body) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+
+      await consume(response.body.getReader());
+
+      // done 이벤트 없이 스트림이 끝났으면(프록시가 조용히 끊음 등) 재접속으로 이어받는다.
+      if (!sawDone && !ctrl.signal.aborted) {
+        await resumeFromServer();
+      }
+    } catch (err) {
+      const isAbort = err.name === "AbortError";
+      const isHttp = typeof err.message === "string" && err.message.startsWith("HTTP");
+      // 네트워크 단절(HTTP 응답 자체가 아닌 fetch 실패)로 추정되면, 오류로 처리하기 전에
+      // 서버에서 계속 도는 작업에 재접속을 시도한다.
+      if (!isAbort && !isHttp) {
+        try { await resumeFromServer(); } catch {}
+      }
+      // 재접속으로도 답변을 못 받았을 때만(또는 중지/서버오류) note를 남긴다.
+      if (!sawDone) {
+        try {
+          const notePayload = isAbort
+            ? { content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }
+            : { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
+          const data = await api(session.token, `/api/threads/${threadId}/messages/note`, {
+            method: "POST",
+            body: JSON.stringify(notePayload),
+          });
+          setSession(prev => ({
+            ...prev,
+            threads: data.threads || prev.threads,
+            activeThread: prev.activeThread?.id === threadId
+              ? (data.thread || prev.activeThread)
+              : prev.activeThread,
+          }));
+        } catch {
+          if (err.name !== "AbortError") console.error(err);
+        }
       }
     } finally {
       const tid = activeThread.id;
