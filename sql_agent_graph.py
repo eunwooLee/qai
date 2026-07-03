@@ -2596,23 +2596,21 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     
     
     # Get API configuration based on model
-    if model == 'GaussO4' :
+    if model == 'GaussO4.1' :
         API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
-        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GAUSSO4.1")
         LLM_MODEL =  os.getenv("LLM_MODEL_GAUSSO4.1")
 
     elif model == 'Gemma4' :
         API_BASE_URL = os.getenv("API_BASE_URL_Gemma4")
-        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_Gemma4")
         LLM_MODEL =  os.getenv("LLM_MODEL_Gemma4")
-    
+
     else :
         API_BASE_URL = os.getenv("API_BASE_URL_GPT_OSS")
-        CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY_GPT_OSS")
         LLM_MODEL =  os.getenv("LLM_MODEL_GPT_OSS")
 
     USER_ID = os.getenv('USER_ID')
     SEND_SYSTEM_NAME = os.getenv('SEND_SYSTEM_NAME')
+    CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY")
 
     print(LLM_MODEL,API_BASE_URL)
     # Initialize LLM
@@ -2622,10 +2620,10 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         temperature=0.0,
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY,
-            'Send-System-Name': SEND_SYSTEM_NAME,
-            "User-Id": USER_ID,
-            "User-Type": USER_ID,
+            "x-dep-ticket": CREDENTIAL_KEY or "",
+            'Send-System-Name': SEND_SYSTEM_NAME or "",
+            "User-Id": USER_ID or "",
+            "User-Type": USER_ID or "",
             "Prompt-Msg-Id": str(uuid.uuid4()),
             "Completion-Msg-Id": str(uuid.uuid4()),
         }
@@ -2636,10 +2634,10 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         temperature=0.0,
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY,
-            'Send-System-Name': SEND_SYSTEM_NAME,
-            "User-Id": USER_ID,
-            "User-Type": USER_ID,
+            "x-dep-ticket": CREDENTIAL_KEY or "",
+            'Send-System-Name': SEND_SYSTEM_NAME or "",
+            "User-Id": USER_ID or "",
+            "User-Type": USER_ID or "",
             "Prompt-Msg-Id": str(uuid.uuid4()),
             "Completion-Msg-Id": str(uuid.uuid4()),
         }
