@@ -105,6 +105,68 @@ class _StreamSession:
 # thread_id -> active _StreamSession
 _active_sessions: dict[str, _StreamSession] = {}
 
+
+# =========================================================
+# 운영 진단(diagnostics) — 셸 접근 없이 로그만으로 원인 파악용
+#   [DIAG] 라인을 주기적으로 stdout에 남긴다.
+#   - loop_lag: 이벤트 루프가 얼마나 밀렸는지(동시성 블로킹 탐지)
+#   - mem: cgroup 메모리 사용률(OOM 근접 탐지)
+#   - active_streams: 동시에 열려있는 스트림 수
+# =========================================================
+import time as _time
+
+
+def _read_mem_ratio() -> str:
+    """cgroup v1/v2 메모리 사용률을 'used/limit (xx%)' 문자열로. 실패 시 'n/a'."""
+    pairs = [
+        ("/sys/fs/cgroup/memory/memory.usage_in_bytes",
+         "/sys/fs/cgroup/memory/memory.limit_in_bytes"),
+        ("/sys/fs/cgroup/memory.current",
+         "/sys/fs/cgroup/memory.max"),
+    ]
+    for usage_path, limit_path in pairs:
+        try:
+            if not os.path.exists(usage_path):
+                continue
+            with open(usage_path) as f:
+                used = int(f.read().strip())
+            with open(limit_path) as f:
+                raw = f.read().strip()
+            if raw == "max" or int(raw) > (1 << 60):
+                return f"{used/1024/1024:.0f}MB / (no limit)"
+            limit = int(raw)
+            return f"{used/1024/1024:.0f}MB / {limit/1024/1024:.0f}MB ({used/limit:.0%})"
+        except Exception:
+            continue
+    return "n/a"
+
+
+async def _diag_monitor() -> None:
+    """0.5초마다 루프 지연을 샘플링하고, ~10초마다 요약을 로그로 남긴다.
+    단발성 지연이 크면 즉시 경고를 찍는다."""
+    print(f"[DIAG] monitor started pid={os.getpid()}", flush=True)
+    tick = 0.5
+    max_lag = 0.0
+    count = 0
+    while True:
+        t0 = _time.monotonic()
+        await asyncio.sleep(tick)
+        lag = _time.monotonic() - t0 - tick
+        if lag > max_lag:
+            max_lag = lag
+        count += 1
+        # 단발 지연이 크면(루프가 그만큼 멈췄다는 뜻) 즉시 경고
+        if lag > 0.5:
+            print(f"[DIAG][WARN] event loop stalled ~{lag:.2f}s "
+                  f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
+        # 약 10초(20틱)마다 요약
+        if count >= 20:
+            print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
+                  f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
+            max_lag = 0.0
+            count = 0
+
+
 app = FastAPI(title="Q:AI")
 app.add_middleware(
     CORSMiddleware,
@@ -190,8 +252,12 @@ def _ui(user: dict) -> dict:
 
 
 @app.on_event("startup")
-def on_startup() -> None:
+async def on_startup() -> None:
     init_db()
+    # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
+    print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
+          f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
+    asyncio.create_task(_diag_monitor())
 
 
 @app.get("/")
