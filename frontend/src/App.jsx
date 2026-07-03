@@ -2276,7 +2276,7 @@ function AssistantStatus({ status }) {
           <span className="status-dot"></span>
           <span>
             {status.detail}
-            {status.latency_ms ? ` in ${status.latency_ms}s` : ""}
+            {status.model ? ` · ${status.model}` : ""}
           </span>
         </div>
       </div>
