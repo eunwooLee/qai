@@ -16,8 +16,10 @@ from sqlalchemy import text
 from db_connect import get_engine_eve
 
 
-def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+def now_kst() -> str:
+    # DB에는 한국시간(KST, +09:00) 기준으로 저장한다.
+    KST = timezone(timedelta(hours=9))
+    return datetime.now(KST).isoformat()
 
 
 @contextmanager
@@ -189,7 +191,7 @@ def ensure_demo_user() -> None:
             return
         conn.execute(
             text("INSERT INTO app_users (id, username, password, created_at) VALUES (:id, :u, :pw, :ca)"),
-            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": utc_now()},
+            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": now_kst()},
         )
 
 
@@ -226,7 +228,7 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
 
 
 def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> dict[str, Any]:
-    now = utc_now()
+    now = now_kst()
     with get_conn() as conn:
         row = conn.execute(
             text("SELECT id FROM app_users WHERE loginid = :lid"),
@@ -253,7 +255,7 @@ def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> d
 
 def create_session(user_id: str, sso_token: str | None = None) -> str:
     token = uuid.uuid4().hex
-    now = utc_now()
+    now = now_kst()
     with get_conn() as conn:
         conn.execute(
             text("INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (:t,:uid,:st,:ca,:ls)"),
@@ -283,7 +285,7 @@ def get_user_by_session(token: str | None) -> dict[str, Any] | None:
         if row:
             conn.execute(
                 text("UPDATE user_sessions SET last_seen_at = :ts WHERE token = :t"),
-                {"ts": utc_now(), "t": token},
+                {"ts": now_kst(), "t": token},
             )
     return row._asdict() if row else None
 
@@ -305,7 +307,7 @@ def create_thread(
     deptname: str = "",
 ) -> dict[str, Any]:
     thread_id = str(uuid.uuid4())
-    now = utc_now()
+    now = now_kst()
     with get_conn() as conn:
         conn.execute(
             text("""
@@ -353,7 +355,7 @@ def update_thread(
     if not fields:
         return get_thread(user_id, thread_id)
     fields.append("updated_at = :ua")
-    params["ua"] = utc_now()
+    params["ua"] = now_kst()
     params["tid"] = thread_id
     params["uid"] = user_id
     with get_conn() as conn:
@@ -479,7 +481,7 @@ def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
 
 
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
-    now = utc_now()
+    now = now_kst()
     if title:
         conn.execute(
             text("UPDATE chat_threads SET title = :title, last_preview = :lp, updated_at = :ua WHERE id = :tid"),
@@ -505,7 +507,7 @@ def append_message(
     deptname: str = "",
 ) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
-    created_at = utc_now()
+    created_at = now_kst()
     payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
 
     def _do():
@@ -552,7 +554,7 @@ def upsert_feedback(
     sabun: str = "",
     deptname: str = "",
 ) -> dict[str, Any]:
-    now = utc_now()
+    now = now_kst()
     with get_conn() as conn:
         ans_row = conn.execute(
             text("SELECT created_at, content FROM chat_messages WHERE id = :mid"),

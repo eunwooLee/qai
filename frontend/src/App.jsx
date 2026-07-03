@@ -187,18 +187,7 @@ function api(token, path, options = {}) {
 
 function formatDate(value) {
   if (!value) return "";
-  // 저장은 UTC 기준. 타임존 표기가 없는 값(naive)은 UTC로 간주하고,
-  // 항상 한국시간(Asia/Seoul)으로 표시한다.
-  let s = String(value).trim();
-  const hasTz = /([zZ])$|[+-]\d{2}:?\d{2}$/.test(s);
-  if (!hasTz) {
-    s = s.replace(" ", "T");
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) s = s + "Z";
-  }
-  const d = new Date(s);
-  if (isNaN(d.getTime())) return "";
-  return d.toLocaleString("ko-KR", {
-    timeZone: "Asia/Seoul",
+  return new Date(value).toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     hour: "numeric",
