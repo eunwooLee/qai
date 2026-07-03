@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -9,17 +8,18 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 
-from utils.json_encoder import SafeEncoder as _SafeEncoder
-
 from sqlalchemy import text
 
 from db_connect import get_engine_eve
+from utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
-def now_kst() -> str:
-    # DB에는 한국시간(KST, +09:00) 기준으로 저장한다.
-    KST = timezone(timedelta(hours=9))
-    return datetime.now(KST).isoformat()
+# DB에는 한국시간(KST, +09:00) 기준으로 저장한다.
+_KST = timezone(timedelta(hours=9))
+
+
+def utc_now() -> str:
+    return datetime.now(_KST).isoformat()
 
 
 @contextmanager
@@ -177,7 +177,6 @@ def init_db() -> None:
                 conn.execute(text(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {col_type}"))
                 conn.commit()
 
-    seed_demo_data()
     ensure_demo_user()
 
 
@@ -191,31 +190,10 @@ def ensure_demo_user() -> None:
             return
         conn.execute(
             text("INSERT INTO app_users (id, username, password, created_at) VALUES (:id, :u, :pw, :ca)"),
-            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": now_kst()},
+            {"id": str(uuid.uuid4()), "u": "admin", "pw": "admin123", "ca": utc_now()},
         )
 
 
-def seed_demo_data() -> None:
-    rows = [
-        ("Aster Retail", "Retail", "Seoul", 180000, "2026-04-17"),
-        ("Blue Harbor", "Logistics", "Busan", 420000, "2026-04-22"),
-        ("Cinder Labs", "Tech", "Pangyo", 950000, "2026-04-28"),
-        ("Dawn Foods", "Manufacturing", "Incheon", 315000, "2026-04-11"),
-        ("Ever Green", "Retail", "Daegu", 128000, "2026-04-19"),
-        ("Focal Point", "Finance", "Seoul", 670000, "2026-04-21"),
-        ("Golden Bell", "Education", "Daejeon", 87000, "2026-04-09"),
-        ("Helix Bio", "Healthcare", "Osong", 780000, "2026-04-24"),
-        ("Ion Works", "Manufacturing", "Ulsan", 510000, "2026-04-18"),
-        ("Jupiter Stay", "Hospitality", "Jeju", 155000, "2026-04-14"),
-    ]
-    with get_conn() as conn:
-        cnt = conn.execute(text("SELECT COUNT(*) AS cnt FROM customers")).fetchone().cnt
-        if cnt:
-            return
-        conn.execute(
-            text("INSERT INTO customers (name, segment, city, revenue, last_order_date) VALUES (:n, :s, :c, :r, :d)"),
-            [{"n": n, "s": s, "c": c, "r": r, "d": d} for n, s, c, r, d in rows],
-        )
 
 
 def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
@@ -228,7 +206,7 @@ def authenticate_user(username: str, password: str) -> dict[str, Any] | None:
 
 
 def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> dict[str, Any]:
-    now = now_kst()
+    now = utc_now()
     with get_conn() as conn:
         row = conn.execute(
             text("SELECT id FROM app_users WHERE loginid = :lid"),
@@ -255,7 +233,7 @@ def upsert_sso_user(loginid: str, username: str, sabun: str, deptname: str) -> d
 
 def create_session(user_id: str, sso_token: str | None = None) -> str:
     token = uuid.uuid4().hex
-    now = now_kst()
+    now = utc_now()
     with get_conn() as conn:
         conn.execute(
             text("INSERT INTO user_sessions (token, user_id, sso_token, created_at, last_seen_at) VALUES (:t,:uid,:st,:ca,:ls)"),
@@ -285,7 +263,7 @@ def get_user_by_session(token: str | None) -> dict[str, Any] | None:
         if row:
             conn.execute(
                 text("UPDATE user_sessions SET last_seen_at = :ts WHERE token = :t"),
-                {"ts": now_kst(), "t": token},
+                {"ts": utc_now(), "t": token},
             )
     return row._asdict() if row else None
 
@@ -307,7 +285,7 @@ def create_thread(
     deptname: str = "",
 ) -> dict[str, Any]:
     thread_id = str(uuid.uuid4())
-    now = now_kst()
+    now = utc_now()
     with get_conn() as conn:
         conn.execute(
             text("""
@@ -355,7 +333,7 @@ def update_thread(
     if not fields:
         return get_thread(user_id, thread_id)
     fields.append("updated_at = :ua")
-    params["ua"] = now_kst()
+    params["ua"] = utc_now()
     params["tid"] = thread_id
     params["uid"] = user_id
     with get_conn() as conn:
@@ -481,7 +459,7 @@ def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
 
 
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
-    now = now_kst()
+    now = utc_now()
     if title:
         conn.execute(
             text("UPDATE chat_threads SET title = :title, last_preview = :lp, updated_at = :ua WHERE id = :tid"),
@@ -507,9 +485,8 @@ def append_message(
     deptname: str = "",
 ) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
-    created_at = now_kst()
+    created_at = utc_now()
     payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
-
     def _do():
         with get_conn() as conn:
             conn.execute(
@@ -554,7 +531,7 @@ def upsert_feedback(
     sabun: str = "",
     deptname: str = "",
 ) -> dict[str, Any]:
-    now = now_kst()
+    now = utc_now()
     with get_conn() as conn:
         ans_row = conn.execute(
             text("SELECT created_at, content FROM chat_messages WHERE id = :mid"),
@@ -667,204 +644,3 @@ def search_customers(keyword: str = "", segment: str = "", city: str = "") -> li
             params,
         ).fetchall()
     return [row._asdict() for row in rows]
-
-
-def get_all_customers() -> list[dict[str, Any]]:
-    return search_customers()
-
-
-@dataclass
-class DemoResponse:
-    content: str
-    payload: dict[str, Any]
-
-
-def build_demo_response(message: str) -> DemoResponse:
-    text_msg = (message or "").strip()
-    lowered = text_msg.lower()
-
-    if any(keyword in lowered for keyword in ("chart", "trend", "12 month", "12-month", "enterprise")):
-        return build_trend_response(text_msg)
-    if any(keyword in lowered for keyword in ("search", "customer", "seoul", "tech", "retail", "finance")):
-        return build_customer_search_response(text_msg)
-    return build_segment_analysis_response(text_msg)
-
-
-def build_customer_search_response(message: str) -> DemoResponse:
-    keyword = ""
-    lowered = message.lower()
-    for token in ["seoul", "tech", "retail", "finance", "manufacturing", "busan"]:
-        if token in lowered:
-            keyword = token.title() if token != "tech" else "Tech"
-            break
-
-    rows = search_customers(keyword=keyword)
-    if not rows:
-        rows = get_all_customers()[:5]
-
-    sql = """SELECT id, name, segment, city, revenue, last_order_date
-FROM customers
-WHERE name LIKE :keyword OR city LIKE :keyword OR segment LIKE :keyword
-ORDER BY revenue DESC, name ASC;"""
-
-    payload = {
-        "kind": "table",
-        "status": {
-            "label": "Q:AI Search",
-            "detail": f"Customer search returned {len(rows)} rows",
-            "latency_ms": 126,
-        },
-        "sql": sql,
-        "table": {
-            "title": f"Customer Search Results ({len(rows)})",
-            "subtitle": f"Keyword: {keyword or 'all'}",
-            "columns": [
-                {"field": "name", "label": "Name"},
-                {"field": "segment", "label": "Segment"},
-                {"field": "city", "label": "City"},
-                {"field": "revenue", "label": "Revenue"},
-                {"field": "last_order_date", "label": "Last Order"},
-            ],
-            "rows": rows,
-            "csv_name": "customer_search_results.csv",
-        },
-        "insights": [
-            f"Top result by revenue is {rows[0]['name']}." if rows else "No direct matches were found.",
-            "Use the history rail on the left to reopen this search.",
-            "This card is persisted as structured JSON, not plain text, so the table re-renders exactly on resume.",
-        ],
-    }
-
-    return DemoResponse(
-        content="I searched the customer base and rebuilt the result table as a persistent history card.",
-        payload=payload,
-    )
-
-
-def build_segment_analysis_response(message: str) -> DemoResponse:
-    customers = get_all_customers()
-    grouped: dict[str, dict[str, Any]] = {}
-    segment_styles = {
-        "Tech": {"churn": 1.1, "growth": 14.2, "seats": 245},
-        "Healthcare": {"churn": 1.4, "growth": 10.6, "seats": 196},
-        "Finance": {"churn": 1.8, "growth": 8.2, "seats": 175},
-        "Manufacturing": {"churn": 2.7, "growth": 5.1, "seats": 212},
-        "Logistics": {"churn": 2.3, "growth": 6.8, "seats": 143},
-        "Retail": {"churn": 3.1, "growth": 4.3, "seats": 132},
-        "Education": {"churn": 2.2, "growth": 3.6, "seats": 88},
-        "Hospitality": {"churn": 4.4, "growth": -1.7, "seats": 74},
-    }
-
-    for row in customers:
-        data = grouped.setdefault(
-            row["segment"],
-            {
-                "segment_name": row["segment"],
-                "revenue_usd": 0,
-                "avg_churn": segment_styles[row["segment"]]["churn"],
-                "active_seats": 0,
-                "growth_mom": segment_styles[row["segment"]]["growth"],
-            },
-        )
-        data["revenue_usd"] += row["revenue"]
-        data["active_seats"] += segment_styles[row["segment"]]["seats"]
-
-    rows = sorted(grouped.values(), key=lambda item: item["revenue_usd"], reverse=True)
-    best = rows[0]
-    highest_churn = max(rows, key=lambda item: item["avg_churn"])
-
-    sql = """SELECT
-    segment,
-    SUM(revenue) AS revenue_usd,
-    AVG(churn_rate) AS avg_churn,
-    SUM(active_seats) AS active_seats,
-    AVG(growth_mom) AS growth_mom
-FROM curated_segment_performance
-WHERE quarter = '2026-Q2'
-GROUP BY segment
-ORDER BY revenue_usd DESC;"""
-
-    payload = {
-        "kind": "analysis",
-        "status": {
-            "label": "Q:AI Query Engine",
-            "detail": "Segment performance model generated successfully",
-            "latency_ms": 242,
-        },
-        "sql": sql,
-        "table": {
-            "title": "Customer Segment Performance",
-            "subtitle": "Q2 2026 analysis",
-            "columns": [
-                {"field": "segment_name", "label": "Segment Name"},
-                {"field": "revenue_usd", "label": "Revenue (USD)"},
-                {"field": "avg_churn", "label": "Churn Rate"},
-                {"field": "active_seats", "label": "Active Seats"},
-                {"field": "growth_mom", "label": "Growth MoM"},
-            ],
-            "rows": rows,
-            "csv_name": "segment_performance.csv",
-        },
-        "insights": [
-            f"{best['segment_name']} leads total revenue at ${best['revenue_usd']:,}.",
-            f"{highest_churn['segment_name']} shows the highest churn at {highest_churn['avg_churn']}%.",
-            "History preserves this SQL, table, and insight block together so reopened chats render exactly like the original response.",
-        ],
-    }
-
-    return DemoResponse(
-        content="I generated a segment-level performance breakdown with the SQL used, the ranked table, and a stored insight summary.",
-        payload=payload,
-    )
-
-
-def build_trend_response(message: str) -> DemoResponse:
-    today = datetime(2026, 9, 30, tzinfo=timezone.utc)
-    base = [420, 438, 451, 488, 512, 548, 576, 612, 645, 671, 702, 734]
-    labels: list[str] = []
-    actual: list[int] = []
-    forecast: list[int] = []
-
-    for index in range(12):
-        month = today - timedelta(days=(11 - index) * 30)
-        labels.append(month.strftime("%b"))
-        value = base[index]
-        actual.append(value)
-        projected = int(round(value * (1.035 + math.sin(index / 3) * 0.01), 0))
-        forecast.append(projected)
-
-    sql = """SELECT
-    DATE_TRUNC('month', event_date) AS month,
-    SUM(revenue) AS monthly_rev
-FROM analytics_warehouse.enterprise_billing
-WHERE event_date >= CURRENT_DATE - INTERVAL '12 months'
-GROUP BY 1
-ORDER BY 1 ASC;"""
-
-    payload = {
-        "kind": "chart",
-        "status": {
-            "label": "Q:AI Vision",
-            "detail": "Trend chart generated via forecast model",
-            "latency_ms": 188,
-        },
-        "sql": sql,
-        "chart": {
-            "title": "Enterprise Revenue Momentum",
-            "subtitle": "12-month trailing comparison",
-            "labels": labels,
-            "actual": actual,
-            "forecast": forecast,
-            "summary": "Revenue is projected to increase 11-14% next month based on the current renewal curve and recent upsell activity.",
-        },
-        "insights": [
-            "The most recent three months remain above the trailing six-month average.",
-            "Forecast bars are persisted in history as raw arrays, so reopening the thread restores the exact chart.",
-            "This layout mirrors the HTML concept more closely than Q:AI could without fighting the framework.",
-        ],
-    }
-
-    return DemoResponse(
-        content="I built a 12-month trend view with the generated SQL, a comparative chart, and a forecast summary.",
-        payload=payload,
-    )
