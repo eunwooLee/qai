@@ -118,6 +118,7 @@ def init_db() -> None:
             role VARCHAR(32) NOT NULL,
             content LONGTEXT NOT NULL,
             payload_json LONGTEXT,
+            model VARCHAR(64) NOT NULL DEFAULT '',
             created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (thread_id) REFERENCES chat_threads(id)
         ) CHARACTER SET utf8mb4
@@ -159,6 +160,7 @@ def init_db() -> None:
         ("chat_messages", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_messages", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_messages", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "model", "VARCHAR(64) NOT NULL DEFAULT ''"),
         ("message_feedback", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
@@ -487,16 +489,20 @@ def append_message(
     message_id = str(uuid.uuid4())
     created_at = utc_now()
     payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
+    # 답변 payload의 status.model에서 어떤 모델로 생성한 대화인지 추출해 별도 컬럼에도 저장
+    model = ""
+    if payload and isinstance(payload, dict):
+        model = ((payload.get("status") or {}).get("model") or "")
     def _do():
         with get_conn() as conn:
             conn.execute(
                 text("""
-                    INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, created_at)
-                    VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:ca)
+                    INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, model, created_at)
+                    VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:model,:ca)
                 """),
                 {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
                  "lid": loginid, "s": sabun, "d": deptname, "role": role,
-                 "content": content, "pj": payload_json, "ca": created_at},
+                 "content": content, "pj": payload_json, "model": model, "ca": created_at},
             )
             if role == "user":
                 cnt = conn.execute(
