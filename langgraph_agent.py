@@ -122,6 +122,7 @@ def _get_llm(model: str):
     llm = ChatOpenAI(
         base_url=API_BASE_URL,
         model=LLM_MODEL,
+        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),  # 게이트웨이 504 등 일시 오류 재시도
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={"x-dep-ticket": CREDENTIAL_KEY or "",
                         'Send-System-Name': SEND_SYSTEM_NAME or "",  # 전달받은 Send-System-Name
