@@ -2618,6 +2618,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
+        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),  # 게이트웨이 504 등 일시 오류 재시도
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY or "",
@@ -2632,6 +2633,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
+        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),  # 게이트웨이 504 등 일시 오류 재시도
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY or "",
