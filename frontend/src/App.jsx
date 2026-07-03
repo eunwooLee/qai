@@ -195,16 +195,6 @@ function formatDate(value) {
   });
 }
 
-// 내부 모델 식별자 → 화면 표시용 라벨
-const MODEL_LABELS = {
-  "GPT-OSS": "GPT-OSS 120B",
-  "GaussO4.1": "Gauss O4.1",
-  "Gemma4": "Gemma 4",
-};
-function modelLabel(m) {
-  return m ? (MODEL_LABELS[m] || m) : "";
-}
-
 function currency(value) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
@@ -2286,7 +2276,7 @@ function AssistantStatus({ status }) {
           <span className="status-dot"></span>
           <span>
             {status.detail}
-            {status.model ? ` · ${modelLabel(status.model)}` : ""}
+            {status.model ? ` · ${status.model}` : ""}
           </span>
         </div>
       </div>
