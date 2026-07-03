@@ -14,31 +14,50 @@ from langchain_core.callbacks import AsyncCallbackHandler
 SLOW_THRESHOLD_SEC = 60.0
 
 
+def _node_name(metadata, tags) -> str:
+    """LangGraph가 넘겨주는 metadata/tags에서 현재 노드 이름을 뽑는다."""
+    if isinstance(metadata, dict):
+        node = metadata.get("langgraph_node")
+        if node:
+            return str(node)
+    # fallback: tags에 노드 정보가 들어오는 경우
+    if tags:
+        for t in tags:
+            if isinstance(t, str) and t.startswith("graph:step:"):
+                return t
+    return "?"
+
+
 class LLMTimingHandler(AsyncCallbackHandler):
     def __init__(self) -> None:
-        self._starts: dict = {}
+        self._starts: dict = {}   # run_id -> (t0, node_name)
 
-    def _start(self, run_id) -> None:
-        self._starts[run_id] = time.monotonic()
+    def _start(self, run_id, metadata, tags) -> None:
+        self._starts[run_id] = (time.monotonic(), _node_name(metadata, tags))
 
-    async def on_llm_start(self, serialized, prompts, *, run_id=None, **kwargs):
-        self._start(run_id)
+    async def on_llm_start(self, serialized, prompts, *, run_id=None, metadata=None, tags=None, **kwargs):
+        self._start(run_id, metadata, tags)
 
-    async def on_chat_model_start(self, serialized, messages, *, run_id=None, **kwargs):
-        self._start(run_id)
+    async def on_chat_model_start(self, serialized, messages, *, run_id=None, metadata=None, tags=None, **kwargs):
+        self._start(run_id, metadata, tags)
 
     async def on_llm_end(self, response, *, run_id=None, **kwargs):
-        t0 = self._starts.pop(run_id, None)
-        if t0 is None:
+        entry = self._starts.pop(run_id, None)
+        if entry is None:
             return
+        t0, node = entry
         dt = time.monotonic() - t0
         tag = "[DIAG][LLM][WARN] slow" if dt >= SLOW_THRESHOLD_SEC else "[DIAG][LLM] ok"
-        print(f"{tag} {dt:.1f}s", flush=True)
+        print(f"{tag} node={node} {dt:.1f}s", flush=True)
 
     async def on_llm_error(self, error, *, run_id=None, **kwargs):
-        t0 = self._starts.pop(run_id, None)
-        dt = (time.monotonic() - t0) if t0 is not None else -1.0
-        print(f"[DIAG][LLM][ERROR] after {dt:.1f}s: {type(error).__name__}: {error}", flush=True)
+        entry = self._starts.pop(run_id, None)
+        if entry is not None:
+            t0, node = entry
+            dt = time.monotonic() - t0
+        else:
+            node, dt = "?", -1.0
+        print(f"[DIAG][LLM][ERROR] node={node} after {dt:.1f}s: {type(error).__name__}: {error}", flush=True)
 
 
 # 프로세스 전역 단일 핸들러
