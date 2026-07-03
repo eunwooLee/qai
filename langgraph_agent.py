@@ -123,10 +123,10 @@ def _get_llm(model: str):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
-        default_headers={"x-dep-ticket": CREDENTIAL_KEY,
-                        'Send-System-Name': SEND_SYSTEM_NAME,  # 전달받은 Send-System-Name
-                        "User-Id": USER_ID,
-                        "User-Type": USER_ID,  # 유저 AD ID
+        default_headers={"x-dep-ticket": CREDENTIAL_KEY or "",
+                        'Send-System-Name': SEND_SYSTEM_NAME or "",  # 전달받은 Send-System-Name
+                        "User-Id": USER_ID or "",
+                        "User-Type": USER_ID or "",  # 유저 AD ID
                         "Prompt-Msg-Id": str(uuid.uuid4()),
                         "Completion-Msg-Id": str(uuid.uuid4()),
                         }
