@@ -243,6 +243,54 @@ class CSVHistoryManager:
 
         return "\n\n---\n\n".join(sections)
 
+    def load_result_data_with_unique_values(
+        self, file_path: str, max_values: int = 50
+    ) -> Optional[Dict[str, List[str]]]:
+        """qai_result JSON 파일을 읽어 각 컬럼의 고유값 목록을 반환한다.
+
+        반환: {컬럼명: [고유값, ...]} (컬럼당 최대 max_values개) / 실패 시 None.
+        SQL agent가 이전 결과의 실제 값을 참고(값 그라운딩)하는 데 사용한다.
+        """
+        try:
+            p = Path(file_path)
+            if not p.exists():
+                print(f"[csv_history] load_result_data_with_unique_values: 파일 없음 {file_path}")
+                return None
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as e:
+            print(f"[csv_history] load_result_data_with_unique_values 오류 ({file_path}): {e}")
+            return None
+
+        tabs = data.get("tabs", []) if isinstance(data, dict) else []
+        result: Dict[str, List[str]] = {}
+        for tab in tabs:
+            cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
+            rows = tab.get("rows", [])
+            for c in cols:
+                uniques: List[str] = []
+                seen = set()
+                for r in rows:
+                    v = r.get(c) if isinstance(r, dict) else None
+                    if v is None:
+                        continue
+                    sv = str(v)
+                    if sv in seen:
+                        continue
+                    seen.add(sv)
+                    uniques.append(sv)
+                    if len(uniques) >= max_values:
+                        break
+                if not uniques:
+                    continue
+                # 같은 컬럼명이 여러 탭에 나오면 병합
+                if c in result:
+                    for sv in uniques:
+                        if sv not in result[c]:
+                            result[c].append(sv)
+                else:
+                    result[c] = uniques
+        return result
+
     def search_by_table(self, table_name: str, thread_id: str = "default") -> List[Dict]:
         history = self._load_history(thread_id)
         return [item for item in history if table_name.lower() in item.get("table_name", "").lower()]
