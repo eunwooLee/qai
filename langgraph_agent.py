@@ -760,6 +760,10 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+    if selected_paths:
+        print(f"[CSV_SELECT] 최종 선택 {len(selected_paths)}개 → 이전 결과 컨텍스트 주입 예정")
+    else:
+        print(f"[CSV_SELECT][WARN] 선택된 이전 결과 없음 → 이전 결과 없이 진행 (recall=Y 였지만 무효)")
     print(f"[csv_selector] 선택된 경로: {selected_paths}")
     return {"selected_csv_paths": selected_paths}
 

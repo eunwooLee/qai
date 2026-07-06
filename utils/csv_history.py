@@ -149,12 +149,25 @@ class CSVHistoryManager:
             f"관련 없으면 빈 배열 반환.\n"
             f"JSON 배열 형식으로 경로만 반환 (예: [\"/path/a.json\"]). 다른 텍스트 없이 JSON만 출력:"
         )
+        valid_paths = {rec.get("path") for rec in recent}
         try:
             result = await llm.ainvoke(prompt)
-            selected = json.loads(result.content.strip())
-            return selected if isinstance(selected, list) else []
+            raw = result.content.strip()
+            print(f"[CSV_SELECT] 후보 {len(recent)}개, LLM raw 반환: {raw[:300]}")
+            selected = json.loads(raw)
+            if not isinstance(selected, list):
+                print(f"[CSV_SELECT][WARN] JSON 배열 아님 → 무시")
+                return []
+            # LLM이 반환한 경로가 실제 히스토리 경로와 일치하는지 + 파일 존재 여부 검증
+            for p in selected:
+                in_hist = p in valid_paths
+                exists = os.path.exists(p) if isinstance(p, str) else False
+                print(f"[CSV_SELECT] 반환경로={p} | 히스토리매칭={in_hist} | 파일존재={exists}")
+                if not in_hist or not exists:
+                    print(f"[CSV_SELECT][WARN] 경로 불일치/파일없음 → 이전 결과 주입이 조용히 실패합니다")
+            return selected
         except Exception as e:
-            print(f"[csv_history] select_relevant_async 오류: {e}")
+            print(f"[CSV_SELECT][ERROR] select_relevant_async 오류: {e} | raw={getattr(locals().get('result', None), 'content', '')[:200]}")
             return []
 
     def select_relevant(
