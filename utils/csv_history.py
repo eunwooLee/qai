@@ -4,6 +4,7 @@ import os
 from datetime import datetime
 from typing import List, Dict, Optional
 from pathlib import Path
+from typing import Dict, List, Optional
 import pandas as pd
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 
@@ -35,22 +36,17 @@ class CSVHistoryManager:
         path = self._get_history_file(thread_id)
         path.write_text(json.dumps(history, ensure_ascii=False, cls=_SafeEncoder, indent=2), encoding="utf-8")
 
+    def remove_records_by_path(self, path: str, thread_id: str = "default"):
+        history = self._load_history(thread_id)
+        filtered = [r for r in history if r.get("path") != path]
+        if len(filtered) != len(history):
+            self._save_history(filtered, thread_id)
+
     def _ensure_history_file(self, thread_id: str):
         history_file = self._get_history_file(thread_id)
-        if not history_file.exists():
-            history_file.write_text(json.dumps([], ensure_ascii=False, cls=_SafeEncoder), encoding="utf-8")
-
-    def _build_history_text(self, recent: List[Dict]) -> str:
-        lines = []
-        for i, item in enumerate(recent):
-            lines.append(
-                f"[{i+1}] 경로: {item['path']}\n"
-                f"    테이블: {item.get('table_name', 'N/A')}\n"
-                f"    질문: {item.get('question', 'N/A')[:150]}\n"
-                f"    해석: {item.get('answer', 'N/A')[:200]}\n"
-                f"    SQL: {item.get('sql', '')[:200]}"
-            )
-        return "\n\n".join(lines)
+        if not os.path.exists(history_file):
+            with open(history_file, 'w', encoding='utf-8') as f:
+                json.dump([], f, ensure_ascii=False, cls=_SafeEncoder)
 
     # ── 공개 API ─────────────────────────────────────────────────────────────
 
@@ -93,6 +89,24 @@ class CSVHistoryManager:
         self._save_history(history, thread_id)
         return file_path
 
+
+    def _format_record(self, item: dict) -> dict:
+        base = {
+            "path":        item["path"],
+            "sql":         item.get("sql", ""),
+            "description": item.get("description", ""),
+            "table_name":  item.get("table_name", ""),
+            "timestamp":   item.get("timestamp", ""),
+            "question":    item.get("question", ""),
+            "answer":      item.get("answer", ""),
+        }
+        if "tabs_summary" in item:
+            base["tabs_summary"] = item["tabs_summary"]
+        else:
+            base["row_count"] = item.get("row_count")
+            base["columns"]   = item.get("columns", [])
+        return base
+
     def _format_record(self, item: dict) -> dict:
         base = {
             "path":        item["path"],
@@ -131,43 +145,58 @@ class CSVHistoryManager:
             self._save_history(trimmed, thread_id)
             print(f"[csv_history] 정리: {len(history)}개 → {len(trimmed)}개")
 
+    def _build_history_text(self, recent: List[Dict]) -> str:
+        lines = []
+        for i, item in enumerate(recent):
+            lines.append(
+                f"[{i+1}] 경로: {item['path']}\n"
+                f"    테이블: {item.get('table_name', 'N/A')}\n"
+                f"    질문: {item.get('question', 'N/A')[:150]}\n"
+                f"    해석: {item.get('answer', 'N/A')[:200]}\n"
+                f"    SQL: {item.get('sql', '')[:200]}"
+            )
+        return "\n\n".join(lines)
+
     async def select_relevant_async(
         self, question: str, top_n: int = 3, llm=None, thread_id: str = "default"
     ) -> List[str]:
         """async LLM(ainvoke)으로 관련 파일 경로 선택"""
         history = self._load_history(thread_id)
+
         if not history or llm is None:
             return []
 
         recent = history[-5:]
         history_text = self._build_history_text(recent)
+        valid_paths = {rec.get("path") for rec in recent}
 
         prompt = (
             f"현재 사용자 질문: {question}\n\n"
             f"이전 쿼리 히스토리 (최근 {len(recent)}개):\n{history_text}\n\n"
-            f"위 히스토리 중 현재 질문에 가장 관련 있는 항목의 '경로'를 최대 {top_n}개 선택하세요.\n"
+            f"위 히스토리 중 현재 질문에 가장 관련 있는 항목의 '경로'를 최대 {top_n}개 선택하세요. {top_n}개 이상 금지\n"
+            f"꼭 필요해 보이는 테이블만 선택하세요. (반드시 {top_n}개를 채워야 하는것은 아니다. 중요한 데이터만 뽑을수록 좋다.) \n"
             f"관련 없으면 빈 배열 반환.\n"
+            f"맥락이 구체화 되면서 마지막 결과만 다음 쿼리에 관련된 경우 마지막 데이터가 존재하는 경로 반환.\n"
             f"JSON 배열 형식으로 경로만 반환 (예: [\"/path/a.json\"]). 다른 텍스트 없이 JSON만 출력:"
         )
-        valid_paths = {rec.get("path") for rec in recent}
         try:
             result = await llm.ainvoke(prompt)
             raw = result.content.strip()
+            # [CSV_SELECT] 진단 로그: 이전 결과 선택이 조용히 실패하는지 추적
             print(f"[CSV_SELECT] 후보 {len(recent)}개, LLM raw 반환: {raw[:300]}")
             selected = json.loads(raw)
             if not isinstance(selected, list):
-                print(f"[CSV_SELECT][WARN] JSON 배열 아님 → 무시")
+                print("[CSV_SELECT][WARN] JSON 배열 아님 → 무시")
                 return []
-            # LLM이 반환한 경로가 실제 히스토리 경로와 일치하는지 + 파일 존재 여부 검증
             for p in selected:
                 in_hist = p in valid_paths
                 exists = os.path.exists(p) if isinstance(p, str) else False
                 print(f"[CSV_SELECT] 반환경로={p} | 히스토리매칭={in_hist} | 파일존재={exists}")
                 if not in_hist or not exists:
-                    print(f"[CSV_SELECT][WARN] 경로 불일치/파일없음 → 이전 결과 주입이 조용히 실패합니다")
+                    print("[CSV_SELECT][WARN] 경로 불일치/파일없음 → 이전 결과 주입이 조용히 실패합니다")
             return selected
         except Exception as e:
-            print(f"[CSV_SELECT][ERROR] select_relevant_async 오류: {e} | raw={getattr(locals().get('result', None), 'content', '')[:200]}")
+            print(f"[CSV_SELECT][ERROR] select_relevant_async 오류: {e}")
             return []
 
     def select_relevant(
@@ -186,21 +215,29 @@ class CSVHistoryManager:
             f"이전 쿼리 히스토리 (최근 {len(recent)}개):\n{history_text}\n\n"
             f"위 히스토리 중 현재 질문에 가장 관련 있는 항목의 '경로'를 최대 {top_n}개 선택하세요.\n"
             f"관련 없으면 빈 배열 반환.\n"
+            f"맥락이 구체화 되면서 마지막 결과만 다음 쿼리에 관련된 경우 마지막 데이터가 존재하는 경로 반환.\n"
             f"JSON 배열 형식으로 경로만 반환 (예: [\"/path/a.json\"]). 다른 텍스트 없이 JSON만 출력:"
         )
+
+
         try:
             result = llm.invoke(prompt)
             selected = json.loads(result.content.strip())
             return selected if isinstance(selected, list) else []
+
         except Exception as e:
             print(f"[csv_history] select_relevant 오류: {e}")
             return []
 
     def load_context_for_prompt(self, paths: List[str], max_rows: int = 10) -> str:
-        """선택된 파일 경로들에서 질문/답변/데이터 샘플을 읽어 LLM 주입용 컨텍스트 문자열로 반환"""
+        """
+        선택된 파일 경로들에서 질문/답변/데이터 샘플을 읽어
+        SQL Agent에 주입할 컨텍스트 문자열로 반환
+        """
         sections = []
         history_map = {}
 
+        # 모든 thread 파일에서 경로 → 기록 매핑 구축
         for hfile in self.history_dir.glob("thread_*.json"):
             try:
                 records = json.loads(hfile.read_text(encoding="utf-8"))
@@ -231,10 +268,15 @@ class CSVHistoryManager:
                     cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
                     sample = rows[:max_rows]
                     if sample:
+                        header = " | ".join(str(c) for c in cols)
+                        divider = " | ".join(["---"] * len(cols))
+                        body = "\n".join(
+                            " | ".join(str(r.get(c, "")) for c in cols)
+                            for r in sample
+                        )
                         section_lines.append(
                             f"**데이터 샘플 ({len(rows)}행 중 {len(sample)}행):**\n"
-                            + "| " + " | ".join(str(c) for c in cols) + " |\n"
-                            + "| " + " | ".join(["---"] * len(cols)) + " |\n"
+                            f"| {header} |\n| {divider} |\n"
                             + "\n".join(f"| {' | '.join(str(r.get(c,'')) for c in cols)} |" for r in sample)
                         )
                 sections.append("\n".join(section_lines))
@@ -243,69 +285,107 @@ class CSVHistoryManager:
 
         return "\n\n---\n\n".join(sections)
 
-    def load_result_data_with_unique_values(
-        self, file_path: str, max_values: int = 50
-    ) -> Optional[Dict[str, List[str]]]:
-        """qai_result JSON 파일을 읽어 각 컬럼의 고유값 목록을 반환한다.
-
-        반환: {컬럼명: [고유값, ...]} (컬럼당 최대 max_values개) / 실패 시 None.
-        SQL agent가 이전 결과의 실제 값을 참고(값 그라운딩)하는 데 사용한다.
-        """
-        try:
-            p = Path(file_path)
-            if not p.exists():
-                print(f"[csv_history] load_result_data_with_unique_values: 파일 없음 {file_path}")
-                return None
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"[csv_history] load_result_data_with_unique_values 오류 ({file_path}): {e}")
-            return None
-
-        tabs = data.get("tabs", []) if isinstance(data, dict) else []
-        result: Dict[str, List[str]] = {}
-        for tab in tabs:
-            cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
-            rows = tab.get("rows", [])
-            for c in cols:
-                uniques: List[str] = []
-                seen = set()
-                for r in rows:
-                    v = r.get(c) if isinstance(r, dict) else None
-                    if v is None:
-                        continue
-                    sv = str(v)
-                    if sv in seen:
-                        continue
-                    seen.add(sv)
-                    uniques.append(sv)
-                    if len(uniques) >= max_values:
-                        break
-                if not uniques:
-                    continue
-                # 같은 컬럼명이 여러 탭에 나오면 병합
-                if c in result:
-                    for sv in uniques:
-                        if sv not in result[c]:
-                            result[c].append(sv)
-                else:
-                    result[c] = uniques
-        return result
-
     def search_by_table(self, table_name: str, thread_id: str = "default") -> List[Dict]:
         history = self._load_history(thread_id)
         return [item for item in history if table_name.lower() in item.get("table_name", "").lower()]
-
-    def remove_records_by_path(self, path: str, thread_id: str = "default"):
-        history = self._load_history(thread_id)
-        filtered = [r for r in history if r.get("path") != path]
-        if len(filtered) != len(history):
-            self._save_history(filtered, thread_id)
 
     def clear_history(self, thread_id: str = "default"):
         self._save_history([], thread_id)
 
     def get_history_count(self, thread_id: str = "default") -> int:
         return len(self._load_history(thread_id))
+
+    def load_result_data(self, file_path: str) -> Optional[List[Dict]]:
+        """
+        주어진 파일 경로에서 langgraph 결과 데이터를 읽어옵니다.
+
+        Args:
+            file_path: qai_result 폴더 내의 JSON 파일 경로
+
+        Returns:
+            tabs 데이터 리스트, 파일이 없거나 읽기 실패 시 None
+        """
+        path = Path(file_path)
+        if not path.exists():
+            print(f"[csv_history] 파일이 존재하지 않습니다: {file_path}")
+            return None
+
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            tabs = data.get("tabs", [])
+            return tabs
+        except Exception as e:
+            print(f"[csv_history] 파일 읽기 오류 ({file_path}): {e}")
+            return None
+
+    def load_result_data_with_unique_values(self, file_path: str) -> Optional[Dict[str, List]]:
+        """
+        주어진 파일 경로에서 langgraph 결과 데이터를 읽어와 각 컬럼별 unique 값을 추출합니다.
+        테이블명은 제외하고 컬럼명만 키로 사용하며, 중복된 컬럼명은 unique 값을 병합합니다.
+
+        Args:
+            file_path: qai_result 폴더 내의 JSON 파일 경로
+
+        Returns:
+            {
+                "column1": [unique_values],
+                "column2": [unique_values],
+                "column3": [unique_values]
+            }
+            파일이 없거나 읽기 실패 시 None
+        """
+        path = Path(file_path)
+        if not path.exists():
+            print(f"[csv_history] 파일이 존재하지 않습니다: {file_path}")
+            return None
+
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            tabs = data.get("tabs", [])
+
+            result = {}
+            exclude_keywords = ['time', 'value', 'wafer', 'chip', 'index', 'count', 'cnt', 'qty',
+                                 'usl','lsl', 'ucl', 'lcl', 'spec_', 'range', 'target']
+            for tab in tabs:
+                columns = tab.get("columns", [])
+                rows = tab.get("rows", [])
+
+                # 각 컬럼의 unique 값 추출
+                for col in columns:
+                    field_name = col.get("field")
+                    if field_name:
+                        col_lower = field_name.lower()
+                        # Skip columns with excluded keywords
+                        if any(keyword in col_lower for keyword in exclude_keywords):
+                            continue
+                        # 해당 컬럼의 모든 값 추출
+                        values = [row.get(field_name) for row in rows if field_name in row]
+                        # None 값 제거하고 unique 값 추출
+                        unique_values = list(set(v for v in values if v is not None))
+
+                        # 중복 컬럼명인 경우 기존 값에 병합
+                        if field_name in result:
+                            existing_values = set(result[field_name])
+                            new_values = set(unique_values)
+                            merged_values = list(existing_values.union(new_values))
+                            # 정렬
+                            try:
+                                merged_values.sort()
+                            except TypeError:
+                                pass
+                            result[field_name] = merged_values
+                        else:
+                            # 정렬
+                            try:
+                                unique_values.sort()
+                            except TypeError:
+                                pass
+                            result[field_name] = unique_values
+
+            return result
+        except Exception as e:
+            print(f"[csv_history] 파일 읽기 오류 ({file_path}): {e}")
+            return None
 
 
 csv_manager = CSVHistoryManager()
