@@ -264,7 +264,7 @@ async def tool_agent(state: State) -> dict:
                     raw_data = result_data.get('raw_data')
 
     payload = {
-        "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed},
+        "status":   {"label": "Q:AI · Tool", "detail": f"Tool 활용 응답 · {elapsed}s", "latency_ms": elapsed, "model": state.get("model", "")},
         "insights": [answer],
         "cpk_ppk_raw_data": raw_data.to_dict(orient='records') if raw_data is not None and not raw_data.empty else None,
     }
@@ -363,7 +363,7 @@ async def sql_agent_wrapper(state):
             "answer":   error_answer,
             "sql":      final_sql,
             "payload":  {
-                "status":       {"label": "Q:AI · SQL Error", "detail": f"SQL 생성 중 오류 발생 · {elapsed}s", "latency_ms": elapsed},
+                "status":       {"label": "Q:AI · SQL Error", "detail": f"SQL 생성 중 오류 발생 · {elapsed}s", "latency_ms": elapsed, "model": model},
                 "insights":     [error_answer],
                 "sql":          final_sql,
                 "table":        None,
@@ -392,7 +392,7 @@ async def sql_agent_wrapper(state):
 
 
     payload = {
-        "status":    {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed},
+        "status":    {"label": "Q:AI · SQL", "detail": f"SQL 데이터 응답 · {elapsed}s", "latency_ms": elapsed, "model": model},
         "insights":  [last_sql_summary],
         "result_id": result_id,
         "sql": final_sql,
@@ -468,7 +468,7 @@ async def rag_agent(state):
 
     answer = response.content
     payload = {
-        "status": {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": f"문서 검색 완료 · {elapsed}s", "latency_ms": elapsed},
+        "status": {"label": f"Q:AI · {RAG_CONFIG[db_key]['name']}", "detail": f"문서 검색 완료 · {elapsed}s", "latency_ms": elapsed, "model": state.get("model", "")},
         "insights": [answer],
     }
     print(f'👌payload :{payload}')
@@ -514,7 +514,7 @@ async def normal_agent(state):
         answer = response.content
 
         payload = {
-            "status": {"label": "Q:AI · Conversation", "detail": f"일반 응답 · {elapsed}s", "latency_ms": elapsed},
+            "status": {"label": "Q:AI · Conversation", "detail": f"일반 응답 · {elapsed}s", "latency_ms": elapsed, "model": state.get("model", "")},
             "insights": [answer],
         }
 
@@ -639,7 +639,7 @@ async def aggregator(state):
     elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
     answer = final_response.content
     payload = {
-        "status": {"label": "Q:AI · Multi-Agent", "detail": f"다중 에이전트 통합 · {elapsed}s", "latency_ms": elapsed},
+        "status": {"label": "Q:AI · Multi-Agent", "detail": f"다중 에이전트 통합 · {elapsed}s", "latency_ms": elapsed, "model": state.get("model", "")},
         "insights": [answer],
         "sources": results,
     }

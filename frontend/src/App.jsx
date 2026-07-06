@@ -2276,7 +2276,7 @@ function AssistantStatus({ status }) {
           <span className="status-dot"></span>
           <span>
             {status.detail}
-            {status.latency_ms ? ` in ${status.latency_ms}s` : ""}
+            {status.model ? ` · ${status.model}` : ""}
           </span>
         </div>
       </div>
@@ -2698,10 +2698,10 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   );
 }
 
-function LoginOverlay({ error }) {
+function LoginOverlay({ error, onRetry }) {
   // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
   // 에러가 없으면 SSO 처리 중을 의미하므로 로딩 표시,
-  // 권한 없음 등 에러가 있으면 에러 메시지를 보여준다.
+  // 권한 없음/만료 등 에러가 있으면 에러 메시지와 다시 로그인 버튼을 보여준다.
   return (
     <div className="login-overlay">
       <div className="login-card">
@@ -2712,7 +2712,14 @@ function LoginOverlay({ error }) {
           <h3>Q:AI</h3>
         </div>
         {error ? (
-          <div className="login-error login-error--blocking">{error}</div>
+          <>
+            <div className="login-error login-error--blocking">{error}</div>
+            {onRetry ? (
+              <button type="button" className="login-retry" onClick={onRetry}>
+                다시 로그인
+              </button>
+            ) : null}
+          </>
         ) : (
           <div className="login-loading">
             <span className="login-spinner" />
@@ -3143,6 +3150,20 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setSession((prev) => ({ ...prev, user: null, threads: [], activeThread: null }));
   };
 
+  // 에러 오버레이(401/403)에서 "다시 로그인" 버튼 → SSO 로그인으로 재이동한다.
+  const retryLogin = () => {
+    setLoginError("");
+    sessionStorage.removeItem("qai_sso_redirecting");
+    const loginUrl = ssoLogoutUrlRef.current;
+    if (loginUrl) {
+      const redirect = encodeURIComponent(window.location.origin);
+      window.location.href = `${loginUrl}?furl=${redirect}`;
+      return;
+    }
+    // SSO URL이 없는 로컬/테스트 환경에서는 새로고침으로 재시도한다.
+    window.location.reload();
+  };
+
   const createThread = async () => {
     const data = await api(session.token, "/api/threads", { method: "POST" });
     setComposerValue("");
@@ -3458,7 +3479,7 @@ const deleteThread = async (threadId) => {
   // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고,
   // SSO에서 막 돌아온 직후(처리 중)에는 로딩 표시 없이 빈 화면만 유지하다가 바로 메인으로 넘어간다.
   if (!session.token) {
-    if (loginError) return <LoginOverlay error={loginError} />;
+    if (loginError) return <LoginOverlay error={loginError} onRetry={retryLogin} />;
     const returningFromSso = new URLSearchParams(window.location.search).has("token");
     return returningFromSso ? null : <LoginOverlay error="" />;
   }

@@ -1966,6 +1966,24 @@ tbody tr:last-child td {
   white-space: pre-line;
 }
 
+.login-retry {
+  margin-top: 14px;
+  width: 100%;
+  padding: 13px 18px;
+  border: none;
+  border-radius: 16px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.15s ease;
+}
+
+.login-retry:hover {
+  filter: brightness(1.06);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
