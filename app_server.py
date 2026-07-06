@@ -707,7 +707,12 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
 
     tabs = []
     for meta, df in zip(meta_tabs, dfs):
-        preview = df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else []
+        # NaN/Infinity는 JSON 직렬화(allow_nan=False)에서 500을 유발하므로 None으로 정리
+        prev_df = df.iloc[:PREVIEW_LIMIT]
+        preview = (
+            prev_df.replace({float("inf"): None, float("-inf"): None}).where(prev_df.notna(), None).to_dict(orient="records")
+            if not prev_df.empty else []
+        )
         tabs.append({
             "title":      meta["title"],
             "columns":    meta["columns"],
