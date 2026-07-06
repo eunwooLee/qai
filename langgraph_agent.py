@@ -51,6 +51,7 @@ NODE_LABELS = {
     "multi_agent":   ("account_tree",  "다중 에이전트 실행 중"),
     "aggregator":    ("merge",         "결과 통합 중"),
     "composer":      ("edit_note",     "답변 정리 중"),
+    "clarify":       ("help",          "확인 중"),
     "agent":         ("psychology",    "LLM 추론 중"),
     "tools":         ("handyman",      "도구 실행 중"),
     # SQL Agent 내부 노드 (asyncio.Queue로 흘려들어오는 progress 이벤트)
@@ -94,6 +95,7 @@ class State(TypedDict, total=False):
     schema_context:      Optional[str]
     use_previous_result: bool | None
     recall_route:        Optional[str]
+    clarify_question:    Optional[str]
     selected_csv_paths:  Optional[List[str]]
     thread_id:           str | None
     tool_calls:          Optional[list]
@@ -692,7 +694,7 @@ main_router = (ChatPromptTemplate.from_template(
 
 recall_router_prompt = (ChatPromptTemplate.from_template(
 """
-사용자 질문과 직전 대화를 분석해, 아래 3가지 중 하나로 분류하라.
+사용자 질문과 직전 대화를 분석해, 아래 4가지 중 하나로 분류하라.
 
 [TEXT] 이전 "답변 내용(텍스트)"에 이미 답이 들어 있어, 새 데이터 조회 없이 답할 수 있는 경우
 - 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
@@ -704,14 +706,22 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 
 [NEW] 이전 결과와 무관한 완전히 새로운 독립 질문
 
+[ASK] 위 셋 중 어느 것인지 "정말로" 애매해서, 추측하면 엉뚱한 답이 나갈 위험이 큰 경우에만
+- 예: "상위 5개만" → 이미 나온 결과에서 그대로 보여달라는 건지(TEXT), 전체를 새로 정렬·조회하라는 건지(DATA) 불명확
+- 예: 어떤 이전 결과를 가리키는지 모호할 때
+- **주의: ASK는 최소한으로.** 웬만하면 TEXT/DATA/NEW 중 하나로 판단하고, 정말 갈리는 소수 경우에만 ASK.
+
 판단 팁:
 - 답이 이미 이전 답변 글에 쓰여 있으면 → TEXT
 - 이전 걸 가져다 새로 조회/추출/정렬/필터/비교해야 하면 → DATA
 - 이전과 상관없으면 → NEW
+- 셋이 진짜 안 갈리면 → ASK
+
+아래 형식으로만 답하라(다른 말 없이):
+분류: <TEXT|DATA|NEW|ASK>
+확인질문: <ASK인 경우에만, 사용자에게 되물을 짧고 구체적인 한 문장. 아니면 빈칸>
 
 질문: {q}
-
-답변 (TEXT, DATA, NEW 중 하나만):
 """
 ) | router_llm)
 
@@ -724,28 +734,52 @@ async def recall_router_node(state):
     print(state["messages"])
     question = state["messages"][-1].content
 
+    clarify_question = ""
     try:
         response = await recall_router_prompt.ainvoke({"q": question})
-        recall = response.content.strip().upper()
+        raw = response.content.strip()
+        up = raw.upper()
 
-        # TEXT / DATA / NEW 3-way 분류
-        if "TEXT" in recall:
+        # TEXT / DATA / NEW / ASK 4-way 분류 (ASK를 먼저 체크)
+        if "ASK" in up:
+            recall_route = "ask"     # 애매 → 되묻기(clarify)
+            for line in raw.splitlines():
+                if "확인질문" in line:
+                    clarify_question = line.split(":", 1)[-1].strip()
+                    break
+            if not clarify_question:
+                clarify_question = "방금 결과에서 바로 보여드릴까요, 아니면 새로 조회해 드릴까요?"
+        elif "TEXT" in up:
             recall_route = "text"    # 이전 답변 텍스트에 답 있음 → normal 즉답
-        elif "DATA" in recall:
+        elif "DATA" in up:
             recall_route = "data"    # 이전 데이터로 새 작업 → csv 컨텍스트 + SQL/Tool
         else:
             recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
-        print(f"[RECALL] 질문: {question[:50]}... → 응답: '{recall}' → {recall_route.upper()}")
+        print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
+              + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
     except Exception as e:
         print(f"[RECALL] 오류: {e}")
         recall_route = "new"  # 오류 시 새 질문으로 처리
 
     return {
         "recall_route": recall_route,
+        "clarify_question": clarify_question,
         # 하위 호환: DATA일 때만 이전 결과 컨텍스트 주입(sql/tool agent가 참조)
         "use_previous_result": recall_route == "data",
     }
+
+
+async def clarify_node(state):
+    """애매한 참조 질문에 대해, 추측하지 않고 사용자에게 되묻고 턴을 종료한다.
+    사용자가 답하면 다음 턴에서 그 내용을 포함해 다시 분류된다."""
+    q = state.get("clarify_question") or "말씀을 조금 더 구체적으로 해주시겠어요?"
+    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+    payload = {
+        "status": {"label": "Q:AI · 확인", "detail": f"확인 필요 · {elapsed}s", "model": state.get("model", "")},
+        "insights": [q],
+    }
+    return {"answer": q, "payload": payload}
 
 async def csv_selector(state: State) -> dict:
     question  = state["messages"][-1].content
@@ -781,6 +815,8 @@ def should_use_csv(state):
     - new  → 새 독립 질문 → 일반 라우팅
     """
     rr = state.get("recall_route", "new")
+    if rr == "ask":
+        return "clarify"
     if rr == "text":
         return "normal"
     if rr == "data":
@@ -966,21 +1002,25 @@ def _build_graph():
     graph.add_node("multi_agent", multi_agent_executor)
     graph.add_node("aggregator", aggregator)
     graph.add_node("composer", composer_node)  # 공통 최종 답변 정리 노드
+    graph.add_node("clarify", clarify_node)    # 애매할 때 되묻는 노드
 
     # 진입점: recall_router 에서 시작
     graph.set_entry_point("recall_router")
 
-    # 조건부 분기 (recall 3-way):
-    #  text → normal 직행(이전 답변 텍스트로 즉답) / data → csv_selector / new → route
+    # 조건부 분기 (recall 4-way):
+    #  ask → clarify(되묻고 종료) / text → normal 직행 / data → csv_selector / new → route
     graph.add_conditional_edges(
         "recall_router",
         should_use_csv,
         {
+            "clarify": "clarify",
             "normal": "normal",
             "csv_selector": "csv_selector",
             "route": "route",
         }
     )
+    # 되물음 → 턴 종료 (사용자 답변은 다음 턴에서 재분류)
+    graph.add_edge("clarify", END)
 
     # CSV 선택 후 라우팅으로
     graph.add_edge("csv_selector", "route")
