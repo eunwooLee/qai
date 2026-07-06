@@ -50,6 +50,7 @@ NODE_LABELS = {
     "normal":        ("chat",          "답변 생성 중"),
     "multi_agent":   ("account_tree",  "다중 에이전트 실행 중"),
     "aggregator":    ("merge",         "결과 통합 중"),
+    "composer":      ("edit_note",     "답변 정리 중"),
     "agent":         ("psychology",    "LLM 추론 중"),
     "tools":         ("handyman",      "도구 실행 중"),
     # SQL Agent 내부 노드 (asyncio.Queue로 흘려들어오는 progress 이벤트)
@@ -858,6 +859,77 @@ async def multi_agent_executor(state):
 # ── 메인 그래프 ───────────────────────────────────────────────────────────────
 
 
+# ── Answer Composer ───────────────────────────────────────────────────────────
+# 전문 에이전트(SQL/Tool/RAG)가 만든 raw 결과를 대화 맥락에 맞춰 사람 말처럼 정리하는
+# 공통 최종 노드. 표/데이터(payload.result_id/sql 등)는 보존하고 자연어 텍스트만 재작성한다.
+COMPOSER_SYSTEM_PROMPT = (
+    "너는 Q:AI의 최종 답변 정리 담당(Answer Composer)이다.\n"
+    "전문 에이전트(SQL/Tool/RAG)가 만든 결과와 대화 맥락을 받아, 품질팀 실무자가 읽기 좋게 "
+    "한국어로 자연스럽고 간결하게 정리한다.\n\n"
+    "규칙:\n"
+    "- 핵심 결론을 먼저 말하고, 그다음 근거/수치를 짚는다.\n"
+    "- 제공된 결과에 없는 내용을 지어내지 않는다(표/수치는 주어진 것만 사용).\n"
+    "- 표·데이터는 화면에 따로 표시되므로 그대로 나열하지 말고 해석·요약한다.\n"
+    "- 가정이나 불확실한 점이 있으면 짧게 한 줄 caveat로 밝힌다.\n"
+    "- 이전 대화 맥락이 있으면 자연스럽게 이어서 답한다.\n"
+    "- 과장/사족 없이, 실무자가 바로 이해할 수 있게 쓴다."
+)
+
+
+async def composer_node(state):
+    """Answer Composer: 전문 에이전트 결과를 자연어로 최종 정리. payload 데이터는 보존."""
+    answer = state.get("answer")
+    payload = state.get("payload") or {}
+
+    # 에러이거나 정리할 답이 없으면 그대로 통과(불필요한 LLM 호출·에러 왜곡 방지)
+    if state.get("error") or not answer:
+        return {}
+
+    # 현재 질문과 이전 대화 맥락 추출
+    question = ""
+    for m in reversed(state.get("messages", [])):
+        if isinstance(m, HumanMessage):
+            question = m.content
+            break
+
+    history_msgs = [m for m in state.get("messages", []) if isinstance(m, (HumanMessage, AIMessage))]
+    # 마지막 항목(방금 전문 에이전트가 넣은 raw 답)은 아래 raw로 따로 주므로 맥락에선 제외
+    context_lines = []
+    for m in history_msgs[-7:-1]:
+        role = "사용자" if isinstance(m, HumanMessage) else "assistant"
+        context_lines.append(f"{role}: {str(m.content)[:500]}")
+    context = "\n".join(context_lines)
+
+    sql = payload.get("sql", "")
+    user_prompt = (
+        f"[사용자 질문]\n{question}\n\n"
+        f"[이전 대화 맥락]\n{context or '(없음)'}\n\n"
+        f"[전문 에이전트가 만든 결과(raw)]\n{answer}"
+    )
+    if sql:
+        user_prompt += f"\n\n[참고: 실행된 SQL]\n{sql}"
+    user_prompt += "\n\n위 결과를 사용자 질문과 맥락에 맞게 자연스럽게 정리해 최종 답변만 출력하세요."
+
+    llm = _get_llm(state.get("model", ""))
+    try:
+        response = await llm.ainvoke([
+            SystemMessage(content=COMPOSER_SYSTEM_PROMPT),
+            HumanMessage(content=user_prompt),
+        ])
+        composed = (response.content or "").strip()
+    except Exception as e:
+        print(f"[composer] error: {e}")
+        return {}  # 실패 시 전문 에이전트 원본 답변을 그대로 유지
+
+    if not composed:
+        return {}
+
+    # 데이터(payload)는 보존하고 자연어 텍스트만 교체
+    new_payload = dict(payload)
+    new_payload["insights"] = [composed]
+    return {"answer": composed, "payload": new_payload}
+
+
 def _build_graph():
     graph = StateGraph(State)
     # 노드 추가
@@ -870,6 +942,7 @@ def _build_graph():
     graph.add_node("normal", normal_app)
     graph.add_node("multi_agent", multi_agent_executor)
     graph.add_node("aggregator", aggregator)
+    graph.add_node("composer", composer_node)  # 공통 최종 답변 정리 노드
 
     # 진입점: recall_router 에서 시작
     graph.set_entry_point("recall_router")
@@ -900,11 +973,15 @@ def _build_graph():
         }
     )
 
-    # 단일 에이전트는 바로 종료
-    for n in ["tool", "sql", "rag", "normal"]:
-        graph.add_edge(n, END)
+    # 데이터 계열 에이전트(tool/sql/rag)는 Composer를 거쳐 자연어로 정리 후 종료
+    for n in ["tool", "sql", "rag"]:
+        graph.add_edge(n, "composer")
+    graph.add_edge("composer", END)
 
-    # 다중 에이전트는 결과를 합친 후 종료
+    # normal(일반 대화)은 이미 대화체이므로 Composer를 건너뛰고 바로 종료
+    graph.add_edge("normal", END)
+
+    # 다중 에이전트는 결과를 합친 후 종료 (현재 비활성 경로)
     graph.add_edge("multi_agent", "aggregator")
     graph.add_edge("aggregator", END)
 
