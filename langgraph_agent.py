@@ -93,6 +93,7 @@ class State(TypedDict, total=False):
     skill:               Optional[List[str]]
     schema_context:      Optional[str]
     use_previous_result: bool | None
+    recall_route:        Optional[str]
     selected_csv_paths:  Optional[List[str]]
     thread_id:           str | None
     tool_calls:          Optional[list]
@@ -691,22 +692,26 @@ main_router = (ChatPromptTemplate.from_template(
 
 recall_router_prompt = (ChatPromptTemplate.from_template(
 """
-사용자 질문을 분석하여 이전 쿼리 결과 (테이블/CSV) 가 필요한지 판단하라.
+사용자 질문과 직전 대화를 분석해, 아래 3가지 중 하나로 분류하라.
 
-[Y 라고 판단하는 경우]
-- "이어서", "그 중에서", "위 결과에서" 등 참조 표현
-- "정렬만 다시", "필터링해서", "추출해서" 등 재가공 요청
-- "비교해줘", "차이점이 뭐야", "변화량이 얼마야" 등 비교 분석
-- "1 위만", "상위 10 개만", "조건에 맞는 것만" 등 추가 필터링
+[TEXT] 이전 "답변 내용(텍스트)"에 이미 답이 들어 있어, 새 데이터 조회 없이 답할 수 있는 경우
+- 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
+- 이전 답변을 참조·확인·요약·재설명하는 질문 (새 계산/조회 불필요)
 
-[N 라고 판단하는 경우]
-- 완전히 새로운 주제
-- 독립적인 조회 요청
-- 이전 결과와 무관한 질문
+[DATA] 이전 결과의 값/데이터를 재료로 "새로운 조회·추출·재가공"이 필요한 경우
+- 예: "그 값들로 추가 데이터 뽑아줘", "위 lot들 알람 이력 조회해줘", "첫 번째 값으로 다시 검색"
+- "이어서", "그 중에서", "위 결과로", "필터링해서", "상위 10개만" 등 참조 + 새 작업
+
+[NEW] 이전 결과와 무관한 완전히 새로운 독립 질문
+
+판단 팁:
+- 답이 이미 이전 답변 글에 쓰여 있으면 → TEXT
+- 이전 걸 가져다 새로 조회/추출/정렬/필터/비교해야 하면 → DATA
+- 이전과 상관없으면 → NEW
 
 질문: {q}
 
-답변 (Y 또는 N 만):
+답변 (TEXT, DATA, NEW 중 하나만):
 """
 ) | router_llm)
 
@@ -723,22 +728,23 @@ async def recall_router_node(state):
         response = await recall_router_prompt.ainvoke({"q": question})
         recall = response.content.strip().upper()
 
-        # Y/N 만 추출 (추가 텍스트 제거)
-        if "Y" in recall and "N" not in recall:
-            use_previous = True
-        elif "N" in recall and "Y" not in recall:
-            use_previous = False
+        # TEXT / DATA / NEW 3-way 분류
+        if "TEXT" in recall:
+            recall_route = "text"    # 이전 답변 텍스트에 답 있음 → normal 즉답
+        elif "DATA" in recall:
+            recall_route = "data"    # 이전 데이터로 새 작업 → csv 컨텍스트 + SQL/Tool
         else:
-            # 기본값: N 으로 처리
-            use_previous = False
+            recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
-        print(f"[recall_router] 질문: {question[:50]}... → 응답: '{recall}' → {'Y (이전 결과 사용)' if use_previous else 'N (새로운 조회)'}")
+        print(f"[RECALL] 질문: {question[:50]}... → 응답: '{recall}' → {recall_route.upper()}")
     except Exception as e:
-        print(f"[recall_router] 오류: {e}")
-        use_previous = False  # 오류 시 기본값
+        print(f"[RECALL] 오류: {e}")
+        recall_route = "new"  # 오류 시 새 질문으로 처리
 
     return {
-        "use_previous_result": use_previous
+        "recall_route": recall_route,
+        # 하위 호환: DATA일 때만 이전 결과 컨텍스트 주입(sql/tool agent가 참조)
+        "use_previous_result": recall_route == "data",
     }
 
 async def csv_selector(state: State) -> dict:
@@ -769,8 +775,17 @@ async def csv_selector(state: State) -> dict:
 
 
 def should_use_csv(state):
-    """조건부 라우팅: 이전 결과 사용 여부로 분기"""
-    return "csv_selector" if state.get("use_previous_result") else "route"
+    """recall 3-way 분기:
+    - text → 이전 답변 텍스트로 답 가능 → normal 직행(새 조회 없음)
+    - data → 이전 데이터로 새 작업 → csv_selector로 컨텍스트 로드 후 라우팅
+    - new  → 새 독립 질문 → 일반 라우팅
+    """
+    rr = state.get("recall_route", "new")
+    if rr == "text":
+        return "normal"
+    if rr == "data":
+        return "csv_selector"
+    return "route"
 
 async def route(state):
     """라우터: 질문에 따라 적절한 에이전트 (들) 로 라우팅"""
@@ -955,13 +970,15 @@ def _build_graph():
     # 진입점: recall_router 에서 시작
     graph.set_entry_point("recall_router")
 
-    # 조건부 분기: 이전 결과 사용 여부에 따라 CSV 선택 또는 바로 라우팅
+    # 조건부 분기 (recall 3-way):
+    #  text → normal 직행(이전 답변 텍스트로 즉답) / data → csv_selector / new → route
     graph.add_conditional_edges(
         "recall_router",
         should_use_csv,
         {
-            "csv_selector": "csv_selector",  # Y: CSV 선택 후 route
-            "route": "route"                 # N: 바로 라우팅
+            "normal": "normal",
+            "csv_selector": "csv_selector",
+            "route": "route",
         }
     )
 
