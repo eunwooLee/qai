@@ -38,6 +38,7 @@ from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
+from utils.domain_context import common_context, capabilities
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -199,7 +200,7 @@ async def tool_agent(state: State) -> dict:
 
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
-        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
+        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL + "\n\n" + common_context()))
 
     # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
     use_previous       = state.get("use_previous_result", False)
@@ -460,7 +461,7 @@ async def rag_agent(state):
 
     # 최종 답변
     response = await llm.ainvoke([
-        SystemMessage(content=f"너는 {RAG_CONFIG[db_key]['name']} 전문가다. 아래 문서만 보고 한국어로 정확히 답해."),
+        SystemMessage(content=f"너는 {RAG_CONFIG[db_key]['name']} 전문가다. 아래 문서만 보고 한국어로 정확히 답해.\n\n" + common_context()),
         HumanMessage(content=q),
         SystemMessage(content=f"참고 문서:\n{context}")
     ])
@@ -494,10 +495,18 @@ async def normal_agent(state):
     messages = list(state["messages"])  # 🔥 복사
 
     # ✅ SystemMessage는 처음에만
+    #    normal은 "사용법/가능한 데이터/뭘 할 수 있어" 류 안내 질문도 담당하므로
+    #    기능·데이터 안내(capabilities)와 공통 그라운딩 규칙을 함께 준다.
     if not any(isinstance(m, SystemMessage) for m in messages):
-        messages.insert(0, SystemMessage(
-            content="너는 친절하고 재치 있는 한국어 AI 어시스턴트야. 자연스럽게 대화하고, 3문장 이상으로 답변해."
-        ))
+        _sys = (
+            "너는 친절하고 재치 있는 한국어 AI 어시스턴트야. 자연스럽게 대화하고, 3문장 이상으로 답변해.\n"
+            "Q:AI의 기능·사용법·가능한 데이터에 대한 질문이면 아래 안내 내용을 근거로 정확히 답해.\n\n"
+            + common_context()
+        )
+        _cap = capabilities()
+        if _cap:
+            _sys += "\n\n" + _cap
+        messages.insert(0, SystemMessage(content=_sys))
     llm = _get_llm(state.get("model", ""))
 
     try:
@@ -684,6 +693,7 @@ main_router = (ChatPromptTemplate.from_template(
 [normal] - 다음 경우에 선택:
 - 일반 대화
 - 날씨, 뉴스, 시사 등 웹 검색 필요한 질문
+- Q:AI 사용법·기능·"뭘 할 수 있어"·"어떤 데이터/테이블이 있어" 등 안내성 질문
 - 위 카테고리에 속하지 않는 모든 질문
 
 질문: {q}
