@@ -105,8 +105,8 @@ Response
 |---|---|---|
 | **0. 설계 문서화** | 이 문서 | ✅ |
 | **A. 답변 품질(턴)** | Answer Composer (⑥⑧) | ✅ 닫음 (tool/sql/rag → composer, SQL/표 중복·가짜 caveat 방지) |
-| **B. 후속대화 / 이전결과 흐름** | B-1 "가진 데이터 vs 새 조회" 라우팅(①) · B-2 recall 정확도 · B-3 clarify(②③) | ⬅ **다음** |
-| **C. 값 그라운딩** | 스노우→SNOW (④, `load_result_data_with_unique_values`가 재료) | ⬜ |
+| **B. 후속대화 / 이전결과 흐름** | B-1 3-way 라우팅(TEXT/DATA/NEW, ①) · B-2 분류 정확도 관찰·튜닝(상시) · B-3 clarify(ASK, ②③) | ✅ 닫음 (specialist가 컨텍스트로 자기교정까지 확인) |
+| **C. 값 그라운딩** | 스노우→SNOW (④, `load_result_data_with_unique_values`가 재료) | ⬅ **다음** |
 | **D. 앞단 Triage/Chat 승격 + 공통 Validator** | ①⑦⑤ (route를 대화형으로) | ⬜ (마지막, 큰 리팩터) |
 
 ### 테마 B 상세 (다음 작업)
