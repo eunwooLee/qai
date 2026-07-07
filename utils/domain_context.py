@@ -23,6 +23,51 @@ GROUNDING_RULE = """[값 해석·그라운딩 공통 규칙]
 
 
 @lru_cache(maxsize=1)
+def glossary_map() -> dict:
+    """docs/domain_glossary.md의 표에서 '표현 → 코드' 매핑을 파싱한다.
+    코드가 짧고 공백 없는 진짜 코드형(SNOW, NXT 등)만 대상으로 한다."""
+    p = _BASE / "docs" / "domain_glossary.md"
+    mapping: dict[str, str] = {}
+    try:
+        for line in p.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 2:
+                continue
+            term, code = cells[0], cells[1]
+            if not term or not code:
+                continue
+            # 표 헤더 행 제외
+            _hdr = {"표현", "의미", "코드", "비고", "사용자 표현(발음·약칭)", "실제 값/코드"}
+            if term in _hdr or code in _hdr or "표현" in term:
+                continue
+            # 구분선/설명형(공백·슬래시 포함) 제외 → 코드형만
+            if set(code) <= set("-: "):
+                continue
+            if " " in code or "/" in code or len(code) > 24:
+                continue
+            mapping[term] = code
+    except Exception:
+        pass
+    return mapping
+
+
+def apply_grounding(text: str) -> str:
+    """질문에 용어집 매핑을 주석 형태로 반영한다.
+    예: "스노우 제품" → "SNOW(스노우) 제품". 매핑이 없거나 이미 코드가 있으면 그대로.
+    (LLM 없이 코드로 확정 처리 → 정확·무비용, 앞단 1곳에서 그라운딩 소유)"""
+    if not text:
+        return text
+    out = text
+    for term, code in glossary_map().items():
+        if term and term in out and code not in out:
+            out = out.replace(term, f"{code}({term})")
+    return out
+
+
+@lru_cache(maxsize=1)
 def load_glossary() -> str:
     """docs/domain_glossary.md (사내 표현 → 실제 코드 매핑). 없거나 비면 빈 문자열."""
     p = _BASE / "docs" / "domain_glossary.md"

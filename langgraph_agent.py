@@ -38,7 +38,7 @@ from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
-from utils.domain_context import common_context, capabilities
+from utils.domain_context import common_context, capabilities, apply_grounding
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -200,7 +200,8 @@ async def tool_agent(state: State) -> dict:
 
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
-        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL + "\n\n" + common_context()))
+        # 그라운딩은 앞단(recall_router)이 질문에 이미 반영하므로 specialist엔 넣지 않는다.
+        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
 
     # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
     use_previous       = state.get("use_previous_result", False)
@@ -461,7 +462,7 @@ async def rag_agent(state):
 
     # 최종 답변
     response = await llm.ainvoke([
-        SystemMessage(content=f"너는 {RAG_CONFIG[db_key]['name']} 전문가다. 아래 문서만 보고 한국어로 정확히 답해.\n\n" + common_context()),
+        SystemMessage(content=f"너는 {RAG_CONFIG[db_key]['name']} 전문가다. 아래 문서만 보고 한국어로 정확히 답해."),
         HumanMessage(content=q),
         SystemMessage(content=f"참고 문서:\n{context}")
     ])
@@ -772,12 +773,26 @@ async def recall_router_node(state):
         print(f"[RECALL] 오류: {e}")
         recall_route = "new"  # 오류 시 새 질문으로 처리
 
-    return {
+    updates = {
         "recall_route": recall_route,
         "clarify_question": clarify_question,
         # 하위 호환: DATA일 때만 이전 결과 컨텍스트 주입(sql/tool agent가 참조)
         "use_previous_result": recall_route == "data",
     }
+
+    # [그라운딩 소유 = 앞단] 용어집 매핑을 여기서 1회 확정 적용(코드, 무LLM).
+    # 정규화된 질문을 같은 메시지 id로 교체하면 downstream specialist 전부가
+    # "SNOW(스노우)"를 그대로 받는다. (화면/DB의 원본 사용자 메시지는 그래프 실행 전
+    #  이미 저장돼 있어 영향 없음)
+    grounded_q = apply_grounding(question)
+    last = state["messages"][-1]
+    last_id = getattr(last, "id", None)
+    # id가 있어야 add_messages가 '교체'로 동작(없으면 중복 추가 위험 → 건너뜀)
+    if grounded_q != question and last_id:
+        updates["messages"] = [HumanMessage(content=grounded_q, id=last_id)]
+        print(f"[GROUNDING] '{question}' → '{grounded_q}'")
+
+    return updates
 
 
 async def clarify_node(state):
