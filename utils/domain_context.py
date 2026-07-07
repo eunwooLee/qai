@@ -26,7 +26,7 @@ GROUNDING_RULE = """[값 해석·그라운딩 공통 규칙]
 def glossary_map() -> dict:
     """docs/domain_glossary.md의 표에서 '표현 → 코드' 매핑을 파싱한다.
     코드가 짧고 공백 없는 진짜 코드형(SNOW, NXT 등)만 대상으로 한다."""
-    p = _BASE / "docs" / "domain_glossary.md"
+    p = _BASE / ".prompts" / "domain_glossary.md"
     mapping: dict[str, str] = {}
     try:
         for line in p.read_text(encoding="utf-8").splitlines():
@@ -69,8 +69,8 @@ def apply_grounding(text: str) -> str:
 
 @lru_cache(maxsize=1)
 def load_glossary() -> str:
-    """docs/domain_glossary.md (사내 표현 → 실제 코드 매핑). 없거나 비면 빈 문자열."""
-    p = _BASE / "docs" / "domain_glossary.md"
+    """.prompts/domain_glossary.md (사내 표현 → 실제 코드 매핑). 없거나 비면 빈 문자열."""
+    p = _BASE / ".prompts" / "domain_glossary.md"
     try:
         t = p.read_text(encoding="utf-8").strip()
         return f"[도메인 용어집]\n{t}" if t else ""
