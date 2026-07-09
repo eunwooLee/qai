@@ -508,6 +508,25 @@ async def normal_agent(state):
         if _cap:
             _sys += "\n\n" + _cap
         messages.insert(0, SystemMessage(content=_sys))
+
+    # [TEXT 경로] 이미 뽑아둔 이전 결과 데이터를 주입해 재조회 없이 답하게 한다.
+    # (recall_router가 text로 판단하고 최신 결과 경로를 실어준 경우만)
+    if state.get("recall_route") == "text":
+        sel = state.get("selected_csv_paths") or []
+        if sel:
+            ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, sel, 100)
+            if ctx:
+                for i in range(len(messages) - 1, -1, -1):
+                    if isinstance(messages[i], HumanMessage):
+                        messages[i] = HumanMessage(
+                            content=(
+                                f"{messages[i].content}\n\n"
+                                "[이미 조회된 이전 결과 — 새로 조회하지 말고 아래 데이터에서 찾아 답하라]\n"
+                                f"{ctx}"
+                            )
+                        )
+                        break
+
     llm = _get_llm(state.get("model", ""))
 
     try:
@@ -707,13 +726,15 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 """
 사용자 질문과 직전 대화를 분석해, 아래 4가지 중 하나로 분류하라.
 
-[TEXT] 이전 "답변 내용(텍스트)"에 이미 답이 들어 있어, 새 데이터 조회 없이 답할 수 있는 경우
+[TEXT] 이미 뽑아둔 이전 결과(답변 텍스트 + 조회된 데이터 표)만으로 답할 수 있어, DB를 새로 조회할 필요가 없는 경우
 - 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
-- 이전 답변을 참조·확인·요약·재설명하는 질문 (새 계산/조회 불필요)
+- 예: "위 결과에서 공법명은 뭐야?", "그럼 공정명은?", "거기 값 중 제일 큰 건?" — 답이 **이미 조회된 표 안**에 있으면 TEXT
+- 이전 답변/이전 데이터 표를 참조·확인·요약·재설명하거나, 그 표 안에서 값을 찾기만 하면 되는 질문 (새 DB 조회 불필요)
+- **핵심: 값이 이미 화면에 뽑혀 있는 데이터 표 안에 있으면, 절대 DATA로 보내지 마라. TEXT다.**
 
-[DATA] 이전 결과의 값/데이터를 재료로 "새로운 조회·추출·재가공"이 필요한 경우
-- 예: "그 값들로 추가 데이터 뽑아줘", "위 lot들 알람 이력 조회해줘", "첫 번째 값으로 다시 검색"
-- "이어서", "그 중에서", "위 결과로", "필터링해서", "상위 10개만" 등 참조 + 새 작업
+[DATA] 이전 결과에 **없는** 데이터를 새로 조회하거나, 다른 테이블/기간으로 확장·재가공해야 하는 경우
+- 예: "그 값들로 다른 테이블 알람 이력 조회해줘", "위 lot들로 계측 이력 3일치 뽑아줘", "그 공정으로 수율 다시 조회"
+- 이미 뽑은 표에는 없어서 DB를 새로 타야만 답이 나오는 참조 + 새 조회
 
 [NEW] 이전 결과와 무관한 완전히 새로운 독립 질문
 
@@ -792,6 +813,15 @@ async def recall_router_node(state):
         # 하위 호환: DATA일 때만 이전 결과 컨텍스트 주입(sql/tool agent가 참조)
         "use_previous_result": recall_route == "data",
     }
+
+    # [TEXT] 이미 뽑아둔 데이터로 답하는 경로. normal이 재조회 없이 답하도록
+    # 최신 결과 경로를 실어준다(값이 표 안에 있는 후속질문 → SQL 재실행 방지).
+    if recall_route == "text":
+        latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
+        latest_path = latest.get("path") if latest else None
+        if latest_path and os.path.exists(latest_path):
+            updates["selected_csv_paths"] = [latest_path]
+            print(f"[RECALL] TEXT → 이전 결과 주입(재조회 없이 답): {latest_path}")
 
     # [그라운딩 소유 = 앞단] 용어집 매핑을 여기서 1회 확정 적용(코드, 무LLM).
     # 정규화된 질문을 같은 메시지 id로 교체하면 downstream specialist 전부가
