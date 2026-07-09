@@ -38,7 +38,7 @@ from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
-from utils.domain_context import common_context, capabilities, apply_grounding
+from utils.domain_context import common_context, capabilities, apply_grounding, domain_overview
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -201,7 +201,12 @@ async def tool_agent(state: State) -> dict:
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         # 그라운딩은 앞단(recall_router)이 질문에 이미 반영하므로 specialist엔 넣지 않는다.
-        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
+        # 단, 도메인 배경지식은 "이전 데이터에서 공법 값을 뽑아 tool에 넣기" 류에 필요해 함께 준다.
+        _sys_tool = SYSTEM_PROMPT_TOOL
+        _dom = domain_overview()
+        if _dom:
+            _sys_tool += "\n\n" + _dom
+        messages.insert(0, SystemMessage(content=_sys_tool))
 
     # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
     use_previous       = state.get("use_previous_result", False)
@@ -522,6 +527,9 @@ async def normal_agent(state):
             "Q:AI의 기능·사용법·가능한 데이터에 대한 질문이면 아래 안내 내용을 근거로 정확히 답해.\n\n"
             + common_context()
         )
+        _dom = domain_overview()
+        if _dom:
+            _sys += "\n\n" + _dom
         _cap = capabilities()
         if _cap:
             _sys += "\n\n" + _cap
@@ -773,6 +781,8 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 분류: <TEXT|DATA|NEW|ASK>
 확인질문: <ASK인 경우에만, 사용자에게 되물을 짧고 구체적인 한 문장. 아니면 빈칸>
 
+{domain}
+
 [직전 대화]
 {history}
 
@@ -801,7 +811,8 @@ async def recall_router_node(state):
 
     clarify_question = ""
     try:
-        response = await recall_router_prompt.ainvoke({"q": question, "history": history_text})
+        response = await recall_router_prompt.ainvoke(
+            {"q": question, "history": history_text, "domain": domain_overview()})
         raw = response.content.strip()
         up = raw.upper()
 
@@ -1083,10 +1094,16 @@ async def composer_node(state):
         "SQL 코드나 데이터 표는 다시 출력하지 마세요."
     )
 
+    # 결과를 사람 말로 해석할 때 도메인을 알아야 정확하므로 배경지식을 함께 준다.
+    _composer_sys = COMPOSER_SYSTEM_PROMPT
+    _dom = domain_overview()
+    if _dom:
+        _composer_sys += "\n\n" + _dom
+
     llm = _get_llm(state.get("model", ""))
     try:
         response = await llm.ainvoke([
-            SystemMessage(content=COMPOSER_SYSTEM_PROMPT),
+            SystemMessage(content=_composer_sys),
             HumanMessage(content=user_prompt),
         ])
         composed = (response.content or "").strip()

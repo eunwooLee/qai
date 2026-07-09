@@ -79,6 +79,19 @@ def load_glossary() -> str:
 
 
 @lru_cache(maxsize=1)
+def domain_overview() -> str:
+    """.prompts/domain_overview.md — 대화 레이어용 도메인 배경지식(개념·용어·컬럼 매핑 설명).
+    SQL 경로의 working_guide.md와 별개로, 앞단(라우팅/툴/해석/대화)이 도메인을 이해하게 한다.
+    없거나 비면 빈 문자열."""
+    p = _BASE / ".prompts" / "domain_overview.md"
+    try:
+        t = p.read_text(encoding="utf-8").strip()
+        return f"[도메인 배경지식]\n{t}" if t else ""
+    except Exception:
+        return ""
+
+
+@lru_cache(maxsize=1)
 def load_capabilities() -> str:
     """UI에 표시되는 사용 가이드/데이터 안내(frontend/src/docs)를 합쳐 안내용 컨텍스트로.
     UI 문서가 정본이므로 그것을 그대로 읽어 답변과 화면을 일치시킨다."""
