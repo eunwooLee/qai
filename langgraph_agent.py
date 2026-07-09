@@ -798,7 +798,8 @@ async def recall_router_node(state):
     SQL 그래프 진입 전에 메인 그래프에서 먼저 실행됨
     """
     print(state["messages"])
-    question = state["messages"][-1].content
+    orig_last = state["messages"][-1].content
+    question = orig_last
 
     # 직전 대화 맥락을 프롬프트에 넣어야 "그러면 공정명은?" 같은 후속참조를 판단할 수 있다.
     # (그래프에 checkpointer가 없어 state["messages"]에 이미 이전 턴이 들어있음)
@@ -808,6 +809,26 @@ async def recall_router_node(state):
         role = "사용자" if isinstance(m, HumanMessage) else "assistant"
         hist_lines.append(f"{role}: {str(m.content)[:400]}")
     history_text = "\n".join(hist_lines) if hist_lines else "(이전 대화 없음)"
+
+    # [clarify 답변 완성] 직전 assistant가 '되물음(질문)'이고 현재 답이 짧으면,
+    # 되물음 직전의 원 질문과 합쳐 완전한 의도로 만든다.
+    # (예: "공법 코드 말씀해주세요?" → "KAIK" → "공법별 수율 보여줘 [보충: KAIK]")
+    # 이렇게 병합해 두면 라우터도, 전문 agent도 "KAIK" 한 단어가 아니라 완전한 의도를 받는다.
+    def _looks_like_question(t: str) -> bool:
+        t = (t or "").strip()
+        return t.endswith("?") or any(k in t for k in
+            ["말씀", "알려주", "무엇", "어떤", "선택", "골라", "입력", "주실래", "주세요", "해드릴까", "볼까요", "무엇인지"])
+    if len(hist_msgs) >= 2 and len(question.strip()) <= 40:
+        prev = hist_msgs[-2]
+        if isinstance(prev, AIMessage) and _looks_like_question(str(prev.content)):
+            orig_req = ""
+            for m in reversed(hist_msgs[:-2]):
+                if isinstance(m, HumanMessage):
+                    orig_req = str(m.content)
+                    break
+            if orig_req:
+                question = f"{orig_req}\n[사용자 보충: {question}]"
+                print(f"[RECALL][clarify-fill] 되물음 답변 병합 → {question[:100]}")
 
     clarify_question = ""
     try:
@@ -874,13 +895,15 @@ async def recall_router_node(state):
     # 정규화된 질문을 같은 메시지 id로 교체하면 downstream specialist 전부가
     # "SNOW(스노우)"를 그대로 받는다. (화면/DB의 원본 사용자 메시지는 그래프 실행 전
     #  이미 저장돼 있어 영향 없음)
+    # 그라운딩 + clarify 병합이 반영된 최종 질문을 같은 메시지 id로 교체한다.
+    # 원본 마지막 메시지 내용(orig_last)과 달라졌으면(병합됐거나 치환됐으면) 교체.
     grounded_q = apply_grounding(question)
     last = state["messages"][-1]
     last_id = getattr(last, "id", None)
     # id가 있어야 add_messages가 '교체'로 동작(없으면 중복 추가 위험 → 건너뜀)
-    if grounded_q != question and last_id:
+    if grounded_q != orig_last and last_id:
         updates["messages"] = [HumanMessage(content=grounded_q, id=last_id)]
-        print(f"[GROUNDING] '{question}' → '{grounded_q}'")
+        print(f"[GROUNDING] '{orig_last}' → '{grounded_q}'")
 
     return updates
 
