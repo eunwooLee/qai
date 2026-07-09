@@ -24,14 +24,19 @@ GROUNDING_RULE = """[값 해석·그라운딩 공통 규칙]
 
 @lru_cache(maxsize=1)
 def glossary_map() -> dict:
-    """docs/domain_glossary.md의 표에서 '표현 → 코드' 매핑을 파싱한다.
-    코드가 짧고 공백 없는 진짜 코드형(SNOW, NXT 등)만 대상으로 한다."""
+    """'## 값 매핑' 표에서 '표현 → 실제 값' 매핑을 파싱한다.
+    코드가 짧고 공백 없는 진짜 값형(SNOW, NXT 등)만 대상으로 한다.
+    (컬럼 별칭 표는 여기서 제외 — column_alias_map()이 담당)"""
     p = _BASE / ".prompts" / "domain_glossary.md"
     mapping: dict[str, str] = {}
     try:
+        in_section = False
         for line in p.read_text(encoding="utf-8").splitlines():
             s = line.strip()
-            if not s.startswith("|"):
+            if s.startswith("#"):
+                in_section = "값 매핑" in s
+                continue
+            if not in_section or not s.startswith("|"):
                 continue
             cells = [c.strip() for c in s.strip("|").split("|")]
             if len(cells) < 2:
@@ -40,10 +45,9 @@ def glossary_map() -> dict:
             if not term or not code:
                 continue
             # 표 헤더 행 제외
-            _hdr = {"표현", "의미", "코드", "비고", "사용자 표현(발음·약칭)", "실제 값/코드"}
-            if term in _hdr or code in _hdr or "표현" in term:
+            if "표현" in term or "값" in code or "코드" in code:
                 continue
-            # 구분선/설명형(공백·슬래시 포함) 제외 → 코드형만
+            # 구분선/설명형(공백·슬래시 포함) 제외 → 값형만
             if set(code) <= set("-: "):
                 continue
             if " " in code or "/" in code or len(code) > 24:
