@@ -71,13 +71,11 @@ except ImportError:
     # Keep dataclass definitions for backward compatibility
     @dataclass
     class SelectorOutput:
-        task_type: str
         selected_tables: List[SelectedTable]
         required_operations: List[str]
         join_plan: List[Dict[str, Any]]
         filters: List[str]
         critical_rules: List[str]
-        ambiguities: List[str]
 
     @dataclass
     class ValidatorIssue:
@@ -90,7 +88,6 @@ except ImportError:
     @dataclass
     class ValidatorOutput:
         verdict: str
-        summary: str
         severity: str
         validated_parts: List[str]
         editable_parts: List[str]
@@ -922,13 +919,11 @@ class IntentTableSelectorAgent:
                     for item in result_pydantic.selected_tables
                 ]
                 result = SelectorOutput(
-                    task_type=result_pydantic.task_type,
                     selected_tables=selected_tables,
                     required_operations=result_pydantic.required_operations,
                     join_plan=result_pydantic.join_plan,
                     filters=result_pydantic.filters,
                     critical_rules=result_pydantic.critical_rules,
-                    ambiguities=result_pydantic.ambiguities,
                 )
                 if self.logger:
                     self.logger.log_json("selector", "parsed_json", model_to_dict(result_pydantic))
@@ -956,13 +951,11 @@ class IntentTableSelectorAgent:
         ]
 
         result = SelectorOutput(
-            task_type=data.get("task_type", ""),
             selected_tables=selected_tables,
             required_operations=data.get("required_operations", []),
             join_plan=data.get("join_plan", []),
             filters=data.get("filters", []),
             critical_rules=data.get("critical_rules", []),
-            ambiguities=data.get("ambiguities", []),
         )
         if self.logger:
             self.logger.log_json("selector", "result", asdict(result))
@@ -1098,6 +1091,7 @@ class SQLValidatorAgent:
         if self.logger:
             self.logger.log_json("validator", "result", asdict(result))
         return result
+
 
 class SQLPatcherAgent:
     def __init__(self, llm: LLMClient, logger: AgentLogger | None = None):
