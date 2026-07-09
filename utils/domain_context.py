@@ -22,16 +22,23 @@ GROUNDING_RULE = """[값 해석·그라운딩 공통 규칙]
 - 기간·범위 등 꼭 필요한 조건이 빠졌으면 임의로 넓게 잡지 말고 가정을 명시하거나 되물어라."""
 
 
+_DOMAIN_FILE = _BASE / ".prompts" / "domain.md"
+
+
 @lru_cache(maxsize=1)
 def glossary_map() -> dict:
-    """docs/domain_glossary.md의 표에서 '표현 → 코드' 매핑을 파싱한다.
-    코드가 짧고 공백 없는 진짜 코드형(SNOW, NXT 등)만 대상으로 한다."""
-    p = _BASE / ".prompts" / "domain_glossary.md"
+    """domain.md의 '## 값 치환' 섹션 표에서 '표현 → 실제 값' 매핑만 파싱한다.
+    (개념·배경지식 섹션의 표는 자동 치환 대상이 아니므로 제외 — 섹션 인식)
+    오른쪽이 짧고 공백 없는 진짜 코드형(SNOW, NXT 등)만 대상으로 한다."""
     mapping: dict[str, str] = {}
     try:
-        for line in p.read_text(encoding="utf-8").splitlines():
+        in_section = False
+        for line in _DOMAIN_FILE.read_text(encoding="utf-8").splitlines():
             s = line.strip()
-            if not s.startswith("|"):
+            if s.startswith("#"):
+                in_section = "값 치환" in s or "값 매핑" in s
+                continue
+            if not in_section or not s.startswith("|"):
                 continue
             cells = [c.strip() for c in s.strip("|").split("|")]
             if len(cells) < 2:
@@ -39,9 +46,7 @@ def glossary_map() -> dict:
             term, code = cells[0], cells[1]
             if not term or not code:
                 continue
-            # 표 헤더 행 제외
-            _hdr = {"표현", "의미", "코드", "비고", "사용자 표현(발음·약칭)", "실제 값/코드"}
-            if term in _hdr or code in _hdr or "표현" in term:
+            if "표현" in term or "값" in code or "코드" in code:  # 헤더 행 제외
                 continue
             # 구분선/설명형(공백·슬래시 포함) 제외 → 코드형만
             if set(code) <= set("-: "):
@@ -68,24 +73,12 @@ def apply_grounding(text: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def load_glossary() -> str:
-    """.prompts/domain_glossary.md (사내 표현 → 실제 코드 매핑). 없거나 비면 빈 문자열."""
-    p = _BASE / ".prompts" / "domain_glossary.md"
-    try:
-        t = p.read_text(encoding="utf-8").strip()
-        return f"[도메인 용어집]\n{t}" if t else ""
-    except Exception:
-        return ""
-
-
-@lru_cache(maxsize=1)
 def domain_overview() -> str:
-    """.prompts/domain_overview.md — 대화 레이어용 도메인 배경지식(개념·용어·컬럼 매핑 설명).
+    """.prompts/domain.md — 대화 레이어용 도메인 배경지식(값 치환 표 + 개념·컬럼 매핑).
     SQL 경로의 working_guide.md와 별개로, 앞단(라우팅/툴/해석/대화)이 도메인을 이해하게 한다.
     없거나 비면 빈 문자열."""
-    p = _BASE / ".prompts" / "domain_overview.md"
     try:
-        t = p.read_text(encoding="utf-8").strip()
+        t = _DOMAIN_FILE.read_text(encoding="utf-8").strip()
         return f"[도메인 배경지식]\n{t}" if t else ""
     except Exception:
         return ""
@@ -111,9 +104,9 @@ def load_capabilities() -> str:
 
 @lru_cache(maxsize=1)
 def common_context() -> str:
-    """그라운딩 규칙 + 용어집. 가벼워서 모든 에이전트 시스템 프롬프트에 붙이기 적합."""
-    g = load_glossary()
-    return GROUNDING_RULE + (("\n\n" + g) if g else "")
+    """그라운딩 규칙(값 해석 주의). 도메인 용어/개념은 domain_overview()가 별도로 주입하므로
+    여기서는 중복 없이 규칙만 담는다."""
+    return GROUNDING_RULE
 
 
 @lru_cache(maxsize=1)
