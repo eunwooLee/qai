@@ -742,7 +742,11 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 분류: <TEXT|DATA|NEW|ASK>
 확인질문: <ASK인 경우에만, 사용자에게 되물을 짧고 구체적인 한 문장. 아니면 빈칸>
 
-질문: {q}
+[직전 대화]
+{history}
+
+[현재 질문]
+{q}
 """
 ) | router_llm)
 
@@ -755,9 +759,18 @@ async def recall_router_node(state):
     print(state["messages"])
     question = state["messages"][-1].content
 
+    # 직전 대화 맥락을 프롬프트에 넣어야 "이 공법명의…" 같은 후속참조를 판단할 수 있다.
+    # (그래프에 checkpointer가 없어 state["messages"]에 이미 이전 턴이 들어있음)
+    hist_msgs = [m for m in state.get("messages", []) if isinstance(m, (HumanMessage, AIMessage))]
+    hist_lines = []
+    for m in hist_msgs[-5:-1]:  # 현재 질문(마지막) 제외한 최근 몇 턴
+        role = "사용자" if isinstance(m, HumanMessage) else "assistant"
+        hist_lines.append(f"{role}: {str(m.content)[:400]}")
+    history_text = "\n".join(hist_lines) if hist_lines else "(이전 대화 없음)"
+
     clarify_question = ""
     try:
-        response = await recall_router_prompt.ainvoke({"q": question})
+        response = await recall_router_prompt.ainvoke({"q": question, "history": history_text})
         raw = response.content.strip()
         up = raw.upper()
 
