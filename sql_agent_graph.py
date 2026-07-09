@@ -112,26 +112,26 @@ COMMON_TABLES = [
 CORE_AND_COMMON_TABLES = list(set(CORE_TABLES + COMMON_TABLES))
 class GraphAgentLogger:
     """Logger for SQL Agent Graph execution."""
-    
+
     def __init__(self, question: str, thread_id: str = None):
         """Initialize logger with a unique session ID and thread_id."""
         self.question = question
         self.thread_id = thread_id
         self.session_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        
+
         # Create thread-specific directory if thread_id is provided
         if thread_id:
             self.log_dir = LOG_DIR / f"{self.session_id[:8]}_{thread_id}"
             self.log_dir.mkdir(parents=True, exist_ok=True)
         else:
             self.log_dir = LOG_DIR
-        
+
         self.log_file = self.log_dir / f"graph_agent_{self.session_id}.log"
         self.json_file = self.log_dir / f"graph_agent_{self.session_id}.json"
         self.sql_file = self.log_dir / f"graph_agent_{self.session_id}.sql"
         self.executed_sql_file = self.log_dir / f"graph_agent_{self.session_id}_executed.sql"
         self.logs = []
-    
+
     def log(self, node: str, event: str, data: Any = None):
         """Log an event."""
         timestamp = datetime.now().isoformat()
@@ -142,17 +142,17 @@ class GraphAgentLogger:
             "data": data
         }
         self.logs.append(log_entry)
-        
+
         # Write to log file
         with open(self.log_file, 'a', encoding='utf-8') as f:
             f.write(f"[{timestamp}] [{node}] {event}\n")
             if data is not None:
                 f.write(f"  Data: {json.dumps(data, ensure_ascii=False, indent=2, default=str)}\n")
-    
+
     def get_timestamp(self) -> str:
         """Get current timestamp in ISO format."""
         return datetime.now().isoformat()
-    
+
     def save_json(self):
         """Save all logs as JSON."""
         with open(self.json_file, 'w', encoding='utf-8') as f:
@@ -161,7 +161,7 @@ class GraphAgentLogger:
                 "session_id": self.session_id,
                 "logs": self.logs
             }, f, ensure_ascii=False, indent=2, default=str)
-    
+
     def save_sql(self, sql: str, node: str):
         """Save SQL query to SQL file."""
         with open(self.sql_file, 'w', encoding='utf-8') as f:
@@ -179,7 +179,7 @@ class GraphAgentLogger:
             f.write(f"-- Question: {self.question}\n")
             f.write("\n")
             f.write(sql)
-    
+
     def read_sql(self) -> str:
         """Read SQL query from SQL file."""
         if self.executed_sql_file.exists():
@@ -193,10 +193,10 @@ class GraphAgentLogger:
         """Save DataFrame to CSV file."""
         if df is None or df.empty:
             return
-        
+
         csv_file = self.log_dir / f"graph_agent_{self.session_id}.csv"
         df.to_csv(csv_file, index=False, encoding='utf-8')
-        
+
         # Log the save operation
         self.log(node, "dataframe_saved", {
             "file": str(csv_file),
@@ -213,7 +213,7 @@ class GraphAgentLogger:
             except Exception as e:
                 self.log("logger", "dataframe_read_error", {"error": str(e)})
         return None
-    
+
 
 # =========================================================
 # 1. State Definition
@@ -223,54 +223,54 @@ class SQLAgentGraphState(TypedDict):
     """State for the SQL agent graph in LangGraph"""
     # Input
     question: str
-    
+
     # Pipeline State
     current_trial: int
     max_trial: int
     start_node: str
     sql_agent_start_time: float
-    
+
     # Keyword Collector Output
     keyword_collector_output: Dict[str, Any] | None
-    
+
     # Selector Output
     selector_count: int
     selector_output: Dict[str, Any] | None
-    
+
     # Table Validator Output
     table_validator_output: Dict[str, Any] | None
     use_core_tables: bool  # Flag to indicate if using core/common tables only
-    
+
     # SQL Generation
     sql_query: str
     initial_sql: str
-    
+
     # Validation
     validator_output: Dict[str, Any] | None
-    
+
     # Patcher
     patcher_output: Dict[str, Any] | None
-    
+
     # Execution
     execution_success: bool
     execution_error: str | None
     dataframe: pd.DataFrame | None
     data_profile: Dict[str, Any]
-    
+
     # Result Evaluator
     result_eval: Dict[str, Any] | None
     result_evaluator_count: int  # Track result_evaluator calls
-    
+
     # Trial History
     trial_history: List[Dict[str, Any]]
-    
+
     # Failure Pattern Tracking
     failure_history: List[str]  # Track error messages from previous trials
     issues_fixed: List[str]  # Track which issues have been fixed
-    
+
     # Progress Tracking
     previous_validation_errors: List[str]  # Track previous validation errors
-    
+
     # Final Output
     conclude_reason: str
     final_sql: str
@@ -281,15 +281,15 @@ class SQLAgentGraphState(TypedDict):
 
     # Error
     error: str | None
-    
+
     # Logger
     logger: GraphAgentLogger | None
-    
+
     # Thread Context
     thread_id: str | None
     selected_csv_paths: List[str] | None
     csv_column_values: Dict[str, List[str]] | None
-    
+
     # Dependencies (for async graph)
     llm: ChatOpenAI
     validator_llm: ChatOpenAI
@@ -297,6 +297,8 @@ class SQLAgentGraphState(TypedDict):
     table_repo: TableDocRepository
     business_background: str
     dialect: str
+
+
 # =========================================================
 # 2. Structured Output LLM Setup
 # =========================================================
@@ -304,11 +306,11 @@ class SQLAgentGraphState(TypedDict):
 def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpenAI:
     """
     Create an LLM instance with structured output capability.
-    
+
     Args:
         base_llm: Base ChatOpenAI instance
         pydantic_model: Pydantic model class for structured output
-        
+
     Returns:
         ChatOpenAI instance configured for structured output
     """
@@ -321,7 +323,7 @@ def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpe
 
 class PromptFactory:
     """Factory for generating prompts for each agent."""
-    
+
     @staticmethod
     def selector_system_prompt() -> str:
         """Load selector system prompt."""
@@ -333,7 +335,7 @@ class PromptFactory:
             if prompt_path.exists():
                 return prompt_path.read_text(encoding="utf-8")
             return """You are a table selector for Text-to-SQL tasks."""
-    
+
     @staticmethod
     def generator_system_prompt() -> str:
         """Load generator system prompt."""
@@ -345,7 +347,7 @@ class PromptFactory:
             if prompt_path.exists():
                 return prompt_path.read_text(encoding="utf-8")
             return """You are a SQL generator for Text-to-SQL tasks."""
-    
+
     @staticmethod
     def validator_system_prompt() -> str:
         """Load validator system prompt."""
@@ -357,7 +359,7 @@ class PromptFactory:
             if prompt_path.exists():
                 return prompt_path.read_text(encoding="utf-8")
             return """You are a SQL validator for Text-to-SQL tasks."""
-    
+
     @staticmethod
     def patcher_system_prompt() -> str:
         """Load patcher system prompt."""
@@ -369,7 +371,7 @@ class PromptFactory:
             if prompt_path.exists():
                 return prompt_path.read_text(encoding="utf-8")
             return """You are a SQL patcher for Text-to-SQL tasks."""
-    
+
     @staticmethod
     def result_evaluator_system_prompt() -> str:
         """Load result evaluator system prompt."""
@@ -381,7 +383,7 @@ class PromptFactory:
             if prompt_path.exists():
                 return prompt_path.read_text(encoding="utf-8")
             return """You are a result evaluator for Text-to-SQL tasks."""
-    
+
     @staticmethod
     def concluder_system_prompt() -> str:
         """Load concluder system prompt."""
@@ -403,7 +405,7 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
     """Profile a DataFrame and return summary statistics."""
     if df is None:
         return {"exists": False}
-    
+
     profile: Dict[str, Any] = {
         "exists": True,
         "row_count": int(len(df)),
@@ -414,7 +416,7 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
         "null_percentages": (df.isna().sum() / len(df) * 100).round(2).to_dict(),
         "sample_rows": df.head(20).to_dict(orient="records"),
     }
-    
+
     # Numeric summary
     numeric_df = df.select_dtypes(include="number")
     if not numeric_df.empty:
@@ -423,7 +425,7 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
         ).to_dict()
     else:
         profile["numeric_summary"] = {}
-    
+
     # Categorical examples
     unique_summary = {}
     for col in df.columns:
@@ -431,41 +433,41 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
             values = df[col].dropna().astype(str).unique()[: 20]
             unique_summary[col] = list(values)
     profile["categorical_examples"] = unique_summary
-    
+
     # Duplicate detection
     profile["duplicate_count"] = int(df.duplicated().sum())
     profile["duplicate_percentage"] = round(df.duplicated().sum() / len(df) * 100, 2)
-    
+
     return profile
 
 
 def extract_csv_column_values(csv_paths: List[str]) -> Dict[str, List[str]]:
     """
     Extract unique values from qai_result JSON files using CSVHistoryManager.
-    
+
     Args:
         csv_paths: List of qai_result JSON file paths
-        
+
     Returns:
         Dict mapping column names to lists of unique values
     """
     csv_column_values = {}
-    
+
     for file_path in csv_paths:
         print(f"[extract_csv_column_values] Processing file: {file_path}")
-        
+
         # Use CSVHistoryManager to extract unique values
         result = csv_manager.load_result_data_with_unique_values(file_path)
-        
+
         if result is None:
             print(f"[extract_csv_column_values] Failed to read file: {file_path}")
             continue
-        
+
         # Merge results from this file
         for column_name, unique_values in result.items():
             print(f"[extract_csv_column_values] Column extracted: {column_name}")
             print(f"[extract_csv_column_values] Column values: {unique_values}")
-            
+
             # Add to dict (merge if column already exists)
             if column_name in csv_column_values:
                 # Merge unique values
@@ -474,7 +476,7 @@ def extract_csv_column_values(csv_paths: List[str]) -> Dict[str, List[str]]:
                 csv_column_values[column_name] = list(existing_values.union(new_values))
             else:
                 csv_column_values[column_name] = unique_values
-    
+
     print(f"[extract_csv_column_values] Final result: {csv_column_values}")
     return csv_column_values
 # =========================================================
@@ -487,17 +489,17 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     llm = state["llm"]
     question = state["question"]
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("keyword_collector", "start", {"question": question})
-    
+
     # Load system prompt
     prompt_path = Path(".prompts/sql_agent/keyword_collector_system.md")
     if prompt_path.exists():
         system_prompt = prompt_path.read_text(encoding="utf-8")
     else:
         system_prompt = """You are a keyword extraction expert for semiconductor manufacturing domain."""
-    
+
     # Add CSV column values context if available
     csv_context = ""
     csv_column_values = state.get("csv_column_values")
@@ -513,34 +515,34 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 {csv_context}
 위 "사용자 질문"과 "이전 결과기반 선수조건"에서 답변을 위한 반도체 제조 관련 키워드를 추출하여 JSON 형식으로 출력하세요.
 """.strip()
-    
+
     try:
         if logger:
             logger.log("keyword_collector", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for keyword collector
         keyword_collector_llm = create_structured_llm(llm, PydanticKeywordCollectorOutput)
-        
+
         # Invoke with structured output
         keyword_collector_output_pydantic = await keyword_collector_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+
         if logger:
             logger.log("keyword_collector", "llm_response", {"response_type": type(keyword_collector_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         keyword_collector_output = model_to_dict(keyword_collector_output_pydantic)
-        
+
         # Log raw LLM output before filtering
         if logger:
             logger.log("keyword_collector", "raw_llm_output", keyword_collector_output)
-        
+
         # Filter keywords: keep only keywords with non-empty values
         raw_keywords = keyword_collector_output.get("keyword", {})
         filtered_keywords = {}
-        
+
         for key, value in raw_keywords.items():
             # Skip empty values
             if not value or (isinstance(value, list) and len(value) == 0):
@@ -548,17 +550,17 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             if key == 'UNCLASSIFIED': continue
             # Keep all keywords that have values
             filtered_keywords[key] = value
-        
+
         # Update keyword field with filtered keywords
         keyword_collector_output["keyword"] = filtered_keywords
-        
+
         # Remove keyword_probability field from output (only used for internal filtering)
         if "keyword_probability" in keyword_collector_output:
             del keyword_collector_output["keyword_probability"]
-        
+
         print("="*5 + f'SELECTED KEYWORDS: \n{filtered_keywords}' + "="*5)
         print("="*5 + f'FULL OUTPUT: \n{keyword_collector_output}' + "="*5)
-        
+
         if logger:
             logger.log("keyword_collector", "full_output", keyword_collector_output)
         if logger:
@@ -568,7 +570,7 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "want_to_know": keyword_collector_output.get("want_to_know", []),
                 "intent_type": keyword_collector_output.get("intent_type", "unknown")
             })
-        
+
         return {
             **state,
             "keyword_collector_output": keyword_collector_output,
@@ -585,13 +587,15 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "intent_type": "unknown"
             },
         }
+
+
 async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Selector node: Select relevant tables for the query."""
     # Extract dependencies from state
     llm = state["llm"]
     selector_repo = state["selector_repo"]
     business_background = state["business_background"]
-    
+
     question = state["question"]
     logger = state.get("logger")
     use_core_tables = state.get("use_core_tables", True)  # Default to True for first attempt
@@ -606,7 +610,7 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     selector_count = state.get("selector_count")
     if logger:
         logger.log("selector", "start", {"question": question, "selector_count": selector_count, "use_core_tables": use_core_tables})
-    
+
     validator_feedback = ""
     if state.get("validator_output"):
         validator_output = state["validator_output"]
@@ -621,7 +625,7 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                         feedback_parts.append(f"### critical issues\n{issue}")
             if feedback_parts:
                 validator_feedback = "\n\n".join(feedback_parts)
-    
+
 
     # Get evaluator feedback if available
     evaluator_feedback = ""
@@ -637,13 +641,13 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 feedback_parts.append(f"### Reasoning\n{result_eval['reasoning']}")
             if feedback_parts:
                 evaluator_feedback = "\n\n".join(feedback_parts)
-    
+
     # Load prompt with placeholders
     system_prompt = load_selector_prompt(
         validator_feedback=validator_feedback,
         evaluator_feedback=evaluator_feedback
     )
-    
+
     # Get keyword collector output
     keyword_collector_output = state.get("keyword_collector_output", {})
     keyword_context = ""
@@ -657,7 +661,7 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 
 **중요**: 위 키워드 정보를 반드시 테이블 선택 및 조건 설정에 활용하세요.
 """
-    
+
     # Add CSV column values context if available
     csv_context = ""
     csv_column_values = state.get("csv_column_values")
@@ -665,7 +669,7 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         csv_context = "\n\n[CSV 컬럼 값 참조]\n"
         for col, values in csv_column_values.items():
             csv_context += f"- {col}: {', '.join(values[:20])}{'...' if len(values) > 20 else ''}\n"
-    
+
     # Build table context based on use_core_tables flag
     if use_core_tables:
         # Filter to show only core and common tables
@@ -678,7 +682,7 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     else:
         # Show all tables
         table_info = f"[사용 가능한 테이블 context]\n{selector_repo.all_docs_text()}"
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -691,14 +695,14 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 {business_background}
 {csv_context}
 """.strip()
-    
+
     try:
         if logger:
             logger.log("selector", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for selector
         selector_llm = create_structured_llm(llm, PydanticSelectorOutput)
-        
+
         input_chars = len(system_prompt) + len(user_prompt)
         max_attempts = 2
         for attempt in range(1, max_attempts + 1):
@@ -748,11 +752,11 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "required_operations": selector_output["required_operations"],
                 "join_plan": selector_output["join_plan"]
             })
-        
+
         # If this is a retry (use_core_tables is False), keep it False
         # Otherwise, set it to True for the next attempt
         new_use_core_tables = use_core_tables
-        
+
         return {
             **state,
             "selector_output": selector_output,
@@ -777,16 +781,16 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     llm = state["llm"]
     selector_repo = state["selector_repo"]
     business_background = state["business_background"]
-    
+
     question = state["question"]
     selector_output = state.get("selector_output")
     keyword_collector_output = state.get("keyword_collector_output", {})
     logger = state.get("logger")
     use_core_tables = state.get("use_core_tables", True)
-    
+
     if logger:
         logger.log("table_validator", "start", {"question": question, "use_core_tables": use_core_tables})
-    
+
     if not selector_output:
         if logger:
             logger.log("table_validator", "error", {"error": "No selector output available"})
@@ -794,10 +798,10 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No selector output available",
         }
-    
+
     # Get selected tables
     selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
-    
+
     # Get keyword context
     keyword_context = ""
     if keyword_collector_output:
@@ -808,17 +812,17 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 - 알고 싶은 데이터: {keyword_collector_output.get('want_to_know', [])}
 - 의도 타입: {keyword_collector_output.get('intent_type', 'unknown')}
 """
-    
+
     # Get selected table context
     selected_table_docs_text = ""
     for table_name in selected_table_names:
         if table_name in selector_repo.docs:
             doc = selector_repo.docs[table_name]
             selected_table_docs_text += f"\n[테이블명] {doc.table_name}\n{doc.raw_text}\n"
-    
+
     # Load system prompt from file
     system_prompt = load_table_validator_prompt()
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -858,11 +862,11 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 - selector가 이미 선택한 테이블이므로 신뢰하세요
 - 무한 루프를 방지하기 위해 너무 보수적이지 마세요
 """.strip()
-    
+
     try:
         if logger:
             logger.log("table_validator", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for table validator
         table_validator_llm = create_structured_llm(llm, PydanticTableValidatorOutput)
 
@@ -883,7 +887,7 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         _output_chars = len(json.dumps(table_validator_output, ensure_ascii=False, default=str))
         print(f"[PROGRESS][measure] node=table_validator "
               f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
-        
+
         if logger:
             logger.log("table_validator", "success", {
                 "is_sufficient": table_validator_output.get("is_sufficient"),
@@ -892,7 +896,7 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "reasoning": table_validator_output.get("reasoning"),
                 "question_breakdown": table_validator_output.get("question_breakdown"),
             })
-        
+
         return {
             **state,
             "table_validator_output": table_validator_output,
@@ -920,13 +924,15 @@ async def selector_retry_all_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         **state,
         "use_core_tables": False,  # Switch to all tables
     }
+
+
 async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Column Selector node: Select columns for each table based on question and context."""
     # Extract dependencies from state
     llm = state["llm"]
     table_repo = state["table_repo"]
     business_background = state["business_background"]
-    
+
     question = state["question"]
     selector_output = state["selector_output"]
     table_validator_output = state.get("table_validator_output", {})
@@ -934,10 +940,10 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     validator_output = state.get("validator_output", {})
     result_evaluator_output = state.get("result_evaluator_output", {})
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("column_selector", "start", {"question": question})
-    
+
     if not selector_output:
         if logger:
             logger.log("column_selector", "error", {"error": "No selector output available"})
@@ -945,7 +951,7 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No selector output available",
         }
-    
+
     # Get selected tables - use reduced_tables if available, otherwise use all selected tables
     reduced_tables = table_validator_output.get("reduced_tables", [])
     if reduced_tables and len(reduced_tables) > 0:
@@ -956,15 +962,15 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     else:
         # Use all selected tables
         selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
-    
+
     # Get table context for selected tables
     selected_table_docs_text = table_repo.subset_text(selected_table_names)
-    
+
     # Get working guide
     working_guide = ""
     if Path(WORKING_GUIDE_FILE_PATH).exists():
         working_guide = Path(WORKING_GUIDE_FILE_PATH).read_text(encoding="utf-8")
-    
+
     # Get keyword context
     keyword_context = ""
     if keyword_collector_output:
@@ -975,7 +981,7 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 - 알고 싶은 데이터: {keyword_collector_output.get('want_to_know', [])}
 - 의도 타입: {keyword_collector_output.get('intent_type', 'unknown')}
 """
-    
+
     # Get join plan context
     join_plan_context = ""
     join_plan = selector_output.get("join_plan", [])
@@ -984,7 +990,7 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 [JOIN PLAN]
 {json.dumps(join_plan, ensure_ascii=False, indent=2)}
 """
-    
+
     # Build validator feedback
     validator_feedback = ""
     if validator_output:
@@ -994,7 +1000,7 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 ## Validator Critical Issues
 {json.dumps(critical_issues, ensure_ascii=False, indent=2)}
 """
-    
+
     # Build result evaluator feedback
     evaluator_feedback = ""
     if result_evaluator_output:
@@ -1004,13 +1010,13 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 ## Result Evaluator Feedback
 {retry_instruction}
 """
-    
+
     # Load system prompt from file
     system_prompt = load_column_selector_prompt(
         validator_feedback=validator_feedback,
         evaluator_feedback=evaluator_feedback
     )
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -1036,11 +1042,11 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
 반드시 SELECTED TABLE별로 그 테이블에 존재하는 컬럼만 선택합니다.
 """.strip()
-    
+
     try:
         if logger:
             logger.log("column_selector", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for column selector
         column_selector_llm = llm.with_structured_output(PydanticColumnSelectorOutput)
 
@@ -1061,14 +1067,14 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
         _output_chars = len(json.dumps(column_selector_output, ensure_ascii=False, default=str))
         print(f"[PROGRESS][measure] node=column_selector "
               f"input_chars={_input_chars} llm_time={_llm_time:.2f}s output_chars={_output_chars}")
-        
+
         if logger:
             logger.log("column_selector", "success", {
                 "column_selections": column_selector_output.get("column_selections", {}),
                 "reasoning": column_selector_output.get("reasoning", ""),
                 "transformations": column_selector_output.get("transformations", [])
             })
-        
+
         return {
             **state,
             "column_selector_output": column_selector_output,
@@ -1080,6 +1086,8 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
             **state,
             "error": f"Column selector error: {str(e)}",
         }
+
+
 async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Generator node: Generate SQL query."""
     # Extract dependencies from state
@@ -1087,14 +1095,14 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     table_repo = state["table_repo"]
     business_background = state["business_background"]
     dialect = state["dialect"]
-    
+
     question = state["question"]
     selector_output = state["selector_output"]
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("generator", "start", {"question": question})
-    
+
     if not selector_output:
         if logger:
             logger.log("generator", "error", {"error": "No selector output available"})
@@ -1102,15 +1110,15 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No selector output available",
         }
-    
+
     print('sql_agent_start_time', state.get("sql_agent_start_time"))
 
     selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
-    
+
     # Get column selector output to limit table context
     column_selector_output = state.get("column_selector_output", {})
     column_selections = column_selector_output.get("column_selections", {})
-    
+
     # Build column context string for generator prompt
     column_context = ""
     if column_selections:
@@ -1123,7 +1131,7 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 column_context += f"  WHERE: {', '.join(categories['where'])}\n"
             if categories.get("join"):
                 column_context += f"  JOIN: {', '.join(categories['join'])}\n"
-    
+
     # Build limited table context based on selected columns
     if column_selections:
         # Flatten column selections for subset_text_with_columns
@@ -1134,13 +1142,13 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             all_columns.extend(categories.get("where", []))
             all_columns.extend(categories.get("join", []))
             flattened_selections[table_name] = all_columns
-        
+
         # Use new method to get filtered table docs with only selected columns
         selected_table_docs_text = table_repo.subset_text_with_columns(selected_table_names, flattened_selections)
     else:
         # Fallback to full table context if no column selections
         selected_table_docs_text = table_repo.subset_text(selected_table_names)
-    
+
     # Get evaluator feedback if available
     evaluator_feedback = ""
     if state.get("result_eval"):
@@ -1155,10 +1163,10 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 feedback_parts.append(f"### Reasoning\n{result_eval['reasoning']}")
             if feedback_parts:
                 evaluator_feedback = "\n\n".join(feedback_parts)
-    
+
     # Load prompt with placeholders
     system_prompt = load_generator_prompt(evaluator_feedback=evaluator_feedback)
-    
+
     # Get keyword collector output
     keyword_collector_output = state.get("keyword_collector_output", {})
     keyword_context = ""
@@ -1172,7 +1180,7 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 
 **중요**: 위 키워드 정보를 반드시 SQL WHERE 조건에 활용하세요. 추측 판단 없이 반드시 이 키워드를 사용해서 SQL을 만들어야 합니다.
 """
-    
+
     # Add CSV column values context if available
     csv_context = ""
     csv_column_values = state.get("csv_column_values")
@@ -1180,7 +1188,7 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         csv_context = "\n\n[CSV 컬럼 값 참조]\n"
         for col, values in csv_column_values.items():
             csv_context += f"- {col}: {', '.join(values[:20])}{'...' if len(values) > 20 else ''}\n"
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -1205,27 +1213,27 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 **중요**: 위 [컬럼 선택 정보]에 지정된 컬럼들만 사용하여 SQL을 생성하세요.
 각 카테고리(SELECT, WHERE, JOIN)에 지정된 컬럼만 해당 SQL 절에서 사용하세요.
 """.strip()
-    
+
     try:
         if logger:
             logger.log("generator", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         response = await llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+
         sql = response.content.strip()
-        
+
         if logger:
             logger.log("generator", "llm_response", {"sql_length": len(sql)})
             logger.log("generator", "success", {"sql": sql})
             # Save SQL to file
             logger.save_sql(sql, "generator")
-        
+
         # Save initial SQL if not set
         initial_sql = state.get("initial_sql", sql)
-        
+
         return {
             **state,
             "sql_query": sql,
@@ -1238,6 +1246,8 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": f"Generator error: {str(e)}",
         }
+
+
 async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Validator node: Validate SQL query."""
     # Extract dependencies from state
@@ -1245,16 +1255,16 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     table_repo = state["table_repo"]
     business_background = state["business_background"]
     dialect = state["dialect"]
-    
+
     question = state["question"]
     sql_query = state["sql_query"]
     selector_output = state["selector_output"]
     column_selector_output = state.get("column_selector_output", {})
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("validator", "start", {"sql_query": sql_query})
-    
+
     if not selector_output or not sql_query:
         if logger:
             logger.log("validator", "error", {"error": "No selector output or SQL query available"})
@@ -1262,10 +1272,10 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No selector output or SQL query available",
         }
-    
+
     selected_table_names = [t.get("table_name", "") for t in (selector_output.get("selected_tables") or [])]
     selected_table_docs_text = table_repo.subset_text(selected_table_names)
-    
+
     # Get evaluator feedback if available
     evaluator_feedback = ""
     if state.get("result_eval"):
@@ -1280,10 +1290,10 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 feedback_parts.append(f"### Reasoning\n{result_eval['reasoning']}")
             if feedback_parts:
                 evaluator_feedback = "\n\n".join(feedback_parts)
-    
+
     # Load prompt with placeholders
     system_prompt = load_validator_prompt(evaluator_feedback=evaluator_feedback)
-    
+
     # Add column selector context to user prompt
     column_selector_context = ""
     if column_selector_output:
@@ -1298,7 +1308,7 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                     column_selector_context += f"  WHERE: {', '.join(categories['where'])}\n"
                 if categories.get("join"):
                     column_selector_context += f"  JOIN: {', '.join(categories['join'])}\n"
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -1326,7 +1336,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
 없는 컬럼들이 포함되었으면 patcher에서 반드시 지우게 하세요.
 
 """.strip()
-    
+
     try:
         if logger:
             logger.log("validator", "llm_invoke", {
@@ -1335,7 +1345,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                 "column_selector_context_length": len(column_selector_context),
                 "column_selector_output": column_selector_output
             })
-        
+
         # Validate prompt sizes
         if len(user_prompt) > 100000:  # 100k characters limit
             if logger:
@@ -1347,16 +1357,16 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                 **state,
                 "error": f"User prompt too large: {len(user_prompt)} characters",
             }
-        
+
         # Create structured LLM for validator
         validator_llm = create_structured_llm(llm, PydanticValidatorOutput)
-        
+
         if logger:
             logger.log("validator", "structured_llm_created", {
                 "llm_type": type(validator_llm).__name__,
                 "pydantic_model": "PydanticValidatorOutput"
             })
-        
+
         # Invoke with structured output
         try:
             validator_output_pydantic = await validator_llm.ainvoke([
@@ -1371,20 +1381,20 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                     "error_details": str(llm_error.__dict__) if hasattr(llm_error, '__dict__') else None
                 })
             raise
-        
+
         if logger:
             logger.log("validator", "llm_response", {"response_type": type(validator_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         validator_output = model_to_dict(validator_output_pydantic)
-        
+
         # Determine next node based on specific routing rules
         next_node = "executor"  # Default
-        
+
         if validator_output["verdict"] == "needs_patch":
             issues = validator_output.get("issues", [])
             critical_issues = validator_output.get("critical_issues", [])
-            
+
             # Check for column selector routing conditions (must route to column_selector)
             column_selector_keywords = [
                 "missing column", "column missing", "column not found",
@@ -1393,20 +1403,20 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                 "requested column not included", "required column missing",
                 "question meaning not satisfied", "incomplete result"
             ]
-            
+
             # Check for patcher routing conditions (should route to patcher)
             patcher_keywords = [
                 "additional column", "add column", "include more columns",
                 "helpful information", "additional information", "product info",
                 "equipment info", "nice to have", "optional column"
             ]
-            
+
             # Check for executor routing conditions (must route to executor)
             executor_keywords = [
                 "internal identifier", "internal id rule", "identification rule",
                 "internal rule", "unrelated to question meaning", "business rule"
             ]
-            
+
             # Check critical issues first (highest priority)
             for issue in critical_issues:
                 problem = issue.get("problem", "").lower()
@@ -1418,12 +1428,12 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                             "reason": "Critical column issue detected"
                         })
                     break
-            
+
             # If not routed by critical issues, check regular issues
             if next_node == "executor":
                 for issue in issues:
                     problem = issue.get("problem", "").lower()
-                    
+
                     # Check for column selector conditions
                     if any(keyword in problem for keyword in column_selector_keywords):
                         next_node = "column_selector"
@@ -1433,7 +1443,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                                 "reason": "Column selector condition met"
                             })
                         break
-                    
+
                     # Check for patcher conditions
                     elif any(keyword in problem for keyword in patcher_keywords):
                         next_node = "patcher"
@@ -1443,7 +1453,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                                 "reason": "Patcher condition met"
                             })
                         break
-                    
+
                     # Check for executor conditions
                     elif any(keyword in problem for keyword in executor_keywords):
                         next_node = "executor"
@@ -1456,7 +1466,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
 # Default to patcher if no specific condition matched
                 if next_node == "executor" and issues:
                     next_node = "patcher"
-        
+
         if logger:
             logger.log("validator", "success", {
                 "verdict": validator_output["verdict"],
@@ -1468,7 +1478,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                 "issues": validator_output["issues"],
                 "next_node": next_node,
             })
-        
+
         # Add to trial history
         trial_entry = {
             "node": "validator",
@@ -1482,7 +1492,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
         }
         trial_history = state.get("trial_history", [])
         trial_history.append(trial_entry)
-        
+
         return {
             **state,
             "validator_output": validator_output,
@@ -1497,7 +1507,7 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                 "sql_query": sql_query,
                 "traceback": traceback.format_exc(),
             })
-        
+
         # Check if it's a validation error for verdict
         if "verdict" in error_msg.lower() and "validation error" in error_msg.lower():
             # LLM returned an invalid verdict, try to extract it and provide guidance
@@ -1509,11 +1519,13 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
                     "invalid_verdict": invalid_verdict,
                     "hint": f"LLM returned invalid verdict '{invalid_verdict}'. Valid verdicts are: accept, needs_patch, reject"
                 })
-        
+
         return {
             **state,
             "error": f"Validator error: {error_msg}",
         }
+
+
 async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Patcher node: Fix SQL query based on validator output."""
     # Extract dependencies from state
@@ -1521,16 +1533,16 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     table_repo = state["table_repo"]
     business_background = state["business_background"]
     dialect = state["dialect"]
-    
+
     question = state["question"]
     sql_query = state["sql_query"]
     validator_output = state["validator_output"]
     current_trial = state["current_trial"]
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("patcher", "start", {"sql_query": sql_query})
-    
+
     if not sql_query:
         if logger:
             logger.log("patcher", "error", {"error": "No SQL query available"})
@@ -1538,18 +1550,18 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No SQL query available",
         }
-    
+
     # Determine which feedback source to use (validator or result_evaluator)
     # Use trial_history to find the most recent feedback
     trial_history = state.get("trial_history", [])
     feedback_source = None
     feedback_content = None
-    
+
     if trial_history:
         # Check the last entry to see which node was called most recently
         last_entry = trial_history[-1]
         last_node = last_entry.get("node")
-        
+
         if last_node == "result_evaluator":
             # Use result_evaluator output
             result_eval = state.get("result_eval")
@@ -1581,7 +1593,7 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 feedback_content = validator_output
                 if logger:
                     logger.log("patcher", "feedback_source", {"source": feedback_source})
-    
+
     # Fallback: if no recent feedback found, use whichever is available
     if not feedback_content:
         if validator_output:
@@ -1617,13 +1629,13 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 **state,
                 "error": "No validator output or result_eval available",
             }
-    
+
     selected_table_names = state.get("selected_tables", [])
     selected_table_docs_text = table_repo.subset_text(selected_table_names)
-    
+
     # Load prompt with placeholders (no evaluator_feedback needed since we use feedback_content)
     system_prompt = load_patcher_prompt(evaluator_feedback="")
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -1642,28 +1654,28 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 [비즈니스 배경]
 {business_background}
 """.strip()
-    
+
     try:
         if logger:
             logger.log("patcher", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for patcher
         patcher_llm = create_structured_llm(llm, PydanticPatcherOutput)
-        
+
         # Invoke with structured output
         patcher_output_pydantic = await patcher_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+
         if logger:
             logger.log("patcher", "llm_response", {"response_type": type(patcher_output_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         patcher_output = model_to_dict(patcher_output_pydantic)
-        
+
         patched_sql = patcher_output["patched_sql"]
-        
+
         if logger:
             logger.log("patcher", "success", {
                 "patched_sql": patched_sql,
@@ -1671,7 +1683,7 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             })
             # Save SQL to file
             logger.save_sql(patched_sql, "patcher")
-        
+
         # Add to trial history
         trial_entry = {
             "node": "patcher",
@@ -1683,7 +1695,7 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         }
         trial_history = state.get("trial_history", [])
         trial_history.append(trial_entry)
-        
+
         return {
             **state,
             "sql_query": patched_sql,
@@ -1698,14 +1710,16 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": f"Patcher error: {str(e)}",
         }
+
+
 async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Executor node: Execute SQL query against database."""
     sql_query = state["sql_query"]
     logger = state.get("logger")
-    
+
     if logger:
         logger.log("executor", "start", {"sql_query": sql_query})
-    
+
     if not sql_query:
         if logger:
             logger.log("executor", "error", {"error": "No SQL query available"})
@@ -1717,20 +1731,20 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "dataframe": None,
             "data_profile": {"exists": False},
         }
-    
+
     try:
         if logger:
             logger.log("executor", "execute_sql", {"sql_length": len(sql_query)})
             # Save SQL to file
             logger.save_sql(sql_query, "executor")
-        
+
         # Use asyncio.to_thread() to run synchronous bdq.getData in async context
 
         # mode_flag = os.getenv('stage', 'dev')
         # print(mode_flag)
         # if mode_flag == 'dev':
         #     df = await asyncio.to_thread(bdq.getData, sql_query, convert_type=True)
-        # else: 
+        # else:
         #     df = await asyncio.to_thread(bdq.getData, sql_query, convert_type=True, user_name='fqa1')
         df = await bdq_getData(sql_query, convert_type=True)
         data_profile = profile_dataframe(df)
@@ -1745,7 +1759,7 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "row_count": data_profile.get("row_count", 0),
                 "column_count": data_profile.get("column_count", 0)
             })
-        
+
         return {
             **state,
             "execution_success": True,
@@ -1771,7 +1785,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     # Extract dependencies from state
     llm = state["validator_llm"]
     business_background = state["business_background"]
-    
+
     question = state["question"]
     selector_output = state["selector_output"]
     sql_query = state["sql_query"]
@@ -1785,7 +1799,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     max_trial = state["max_trial"]
     result_evaluator_count = state.get("result_evaluator_count", 0)
     logger = state.get("logger")
-    
+
     # Check result_evaluator limit (max 5 calls, same as max_trial)
     if result_evaluator_count + current_trial >= max_trial:
         if logger:
@@ -1828,7 +1842,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             },
             "termination_reason": "max_trial_limit_reached",
         }
-    
+
     if logger:
         logger.log("result_evaluator", "start", {
             "current_trial": current_trial,
@@ -1836,7 +1850,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "execution_success": execution_success,
             "row_count": data_profile.get("row_count", 0)
         })
-    
+
     # Build trial history summary
     history_summary = []
     for trial in trial_history:
@@ -1851,10 +1865,10 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "evaluator_route": trial.get("result_eval", {}).get("route", ""),
             "evaluator_failure_type": trial.get("result_eval", {}).get("failure_type", ""),
         })
-    
+
     # Load prompt with placeholders
     system_prompt = load_result_evaluator_prompt()
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -1893,26 +1907,26 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 [비즈니스 배경]
 {business_background}
 """.strip()
-    
+
     try:
         if logger:
             logger.log("result_evaluator", "llm_invoke", {"prompt_length": len(system_prompt)})
-        
+
         # Create structured LLM for result evaluator
         result_evaluator_llm = create_structured_llm(llm, ResultEvaluation)
-        
+
         # Invoke with structured output
         result_eval_pydantic = await result_evaluator_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+
         if logger:
             logger.log("result_evaluator", "llm_response", {"response_type": type(result_eval_pydantic).__name__})
-        
+
         # Convert to dictionary for state management
         result_eval = model_to_dict(result_eval_pydantic)
-        
+
         # Check for column-related errors and route to column_selector
         if result_eval.get("route") in ["generator", "validator", "patcher"]:
             # Check if the error is column-related
@@ -1924,14 +1938,14 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 for issue in issues:
                     if issue.get("problem"):
                         error_text += " " + issue.get("problem").lower()
-            
+
             # Column-related error keywords
             # column_error_keywords = [
             #     "column", "field", "invalid column", "unknown column",
             #     "column does not exist", "no such column", "ambiguous column",
             #     "invalid identifier", "invalid name"
             # ]
-            
+
             # if any(keyword in error_text for keyword in column_error_keywords):
             #     if logger:
             #         logger.log("result_evaluator", "column_error_detected", {
@@ -1944,7 +1958,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             #     result_eval["failure_type"] = "column_error"
             #     result_eval["recommended_action"] = "Re-select columns for the tables"
             #     result_eval["retry_instruction"] = "The selected columns are incorrect. Please re-select the appropriate columns for each table."
-        
+
         if logger:
             logger.log("result_evaluator", "success", {
                 "status": result_eval.get("status"),
@@ -1956,12 +1970,12 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "does_result_match_question": result_eval.get("does_result_match_question"),
                 "is_answerable": result_eval.get("is_answerable"),
             })
-        
+
         # Track failure pattern
         current_error = get_error_summary(state)
         failure_history = state.get("failure_history", [])
         failure_history.append(current_error)
-        
+
         # Check if same error occurred 3+ times
         error_count = failure_history.count(current_error)
         if error_count >= 3:
@@ -1988,7 +2002,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "focus_columns": [],
                 "avoid_claims": []
             }
-        
+
         # Track progress
         progress = track_progress(state)
         if logger:
@@ -1998,7 +2012,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "recurring_errors": len(progress["recurring_errors"]),
                 "progress_made": progress["progress_made"]
             })
-        
+
         # Check if no progress is being made after 2 trials
         if (not progress["progress_made"]) and (current_trial >= 2):
             if logger:
@@ -2023,7 +2037,8 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "focus_columns": [],
                 "avoid_claims": []
             }
-# Store current validation errors for next iteration
+
+        # Store current validation errors for next iteration
         current_validation_errors = []
         if validator_output and isinstance(validator_output, dict):
             issues = validator_output.get("issues", [])
@@ -2031,7 +2046,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 msg = issue.get("message", "")
                 severity = issue.get("severity", "")
                 current_validation_errors.append(f"{severity}: {msg}")
-        
+
         # Add to trial history
         trial_entry = {
             "node": "result_evaluator",
@@ -2048,7 +2063,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         }
         trial_history = state.get("trial_history", [])
         trial_history.append(trial_entry)
-        
+
         return {
             **state,
             "result_eval": result_eval,
@@ -2082,12 +2097,14 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "concluder_instructions": {},
             },
         }
+
+
 async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Concluder node: Generate final answer based on SQL execution results."""
     # Extract dependencies from state
     llm = state["llm"]
     business_background = state["business_background"]
-    
+
     question = state["question"]
     sql_query = state["sql_query"]
     data_profile = state["data_profile"]
@@ -2103,7 +2120,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "row_count": data_profile.get("row_count", 0)
         })
 
-    
+
     if not result_eval:
         if logger:
             logger.log("concluder", "error", {"error": "No result evaluation available"})
@@ -2111,10 +2128,10 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": "No result evaluation available",
         }
-    
+
     # Load prompt with placeholders
     system_prompt = load_concluder_prompt()
-    
+
     # Get keyword collector output
     keyword_collector_output = state.get("keyword_collector_output", {})
     keyword_context = ""
@@ -2126,7 +2143,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 - 알고 싶은 데이터: {keyword_collector_output.get('want_to_know', [])}
 - 의도 타입: {keyword_collector_output.get('intent_type', 'unknown')}
 """
-    
+
     user_prompt = f"""
 [사용자 질문]
 {question}
@@ -2157,7 +2174,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             if (result_evaluator_count + current_trial >= max_trial):
                 reason = "max_trial_exceeded"
                 logger.log("concluder", {
-                        "prompt_length": len(system_prompt), 
+                        "prompt_length": len(system_prompt),
                         "current_trial": current_trial,
                         "result_evaluator_count": result_evaluator_count,
                         "max_trial": max_trial,
@@ -2166,7 +2183,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             elif elapsed_time_after_table_select > MAX_EXECUTION_TIME:
                 reason = "time_limit_exceeded"
                 logger.log("concluder", {
-                        "prompt_length": len(system_prompt), 
+                        "prompt_length": len(system_prompt),
                         "current_trial": current_trial,
                         "result_evaluator_count": result_evaluator_count,
                         "elapsed_time": elapsed_time_after_table_select,
@@ -2185,17 +2202,17 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
         ])
-        
+
         # Convert pydantic model to dict
         final_answer_dict = model_to_dict(concluder_output)
-        
+
         # Add keyword information to final answer
         if keyword_collector_output:
             final_answer_dict["keywords"] = keyword_collector_output.get("keyword", {})
-        
+
         # Add sql_query to the output
         final_answer_dict["sql_query"] = sql_query
-        
+
         if logger:
             logger.log(
                 "concluder", "success",
@@ -2204,7 +2221,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                  "conclude_reason": reason,
                  "keywords": keyword_collector_output.get("keyword", {}) if keyword_collector_output else {},
                  })
-        
+
         return {
             **state,
             "final_answer": final_answer_dict,
@@ -2222,6 +2239,8 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "title": "SQL Agent Error",
             "traceback": traceback.format_exc(),
         }
+
+
 # =========================================================
 # 6. Conditional Routing Functions
 # =========================================================
@@ -2229,11 +2248,11 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 def get_error_summary(state: SQLAgentGraphState) -> str:
     """Get a summary of the current error for failure pattern tracking."""
     error_parts = []
-    
+
     # Add execution error if present
     if state.get("execution_error"):
         error_parts.append(f"EXEC: {state['execution_error'][:100]}")
-    
+
     # Add validation errors if present
     validator_output = state.get("validator_output")
     if validator_output and isinstance(validator_output, dict):
@@ -2244,21 +2263,21 @@ def get_error_summary(state: SQLAgentGraphState) -> str:
                 msg = issue.get("message", "")[:80]
                 severity = issue.get("severity", "")
                 error_parts.append(f"VAL[{severity}]: {msg}")
-    
+
     # Add result evaluator failure type if present
     result_eval = state.get("result_eval")
     if result_eval and isinstance(result_eval, dict):
         failure_type = result_eval.get("failure_type", "")
         if failure_type:
             error_parts.append(f"FAIL: {failure_type}")
-    
+
     return " | ".join(error_parts) if error_parts else "UNKNOWN_ERROR"
 
 
 def track_progress(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Track which issues have been fixed and which remain."""
     previous_errors = state.get("previous_validation_errors", [])
-    
+
     # Get current validation errors
     current_errors = []
     validator_output = state.get("validator_output")
@@ -2268,14 +2287,14 @@ def track_progress(state: SQLAgentGraphState) -> Dict[str, Any]:
             msg = issue.get("message", "")
             severity = issue.get("severity", "")
             current_errors.append(f"{severity}: {msg}")
-    
+
     # Identify which errors were fixed
     fixed_errors = [e for e in previous_errors if e not in current_errors]
-    
+
     # Identify which errors are new or recurring
     new_errors = [e for e in current_errors if e not in previous_errors]
     recurring_errors = [e for e in current_errors if e in previous_errors]
-    
+
     return {
         "fixed_errors": fixed_errors,
         "new_errors": new_errors,
@@ -2288,43 +2307,43 @@ def should_retry_selector(state: SQLAgentGraphState) -> str:
     """Check if selector should retry."""
     if state.get("selector_count") >=2 :
         return "generator"
-    
+
     # selector_output이 없거나 에러가 있으면 다시 selector로
     if not state.get("selector_output"):
         return "selector"
-    
+
     # 선택된 테이블이 없으면 다시 selector로
     selector_output = state.get("selector_output", {})
     selected_tables = selector_output.get("selected_tables", [])
     if not selected_tables:
         return "selector"
-    
+
     # selector 재시도 횟수 체크 (선택 사항)
     selector_retry_count = state.get("selector_retry_count", 0)
     if selector_retry_count >= 2:  # 최대 2회 재시도
         return "generator"
-    
+
     return "generator"
 def should_validate_tables(state: SQLAgentGraphState) -> str:
     """Decide whether to proceed to column_selector or retry selector with all tables."""
     table_validator_output = state.get("table_validator_output")
     use_core_tables = state.get("use_core_tables", True)
-    
+
     if not table_validator_output:
         # If no validator output, proceed to column_selector
         return "column_selector"
-    
+
     is_sufficient = table_validator_output.get("is_sufficient", True)
     can_answer_with_current = table_validator_output.get("can_answer_with_current", True)
-    
+
     # If using core tables and not sufficient, retry with all tables
     if use_core_tables and not is_sufficient:
         return "selector_retry_all"
-    
+
     # If can answer with current tables, proceed to column_selector
     if can_answer_with_current:
         return "column_selector"
-    
+
     # Otherwise, retry with all tables
     return "selector_retry_all"
 
@@ -2335,7 +2354,7 @@ def should_execute_one_table_sql(state: SQLAgentGraphState) -> str:
     selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
     if len(selected_table_names)==1 :
         return 'executor'
-    
+
     return 'validator'
 
 
@@ -2348,14 +2367,14 @@ def should_patch(state: SQLAgentGraphState) -> str:
 
     if state.get("error"):
         return "executor"  # Let executor handle the error
-    
+
     # Check trial history for column_selector routing
     trial_history = state.get("trial_history", [])
     if trial_history:
         last_trial = trial_history[-1]
         if last_trial.get("node") == "validator" and last_trial.get("next_node") == "column_selector":
             return "column_selector"
-    
+
     # If SQL executed successfully, don't patch for performance issues
     # if state.get("execution_success"):
     #     validator_output = state.get("validator_output")
@@ -2364,25 +2383,25 @@ def should_patch(state: SQLAgentGraphState) -> str:
     #         # Skip patching for medium/low severity if execution succeeded
     #         if severity in ["medium", "low"]:
     #             return "executor"
-    
+
     # Check trial count to prevent excessive patching
     current_trial = state.get("current_trial", 0)
     max_trial = state.get("max_trial", MAX_TRIAL)
-    
+
     # If we're close to the limit, stop patching
     if current_trial >= max_trial - 1:
         return "executor"
-    
+
     validator_output = state.get("validator_output")
-    
+
     # If validator_output is None or not a dict, default to executor
     if not validator_output or not isinstance(validator_output, dict):
         return "executor"
-    
+
     verdict = validator_output.get("verdict", "")
     severity = validator_output.get("severity", "")
     confidence = validator_output.get("confidence", 0.0)
-    
+
     if severity == "critical":
         return "selector"
     # Only patch if high severity AND high confidence
@@ -2399,15 +2418,15 @@ def route_after_evaluator(state: SQLAgentGraphState) -> str:
         return "concluder"
     if state.get("error"):
         return "end"
-    
+
     result_eval = state.get("result_eval")
-    
+
     # If result_eval is None or not a dict, default to end
     if not result_eval or not isinstance(result_eval, dict):
         return "end"
-    
+
     route = result_eval.get("route", "stop")
-    
+
     if route == "concluder":
         return "concluder"
     elif route == "stop":
@@ -2428,7 +2447,7 @@ def check_trial_limit(state: SQLAgentGraphState) -> str:
     """Check if we've reached the trial limit."""
     current_trial = state.get("current_trial", 0)
     max_trial = state.get("max_trial", MAX_TRIAL)
-    
+
     if current_trial >= max_trial:
         return "concluder"
     return "continue"
@@ -2449,7 +2468,7 @@ def build_sql_agent_graph(
 ) -> StateGraph:
     """
     Build the SQL agent graph with LangGraph.
-    
+
     Args:
         llm: ChatOpenAI instance
         selector_repo: TableDocRepository for selector
@@ -2457,14 +2476,14 @@ def build_sql_agent_graph(
         business_background: Business context string
         dialect: SQL dialect
         max_trial: Maximum number of trials
-        
+
     Returns:
         StateGraph: Compiled LangGraph
     """
-    
+
     # Create graph
     graph = StateGraph(SQLAgentGraphState)
-    
+
     # Add nodes (dependencies are now extracted from state)
     graph.add_node("keyword_collector", keyword_collector_node)
     graph.add_node("selector", selector_node)
@@ -2477,13 +2496,13 @@ def build_sql_agent_graph(
     graph.add_node("executor", executor_node)
     graph.add_node("result_evaluator", result_evaluator_node)
     graph.add_node("concluder", concluder_node)
-    
+
     # Add edges
     graph.set_entry_point("keyword_collector")
-    
+
     # Keyword Collector → Selector
     graph.add_edge("keyword_collector", "selector")
-    
+
     # Selector → Table Validator (전체 테이블 재탐색 패스에서는 validator를 건너뛴다.
     # use_core_tables=False면 승급 분기(core→all)가 더 이상 의미가 없으므로
     # LLM 호출 1회를 절약할 수 있다.)
@@ -2505,13 +2524,13 @@ def build_sql_agent_graph(
             "selector_retry_all": "selector_retry_all",
         }
     )
-    
+
     # Selector Retry All → Selector (with use_core_tables=False)
     graph.add_edge("selector_retry_all", "selector")
-    
+
     # Column Selector → Generator
     graph.add_edge("column_selector", "generator")
-    
+
     # Generator → Validator or Executor
     graph.add_conditional_edges(
         "generator",
@@ -2533,13 +2552,13 @@ def build_sql_agent_graph(
             "column_selector": "column_selector",
         }
     )
-    
+
     # Patcher → Validator
     graph.add_edge("patcher", "validator")
-    
+
     # Executor → Result Evaluator
     graph.add_edge("executor", "result_evaluator")
-    
+
     # Result Evaluator → Route decision
     graph.add_conditional_edges(
         "result_evaluator",
@@ -2554,11 +2573,13 @@ def build_sql_agent_graph(
             "column_selector": "column_selector",
         }
     )
-    
+
     # Concluder → END
     graph.add_edge("concluder", END)
-    
+
     return graph.compile()
+
+
 # =========================================================
 # 8. Initialization and Execution
 # =========================================================
@@ -2566,7 +2587,7 @@ def build_sql_agent_graph(
 def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     """
     Initialize the SQL agent graph with configuration with dynamic model selection.
-    
+
     Args:
         model: LLM model to use
 
@@ -2577,13 +2598,13 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     # Load environment variables
     os.environ['OPENAI_API_KEY'] = 'api_key'
     load_dotenv(override=True)
-        
+
     # Load table documentation
     selector_repo = TableDocRepository(doc_dir=".tableinfo_reduced")
     selector_repo.load()
     table_repo = TableDocRepository(doc_dir=".tableinfo")
     table_repo.load()
-    
+
     # Load business background
     file_path = WORKING_GUIDE_FILE_PATH
     try:
@@ -2593,8 +2614,8 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     except FileNotFoundError:
         working_info = ""
         print(f"Warning: {file_path} not found. Using empty business background.")
-    
-    
+
+
     # Get API configuration based on model
     if model == 'GaussO4.1' :
         API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
@@ -2644,7 +2665,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
             "Completion-Msg-Id": str(uuid.uuid4()),
         }
     )
-    
+
     # Build graph
     graph = build_sql_agent_graph(
         llm=llm,
@@ -2655,7 +2676,7 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         dialect="impala SQL",
         max_trial=MAX_TRIAL,
     )
-    
+
     # Return graph and dependencies for state initialization
     dependencies = {
         "llm": llm,
@@ -2665,9 +2686,9 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         "business_background": working_info,
         "dialect": "impala SQL",
     }
-    
+
     return graph, dependencies
-    
+
     return graph
 
 
@@ -2697,7 +2718,7 @@ _graph_instance = None
 def get_or_initialize_graph():
     """
     Get or initialize the global graph instance.
-    
+
     Returns:
         StateGraph: The graph instance
     """
@@ -2711,13 +2732,13 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
                        thread_id: str = None, selected_csv_paths: List[str] = None) -> Dict[str, Any]:
     """
     Run the SQL agent graph with a question.
-    
+
     Args:
         question: User's natural language question
         model: LLM model to use
         thread_id: Thread ID for log directory organization
         selected_csv_paths: List of CSV file paths to extract column values from
-        
+
     Returns:
         Dict with final results including SQL, answer, and metadata
     """
@@ -2737,7 +2758,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
             "csv_paths": selected_csv_paths,
             "columns_extracted": list(csv_column_values.keys()) if csv_column_values else []
         })
-    
+
     # Initialize state
     initial_state: SQLAgentGraphState = {
         "question": question,
@@ -2775,7 +2796,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
         "selected_csv_paths": selected_csv_paths,
         "csv_column_values": csv_column_values,
     }
-    
+
     try:
         return await _run_sql_agent_graph_inner(
             question, model, thread_id, initial_state, logger, progress_queue
@@ -2796,10 +2817,10 @@ async def _run_sql_agent_graph_inner(
     try:
         # Get graph and dependencies
         graph, dependencies = initialize_sql_agent_graph(model)
-        
+
         # Add dependencies to initial state
         initial_state.update(dependencies)
-        
+
         # Run graph with timeout check, streaming internal node transitions
         # to the progress queue so the outer UI can show granular stages.
         async for mode, data in graph.astream(
@@ -2826,11 +2847,11 @@ async def _run_sql_agent_graph_inner(
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and
                            (((isinstance(v, list) and len(v) > 0)) or (isinstance(v, str)))
                            }
-        
+
         result_id = save_sql_result_data_with_result_id(
             final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
         print('resulttest2')
-        
+
         result = {
             "question": question,
             "final_sql": final_state.get("final_sql", final_state.get("sql_query", "")),
@@ -2848,7 +2869,7 @@ async def _run_sql_agent_graph_inner(
             "keywords": valid_keywords,
             "title": final_state.get("title", ""),
         }
-        
+
         # Save logs
         logger.log("graph", "end", {
             "final_sql": result["final_sql"],
@@ -2859,17 +2880,17 @@ async def _run_sql_agent_graph_inner(
             "conclude_reason": result["conclude_reason"],
         })
         logger.save_json()
-        
+
         return result
-        
+
     except TimeoutError as e:
         logger.log("graph", "timeout", {"error": str(e)})
         logger.save_json()
-        
+
         # Read SQL from file if available
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
-        
+
         result_id = save_sql_result_data_with_result_id(
             final_state.get("title", "SQL Agent Timeout") or "SQL Agent Timeout", saved_df)
         print('resulttest2')
@@ -2877,7 +2898,7 @@ async def _run_sql_agent_graph_inner(
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
-        
+
         return {
             "question": question,
             "error": f"Query timed out after {MAX_EXECUTION_TIME} seconds",
@@ -2897,13 +2918,13 @@ async def _run_sql_agent_graph_inner(
         # Read saved SQL and DataFrame
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
-        
+
         result_id = save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
         print('resulttest2')
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
-        
+
         return {
             "question": question,
             "error": f"Graph execution error: {str(e)}",
@@ -2924,7 +2945,7 @@ def save_sql_result_data_with_result_id(title, result):
     all_data = {
         title : result
         }
-    tabs = asyncio.run(_to_tabs(all_data))        
+    tabs = asyncio.run(_to_tabs(all_data))
     result_id = save_result(tabs, node="sql")
     return result_id
 # =========================================================
@@ -2934,35 +2955,35 @@ def save_sql_result_data_with_result_id(title, result):
 def sql_agent_graph_node(state: Dict[str, Any]) -> Dict[str, Any]:
     """
     LangGraph node function for the SQL agent graph.
-    
+
     This function takes a state containing a question and returns
     the updated state with the SQL result.
-    
+
     Args:
         state: Current state with 'question' field
-        
+
     Returns:
         Updated state with SQL results
-        
+
     Example usage in LangGraph:
         from langgraph.graph import StateGraph, END
         from sql_agent_graph import sql_agent_graph_node
-        
+
         graph = StateGraph(dict)
         graph.add_node("sql_agent", sql_agent_graph_node)
         graph.add_edge("sql_agent", END)
     """
     question = state.get("question", "")
-    
+
     if not question:
         return {
             **state,
             "error": "No question provided"
         }
-    
+
     # Run the SQL agent graph
     result = run_sql_agent_graph(question)
-    
+
     # Return updated state
     return {
         **state,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 import traceback
 from pathlib import Path
@@ -698,6 +699,19 @@ def _load_cached(result_id: str, path: Path) -> tuple[list, list]:
     return meta_tabs, dfs
 
 
+def _json_safe(obj):
+    """NaN/Infinity float을 None으로 재귀 변환한다.
+    pandas의 float 컬럼은 None을 다시 NaN으로 되돌리므로, JSON 직렬화 직전
+    Python 객체 레벨에서 확실히 정리한다(Starlette는 allow_nan=False라 NaN이면 500)."""
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {k: _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_json_safe(v) for v in obj]
+    return obj
+
+
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     """탭별 메타데이터 + 상위 N건 미리보기만 반환 (전체 rows는 /rows 페이지네이션 API로 조회)."""
@@ -714,7 +728,8 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
             "rows":       preview,
             "total_rows": len(df),
         })
-    return JSONResponse({"tabs": tabs})
+    # NaN/Infinity는 JSON 직렬화(allow_nan=False)에서 500을 유발하므로 최종 단계에서 정리
+    return JSONResponse(_json_safe({"tabs": tabs}))
 
 
 @app.get("/api/result/{result_id}/rows")
@@ -761,9 +776,9 @@ def get_result_rows(
     total = len(df)
     start = (page - 1) * page_size
     page_df = df.iloc[start:start + page_size]
-    rows = page_df.replace({float("inf"): None, float("-inf"): None}).where(page_df.notna(), None).to_dict(orient="records") if not page_df.empty else []
+    rows = page_df.to_dict(orient="records") if not page_df.empty else []
 
-    return JSONResponse({"rows": rows, "total": total, "page": page, "page_size": page_size})
+    return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
 
 
 @app.get("/api/result/{result_id}/excel")

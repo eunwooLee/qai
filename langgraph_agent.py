@@ -38,6 +38,7 @@ from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
+from utils.domain_context import common_context, capabilities, apply_grounding
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -50,6 +51,8 @@ NODE_LABELS = {
     "normal":        ("chat",          "답변 생성 중"),
     "multi_agent":   ("account_tree",  "다중 에이전트 실행 중"),
     "aggregator":    ("merge",         "결과 통합 중"),
+    "composer":      ("edit_note",     "답변 정리 중"),
+    "clarify":       ("help",          "확인 중"),
     "agent":         ("psychology",    "LLM 추론 중"),
     "tools":         ("handyman",      "도구 실행 중"),
     # SQL Agent 내부 노드 (asyncio.Queue로 흘려들어오는 progress 이벤트)
@@ -92,6 +95,8 @@ class State(TypedDict, total=False):
     skill:               Optional[List[str]]
     schema_context:      Optional[str]
     use_previous_result: bool | None
+    recall_route:        Optional[str]
+    clarify_question:    Optional[str]
     selected_csv_paths:  Optional[List[str]]
     thread_id:           str | None
     tool_calls:          Optional[list]
@@ -195,6 +200,7 @@ async def tool_agent(state: State) -> dict:
 
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
+        # 그라운딩은 앞단(recall_router)이 질문에 이미 반영하므로 specialist엔 넣지 않는다.
         messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
 
     # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
@@ -490,10 +496,18 @@ async def normal_agent(state):
     messages = list(state["messages"])  # 🔥 복사
 
     # ✅ SystemMessage는 처음에만
+    #    normal은 "사용법/가능한 데이터/뭘 할 수 있어" 류 안내 질문도 담당하므로
+    #    기능·데이터 안내(capabilities)와 공통 그라운딩 규칙을 함께 준다.
     if not any(isinstance(m, SystemMessage) for m in messages):
-        messages.insert(0, SystemMessage(
-            content="너는 친절하고 재치 있는 한국어 AI 어시스턴트야. 자연스럽게 대화하고, 3문장 이상으로 답변해."
-        ))
+        _sys = (
+            "너는 친절하고 재치 있는 한국어 AI 어시스턴트야. 자연스럽게 대화하고, 3문장 이상으로 답변해.\n"
+            "Q:AI의 기능·사용법·가능한 데이터에 대한 질문이면 아래 안내 내용을 근거로 정확히 답해.\n\n"
+            + common_context()
+        )
+        _cap = capabilities()
+        if _cap:
+            _sys += "\n\n" + _cap
+        messages.insert(0, SystemMessage(content=_sys))
     llm = _get_llm(state.get("model", ""))
 
     try:
@@ -680,6 +694,7 @@ main_router = (ChatPromptTemplate.from_template(
 [normal] - 다음 경우에 선택:
 - 일반 대화
 - 날씨, 뉴스, 시사 등 웹 검색 필요한 질문
+- Q:AI 사용법·기능·"뭘 할 수 있어"·"어떤 데이터/테이블이 있어" 등 안내성 질문
 - 위 카테고리에 속하지 않는 모든 질문
 
 질문: {q}
@@ -690,22 +705,34 @@ main_router = (ChatPromptTemplate.from_template(
 
 recall_router_prompt = (ChatPromptTemplate.from_template(
 """
-사용자 질문을 분석하여 이전 쿼리 결과 (테이블/CSV) 가 필요한지 판단하라.
+사용자 질문과 직전 대화를 분석해, 아래 4가지 중 하나로 분류하라.
 
-[Y 라고 판단하는 경우]
-- "이어서", "그 중에서", "위 결과에서" 등 참조 표현
-- "정렬만 다시", "필터링해서", "추출해서" 등 재가공 요청
-- "비교해줘", "차이점이 뭐야", "변화량이 얼마야" 등 비교 분석
-- "1 위만", "상위 10 개만", "조건에 맞는 것만" 등 추가 필터링
+[TEXT] 이전 "답변 내용(텍스트)"에 이미 답이 들어 있어, 새 데이터 조회 없이 답할 수 있는 경우
+- 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
+- 이전 답변을 참조·확인·요약·재설명하는 질문 (새 계산/조회 불필요)
 
-[N 라고 판단하는 경우]
-- 완전히 새로운 주제
-- 독립적인 조회 요청
-- 이전 결과와 무관한 질문
+[DATA] 이전 결과의 값/데이터를 재료로 "새로운 조회·추출·재가공"이 필요한 경우
+- 예: "그 값들로 추가 데이터 뽑아줘", "위 lot들 알람 이력 조회해줘", "첫 번째 값으로 다시 검색"
+- "이어서", "그 중에서", "위 결과로", "필터링해서", "상위 10개만" 등 참조 + 새 작업
+
+[NEW] 이전 결과와 무관한 완전히 새로운 독립 질문
+
+[ASK] 위 셋 중 어느 것인지 "정말로" 애매해서, 추측하면 엉뚱한 답이 나갈 위험이 큰 경우에만
+- 예: "상위 5개만" → 이미 나온 결과에서 그대로 보여달라는 건지(TEXT), 전체를 새로 정렬·조회하라는 건지(DATA) 불명확
+- 예: 어떤 이전 결과를 가리키는지 모호할 때
+- **주의: ASK는 최소한으로.** 웬만하면 TEXT/DATA/NEW 중 하나로 판단하고, 정말 갈리는 소수 경우에만 ASK.
+
+판단 팁:
+- 답이 이미 이전 답변 글에 쓰여 있으면 → TEXT
+- 이전 걸 가져다 새로 조회/추출/정렬/필터/비교해야 하면 → DATA
+- 이전과 상관없으면 → NEW
+- 셋이 진짜 안 갈리면 → ASK
+
+아래 형식으로만 답하라(다른 말 없이):
+분류: <TEXT|DATA|NEW|ASK>
+확인질문: <ASK인 경우에만, 사용자에게 되물을 짧고 구체적인 한 문장. 아니면 빈칸>
 
 질문: {q}
-
-답변 (Y 또는 N 만):
 """
 ) | router_llm)
 
@@ -718,27 +745,66 @@ async def recall_router_node(state):
     print(state["messages"])
     question = state["messages"][-1].content
 
+    clarify_question = ""
     try:
         response = await recall_router_prompt.ainvoke({"q": question})
-        recall = response.content.strip().upper()
+        raw = response.content.strip()
+        up = raw.upper()
 
-        # Y/N 만 추출 (추가 텍스트 제거)
-        if "Y" in recall and "N" not in recall:
-            use_previous = True
-        elif "N" in recall and "Y" not in recall:
-            use_previous = False
+        # TEXT / DATA / NEW / ASK 4-way 분류 (ASK를 먼저 체크)
+        if "ASK" in up:
+            recall_route = "ask"     # 애매 → 되묻기(clarify)
+            for line in raw.splitlines():
+                if "확인질문" in line:
+                    clarify_question = line.split(":", 1)[-1].strip()
+                    break
+            if not clarify_question:
+                clarify_question = "방금 결과에서 바로 보여드릴까요, 아니면 새로 조회해 드릴까요?"
+        elif "TEXT" in up:
+            recall_route = "text"    # 이전 답변 텍스트에 답 있음 → normal 즉답
+        elif "DATA" in up:
+            recall_route = "data"    # 이전 데이터로 새 작업 → csv 컨텍스트 + SQL/Tool
         else:
-            # 기본값: N 으로 처리
-            use_previous = False
+            recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
-        print(f"[recall_router] 질문: {question[:50]}... → 응답: '{recall}' → {'Y (이전 결과 사용)' if use_previous else 'N (새로운 조회)'}")
+        print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
+              + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
     except Exception as e:
-        print(f"[recall_router] 오류: {e}")
-        use_previous = False  # 오류 시 기본값
+        print(f"[RECALL] 오류: {e}")
+        recall_route = "new"  # 오류 시 새 질문으로 처리
 
-    return {
-        "use_previous_result": use_previous
+    updates = {
+        "recall_route": recall_route,
+        "clarify_question": clarify_question,
+        # 하위 호환: DATA일 때만 이전 결과 컨텍스트 주입(sql/tool agent가 참조)
+        "use_previous_result": recall_route == "data",
     }
+
+    # [그라운딩 소유 = 앞단] 용어집 매핑을 여기서 1회 확정 적용(코드, 무LLM).
+    # 정규화된 질문을 같은 메시지 id로 교체하면 downstream specialist 전부가
+    # "SNOW(스노우)"를 그대로 받는다. (화면/DB의 원본 사용자 메시지는 그래프 실행 전
+    #  이미 저장돼 있어 영향 없음)
+    grounded_q = apply_grounding(question)
+    last = state["messages"][-1]
+    last_id = getattr(last, "id", None)
+    # id가 있어야 add_messages가 '교체'로 동작(없으면 중복 추가 위험 → 건너뜀)
+    if grounded_q != question and last_id:
+        updates["messages"] = [HumanMessage(content=grounded_q, id=last_id)]
+        print(f"[GROUNDING] '{question}' → '{grounded_q}'")
+
+    return updates
+
+
+async def clarify_node(state):
+    """애매한 참조 질문에 대해, 추측하지 않고 사용자에게 되묻고 턴을 종료한다.
+    사용자가 답하면 다음 턴에서 그 내용을 포함해 다시 분류된다."""
+    q = state.get("clarify_question") or "말씀을 조금 더 구체적으로 해주시겠어요?"
+    elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+    payload = {
+        "status": {"label": "Q:AI · 확인", "detail": f"확인 필요 · {elapsed}s", "model": state.get("model", "")},
+        "insights": [q],
+    }
+    return {"answer": q, "payload": payload}
 
 async def csv_selector(state: State) -> dict:
     question  = state["messages"][-1].content
@@ -759,13 +825,28 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+    if selected_paths:
+        print(f"[CSV_SELECT] 최종 선택 {len(selected_paths)}개 → 이전 결과 컨텍스트 주입 예정")
+    else:
+        print(f"[CSV_SELECT][WARN] 선택된 이전 결과 없음 → 이전 결과 없이 진행 (recall=Y 였지만 무효)")
     print(f"[csv_selector] 선택된 경로: {selected_paths}")
     return {"selected_csv_paths": selected_paths}
 
 
 def should_use_csv(state):
-    """조건부 라우팅: 이전 결과 사용 여부로 분기"""
-    return "csv_selector" if state.get("use_previous_result") else "route"
+    """recall 3-way 분기:
+    - text → 이전 답변 텍스트로 답 가능 → normal 직행(새 조회 없음)
+    - data → 이전 데이터로 새 작업 → csv_selector로 컨텍스트 로드 후 라우팅
+    - new  → 새 독립 질문 → 일반 라우팅
+    """
+    rr = state.get("recall_route", "new")
+    if rr == "ask":
+        return "clarify"
+    if rr == "text":
+        return "normal"
+    if rr == "data":
+        return "csv_selector"
+    return "route"
 
 async def route(state):
     """라우터: 질문에 따라 적절한 에이전트 (들) 로 라우팅"""
@@ -858,6 +939,81 @@ async def multi_agent_executor(state):
 # ── 메인 그래프 ───────────────────────────────────────────────────────────────
 
 
+# ── Answer Composer ───────────────────────────────────────────────────────────
+# 전문 에이전트(SQL/Tool/RAG)가 만든 raw 결과를 대화 맥락에 맞춰 사람 말처럼 정리하는
+# 공통 최종 노드. 표/데이터(payload.result_id/sql 등)는 보존하고 자연어 텍스트만 재작성한다.
+COMPOSER_SYSTEM_PROMPT = (
+    "너는 Q:AI의 최종 답변 정리 담당(Answer Composer)이다.\n"
+    "전문 에이전트(SQL/Tool/RAG)가 만든 '해석 결과'와 대화 맥락을 받아, 품질팀 실무자가 읽기 좋게 "
+    "한국어로 자연스럽고 간결하게 다시 정리한다.\n\n"
+    "매우 중요한 전제:\n"
+    "- 실제 데이터 표와 SQL 코드는 화면에 이미 별도로 표시되어 있다. 사용자는 그것을 이미 보고 있다.\n"
+    "- 따라서 SQL 코드블록은 절대 다시 출력하지 마라.\n"
+    "- '실제 데이터 값이 제공되지 않았다', '조회 결과를 확인해 보라' 같은 말을 하지 마라. "
+    "결과는 이미 실제 데이터를 반영한 것이다.\n\n"
+    "규칙:\n"
+    "- 핵심 결론을 먼저 말하고, 그다음 근거/수치를 짚는다.\n"
+    "- 주어진 해석 결과에 없는 내용을 지어내지 않는다.\n"
+    "- 너는 오직 '해석·요약·핵심 정리'만 자연어로 쓴다.\n"
+    "- 정말로 결과 자체가 비어있거나 오류일 때만 그 사실을 담백하게 알린다(억지 caveat 금지).\n"
+    "- 이전 대화 맥락이 있으면 자연스럽게 이어서 답한다.\n"
+    "- 과장/사족 없이, 실무자가 바로 이해할 수 있게 쓴다."
+)
+
+
+async def composer_node(state):
+    """Answer Composer: 전문 에이전트 결과를 자연어로 최종 정리. payload 데이터는 보존."""
+    answer = state.get("answer")
+    payload = state.get("payload") or {}
+
+    # 에러이거나 정리할 답이 없으면 그대로 통과(불필요한 LLM 호출·에러 왜곡 방지)
+    if state.get("error") or not answer:
+        return {}
+
+    # 현재 질문과 이전 대화 맥락 추출
+    question = ""
+    for m in reversed(state.get("messages", [])):
+        if isinstance(m, HumanMessage):
+            question = m.content
+            break
+
+    history_msgs = [m for m in state.get("messages", []) if isinstance(m, (HumanMessage, AIMessage))]
+    # 마지막 항목(방금 전문 에이전트가 넣은 raw 답)은 아래 raw로 따로 주므로 맥락에선 제외
+    context_lines = []
+    for m in history_msgs[-7:-1]:
+        role = "사용자" if isinstance(m, HumanMessage) else "assistant"
+        context_lines.append(f"{role}: {str(m.content)[:500]}")
+    context = "\n".join(context_lines)
+
+    # SQL/표는 화면에 이미 표시되므로 Composer 프롬프트에는 넣지 않는다(중복 출력 방지).
+    user_prompt = (
+        f"[사용자 질문]\n{question}\n\n"
+        f"[이전 대화 맥락]\n{context or '(없음)'}\n\n"
+        f"[전문 에이전트가 만든 해석 결과]\n{answer}\n\n"
+        "위 해석 결과를 사용자 질문과 맥락에 맞게 자연스럽게 다시 정리해 최종 답변만 출력하세요. "
+        "SQL 코드나 데이터 표는 다시 출력하지 마세요."
+    )
+
+    llm = _get_llm(state.get("model", ""))
+    try:
+        response = await llm.ainvoke([
+            SystemMessage(content=COMPOSER_SYSTEM_PROMPT),
+            HumanMessage(content=user_prompt),
+        ])
+        composed = (response.content or "").strip()
+    except Exception as e:
+        print(f"[composer] error: {e}")
+        return {}  # 실패 시 전문 에이전트 원본 답변을 그대로 유지
+
+    if not composed:
+        return {}
+
+    # 데이터(payload)는 보존하고 자연어 텍스트만 교체
+    new_payload = dict(payload)
+    new_payload["insights"] = [composed]
+    return {"answer": composed, "payload": new_payload}
+
+
 def _build_graph():
     graph = StateGraph(State)
     # 노드 추가
@@ -870,19 +1026,26 @@ def _build_graph():
     graph.add_node("normal", normal_app)
     graph.add_node("multi_agent", multi_agent_executor)
     graph.add_node("aggregator", aggregator)
+    graph.add_node("composer", composer_node)  # 공통 최종 답변 정리 노드
+    graph.add_node("clarify", clarify_node)    # 애매할 때 되묻는 노드
 
     # 진입점: recall_router 에서 시작
     graph.set_entry_point("recall_router")
 
-    # 조건부 분기: 이전 결과 사용 여부에 따라 CSV 선택 또는 바로 라우팅
+    # 조건부 분기 (recall 4-way):
+    #  ask → clarify(되묻고 종료) / text → normal 직행 / data → csv_selector / new → route
     graph.add_conditional_edges(
         "recall_router",
         should_use_csv,
         {
-            "csv_selector": "csv_selector",  # Y: CSV 선택 후 route
-            "route": "route"                 # N: 바로 라우팅
+            "clarify": "clarify",
+            "normal": "normal",
+            "csv_selector": "csv_selector",
+            "route": "route",
         }
     )
+    # 되물음 → 턴 종료 (사용자 답변은 다음 턴에서 재분류)
+    graph.add_edge("clarify", END)
 
     # CSV 선택 후 라우팅으로
     graph.add_edge("csv_selector", "route")
@@ -900,11 +1063,15 @@ def _build_graph():
         }
     )
 
-    # 단일 에이전트는 바로 종료
-    for n in ["tool", "sql", "rag", "normal"]:
-        graph.add_edge(n, END)
+    # 데이터 계열 에이전트(tool/sql/rag)는 Composer를 거쳐 자연어로 정리 후 종료
+    for n in ["tool", "sql", "rag"]:
+        graph.add_edge(n, "composer")
+    graph.add_edge("composer", END)
 
-    # 다중 에이전트는 결과를 합친 후 종료
+    # normal(일반 대화)은 이미 대화체이므로 Composer를 건너뛰고 바로 종료
+    graph.add_edge("normal", END)
+
+    # 다중 에이전트는 결과를 합친 후 종료 (현재 비활성 경로)
     graph.add_edge("multi_agent", "aggregator")
     graph.add_edge("aggregator", END)
 
