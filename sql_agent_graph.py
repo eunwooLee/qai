@@ -2848,7 +2848,7 @@ async def _run_sql_agent_graph_inner(
                            (((isinstance(v, list) and len(v) > 0)) or (isinstance(v, str)))
                            }
 
-        result_id = save_sql_result_data_with_result_id(
+        result_id = await save_sql_result_data_with_result_id(
             final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
         print('resulttest2')
 
@@ -2891,7 +2891,7 @@ async def _run_sql_agent_graph_inner(
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
 
-        result_id = save_sql_result_data_with_result_id(
+        result_id = await save_sql_result_data_with_result_id(
             final_state.get("title", "SQL Agent Timeout") or "SQL Agent Timeout", saved_df)
         print('resulttest2')
 
@@ -2919,7 +2919,7 @@ async def _run_sql_agent_graph_inner(
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
 
-        result_id = save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
+        result_id = await save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
         print('resulttest2')
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
@@ -2941,12 +2941,15 @@ async def _run_sql_agent_graph_inner(
         }
 
 
-def save_sql_result_data_with_result_id(title, result):
+async def save_sql_result_data_with_result_id(title, result):
+    # async 컨텍스트(_run_sql_agent_graph_inner)에서 불리므로 asyncio.run(X) 대신 await.
+    # (asyncio.run은 이미 도는 루프 안에서 RuntimeError를 낸다)
     all_data = {
         title : result
         }
-    tabs = asyncio.run(_to_tabs(all_data))
-    result_id = save_result(tabs, node="sql")
+    tabs = await _to_tabs(all_data)
+    # save_result는 json.dumps+파일쓰기(동기)라 큰 결과면 루프를 막으므로 스레드로 offload
+    result_id = await asyncio.to_thread(save_result, tabs, node="sql")
     return result_id
 # =========================================================
 # 9. LangGraph Node Function (for integration with existing graph.py)
