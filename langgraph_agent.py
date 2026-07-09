@@ -41,6 +41,11 @@ from utils.llm_diag import llm_timing_handler
 from utils.domain_context import common_context, capabilities, apply_grounding
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
+# 정확참조(precise reference) 주입 on/off 스위치. 원인 격리용(기본 켜짐).
+# 끄려면 환경변수 ENABLE_PRECISE_REF=N (또는 0/false/off).
+ENABLE_PRECISE_REF = os.getenv("ENABLE_PRECISE_REF", "Y").strip().lower() not in ("n", "0", "false", "off")
+print(f"[CONFIG] ENABLE_PRECISE_REF={ENABLE_PRECISE_REF}")
+
 NODE_LABELS = {
     "recall_router": ("psychology",    "질문 분석 중"),
     "route":         ("alt_route",     "라우팅 중"),
@@ -215,11 +220,12 @@ async def tool_agent(state: State) -> dict:
         if ctx:
             # 정확참조: 위치/중복/최대·최소 참조는 코드로 정확한 행을 뽑아 덧붙임
             # (전체 결과 JSON을 읽고 순회하므로 큰 결과면 이벤트 루프를 막는다 → 스레드로 offload)
-            human_last = next((m.content for m in reversed(messages) if isinstance(m, HumanMessage)), "")
-            precise = await asyncio.to_thread(
-                csv_manager.load_precise_reference, selected_csv_paths, human_last)
-            if precise:
-                ctx = f"{ctx}\n\n{precise}"
+            if ENABLE_PRECISE_REF:
+                human_last = next((m.content for m in reversed(messages) if isinstance(m, HumanMessage)), "")
+                precise = await asyncio.to_thread(
+                    csv_manager.load_precise_reference, selected_csv_paths, human_last)
+                if precise:
+                    ctx = f"{ctx}\n\n{precise}"
             for i in range(len(messages) - 1, -1, -1):
                 if isinstance(messages[i], HumanMessage):
                     messages[i] = HumanMessage(
@@ -319,11 +325,12 @@ async def sql_agent_wrapper(state):
             print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
             # 정확참조: 위치/중복/최대·최소 참조는 코드로 정확한 행을 뽑아 덧붙임
             # (전체 결과 JSON을 읽고 순회하므로 큰 결과면 이벤트 루프를 막는다 → 스레드로 offload)
-            precise = await asyncio.to_thread(
-                csv_manager.load_precise_reference, selected_csv_paths, question)
-            if precise:
-                print(f'[{ts}] [sql_agent_wrapper] 정확참조 주입:\n{precise}')
-                ctx = f"{ctx}\n\n{precise}"
+            if ENABLE_PRECISE_REF:
+                precise = await asyncio.to_thread(
+                    csv_manager.load_precise_reference, selected_csv_paths, question)
+                if precise:
+                    print(f'[{ts}] [sql_agent_wrapper] 정확참조 주입:\n{precise}')
+                    ctx = f"{ctx}\n\n{precise}"
             # question에 컨텍스트를 붙여서 SQL Agent에 전달
             question = (
                 f"{question}\n\n"
