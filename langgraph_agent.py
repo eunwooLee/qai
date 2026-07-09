@@ -214,8 +214,10 @@ async def tool_agent(state: State) -> dict:
         print('ctx : ',ctx)
         if ctx:
             # 정확참조: 위치/중복/최대·최소 참조는 코드로 정확한 행을 뽑아 덧붙임
+            # (전체 결과 JSON을 읽고 순회하므로 큰 결과면 이벤트 루프를 막는다 → 스레드로 offload)
             human_last = next((m.content for m in reversed(messages) if isinstance(m, HumanMessage)), "")
-            precise = csv_manager.load_precise_reference(selected_csv_paths, human_last)
+            precise = await asyncio.to_thread(
+                csv_manager.load_precise_reference, selected_csv_paths, human_last)
             if precise:
                 ctx = f"{ctx}\n\n{precise}"
             for i in range(len(messages) - 1, -1, -1):
@@ -316,7 +318,9 @@ async def sql_agent_wrapper(state):
         if ctx:
             print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
             # 정확참조: 위치/중복/최대·최소 참조는 코드로 정확한 행을 뽑아 덧붙임
-            precise = csv_manager.load_precise_reference(selected_csv_paths, question)
+            # (전체 결과 JSON을 읽고 순회하므로 큰 결과면 이벤트 루프를 막는다 → 스레드로 offload)
+            precise = await asyncio.to_thread(
+                csv_manager.load_precise_reference, selected_csv_paths, question)
             if precise:
                 print(f'[{ts}] [sql_agent_wrapper] 정확참조 주입:\n{precise}')
                 ctx = f"{ctx}\n\n{precise}"

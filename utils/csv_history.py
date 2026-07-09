@@ -364,17 +364,19 @@ class CSVHistoryManager:
         picked: List[tuple] = []  # (라벨, row)
 
         try:
-            # ① 중복 행 — 전체 컬럼 기준 완전 중복
+            # ① 중복 행 — 전체 컬럼 기준 완전 중복 (키는 json.dumps 대신 가벼운 tuple)
             if any(w in q for w in self._DUP_WORDS):
-                seen: Dict[str, int] = {}
+                def _key(r):
+                    return tuple(str(r.get(c)) for c in cols)
+                seen: Dict[tuple, int] = {}
                 for r in rows:
-                    key = json.dumps({c: r.get(c) for c in cols}, ensure_ascii=False, sort_keys=True, cls=_SafeEncoder)
-                    seen[key] = seen.get(key, 0) + 1
+                    k = _key(r)
+                    seen[k] = seen.get(k, 0) + 1
                 added = 0
                 for r in rows:
-                    key = json.dumps({c: r.get(c) for c in cols}, ensure_ascii=False, sort_keys=True, cls=_SafeEncoder)
-                    if seen.get(key, 0) > 1:
-                        picked.append((f"중복행(x{seen[key]})", r))
+                    k = _key(r)
+                    if seen.get(k, 0) > 1:
+                        picked.append((f"중복행(x{seen[k]})", r))
                         added += 1
                         if added >= row_cap:
                             break
