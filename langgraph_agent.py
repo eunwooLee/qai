@@ -491,6 +491,24 @@ rag_app = rag_graph.compile()
 
 WEAK_KEYWORDS = ["모르", "모름", "모르겠", "웹 검색", "구글 검색", "인터넷", "검색","뉴스", "알 수 없", "확인", "ㅠ", "ㅋ", "ㅎ"]
 
+def _build_text_answer_context(paths, per_col: int = 50) -> str:
+    """TEXT 후속질문용 컨텍스트: 이전 결과의 컬럼별 고유값을 컴팩트하게.
+    데이터 총량과 무관하게 크기가 고정된다(컬럼당 최대 per_col개)."""
+    lines = []
+    for p in paths or []:
+        try:
+            uv = csv_manager.load_result_data_with_unique_values(p)
+        except Exception:
+            uv = None
+        if not uv:
+            continue
+        for col, vals in uv.items():
+            sv = [str(v) for v in vals]
+            more = " ..." if len(sv) > per_col else ""
+            lines.append(f"- {col}: {', '.join(sv[:per_col])}{more}")
+    return "\n".join(lines)
+
+
 async def normal_agent(state):
     q = state["messages"][-1].content
     messages = list(state["messages"])  # 🔥 복사
@@ -511,17 +529,19 @@ async def normal_agent(state):
 
     # [TEXT 경로] 이미 뽑아둔 이전 결과 데이터를 주입해 재조회 없이 답하게 한다.
     # (recall_router가 text로 판단하고 최신 결과 경로를 실어준 경우만)
+    # 데이터가 아무리 커도 프롬프트가 커지지 않도록, raw 100행이 아니라
+    # 컬럼별 '고유값'(중복 제거·컬럼당 상한)만 주입한다. "공법명이 뭐야" 류에 최적.
     if state.get("recall_route") == "text":
         sel = state.get("selected_csv_paths") or []
         if sel:
-            ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, sel, 100)
+            ctx = await asyncio.to_thread(_build_text_answer_context, sel)
             if ctx:
                 for i in range(len(messages) - 1, -1, -1):
                     if isinstance(messages[i], HumanMessage):
                         messages[i] = HumanMessage(
                             content=(
                                 f"{messages[i].content}\n\n"
-                                "[이미 조회된 이전 결과 — 새로 조회하지 말고 아래 데이터에서 찾아 답하라]\n"
+                                "[이미 조회된 이전 결과 값 — 새로 조회하지 말고 아래에서 찾아 답하라]\n"
                                 f"{ctx}"
                             )
                         )
@@ -801,6 +821,22 @@ async def recall_router_node(state):
         else:
             recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
+        # [가드레일] 약한 모델이 단순 값조회를 DATA/NEW로 오분류하는 걸 코드로 교정.
+        # "여기서/위 결과 + 뭐야/뭔데 + (조회·추출 등 재조회 동사 없음)"이고
+        # 이전 결과가 있으면 → 표에서 값만 찾으면 되므로 TEXT로 본다(SQL 재실행 방지).
+        if recall_route in ("data", "new"):
+            _ref = ["여기서", "여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과",
+                    "그중", "그 중", "방금", "아까", "이전", "저 결과"]
+            _lookup = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "알려줘", "보여줘", "어떤 값"]
+            _requery = ["조회", "뽑아", "추출", "이력", "가져와", "필터", "정렬", "다시 검색", "기간",
+                        "일치", "3일", "테이블", "수율", "알람", "계측", "다른"]
+            ql = question
+            has_prev = csv_manager.get_history_count(thread_id=state.get("thread_id", "default")) > 0
+            if (has_prev and any(w in ql for w in _ref) and any(w in ql for w in _lookup)
+                    and not any(w in ql for w in _requery)):
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (표에서 값 조회로 판단)")
+                recall_route = "text"
+
         print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
               + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
     except Exception as e:
@@ -868,6 +904,16 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+
+    # recall이 DATA로 확정했는데 셀렉터 LLM이 빈손이면, 컨텍스트를 버리지 말고
+    # '가장 최근 결과'로 폴백한다(약한 모델의 선택 실패 방어).
+    if not selected_paths:
+        latest = csv_manager.get_latest_path(thread_id=thread_id)
+        latest_path = latest.get("path") if latest else None
+        if latest_path and os.path.exists(latest_path):
+            selected_paths = [latest_path]
+            print(f"[CSV_SELECT] 셀렉터 빈손 → 최신 결과로 폴백: {latest_path}")
+
     if selected_paths:
         print(f"[CSV_SELECT] 최종 선택 {len(selected_paths)}개 → 이전 결과 컨텍스트 주입 예정")
     else:
