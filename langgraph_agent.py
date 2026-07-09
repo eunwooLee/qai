@@ -859,6 +859,16 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+
+    # recall_router가 이미 DATA(이전 데이터 필요)로 확정했는데 셀렉터 LLM이 빈손이면,
+    # 컨텍스트를 통째로 버리지 말고 '가장 최근 결과'로 폴백한다(약한 모델의 선택 실패 방어).
+    if not selected_paths:
+        latest = csv_manager.get_latest_path(thread_id=thread_id)
+        latest_path = latest.get("path") if latest else None
+        if latest_path and os.path.exists(latest_path):
+            selected_paths = [latest_path]
+            print(f"[CSV_SELECT] 셀렉터 빈손 → 최신 결과로 폴백: {latest_path}")
+
     if selected_paths:
         print(f"[CSV_SELECT] 최종 선택 {len(selected_paths)}개 → 이전 결과 컨텍스트 주입 예정")
     else:
