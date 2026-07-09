@@ -14,7 +14,10 @@ import os
 import json
 import uuid
 import traceback
+import re
+import shutil
 from typing import Dict, Any, TypedDict, Annotated, List, Optional
+from operator import add
 import time
 import asyncio
 from datetime import datetime
@@ -25,6 +28,7 @@ import bigdataquery as bdq
 from pathlib import Path
 
 from langgraph.graph import StateGraph, END, START
+from langgraph.types import Send
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.output_parsers import PydanticOutputParser
@@ -55,6 +59,8 @@ from sql_agent_pydantic_models import (
     ConcluderOutput,
     parse_with_pydantic,
     model_to_dict,
+    GotchasUpdate,
+    GotchasCompactize,
 )
 
 from sql_agent_prompt_loader import (
@@ -67,6 +73,8 @@ from sql_agent_prompt_loader import (
     load_concluder_prompt,
     load_column_selector_prompt,
     load_table_validator_prompt,
+    load_gotchas_updater_system_prompt,
+    load_gotchas_compactizer_system_prompt,
 )
 
 from bigdataquery_func import bdq_getData
@@ -214,15 +222,46 @@ class GraphAgentLogger:
                 self.log("logger", "dataframe_read_error", {"error": str(e)})
         return None
 
-
 # =========================================================
 # 1. State Definition
 # =========================================================
+def no_update(x, y):
+    """Reducer that keeps the first non-empty value."""
+    if x is None or x == "":
+        return y
+    return x  # 항상 원래 값 유지
+
+
+def replace_operator(x, y):
+    """Reducer function that replaces the value if y is not None."""
+    if y is not None:
+        return y
+    return x
+
+
+def append_list(x, y):
+    """Reducer function that appends items to a list."""
+    if x is None:
+        return y if isinstance(y, list) else [y]
+    if y is None:
+        return x
+    # If both are lists, concatenate them
+    if isinstance(x, list) and isinstance(y, list):
+        return x + y
+    # If x is a list and y is not, append y to x
+    if isinstance(x, list):
+        return x + [y]
+    # If y is a list and x is not, prepend x to y
+    if isinstance(y, list):
+        return [x] + y
+    # Neither are lists, return as a list
+    return [x, y]
+
 
 class SQLAgentGraphState(TypedDict):
     """State for the SQL agent graph in LangGraph"""
     # Input
-    question: str
+    question: Annotated[str, no_update]
 
     # Pipeline State
     current_trial: int
@@ -298,7 +337,23 @@ class SQLAgentGraphState(TypedDict):
     business_background: str
     dialect: str
 
+    # Gotchas 업데이트 관련
+    target_gotchas: Annotated[str | None, replace_operator]           # 업데이트 대상 gotchas 파일
+    gotchas_updated: Annotated[bool, replace_operator]               # gotchas 업데이트 여부
+    gotchas_file: Annotated[str | None, replace_operator]            # 업데이트된 파일 경로
+    gotchas_content: Annotated[str | None, replace_operator]         # 추가된 gotchas 내용
+    error_hash: Annotated[str | None, replace_operator]              # 오류 해시
 
+    # Gotchas 정보 저장 (retry 시 누적)
+    gotchas_info_list: Annotated[List[Dict[str, Any]], append_list]     # 여러 gotchas 정보 누적
+    current_gotchas_info: Dict[str, Any] | None                      # 현재 처리 중인 gotchas 정보
+
+    # Gotchas 압축 관련
+    compactized: Annotated[bool, replace_operator]                   # 압축 여부
+    original_size: Annotated[int | None, replace_operator]           # 원본 크기
+    compactized_size: Annotated[int | None, replace_operator]        # 압축 후 크기
+    removed_count: Annotated[int | None, replace_operator]           # 제거된 항목 수
+    merged_count: Annotated[int | None, replace_operator]            # 병합된 항목 수
 # =========================================================
 # 2. Structured Output LLM Setup
 # =========================================================
@@ -438,6 +493,13 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
     profile["duplicate_count"] = int(df.duplicated().sum())
     profile["duplicate_percentage"] = round(df.duplicated().sum() / len(df) * 100, 2)
 
+    # 중복 비율 추가 (gotchas 업데이트용)
+    if not df.empty:
+        duplicate_count = df.duplicated().sum()
+        profile["duplicate_ratio"] = duplicate_count / len(df)
+    else:
+        profile["duplicate_ratio"] = 0.0
+
     return profile
 
 
@@ -479,6 +541,260 @@ def extract_csv_column_values(csv_paths: List[str]) -> Dict[str, List[str]]:
 
     print(f"[extract_csv_column_values] Final result: {csv_column_values}")
     return csv_column_values
+
+
+# =========================================================
+# 4.5. Gotchas Helper Functions
+# =========================================================
+
+def generate_error_hash(error_message: str, sql_query: str) -> str:
+    """
+    Generate a hash for error deduplication.
+
+    Args:
+        error_message: The error message
+        sql_query: The SQL query that caused the error
+
+    Returns:
+        MD5 hash string
+    """
+    import hashlib
+    combined = f"{error_message}|{sql_query}"
+    return hashlib.md5(combined.encode()).hexdigest()
+
+
+# File lock for concurrent access to gotchas files
+_gotchas_file_lock = asyncio.Lock()
+
+
+async def acquire_file_lock() -> asyncio.Lock:
+    """
+    Acquire the file lock for gotchas operations.
+
+    Returns:
+        The file lock
+    """
+    return _gotchas_file_lock
+
+
+def create_gotchas_updater_user_prompt(
+    question: str,
+    sql_query: str,
+    error_message: str,
+    selected_tables: List[str],
+    working_guide: str,
+    node_name: str
+) -> str:
+    """
+    Create user prompt for gotchas updater LLM.
+
+    Args:
+        question: The original question
+        sql_query: The SQL query that failed
+        error_message: The error message
+        selected_tables: List of selected tables
+        working_guide: Working guide content
+        node_name: Name of the node where error occurred
+
+    Returns:
+        Formatted user prompt string
+    """
+    prompt = f"""# Question
+{question}
+
+# SQL Query
+
+```sql
+{sql_query}
+```
+
+# Error Message
+{error_message}
+
+# Selected Tables
+{', '.join(selected_tables) if selected_tables else 'None'}
+
+# Working Guide
+{working_guide}
+
+# Node Name
+{node_name}
+
+Please analyze this error and determine if it should be added to the gotchas file.
+"""
+    return prompt
+
+
+async def update_gotchas_file_with_tracking(
+    file_path: str,
+    new_entry: str,
+    error_hash: str,
+    is_duplicate: bool = False
+) -> Dict[str, Any]:
+    """
+    Update gotchas file with tracking data.
+
+    Args:
+        file_path: Path to the gotchas file
+        new_entry: New entry to add
+        error_hash: Hash of the error for deduplication
+        is_duplicate: Whether this is a duplicate error
+
+    Returns:
+        Dictionary with update results
+    """
+    import json
+    import re
+    from datetime import datetime
+
+    result = {
+        "success": False,
+        "updated": False,
+        "file_path": file_path,
+        "error_hash": error_hash,
+        "is_duplicate": is_duplicate,
+        "timestamp": datetime.now().isoformat()
+    }
+
+    try:
+        # Acquire file lock
+        lock = await acquire_file_lock()
+        async with lock:
+            # Read existing content
+            try:
+                with open(file_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+            except FileNotFoundError:
+                content = ""
+
+            # Extract tracking data from end of file
+            tracking_data = {}
+            tracking_pattern = r'<!-- TRACKING_DATA:\s*(\{.*?\})\s*-->'
+            tracking_match = re.search(tracking_pattern, content, re.DOTALL)
+
+            if tracking_match:
+                try:
+                    tracking_data = json.loads(tracking_match.group(1))
+                    # Remove tracking data from content
+                    content = re.sub(tracking_pattern, '', content, flags=re.DOTALL)
+                except json.JSONDecodeError:
+                    pass
+
+            # Initialize tracking data structure
+            if "error_hashes" not in tracking_data:
+                tracking_data["error_hashes"] = {}
+            if "last_updated" not in tracking_data:
+                tracking_data["last_updated"] = {}
+
+            # Check if this is a duplicate and update count
+            if is_duplicate and error_hash in tracking_data["error_hashes"]:
+                # Update existing entry count and timestamp
+                tracking_data["error_hashes"][error_hash]["count"] += 1
+                tracking_data["error_hashes"][error_hash]["last_seen"] = datetime.now().isoformat()
+
+                # Find and update the entry in content
+                # Pattern to match the entry with this hash
+                entry_pattern = rf'(<!-- ERROR_HASH:\s*{re.escape(error_hash)}\s*-->.*?<!-- COUNT:\s*(\d+)\s*-->)'
+
+                def update_count(match):
+                    old_count = int(match.group(2))
+                    new_count = old_count + 1
+                    return match.group(1).replace(f"<!-- COUNT: {old_count} -->", f"<!-- COUNT: {new_count} -->")
+
+                content = re.sub(entry_pattern, update_count, content, flags=re.DOTALL)
+
+                result["updated"] = True
+                result["count"] = tracking_data["error_hashes"][error_hash]["count"]
+            else:
+                # Add new entry
+                if not content.endswith('\n'):
+                    content += '\n'
+                content += new_entry + '\n'
+
+                # Add to tracking data
+                tracking_data["error_hashes"][error_hash] = {
+                    "count": 1,
+                    "first_seen": datetime.now().isoformat(),
+                    "last_seen": datetime.now().isoformat()
+                }
+
+                result["updated"] = True
+                result["count"] = 1
+
+            # Update last_updated timestamp
+            tracking_data["last_updated"]["file"] = datetime.now().isoformat()
+
+            # Write back content with tracking data
+            with open(file_path, 'w', encoding='utf-8') as f:
+                f.write(content)
+                f.write(f'\n<!-- TRACKING_DATA: {json.dumps(tracking_data, ensure_ascii=False)} -->\n')
+
+            result["success"] = True
+
+    except Exception as e:
+        result["error"] = str(e)
+
+    return result
+
+
+async def archive_old_gotchas(
+    file_path: str,
+    reason: str = "compactize"
+) -> Dict[str, Any]:
+    """
+    Archive old gotchas file to .prompts/old/ folder.
+
+    Args:
+        file_path: Path to the gotchas file to archive
+        reason: Reason for archiving (e.g., "compactize")
+
+    Returns:
+        Dictionary with archive results
+    """
+    import shutil
+    from datetime import datetime
+    from pathlib import Path
+
+    result = {
+        "success": False,
+        "original_path": file_path,
+        "archived_path": None,
+        "line_count": 0,
+        "timestamp": datetime.now().isoformat(),
+        "reason": reason
+    }
+
+    try:
+        # Read original file to count lines
+        with open(file_path, 'r', encoding='utf-8') as f:
+            content = f.read()
+            line_count = len(content.splitlines())
+
+        result["line_count"] = line_count
+
+        # Create archive directory if it doesn't exist
+        file_path_obj = Path(file_path)
+        archive_dir = file_path_obj.parent / "old"
+        archive_dir.mkdir(exist_ok=True)
+
+        # Generate archive filename
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        original_name = file_path_obj.stem
+        archive_name = f"{original_name}_{timestamp}_{line_count}.md"
+        archive_path = archive_dir / archive_name
+
+        # Copy file to archive
+        shutil.copy2(file_path, archive_path)
+
+        result["archived_path"] = str(archive_path)
+        result["success"] = True
+
+    except Exception as e:
+        result["error"] = str(e)
+
+    return result
+
+
 # =========================================================
 # 5. Graph Nodes
 # =========================================================
@@ -554,10 +870,6 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # Update keyword field with filtered keywords
         keyword_collector_output["keyword"] = filtered_keywords
 
-        # Remove keyword_probability field from output (only used for internal filtering)
-        if "keyword_probability" in keyword_collector_output:
-            del keyword_collector_output["keyword_probability"]
-
         print("="*5 + f'SELECTED KEYWORDS: \n{filtered_keywords}' + "="*5)
         print("="*5 + f'FULL OUTPUT: \n{keyword_collector_output}' + "="*5)
 
@@ -587,8 +899,6 @@ async def keyword_collector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "intent_type": "unknown"
             },
         }
-
-
 async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Selector node: Select relevant tables for the query."""
     # Extract dependencies from state
@@ -625,7 +935,6 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                         feedback_parts.append(f"### critical issues\n{issue}")
             if feedback_parts:
                 validator_feedback = "\n\n".join(feedback_parts)
-
 
     # Get evaluator feedback if available
     evaluator_feedback = ""
@@ -749,7 +1058,6 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         if logger:
             logger.log("selector", "success", {
                 "selected_tables": selected_table_names,
-                "task_type": selector_output["task_type"],
                 "required_operations": selector_output["required_operations"],
                 "join_plan": selector_output["join_plan"]
             })
@@ -917,16 +1225,12 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "can_answer_with_current": True,
             },
         }
-
-
 async def selector_retry_all_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Helper node to update state when retrying selector with all tables."""
     return {
         **state,
         "use_core_tables": False,  # Switch to all tables
     }
-
-
 async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Column Selector node: Select columns for each table based on question and context."""
     # Extract dependencies from state
@@ -1087,8 +1391,6 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
             **state,
             "error": f"Column selector error: {str(e)}",
         }
-
-
 async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Generator node: Generate SQL query."""
     # Extract dependencies from state
@@ -1248,8 +1550,6 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": f"Generator error: {str(e)}",
         }
-
-
 async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Validator node: Validate SQL query."""
     # Extract dependencies from state
@@ -1472,12 +1772,12 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
         if logger:
             logger.log("validator", "success", {
                 "verdict": validator_output["verdict"],
-                "summary": validator_output["summary"],
+                "summary": validator_output.get("summary", ""),
                 "confidence": float(validator_output.get("confidence", 0.0)),
-                "severity": validator_output["severity"],
+                "severity": validator_output.get("severity", ""),
                 "forbidden_changes": validator_output.get("forbidden_changes", []),
-                "issues_count": len(validator_output["issues"]),
-                "issues": validator_output["issues"],
+                "issues_count": len(validator_output.get("issues", [])),
+                "issues": validator_output.get("issues", []),
                 "next_node": next_node,
             })
 
@@ -1485,9 +1785,9 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
         trial_entry = {
             "node": "validator",
             "verdict": validator_output["verdict"],
-            "summary": validator_output["summary"],
-            "severity": validator_output["severity"],
-            "issues_count": len(validator_output["issues"]),
+            "summary": validator_output.get("summary", ""),
+            "severity": validator_output.get("severity", ""),
+            "issues_count": len(validator_output.get("issues", [])),
             "sql_query": sql_query,
             "next_node": next_node,
             "timestamp": logger.get_timestamp() if logger else None,
@@ -1526,8 +1826,6 @@ selector의 테이블/조인 플랜과 column_selector의 선택된 컬럼이 �
             **state,
             "error": f"Validator error: {error_msg}",
         }
-
-
 async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Patcher node: Fix SQL query based on validator output."""
     # Extract dependencies from state
@@ -1712,8 +2010,6 @@ async def patcher_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "error": f"Patcher error: {str(e)}",
         }
-
-
 async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Executor node: Execute SQL query against database."""
     sql_query = state["sql_query"]
@@ -1780,8 +2076,6 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "dataframe": pd.DataFrame(),
             "data_profile": {"exists": False},
         }
-
-
 async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Result Evaluator node: Evaluate SQL execution results and determine next action."""
     # Extract dependencies from state
@@ -2099,8 +2393,6 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 "concluder_instructions": {},
             },
         }
-
-
 async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     """Concluder node: Generate final answer based on SQL execution results."""
     # Extract dependencies from state
@@ -2240,6 +2532,406 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "error": f"Concluder error: {str(e)}",
             "title": "SQL Agent Error",
             "traceback": traceback.format_exc(),
+        }
+
+
+async def route_after_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
+    """
+    Pass-through node for main path routing after result evaluator.
+
+    This node returns an empty dict to prevent state merging issues
+    when running in parallel with the gotchas path.
+    The state is already available from the previous node (result_evaluator).
+    """
+    return {}
+
+
+# =========================================================
+# 5.5. Gotchas Nodes
+# =========================================================
+
+async def gotchas_router_node(state: SQLAgentGraphState) -> Dict[str, Any]:
+    """
+    Gotchas Router node: Determine which gotchas file to update.
+
+    This node processes gotchas_info_list and determines which gotchas file to update.
+    Processes all items in gotchas_info_list sequentially.
+    """
+    gotchas_info_list = state.get("gotchas_info_list", [])
+    current_gotchas_info = state.get("current_gotchas_info")
+    logger = state.get("logger")
+
+    if logger:
+        logger.log("gotchas_router", "start", {
+            "gotchas_info_list_count": len(gotchas_info_list),
+            "has_current_gotchas_info": current_gotchas_info is not None
+        })
+
+    # If current_gotchas_info is set, use it
+    if current_gotchas_info:
+        target_gotchas = current_gotchas_info.get("target_gotchas")
+        if logger:
+            logger.log("gotchas_router", "use_current_gotchas_info", {
+                "target_gotchas": target_gotchas
+            })
+        return {
+            "target_gotchas": target_gotchas,
+        }
+
+    # If gotchas_info_list is not empty, process the first item
+    if gotchas_info_list:
+        gotchas_info = gotchas_info_list[0]
+        target_gotchas = gotchas_info.get("target_gotchas")
+
+        if logger:
+            logger.log("gotchas_router", "process_gotchas_info_list", {
+                "target_gotchas": target_gotchas,
+                "gotchas_count": len(gotchas_info_list),
+                "current_index": 0
+            })
+
+        return {
+            "target_gotchas": target_gotchas,
+            "current_gotchas_info": gotchas_info,
+            "gotchas_info_list": gotchas_info_list[1:],  # Remove first item from list
+        }
+
+    # No gotchas info to process
+    if logger:
+        logger.log("gotchas_router", "no_gotchas_info", {
+            "reason": "No gotchas information to process"
+        })
+
+    return {
+        "target_gotchas": None,
+    }
+
+
+async def gotchas_updater_node(state: SQLAgentGraphState) -> Dict[str, Any]:
+    """
+    Gotchas Updater node: Update gotchas file with error information.
+
+    This node processes current_gotchas_info and updates the gotchas file.
+    On failure, logs the error to .graph_agent_logs/gotchas_update/ with timestamp.
+    """
+    target_gotchas = state.get("target_gotchas")
+    current_gotchas_info = state.get("current_gotchas_info")
+    logger = state.get("logger")
+
+    if not target_gotchas or not current_gotchas_info:
+        if logger:
+            logger.log("gotchas_updater", "no_gotchas_info", {
+                "reason": "No target_gotchas or current_gotchas_info"
+            })
+        return {
+            "gotchas_updated": False,
+            "gotchas_file": None,
+            "gotchas_content": None,
+            "error_hash": None,
+            "current_gotchas_info": None,
+        }
+
+    # Extract information from current_gotchas_info
+    question = state.get("question", "")
+    execution_error = current_gotchas_info.get("execution_error", "")
+    sql_query = current_gotchas_info.get("sql_query", "")
+    selected_tables = current_gotchas_info.get("selected_tables", [])
+    working_guide = state.get("working_guide", "")
+    node_name = current_gotchas_info.get("route", "unknown")
+    llm = state.get("llm")
+
+    if logger:
+        logger.log("gotchas_updater", "start", {
+            "target_gotchas": target_gotchas,
+            "node_name": node_name
+        })
+
+    try:
+        # Generate error hash
+        error_hash = generate_error_hash(execution_error, sql_query)
+
+        # Create user prompt for LLM
+        user_prompt = create_gotchas_updater_user_prompt(
+            question=question,
+            sql_query=sql_query,
+            error_message=execution_error,
+            selected_tables=selected_tables,
+            working_guide=working_guide,
+            node_name=node_name
+        )
+
+        # Load system prompt
+        system_prompt = load_gotchas_updater_system_prompt()
+
+        # Use structured output with GotchasUpdate pydantic model
+        structured_llm = llm.with_structured_output(GotchasUpdate)
+        gotchas_update = await structured_llm.ainvoke([
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_prompt)
+        ])
+
+        # Convert pydantic model to dict
+        gotchas_update_dict = model_to_dict(gotchas_update)
+
+        if logger:
+            logger.log("gotchas_updater", "llm_response", {
+                "should_update": gotchas_update_dict.get("should_update"),
+                "category": gotchas_update_dict.get("category"),
+                "is_duplicate": gotchas_update_dict.get("is_duplicate"),
+                "error_hash": gotchas_update_dict.get("error_hash")
+            })
+
+        # Check if LLM recommends update
+        if not gotchas_update_dict.get("should_update"):
+            if logger:
+                logger.log("gotchas_updater", "skip", {"reason": "LLM recommended not to update"})
+            return {
+                "gotchas_updated": False,
+                "gotchas_file": target_gotchas,
+                "gotchas_content": None,
+                "error_hash": error_hash,
+                "current_gotchas_info": None,
+            }
+
+        # Build gotchas entry
+        from datetime import datetime
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        gotchas_entry = f"""<!-- ERROR_HASH: {gotchas_update_dict.get('error_hash', error_hash)} -->
+<!-- COUNT: 1 -->
+<!-- LAST_UPDATED: {timestamp} -->
+
+## {gotchas_update_dict.get('title', 'Untitled Error')}
+
+**카테고리:** {gotchas_update_dict.get('category', 'Unknown')}
+
+**발생 시점:** {timestamp}
+
+**발생 횟수:** 1
+
+**비즈니스 컨텍스트:**
+{question}
+
+**선택된 테이블:**
+{', '.join(selected_tables) if selected_tables else 'None'}
+
+**SQL 쿼리:**
+
+```sql
+{sql_query}
+```
+
+**오류 메시지:**
+
+```
+{execution_error}
+```
+
+**내용:**
+{gotchas_update_dict.get('content', '')}
+
+**이유:**
+{gotchas_update_dict.get('reason', '')}
+
+---
+"""
+
+        # Determine file path
+        if target_gotchas == "expanded_join_gotchas.md":
+            file_path = ".prompts/sql_agent/expanded_join_gotchas.md"
+        else:
+            file_path = f".prompts/sql_agent/{target_gotchas}"
+
+        # Update gotchas file with tracking
+        update_result = await update_gotchas_file_with_tracking(
+            file_path=file_path,
+            new_entry=gotchas_entry,
+            error_hash=gotchas_update_dict.get('error_hash', error_hash),
+            is_duplicate=gotchas_update_dict.get('is_duplicate', False)
+        )
+
+        if logger:
+            logger.log("gotchas_updater", "file_update", {
+                "success": update_result.get("success"),
+                "updated": update_result.get("updated"),
+                "is_duplicate": update_result.get("is_duplicate"),
+                "count": update_result.get("count", 1)
+            })
+
+        return {
+            "gotchas_updated": update_result.get("updated", False),
+            "gotchas_file": file_path,
+            "gotchas_content": gotchas_entry,
+            "error_hash": error_hash,
+            "current_gotchas_info": None,  # Clear current_gotchas_info
+        }
+
+    except Exception as e:
+        # Log failure to .graph_agent_logs/gotchas_update/
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        failure_log_dir = Path(".graph_agent_logs/gotchas_update")
+        failure_log_dir.mkdir(parents=True, exist_ok=True)
+
+        failure_log_file = failure_log_dir / f"gotchas_update_failure_{timestamp}.json"
+        failure_data = {
+            "timestamp": timestamp,
+            "target_gotchas": target_gotchas,
+            "current_gotchas_info": current_gotchas_info,
+            "error": str(e),
+            "traceback": traceback.format_exc(),
+        }
+
+        with open(failure_log_file, "w", encoding="utf-8") as f:
+            json.dump(failure_data, f, indent=2, ensure_ascii=False)
+
+        if logger:
+            logger.log("gotchas_updater", "error", {
+                "error": str(e),
+                "failure_log_file": str(failure_log_file)
+            })
+
+        # Continue processing even on failure
+        return {
+            "gotchas_updated": False,
+            "gotchas_file": target_gotchas,
+            "gotchas_content": None,
+            "error_hash": None,
+            "current_gotchas_info": None,  # Clear current_gotchas_info
+        }
+
+
+async def gotchas_compactizer_node(state: SQLAgentGraphState) -> Dict[str, Any]:
+    """
+    Gotchas Compactizer node: Compactize gotchas file when duplicates accumulate.
+
+    This node uses LLM to analyze the gotchas file and generate a compactized version,
+    then archives the old file and writes the new compactized content.
+    """
+    target_gotchas = state.get("target_gotchas")
+    llm = state.get("llm")
+    logger = state.get("logger")
+
+    if not target_gotchas:
+        if logger:
+            logger.log("gotchas_compactizer", "skip", {"reason": "No target gotchas file"})
+        return {
+            **state,
+            "compactized": False,
+        }
+
+    if logger:
+        logger.log("gotchas_compactizer", "start", {
+            "target_gotchas": target_gotchas
+        })
+
+    try:
+        # Determine file path
+        if target_gotchas == "expanded_join_gotchas.md":
+            file_path = ".prompts/sql_agent/expanded_join_gotchas.md"
+        else:
+            file_path = f".prompts/sql_agent/{target_gotchas}"
+
+        # Read gotchas file content
+        try:
+            with open(file_path, 'r', encoding='utf-8') as f:
+                gotchas_content = f.read()
+        except FileNotFoundError:
+            if logger:
+                logger.log("gotchas_compactizer", "skip", {"reason": "File not found"})
+            return {
+                **state,
+                "compactized": False,
+            }
+
+        # Count lines
+        original_size = len(gotchas_content.splitlines())
+
+        # Load system prompt
+        system_prompt = load_gotchas_compactizer_system_prompt()
+
+        # Create user prompt
+        user_prompt = f"""# Gotchas File Content
+{gotchas_content}
+
+Please analyze this gotchas file and determine if it needs compactization.
+If there are many duplicate or similar entries, merge them and create a compactized version.
+"""
+
+        # Use structured output with GotchasCompactize pydantic model
+        structured_llm = llm.with_structured_output(GotchasCompactize)
+        compactize_result = await structured_llm.ainvoke([
+            SystemMessage(content=system_prompt),
+            HumanMessage(content=user_prompt)
+        ])
+
+        # Convert pydantic model to dict
+        compactize_dict = model_to_dict(compactize_result)
+
+        if logger:
+            logger.log("gotchas_compactizer", "llm_response", {
+                "should_compactize": compactize_dict.get("should_compactize"),
+                "removed_count": compactize_dict.get("removed_count"),
+                "merged_count": compactize_dict.get("merged_count"),
+                "archived_count": compactize_dict.get("archived_count")
+            })
+
+        # Check if LLM recommends compactization
+        if not compactize_dict.get("should_compactize"):
+            if logger:
+                logger.log("gotchas_compactizer", "skip", {"reason": "LLM recommended not to compactize"})
+            return {
+                **state,
+                "compactized": False,
+                "original_size": original_size,
+            }
+
+        # Archive old gotchas file
+        archive_result = await archive_old_gotchas(
+            file_path=file_path,
+            reason="compactize"
+        )
+
+        if logger:
+            logger.log("gotchas_compactizer", "archive", {
+                "success": archive_result.get("success"),
+                "archived_path": archive_result.get("archived_path"),
+                "line_count": archive_result.get("line_count")
+            })
+
+        # Write compactized content
+        compactized_content = compactize_dict.get("compactized_content", "")
+        compactized_size = len(compactized_content.splitlines())
+
+        with open(file_path, 'w', encoding='utf-8') as f:
+            f.write(compactized_content)
+
+        if logger:
+            logger.log("gotchas_compactizer", "success", {
+                "original_size": original_size,
+                "compactized_size": compactized_size,
+                "removed_count": compactize_dict.get("removed_count"),
+                "merged_count": compactize_dict.get("merged_count"),
+                "archived_count": compactize_dict.get("archived_count")
+            })
+
+        return {
+            "compactized": True,
+            "original_size": original_size,
+            "compactized_size": compactized_size,
+            "removed_count": compactize_dict.get("removed_count"),
+            "merged_count": compactize_dict.get("merged_count"),
+            "archived_count": compactize_dict.get("archived_count"),
+        }
+
+    except Exception as e:
+        if logger:
+            logger.log("gotchas_compactizer", "error", {
+                "error": str(e),
+                "traceback": traceback.format_exc()
+            })
+        return {
+            "compactized": False,
+            "error": f"Gotchas compactizer error: {str(e)}",
         }
 
 
@@ -2455,6 +3147,209 @@ def check_trial_limit(state: SQLAgentGraphState) -> str:
     return "continue"
 
 
+def route_after_evaluator_with_send(state: SQLAgentGraphState) -> List[Send]:
+    """
+    Route after result evaluator with Send for parallel execution.
+
+    Logic:
+    - If route == "concluder": Send to both concluder and gotchas_router (parallel)
+    - If route in retry nodes: Send to retry node only (sequential)
+    - If route == "stop": Send to "graph_end" node (special node that ends execution)
+
+    Gotchas info accumulation:
+    - When gotchas update is needed, store route, error message, and fix suggestion
+    - Exclude "concluder" and "stop" routes from gotchas update targets
+    - Exclude "queue full" errors (not LLM errors)
+    """
+    result_eval = state.get("result_eval", {})
+    route = result_eval.get("route", "stop")
+    execution_error = state.get("execution_error", "")
+    data_profile = state.get("data_profile", {})
+    execution_success = state.get("execution_success", False)
+    logger = state.get("logger")
+
+    # Check for join duplication (high duplicate ratio + execution success)
+    duplicate_ratio = data_profile.get("duplicate_ratio", 0)
+
+    # Determine if gotchas update is needed
+    # Exclude "queue full" errors (not LLM errors)
+    is_queue_full_error = execution_error and "queue full" in execution_error.lower()
+    needs_gotchas_update = (execution_error and not is_queue_full_error) or (execution_success and duplicate_ratio > 0.5)
+
+    # Prepare gotchas info
+    gotchas_info = None
+    if needs_gotchas_update and route not in ["concluder", "stop"]:
+        # Only store gotchas info for retry nodes, not for "concluder" or "stop"
+        if execution_success and duplicate_ratio > 0.5:
+            target_gotchas = "expanded_join_gotchas.md"
+        else:
+            # Use the route to determine which node's gotchas to update
+            target_gotchas = f"{route}_gotchas.md"
+
+        gotchas_info = {
+            "target_gotchas": target_gotchas,
+            "route": route,
+            "execution_error": execution_error,
+            "failure_type": result_eval.get("failure_type", ""),
+            "recommended_action": result_eval.get("recommended_action", ""),
+            "retry_instruction": result_eval.get("retry_instruction", ""),
+            "sql_query": state.get("sql_query", ""),
+            "selected_tables": state.get("selected_tables", []),
+            "data_profile": data_profile,
+            "timestamp": datetime.now().isoformat(),
+        }
+
+        if logger:
+            logger.log("route_after_evaluator", "gotchas_info_prepared", {
+                "target_gotchas": target_gotchas,
+                "route": route,
+                "needs_gotchas_update": needs_gotchas_update,
+                "is_queue_full_error": is_queue_full_error
+            })
+
+    # Main path routing
+    if route == "concluder":
+        # Parallel execution: concluder and gotchas update
+        # Check if there are accumulated gotchas info
+        gotchas_info_list = state.get("gotchas_info_list", [])
+        has_pending_gotchas = len(gotchas_info_list) > 0
+
+        if has_pending_gotchas:
+            if logger:
+                logger.log("route_after_evaluator", "parallel_execution", {
+                    "nodes": ["concluder", "gotchas_router"],
+                    "reason": "Concluder with pending gotchas updates",
+                    "pending_gotchas_count": len(gotchas_info_list)
+                })
+            return [
+                Send("concluder", state),
+                Send("gotchas_router", state),
+            ]
+        else:
+            if logger:
+                logger.log("route_after_evaluator", "single_execution", {
+                    "node": "concluder",
+                    "reason": "Concluder without pending gotchas updates"
+                })
+            return [Send("concluder", state)]
+    elif route == "stop":
+        # Send to "graph_end" node which will end the graph
+        if logger:
+            logger.log("route_after_evaluator", "stop_execution", {
+                "reason": "Stop"
+            })
+        return [Send("graph_end", state)]
+    elif route in ["selector", "column_selector", "generator", "validator", "patcher"]:
+        # Sequential execution: only to retry node
+        # Store gotchas info for later update when concluder is reached
+        if gotchas_info:
+            if logger:
+                logger.log("route_after_evaluator", "sequential_with_gotchas", {
+                    "node": route,
+                    "gotchas_info_stored": True
+                })
+            # Add gotchas_info to gotchas_info_list for accumulation
+            # The append_list reducer will handle appending to the list
+            return [Send(route, {"gotchas_info_list": gotchas_info, **state})]
+        else:
+            if logger:
+                logger.log("route_after_evaluator", "sequential_execution", {
+                    "node": route,
+                    "gotchas_info_stored": False
+                })
+            return [Send(route, state)]
+    else:
+        # Send to "graph_end" node which will end the graph
+        if logger:
+            logger.log("route_after_evaluator", "stop_execution", {
+                "reason": "Unknown route"
+            })
+        return [Send("graph_end", state)]
+
+
+def should_route_to_gotchas_updater(state: SQLAgentGraphState) -> str:
+    """
+    Determine if should route to gotchas_updater or END.
+
+    Args:
+        state: Current graph state
+
+    Returns:
+        "gotchas_updater" if target_gotchas is set, otherwise "end"
+    """
+    target_gotchas = state.get("target_gotchas")
+    logger = state.get("logger")
+
+    if target_gotchas:
+        if logger:
+            logger.log("gotchas_router", "route_decision", {
+                "target_gotchas": target_gotchas,
+                "route": "gotchas_updater"
+            })
+        return "gotchas_updater"
+    else:
+        if logger:
+            logger.log("gotchas_router", "route_decision", {
+                "reason": "No target_gotchas",
+                "route": "end"
+            })
+        return "end"
+
+
+def should_compactize(state: SQLAgentGraphState) -> str:
+    """
+    Determine if gotchas should be compactized.
+
+    Only compactize if:
+    1. Gotchas file exists
+    2. File size is large (> 500 lines)
+    3. Duplicate ratio is high (> 0.3)
+
+    Args:
+        state: Current graph state
+
+    Returns:
+        "gotchas_compactizer" if conditions met, otherwise "end"
+    """
+    target_gotchas = state.get("target_gotchas")
+    if not target_gotchas:
+        return "end"
+
+    # Determine file path
+    if target_gotchas == "expanded_join_gotchas.md":
+        file_path = ".prompts/sql_agent/expanded_join_gotchas.md"
+    else:
+        file_path = f".prompts/sql_agent/{target_gotchas}"
+
+    gotchas_file = Path(file_path)
+    if not gotchas_file.exists():
+        return "end"
+
+    # Check file size
+    line_count = len(gotchas_file.read_text(encoding="utf-8").splitlines())
+    if line_count < 500:
+        return "end"
+
+    # Check duplicate ratio
+    try:
+        content = gotchas_file.read_text(encoding="utf-8")
+        tracking_data = extract_tracking_data(content)
+        if not tracking_data:
+            return "end"
+
+        error_hashes = tracking_data.get("error_hashes", {})
+        total_errors = sum(h.get("count", 0) for h in error_hashes.values())
+        duplicate_count = sum(1 for h in error_hashes.values() if h.get("count", 0) > 1)
+        duplicate_ratio = duplicate_count / total_errors if total_errors > 0 else 0
+
+        if duplicate_ratio < 0.3:
+            return "end"
+    except Exception as e:
+        return "end"
+
+    return "gotchas_compactizer"
+
+
 # =========================================================
 # 7. Graph Builder
 # =========================================================
@@ -2497,7 +3392,14 @@ def build_sql_agent_graph(
     graph.add_node("patcher", patcher_node)
     graph.add_node("executor", executor_node)
     graph.add_node("result_evaluator", result_evaluator_node)
+    graph.add_node("route_after_evaluator", route_after_evaluator_node)
     graph.add_node("concluder", concluder_node)
+    graph.add_node("graph_end", lambda state: None)  # Special node to end graph execution
+
+    # Add gotchas nodes
+    graph.add_node("gotchas_router", gotchas_router_node)
+    graph.add_node("gotchas_updater", gotchas_updater_node)
+    graph.add_node("gotchas_compactizer", gotchas_compactizer_node)
 
     # Add edges
     graph.set_entry_point("keyword_collector")
@@ -2561,23 +3463,63 @@ def build_sql_agent_graph(
     # Executor → Result Evaluator
     graph.add_edge("executor", "result_evaluator")
 
-    # Result Evaluator → Route decision
+    # Result Evaluator → Route decision (gotchas path or main path)
+    # Note: When using Send, the mapping dict is not needed
     graph.add_conditional_edges(
         "result_evaluator",
-        route_after_evaluator,
+        route_after_evaluator_with_send
+    )
+
+    # Gotchas Router → Gotchas Updater or END
+    graph.add_conditional_edges(
+        "gotchas_router",
+        should_route_to_gotchas_updater,
         {
-            "concluder": "concluder",
+            "gotchas_updater": "gotchas_updater",
             "end": END,
-            "selector": "selector",
-            "generator": "generator",
-            "validator": "validator",
-            "patcher": "patcher",
-            "column_selector": "column_selector",
         }
     )
 
-    # Concluder → END
+    # Gotchas Updater → Gotchas Router (for more gotchas) or Gotchas Compactizer or END
+    # This creates a loop to process all items in gotchas_info_list
+    def route_after_gotchas_updater(state: SQLAgentGraphState) -> str:
+        """
+        Route after gotchas updater.
+
+        If there are more items in gotchas_info_list, go back to gotchas_router.
+        Otherwise, check if compactization is needed or end.
+        """
+        gotchas_info_list = state.get("gotchas_info_list", [])
+        logger = state.get("logger")
+
+        if gotchas_info_list:
+            if logger:
+                logger.log("gotchas_updater", "route_to_router", {
+                    "remaining_gotchas": len(gotchas_info_list)
+                })
+            return "gotchas_router"
+        else:
+            # No more gotchas to process, check if compactization is needed
+            return should_compactize(state)
+
+    graph.add_conditional_edges(
+        "gotchas_updater",
+        route_after_gotchas_updater,
+        {
+            "gotchas_router": "gotchas_router",
+            "gotchas_compactizer": "gotchas_compactizer",
+            "end": END,
+        }
+    )
+
+    # Gotchas Compactizer → END (gotchas path ends independently)
+    graph.add_edge("gotchas_compactizer", END)
+
+    # Concluder → END (main path ends here)
     graph.add_edge("concluder", END)
+
+    # Graph End → END (special node to end graph execution)
+    graph.add_edge("graph_end", END)
 
     return graph.compile()
 
@@ -2641,7 +3583,6 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
-        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),  # 게이트웨이 504 등 일시 오류 재시도
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY or "",
@@ -2656,7 +3597,6 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
         base_url=API_BASE_URL,
         model=LLM_MODEL,
         temperature=0.0,
-        max_retries=int(os.getenv("LLM_MAX_RETRIES", "5")),  # 게이트웨이 504 등 일시 오류 재시도
         callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
         default_headers={
             "x-dep-ticket": CREDENTIAL_KEY or "",
@@ -2797,6 +3737,21 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
         "thread_id": thread_id,
         "selected_csv_paths": selected_csv_paths,
         "csv_column_values": csv_column_values,
+        # Gotchas 업데이트 관련 초기화
+        "target_gotchas": None,
+        "gotchas_updated": False,
+        "gotchas_file": None,
+        "gotchas_content": None,
+        "error_hash": None,
+        # Gotchas 정보 저장 초기화
+        "gotchas_info_list": [],
+        "current_gotchas_info": None,
+        # Gotchas 압축 관련 초기화
+        "compactized": False,
+        "original_size": None,
+        "compactized_size": None,
+        "removed_count": None,
+        "merged_count": None,
     }
 
     try:
