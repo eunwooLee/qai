@@ -301,8 +301,25 @@ class CSVHistoryManager:
     }
     _LAST_WORDS = ["마지막", "맨 아래", "맨아래", "맨 밑", "맨밑", "최하단", "끝줄", "제일 아래", "제일 밑"]
     _DUP_WORDS = ["중복", "겹치", "duplicate"]
-    _MAX_WORDS = ["가장 큰", "제일 큰", "가장 높", "제일 높", "최대", "최댓값", "최고", "가장 많"]
-    _MIN_WORDS = ["가장 작은", "제일 작은", "가장 낮", "제일 낮", "최소", "최솟값", "최저", "가장 적"]
+    _MAX_WORDS = ["가장 큰", "제일 큰", "가장 높", "제일 높", "최댓값", "최고값"]
+    _MIN_WORDS = ["가장 작은", "제일 작은", "가장 낮", "제일 낮", "최솟값", "최저값"]
+    # 최빈값(mode) — "가장 많이 나온/제일 많은"은 값 크기(최대)가 아니라 빈도다.
+    _MODE_WORDS = ["가장 많이 나온", "제일 많이 나온", "가장 많은", "제일 많은", "가장 자주", "제일 자주", "최다", "가장 흔한"]
+
+    @staticmethod
+    def _pick_column(cols: List, q: str):
+        """질문 텍스트에 컬럼명이 언급됐으면 그 컬럼을 반환.
+        대소문자·구분자(_ 공백)를 무시해 'PROC_ID' ↔ 'proc id'/'procid'를 매칭한다.
+        (단, 'process id'처럼 약어가 다르면 매칭 안 됨 — 그 경우 안전하게 스킵)."""
+        import re
+        def norm(s: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(s).casefold())
+        qn = norm(q or "")
+        for c in cols:
+            cn = norm(c)
+            if cn and cn in qn:
+                return c
+        return None
 
     @staticmethod
     def _row_to_pairs(cols: List, row: Dict) -> str:
@@ -352,9 +369,29 @@ class CSVHistoryManager:
                         if added >= row_cap:
                             break
 
+            # ②' 최빈값(mode) — "가장 많이 나온 process id" 류. 빈도 1위 값을 코드로 확정.
+            if not picked and any(w in q for w in self._MODE_WORDS):
+                target_col = self._pick_column(cols, q)
+                if target_col is None:
+                    # 언급 컬럼이 없으면 계측값이 아닌 식별/범주형 후보(문자열 위주) 중 유일한 것
+                    cat_cols = [c for c in cols
+                                if not all(isinstance(r.get(c), (int, float)) for r in rows if r.get(c) is not None)]
+                    if len(cat_cols) == 1:
+                        target_col = cat_cols[0]
+                if target_col is not None:
+                    counts: Dict = {}
+                    for r in rows:
+                        v = r.get(target_col)
+                        if v is not None:
+                            counts[v] = counts.get(v, 0) + 1
+                    if counts:
+                        top_val, top_cnt = max(counts.items(), key=lambda t: t[1])
+                        picked.append((f"{target_col} 최빈값(빈도 {top_cnt}회)",
+                                       {target_col: top_val}))
+
             # ② 최대/최소 — 질문에 언급된 컬럼(없으면 유일 숫자 컬럼) 기준
             if not picked and (any(w in q for w in self._MAX_WORDS) or any(w in q for w in self._MIN_WORDS)):
-                target_col = next((c for c in cols if str(c) and str(c) in q), None)
+                target_col = self._pick_column(cols, q)
                 if target_col is None:
                     numeric_cols = [c for c in cols
                                     if all(isinstance(r.get(c), (int, float)) for r in rows if r.get(c) is not None)]
