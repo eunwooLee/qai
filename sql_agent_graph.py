@@ -2944,12 +2944,17 @@ async def _run_sql_agent_graph_inner(
 async def save_sql_result_data_with_result_id(title, result):
     # async 컨텍스트(_run_sql_agent_graph_inner)에서 불리므로 asyncio.run(X) 대신 await.
     # (asyncio.run은 이미 도는 루프 안에서 RuntimeError를 낸다)
+    # _to_tabs / save_result가 운영/샌드박스에서 동기·비동기가 다를 수 있어 방어적으로 처리한다.
+    import inspect
     all_data = {
         title : result
         }
-    tabs = await _to_tabs(all_data)
-    # save_result는 json.dumps+파일쓰기(동기)라 큰 결과면 루프를 막으므로 스레드로 offload
-    result_id = await asyncio.to_thread(save_result, tabs, node="sql")
+    tabs = _to_tabs(all_data)
+    if inspect.isawaitable(tabs):
+        tabs = await tabs
+    result_id = save_result(tabs, node="sql")
+    if inspect.isawaitable(result_id):
+        result_id = await result_id
     return result_id
 # =========================================================
 # 9. LangGraph Node Function (for integration with existing graph.py)
