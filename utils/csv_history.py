@@ -285,6 +285,122 @@ class CSVHistoryManager:
 
         return "\n\n---\n\n".join(sections)
 
+    # ── 정확참조(precise reference) ──────────────────────────────────────────
+    # 이전 결과에서 사용자가 가리키는 "정확한 행"을 LLM 추측이 아니라 코드로 뽑는다.
+    # load_context_for_prompt는 10행 샘플, unique_values는 set-정렬이라 위치·중복이 소실됨.
+    # 여기서는 결과 JSON 전체를 읽어 위치/중복/최대·최소 참조를 정확히 추출해
+    # 전체 컬럼값이 붙은 실제 행으로 반환한다. (어느 컬럼을 조건화할지는 LLM 몫)
+
+    # 위치 서수 표현 → 0-based 인덱스
+    _ORDINALS = {
+        "첫번째": 0, "첫 번째": 0, "첫째": 0, "1번째": 0, "첫": 0, "처음": 0, "맨 위": 0, "맨위": 0, "상단": 0,
+        "둘째": 1, "두번째": 1, "두 번째": 1, "2번째": 1,
+        "셋째": 2, "세번째": 2, "세 번째": 2, "3번째": 2,
+        "넷째": 3, "네번째": 3, "네 번째": 3, "4번째": 3,
+        "다섯째": 4, "다섯번째": 4, "5번째": 4,
+    }
+    _LAST_WORDS = ["마지막", "맨 아래", "맨아래", "맨 밑", "맨밑", "최하단", "끝줄", "제일 아래", "제일 밑"]
+    _DUP_WORDS = ["중복", "겹치", "duplicate"]
+    _MAX_WORDS = ["가장 큰", "제일 큰", "가장 높", "제일 높", "최대", "최댓값", "최고", "가장 많"]
+    _MIN_WORDS = ["가장 작은", "제일 작은", "가장 낮", "제일 낮", "최소", "최솟값", "최저", "가장 적"]
+
+    @staticmethod
+    def _row_to_pairs(cols: List, row: Dict) -> str:
+        return "{" + ", ".join(f"{c}: {row.get(c, '')!r}" for c in cols) + "}"
+
+    def load_precise_reference(self, paths: List[str], question: str, row_cap: int = 20) -> str:
+        """질문이 위치/중복/최대·최소를 가리키면 결과 JSON 전체에서 정확한 행을 코드로 추출.
+        해당 참조가 없으면 빈 문자열(기존 샘플 컨텍스트로 충분)."""
+        import re
+        q = question or ""
+
+        # 데이터 탭 수집 (첫 데이터 탭 기준 — 대개 단일 결과)
+        cols: List = []
+        rows: List[Dict] = []
+        for path in paths:
+            tabs = self.load_result_data(path)
+            if not tabs:
+                continue
+            for tab in tabs:
+                trows = tab.get("rows", [])
+                if trows:
+                    cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
+                    rows = trows
+                    break
+            if rows:
+                break
+        if not rows:
+            return ""
+        if not cols:
+            cols = list(rows[0].keys())
+
+        picked: List[tuple] = []  # (라벨, row)
+
+        try:
+            # ① 중복 행 — 전체 컬럼 기준 완전 중복
+            if any(w in q for w in self._DUP_WORDS):
+                seen: Dict[str, int] = {}
+                for r in rows:
+                    key = json.dumps({c: r.get(c) for c in cols}, ensure_ascii=False, sort_keys=True, cls=_SafeEncoder)
+                    seen[key] = seen.get(key, 0) + 1
+                added = 0
+                for r in rows:
+                    key = json.dumps({c: r.get(c) for c in cols}, ensure_ascii=False, sort_keys=True, cls=_SafeEncoder)
+                    if seen.get(key, 0) > 1:
+                        picked.append((f"중복행(x{seen[key]})", r))
+                        added += 1
+                        if added >= row_cap:
+                            break
+
+            # ② 최대/최소 — 질문에 언급된 컬럼(없으면 유일 숫자 컬럼) 기준
+            if not picked and (any(w in q for w in self._MAX_WORDS) or any(w in q for w in self._MIN_WORDS)):
+                target_col = next((c for c in cols if str(c) and str(c) in q), None)
+                if target_col is None:
+                    numeric_cols = [c for c in cols
+                                    if all(isinstance(r.get(c), (int, float)) for r in rows if r.get(c) is not None)]
+                    if len(numeric_cols) == 1:
+                        target_col = numeric_cols[0]
+                if target_col is not None:
+                    vals = [(i, r.get(target_col)) for i, r in enumerate(rows) if isinstance(r.get(target_col), (int, float))]
+                    if vals:
+                        want_max = any(w in q for w in self._MAX_WORDS)
+                        idx = (max if want_max else min)(vals, key=lambda t: t[1])[0]
+                        picked.append((f"{target_col} {'최대' if want_max else '최소'}", rows[idx]))
+
+            # ③ 위치 참조 — 상위 N개 / 서수 / 마지막
+            if not picked:
+                m = re.search(r"(?:처음|상위|위|맨\s*위|첫)\s*(\d+)\s*(?:개|줄|행|건)", q)
+                if m:
+                    n = min(int(m.group(1)), row_cap)
+                    for i in range(min(n, len(rows))):
+                        picked.append((f"{i+1}행", rows[i]))
+                else:
+                    for word in self._LAST_WORDS:
+                        if word in q:
+                            picked.append((f"{len(rows)}행(마지막)", rows[-1]))
+                            break
+                    if not picked:
+                        # 서수(첫/둘째/세번째 …) — 등장하는 것 모두
+                        hit = sorted(
+                            {idx for w, idx in self._ORDINALS.items() if w in q and idx < len(rows)}
+                        )
+                        for idx in hit[:row_cap]:
+                            picked.append((f"{idx+1}행", rows[idx]))
+        except Exception as e:
+            print(f"[csv_history] load_precise_reference 오류: {e}")
+            return ""
+
+        if not picked:
+            return ""
+
+        lines = [
+            "[정확참조] 아래는 이전 결과 파일에서 코드로 정확히 추출한 실제 행이다.",
+            "샘플/추측이 아니라 실제 값이므로 그대로 사용하라. 어떤 컬럼을 조건으로 쓸지는 질문 의도에 맞게 판단하라.",
+        ]
+        for label, r in picked:
+            lines.append(f"- {label}: {self._row_to_pairs(cols, r)}")
+        return "\n".join(lines)
+
     def search_by_table(self, table_name: str, thread_id: str = "default") -> List[Dict]:
         history = self._load_history(thread_id)
         return [item for item in history if table_name.lower() in item.get("table_name", "").lower()]
