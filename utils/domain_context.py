@@ -54,6 +54,36 @@ def glossary_map() -> dict:
     return mapping
 
 
+@lru_cache(maxsize=1)
+def column_alias_map() -> dict:
+    """'## 컬럼 별칭' 표를 파싱해 '표현 → 실제 컬럼명' 매핑을 만든다.
+    표현 셀은 쉼표로 여러 개 나열 가능. 반환 키는 소문자."""
+    p = _BASE / ".prompts" / "domain_glossary.md"
+    mapping: dict[str, str] = {}
+    try:
+        in_section = False
+        for line in p.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if s.startswith("#"):
+                in_section = "컬럼 별칭" in s
+                continue
+            if not in_section or not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 2 or not cells[0] or not cells[1]:
+                continue
+            exprs, col = cells[0], cells[1]
+            if set(col) <= set("-: ") or "컬럼" in col or "표현" in exprs:
+                continue
+            for e in exprs.split(","):
+                e = e.strip().casefold()
+                if e:
+                    mapping[e] = col
+    except Exception:
+        pass
+    return mapping
+
+
 def apply_grounding(text: str) -> str:
     """질문에 용어집 매핑을 주석 형태로 반영한다.
     예: "스노우 제품" → "SNOW(스노우) 제품". 매핑이 없거나 이미 코드가 있으면 그대로.

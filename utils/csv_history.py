@@ -319,6 +319,16 @@ class CSVHistoryManager:
             cn = norm(c)
             if cn and cn in qn:
                 return c
+        # 직접 매칭 실패 시 도메인 용어집의 컬럼 별칭(process id → PROC_ID)으로 재시도
+        try:
+            from utils.domain_context import column_alias_map
+            ql = (q or "").casefold()
+            col_by_norm = {norm(c): c for c in cols}
+            for alias, target in column_alias_map().items():
+                if alias in ql and norm(target) in col_by_norm:
+                    return col_by_norm[norm(target)]
+        except Exception:
+            pass
         return None
 
     @staticmethod
