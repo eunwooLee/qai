@@ -668,7 +668,8 @@ async def selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     if csv_column_values:
         csv_context = "\n\n[CSV 컬럼 값 참조]\n"
         for col, values in csv_column_values.items():
-            csv_context += f"- {col}: {', '.join(values[:20])}{'...' if len(values) > 20 else ''}\n"
+            values_ = [str(v) for v in values]
+            csv_context += f"- {col}: {', '.join(values_[:20])}{'...' if len(values_) > 20 else ''}\n"
 
     # Build table context based on use_core_tables flag
     if use_core_tables:
@@ -1187,7 +1188,8 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
     if csv_column_values:
         csv_context = "\n\n[CSV 컬럼 값 참조]\n"
         for col, values in csv_column_values.items():
-            csv_context += f"- {col}: {', '.join(values[:20])}{'...' if len(values) > 20 else ''}\n"
+            values_ = [str(v) for v in values]
+            csv_context += f"- {col}: {', '.join(values_[:20])}{'...' if len(values_) > 20 else ''}\n"
 
     user_prompt = f"""
 [사용자 질문]
