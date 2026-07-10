@@ -226,6 +226,26 @@ async def tool_agent(state: State) -> dict:
                     break
 
 
+    # [방어 캡] 일부 tool이 결과 데이터를 통째로 ToolMessage에 담아 리턴하면(수십만 자)
+    # 다음 LLM 호출이 컨텍스트 한계를 넘어 죽는다. 실제 데이터는 파일/표(result_id)로 가므로
+    # LLM엔 요약만 있으면 된다 → 거대한 ToolMessage는 잘라서 넣는다.
+    _TOOLMSG_CAP = 8000
+    _capped_msgs = []
+    for _m in messages:
+        _c = _m.content
+        if isinstance(_m, ToolMessage) and isinstance(_c, str) and len(_c) > _TOOLMSG_CAP:
+            _new = ToolMessage(
+                content=(_c[:_TOOLMSG_CAP]
+                         + f"\n…(툴 결과가 커서 {len(_c) - _TOOLMSG_CAP}자 생략. 전체 데이터는 result_id/표를 참조)"),
+                tool_call_id=getattr(_m, "tool_call_id", ""),
+                name=getattr(_m, "name", None),
+            )
+            print(f"[LLMSIZE][cap] ToolMessage {len(_c)} → {_TOOLMSG_CAP}자로 잘림")
+            _capped_msgs.append(_new)
+        else:
+            _capped_msgs.append(_m)
+    messages = _capped_msgs
+
     # [LLMSIZE] 각 메시지 크기(문자수)를 찍어 어느 메시지가 컨텍스트를 폭발시키는지 진단.
     try:
         _sizes = []
