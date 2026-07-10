@@ -879,6 +879,7 @@ async def recall_router_node(state):
     # (예: 원질문 "공법이 뭐야?" + assistant "코드 주시면 매핑 알려줄게요?" + "KIK"
     #      → "KIK 공법 매핑 알려줘"에 해당하는 완전한 의도)
     clarify_filled = False
+    clarify_from_analyzer = False   # 되물음이 '집계 컬럼/기준' 확인이었나(→ TEXT로 되돌림)
     def _looks_like_question(t: str) -> bool:
         t = (t or "").strip()
         return t.endswith("?") or any(k in t for k in
@@ -893,14 +894,22 @@ async def recall_router_node(state):
                     orig_req = str(m.content)
                     break
             prev_ai = str(prev.content).strip()
-            question = (
-                (f"[이전 요청: {orig_req}]\n" if orig_req else "")
-                + f"[직전 assistant 확인/제안: {prev_ai[:300]}]\n"
-                + f"[사용자 답변: {answer}]\n"
-                + "→ assistant의 확인/제안 내용을 사용자 답변으로 채워, 완성된 요청으로 처리하라."
-            )
+            # 되물음이 집계/필터의 '컬럼·기준' 확인이었나(analyzer가 낸 것)
+            clarify_from_analyzer = any(k in prev_ai for k in
+                ["현재 결과 표의 컬럼", "어느 컬럼", "비교할 컬럼", "OOS", "OOC", "계산해 드릴게요", "기준으로 할지"])
+            if clarify_from_analyzer:
+                # 컬럼/기준 확인의 답 → 원 요청에 '기준'만 덧붙인다.
+                # (assistant의 컬럼목록 텍스트를 넣으면 모든 컬럼명이 섞여 컬럼매칭이 오염됨)
+                question = (f"{orig_req} [기준: {answer}]" if orig_req else answer)
+            else:
+                question = (
+                    (f"[이전 요청: {orig_req}]\n" if orig_req else "")
+                    + f"[직전 assistant 확인/제안: {prev_ai[:300]}]\n"
+                    + f"[사용자 답변: {answer}]\n"
+                    + "→ assistant의 확인/제안 내용을 사용자 답변으로 채워, 완성된 요청으로 처리하라."
+                )
             clarify_filled = True
-            print(f"[RECALL][clarify-fill] 병합(assistant 확인질문 포함) → {question[:120]}")
+            print(f"[RECALL][clarify-fill] 병합{'(집계기준)' if clarify_from_analyzer else ''} → {question[:120]}")
 
     # [정정 처리] "아니 그거 말고 X" 처럼 직전 요청을 고치는 발화면, 새 질문이 아니라
     # 직전 사용자 요청 + 정정 지시를 합쳐 '고쳐진 완성 요청'으로 만든다.
@@ -975,12 +984,17 @@ async def recall_router_node(state):
                 print(f"[RECALL][guard] {recall_route.upper()} → TEXT (직전 답/SQL 설명 요청)")
                 recall_route = "text"
 
-        # clarify 답변/정정을 병합해 '완성된 새 요청'이 됐으면, 이전결과 참조(TEXT/DATA) 대신
-        # 일반 라우팅(main_router)에 맡긴다 → "매핑 알려줘"면 normal, "수율 조회"면 sql 등.
+        # clarify 답변/정정을 병합해 '완성된 새 요청'이 됐으면 라우팅 결정:
+        # - 집계 '컬럼/기준' 확인의 답이면 → TEXT(뽑은 데이터로 재계산, analyzer 재실행)
+        # - 그 외(매핑 알려줘 등)면 → NEW(main_router가 normal/sql 판단)
         if clarify_filled or corrected:
-            recall_route = "new"
-            _why = "clarify-fill" if clarify_filled else "correction"
-            print(f"[RECALL][{_why}] → NEW 라우팅(완성된 의도를 main_router가 판단)")
+            if clarify_from_analyzer:
+                recall_route = "text"
+                print("[RECALL][clarify-fill] → TEXT (집계 컬럼 지정 답 → 뽑은 데이터로 재계산)")
+            else:
+                recall_route = "new"
+                _why = "clarify-fill" if clarify_filled else "correction"
+                print(f"[RECALL][{_why}] → NEW 라우팅(완성된 의도를 main_router가 판단)")
 
         print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
               + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
