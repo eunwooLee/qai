@@ -163,32 +163,42 @@ def analyze_result(paths: List[str], question: str) -> str:
             and any(k in " ".join(_norm(c) for c in cols) for k in ["limit", "usl", "lsl", "ucl", "lcl", "spec"]))
         if _spec_like:
             cn = {c: _norm(c) for c in cols}
-            vcol = next((c for c in cols if "value" in cn[c]), None) or _resolve_col(cols, q, rows=rows, want_numeric=True)
-            usl = next((c for c in cols if "usl" in cn[c]), None)
-            lsl = next((c for c in cols if "lsl" in cn[c]), None)
-            ucl = next((c for c in cols if "ucl" in cn[c]), None)
-            lcl = next((c for c in cols if "lcl" in cn[c]), None)
-            lim = next((c for c in cols if "limit" in cn[c]), None)
+            qn = _norm(q)
+            # 상·하한 컬럼 이름 힌트 (usl/ucl뿐 아니라 spc_spec_high 같은 실제 명명도 커버)
+            _HI = ["usl", "ucl", "high", "upper", "hi", "max"]
+            _LO = ["lsl", "lcl", "low", "lower", "lo", "min"]
+            def _hicol(pool): return next((c for c in pool if any(k in cn[c] for k in _HI)), None)
+            def _locol(pool): return next((c for c in pool if any(k in cn[c] for k in _LO)), None)
 
-            want_oos = any(w in ql for w in _OOS) or ("usl" in ql or "lsl" in ql)
-            want_ooc = any(w in ql for w in _OOC) or ("ucl" in ql or "lcl" in ql)
-            has_spec, has_ctrl = (usl or lsl), (ucl or lcl)
+            # (a) 질문에 컬럼을 명시하면 그대로 사용 ("spc_spec_high, value 비교해줘")
+            mentioned = [c for c in cols if _norm(c) and _norm(c) in qn]
+            hi, lo = _hicol(mentioned), _locol(mentioned)
+            vcol = None
+            if mentioned:
+                vcol = (next((c for c in mentioned if "value" in cn[c]), None)
+                        or next((c for c in mentioned if c not in (hi, lo)), None))
+            label = "지정 컬럼 비교"
 
-            if want_oos and not want_ooc:
-                hi, lo, label = usl, lsl, "규격(OOS: USL/LSL)"
-            elif want_ooc and not want_oos:
-                hi, lo, label = ucl, lcl, "관리한계(OOC: UCL/LCL)"
-            elif has_spec and has_ctrl:
-                # 둘 다 있는데 사용자가 안 정함 → 되묻는다
-                return ("[확인] 규격 기준(OOS: USL/LSL)으로 볼까요, 관리한계 기준(OOC: UCL/LCL)으로 볼까요?\n"
-                        f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
-                        "‘OOS’ 또는 ‘OOC’(또는 기준 컬럼)를 알려주시면 바로 계산해 드릴게요.")
-            elif has_spec:
-                hi, lo, label = usl, lsl, "규격(OOS: USL/LSL)"
-            elif has_ctrl:
-                hi, lo, label = ucl, lcl, "관리한계(OOC: UCL/LCL)"
-            else:
-                hi, lo, label = lim, None, f"한계({lim})"
+            # (b) 명시가 부족하면 OOS(spec/usl·lsl) / OOC(control/ucl·lcl) 자동 판정
+            if not (vcol and (hi or lo)):
+                spec_cols = [c for c in cols if any(k in cn[c] for k in ["spec", "usl", "lsl"])]
+                ctrl_cols = [c for c in cols if any(k in cn[c] for k in ["ucl", "lcl", "control"])]
+                want_oos = any(w in ql for w in _OOS)
+                want_ooc = any(w in ql for w in _OOC)
+                if want_ooc and not want_oos and ctrl_cols:
+                    hi, lo, label = _hicol(ctrl_cols), _locol(ctrl_cols), "관리한계(OOC: UCL/LCL)"
+                elif want_oos and not want_ooc and spec_cols:
+                    hi, lo, label = _hicol(spec_cols), _locol(spec_cols), "규격(OOS)"
+                elif spec_cols and ctrl_cols and not (want_oos or want_ooc):
+                    return ("[확인] 규격 기준(OOS: 스펙)으로 볼까요, 관리한계 기준(OOC: 컨트롤)으로 볼까요?\n"
+                            f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
+                            "‘OOS’ 또는 ‘OOC’(또는 기준 컬럼)를 알려주시면 바로 계산해 드릴게요.")
+                elif spec_cols:
+                    hi, lo, label = _hicol(spec_cols), _locol(spec_cols), "규격(OOS)"
+                elif ctrl_cols:
+                    hi, lo, label = _hicol(ctrl_cols), _locol(ctrl_cols), "관리한계(OOC: UCL/LCL)"
+                vcol = (vcol or next((c for c in cols if "value" in cn[c]), None)
+                        or _resolve_col(cols, q, rows=rows, want_numeric=True, exclude={hi, lo}))
 
             if vcol and (hi or lo):
                 bad = []
