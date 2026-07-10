@@ -72,14 +72,24 @@ def apply_grounding(text: str) -> str:
     return out
 
 
+_DOMAIN_CAVEAT = (
+    "[도메인 배경지식 — 개념 이해용]\n"
+    "아래 내용은 용어·개념을 '이해'시키기 위한 참고/예시일 뿐, 실제 값의 정답 목록이 아니다.\n"
+    "- 특정 코드·값의 실제 매핑/의미가 필요하면, 아래 예시를 정답으로 단정하지 말고 "
+    "반드시 조회(SQL/tool)로 확인하라.\n"
+    "- 예시에 없는 값도 실제로는 존재할 수 있다. 모르면 지어내지 말고 조회하거나 되물어라.\n"
+)
+
+
 @lru_cache(maxsize=1)
 def domain_overview() -> str:
     """.prompts/domain.md — 대화 레이어용 도메인 배경지식(값 치환 표 + 개념·컬럼 매핑).
     SQL 경로의 working_guide.md와 별개로, 앞단(라우팅/툴/해석/대화)이 도메인을 이해하게 한다.
+    단, 이건 '이해용 예시'이지 정답 소스가 아니므로, 실제 값은 조회로 확인하라는 caveat를 앞에 붙인다.
     없거나 비면 빈 문자열."""
     try:
         t = _DOMAIN_FILE.read_text(encoding="utf-8").strip()
-        return f"[도메인 배경지식]\n{t}" if t else ""
+        return f"{_DOMAIN_CAVEAT}\n{t}" if t else ""
     except Exception:
         return ""
 
