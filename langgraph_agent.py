@@ -903,7 +903,8 @@ async def recall_router_node(state):
     # id가 있어야 add_messages가 '교체'로 동작(없으면 중복 추가 위험 → 건너뜀)
     if grounded_q != orig_last and last_id:
         updates["messages"] = [HumanMessage(content=grounded_q, id=last_id)]
-        print(f"[GROUNDING] '{orig_last}' → '{grounded_q}'")
+        _tag = "MERGE" if question != orig_last else "GROUNDING"
+        print(f"[RECALL][{_tag}] '{orig_last}' → '{grounded_q}'")
 
     return updates
 
