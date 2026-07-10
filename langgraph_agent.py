@@ -542,14 +542,23 @@ async def normal_agent(state):
     if state.get("recall_route") == "text":
         sel = state.get("selected_csv_paths") or []
         if sel:
-            ctx = await asyncio.to_thread(_build_text_answer_context, sel)
+            # 설명 요청("왜/이 SQL/어떻게 계산")이면 이전 질문·해석·SQL 메타가 필요하고,
+            # 값 조회("공법명 뭐야")면 컬럼 고유값이 필요하다 → 질문 성격에 맞춰 컨텍스트 선택.
+            _ql = str(q).lower()
+            _is_explain = any(w in _ql for w in ["왜", "어떻게", "설명", "의미", "뜻", "sql", "쿼리", "근거"])
+            if _is_explain:
+                ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, sel, 10)
+                _hdr = "[직전 결과의 질문·해석·SQL — 새로 조회하지 말고 이걸 근거로 설명하라]"
+            else:
+                ctx = await asyncio.to_thread(_build_text_answer_context, sel)
+                _hdr = "[이미 조회된 이전 결과 값 — 새로 조회하지 말고 아래에서 찾아 답하라]"
             if ctx:
                 for i in range(len(messages) - 1, -1, -1):
                     if isinstance(messages[i], HumanMessage):
                         messages[i] = HumanMessage(
                             content=(
                                 f"{messages[i].content}\n\n"
-                                "[이미 조회된 이전 결과 값 — 새로 조회하지 말고 아래에서 찾아 답하라]\n"
+                                f"{_hdr}\n"
                                 f"{ctx}"
                             )
                         )
@@ -839,6 +848,26 @@ async def recall_router_node(state):
             clarify_filled = True
             print(f"[RECALL][clarify-fill] 병합(assistant 확인질문 포함) → {question[:120]}")
 
+    # [정정 처리] "아니 그거 말고 X" 처럼 직전 요청을 고치는 발화면, 새 질문이 아니라
+    # 직전 사용자 요청 + 정정 지시를 합쳐 '고쳐진 완성 요청'으로 만든다.
+    corrected = False
+    if not clarify_filled:
+        _corr = ["말고", "그게 아니라", "그거 아니라", "그게아니라", "정정", "아니라", "다시 해줘", "다시해줘", "잘못"]
+        ql0 = question.strip()
+        if ql0.startswith("아니") or any(w in ql0 for w in _corr):
+            prev_req = ""
+            for m in reversed(hist_msgs[:-1]):
+                if isinstance(m, HumanMessage):
+                    prev_req = str(m.content)
+                    break
+            if prev_req and prev_req != ql0:
+                question = (
+                    f"[직전 요청: {prev_req}]\n[정정 지시: {ql0}]\n"
+                    "→ 정정 지시를 반영해 직전 요청을 다시 수행하라."
+                )
+                corrected = True
+                print(f"[RECALL][correction] 정정 병합 → {question[:120]}")
+
     clarify_question = ""
     try:
         response = await recall_router_prompt.ainvoke(
@@ -878,11 +907,23 @@ async def recall_router_node(state):
                 print(f"[RECALL][guard] {recall_route.upper()} → TEXT (표에서 값 조회로 판단)")
                 recall_route = "text"
 
-        # clarify 답변을 병합해 '완성된 새 요청'이 됐으면, 이전결과 참조(TEXT/DATA) 대신
+        # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
+        # 설명해 달라는 건 새 조회가 아니라 이전 결과로 답하는 것 → TEXT(normal이 맥락으로 설명).
+        if not clarify_filled and not corrected and recall_route in ("data", "new"):
+            _explain = ["왜 그렇게", "왜 이렇게", "왜 나왔", "왜 이런", "어떻게 계산", "어떻게 나온",
+                        "이 sql", "이 쿼리", "쿼리 설명", "sql 설명", "이거 설명", "방금 설명",
+                        "무슨 의미", "무슨 뜻", "어떤 의미", "설명해줘", "설명해 줘"]
+            has_prev2 = csv_manager.get_history_count(thread_id=state.get("thread_id", "default")) > 0
+            if has_prev2 and any(w in question.lower() for w in _explain):
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (직전 답/SQL 설명 요청)")
+                recall_route = "text"
+
+        # clarify 답변/정정을 병합해 '완성된 새 요청'이 됐으면, 이전결과 참조(TEXT/DATA) 대신
         # 일반 라우팅(main_router)에 맡긴다 → "매핑 알려줘"면 normal, "수율 조회"면 sql 등.
-        if clarify_filled:
+        if clarify_filled or corrected:
             recall_route = "new"
-            print("[RECALL][clarify-fill] → NEW 라우팅(완성된 의도를 main_router가 판단)")
+            _why = "clarify-fill" if clarify_filled else "correction"
+            print(f"[RECALL][{_why}] → NEW 라우팅(완성된 의도를 main_router가 판단)")
 
         print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
               + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
