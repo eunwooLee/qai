@@ -155,80 +155,100 @@ def analyze_result(paths: List[str], question: str) -> str:
                     body = ", ".join(f"{k}: {round(val, 4)}" for k, val in res[:15])
                     return f"[집계] {gcol}별 {vcol} {op} (전체 {total}행): {body}"
 
-        # ── 2) OOS(규격, USL/LSL) / OOC(관리한계, UCL/LCL) / limit 필터 ──
-        #     명시적 숫자가 있으면 3)의 고정숫자 필터로 양보.
-        _has_num = bool(re.search(r"-?\d+(?:\.\d+)?", q))
-        _spec_like = any(w in ql for w in _SPEC + _OOC) or (
-            not _has_num and any(w in ql for w in _OVER + _UNDER)
-            and any(k in " ".join(_norm(c) for c in cols) for k in ["limit", "usl", "lsl", "ucl", "lcl", "spec"]))
-        if _spec_like:
-            cn = {c: _norm(c) for c in cols}
-            qn = _norm(q)
-            # 상·하한 컬럼 이름 힌트 (usl/ucl뿐 아니라 spc_spec_high 같은 실제 명명도 커버)
-            _HI = ["usl", "ucl", "high", "upper", "hi", "max"]
-            _LO = ["lsl", "lcl", "low", "lower", "lo", "min"]
-            def _hicol(pool): return next((c for c in pool if any(k in cn[c] for k in _HI)), None)
-            def _locol(pool): return next((c for c in pool if any(k in cn[c] for k in _LO)), None)
+        # ── 2) 필터 ─────────────────────────────────────────────
+        #  우선순위:
+        #   (A) 사용자가 컬럼을 명시 → 그 컬럼끼리 그대로 비교 (OOS/OOC 판단 안 함)
+        #   (B) 숫자 기준 ("value 80 넘는")
+        #   (C) 추상 OOS/OOC ("스펙 벗어난") → spec/control 컬럼 자동
+        cn = {c: _norm(c) for c in cols}
+        qn = _norm(q)
+        _num = re.search(r"(-?\d+(?:\.\d+)?)", q)
+        _cmp_over  = any(w in ql for w in _OVER)    # 넘/초과/이상/큰
+        _cmp_under = any(w in ql for w in _UNDER)   # 미만/이하/작
+        _filter_kw = _cmp_over or _cmp_under or any(w in ql for w in _SPEC + _OOC + ["비교", "위반"])
 
-            # (a) 질문에 컬럼을 명시하면 그대로 사용 ("spc_spec_high, value 비교해줘")
+        def _is_lim(c):   # 한계/기준 컬럼처럼 보이나
+            return any(k in cn[c] for k in ["usl", "lsl", "ucl", "lcl", "spec", "limit",
+                                            "upper", "lower", "high", "low", "max", "min"])
+        def _dir(lc):     # 비교 방향: 질문 우선, 없으면 컬럼 이름
+            if _cmp_over and not _cmp_under:
+                return ">"
+            if _cmp_under and not _cmp_over:
+                return "<"
+            if any(k in cn[lc] for k in ["low", "lower", "lsl", "lcl", "min"]):
+                return "<"
+            return ">"   # high/upper/usl/ucl 등 → 상한 초과
+
+        if _filter_kw:
             mentioned = [c for c in cols if _norm(c) and _norm(c) in qn]
-            hi, lo = _hicol(mentioned), _locol(mentioned)
-            vcol = None
-            if mentioned:
-                vcol = (next((c for c in mentioned if "value" in cn[c]), None)
-                        or next((c for c in mentioned if c not in (hi, lo)), None))
-            label = "지정 컬럼 비교"
+            lim_m = [c for c in mentioned if _is_lim(c)]
+            val_m = [c for c in mentioned if not _is_lim(c)]
+            vcol = (next((c for c in val_m if "value" in cn[c]), None) or (val_m[0] if val_m else None)
+                    or next((c for c in cols if "value" in cn[c]), None))
 
-            # (b) 명시가 부족하면 OOS(spec/usl·lsl) / OOC(control/ucl·lcl) 자동 판정
-            if not (vcol and (hi or lo)):
-                spec_cols = [c for c in cols if any(k in cn[c] for k in ["spec", "usl", "lsl"])]
-                ctrl_cols = [c for c in cols if any(k in cn[c] for k in ["ucl", "lcl", "control"])]
-                want_oos = any(w in ql for w in _OOS)
-                want_ooc = any(w in ql for w in _OOC)
-                if want_ooc and not want_oos and ctrl_cols:
-                    hi, lo, label = _hicol(ctrl_cols), _locol(ctrl_cols), "관리한계(OOC: UCL/LCL)"
-                elif want_oos and not want_ooc and spec_cols:
-                    hi, lo, label = _hicol(spec_cols), _locol(spec_cols), "규격(OOS)"
-                elif spec_cols and ctrl_cols and not (want_oos or want_ooc):
-                    return ("[확인] 규격 기준(OOS: 스펙)으로 볼까요, 관리한계 기준(OOC: 컨트롤)으로 볼까요?\n"
-                            f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
-                            "‘OOS’ 또는 ‘OOC’(또는 기준 컬럼)를 알려주시면 바로 계산해 드릴게요.")
-                elif spec_cols:
-                    hi, lo, label = _hicol(spec_cols), _locol(spec_cols), "규격(OOS)"
-                elif ctrl_cols:
-                    hi, lo, label = _hicol(ctrl_cols), _locol(ctrl_cols), "관리한계(OOC: UCL/LCL)"
-                vcol = (vcol or next((c for c in cols if "value" in cn[c]), None)
-                        or _resolve_col(cols, q, rows=rows, want_numeric=True, exclude={hi, lo}))
-
-            if vcol and (hi or lo):
+            # (A) 컬럼 명시 → 그대로 비교
+            if vcol and lim_m:
+                conds = [(lc, _dir(lc)) for lc in lim_m]
                 bad = []
                 for r in rows:
                     v = _to_num(r.get(vcol))
                     if v is None:
                         continue
-                    h = _to_num(r.get(hi)) if hi else None
-                    l = _to_num(r.get(lo)) if lo else None
-                    if (h is not None and v > h) or (l is not None and v < l):
-                        bad.append(r)
-                parts = ([f"{vcol} > {hi}"] if hi else []) + ([f"{vcol} < {lo}"] if lo else [])
-                cond = " 또는 ".join(parts)
-                return (f"[필터] {label} 위반({cond}): 전체 {total}행 중 {len(bad)}행 해당.\n"
+                    for lc, op in conds:
+                        lv = _to_num(r.get(lc))
+                        if lv is not None and ((op == ">" and v > lv) or (op == "<" and v < lv)):
+                            bad.append(r)
+                            break
+                cond_s = " 또는 ".join(f"{vcol} {op} {lc}" for lc, op in conds)
+                return (f"[필터] {cond_s}: 전체 {total}행 중 {len(bad)}행 해당.\n"
                         + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
-            return _clarify(cols, f"{label} 위반 판정 — 비교할 값·한계 컬럼")
 
-        # ── 3) 고정 숫자 기준 필터 ("VALUE 80 넘는") ──────────────
-        num = re.search(r"(-?\d+(?:\.\d+)?)", q)
-        if num and (any(w in ql for w in _OVER) or any(w in ql for w in _UNDER)):
-            vcol = _resolve_col(cols, q, rows=rows, want_numeric=True)
-            if vcol:
-                thr = float(num.group(1))
-                over = any(w in ql for w in _OVER)
-                bad = [r for r in rows if _to_num(r.get(vcol)) is not None
-                       and (_to_num(r.get(vcol)) > thr if over else _to_num(r.get(vcol)) < thr)]
-                cond = f"{vcol} {'>' if over else '<'} {thr}"
-                return (f"[필터] {cond}: 전체 {total}행 중 {len(bad)}행 해당.\n"
-                        + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
-            return _clarify(cols, "숫자 기준 필터 — 어느 컬럼")
+            # (B) 숫자 기준
+            if _num and (_cmp_over or _cmp_under):
+                vcol2 = vcol or _resolve_col(cols, q, rows=rows, want_numeric=True)
+                if vcol2:
+                    thr = float(_num.group(1))
+                    op = "<" if (_cmp_under and not _cmp_over) else ">"
+                    bad = [r for r in rows if _to_num(r.get(vcol2)) is not None
+                           and ((_to_num(r.get(vcol2)) > thr) if op == ">" else (_to_num(r.get(vcol2)) < thr))]
+                    return (f"[필터] {vcol2} {op} {thr}: 전체 {total}행 중 {len(bad)}행 해당.\n"
+                            + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+
+            # (C) 추상 OOS/OOC (한계 컬럼 명시 없음) → spec/control 컬럼 자동
+            if any(w in ql for w in _SPEC + _OOC):
+                spec_cols = [c for c in cols if any(k in cn[c] for k in ["spec", "usl", "lsl"])]
+                ctrl_cols = [c for c in cols if any(k in cn[c] for k in ["ucl", "lcl", "control"])]
+                want_oos, want_ooc = any(w in ql for w in _OOS), any(w in ql for w in _OOC)
+                if want_ooc and not want_oos:
+                    pool, label = ctrl_cols, "관리한계(OOC)"
+                elif want_oos and not want_ooc:
+                    pool, label = spec_cols, "규격(OOS)"
+                elif spec_cols and ctrl_cols:
+                    return ("[확인] 규격 기준(OOS)으로 볼까요, 관리한계 기준(OOC)으로 볼까요?\n"
+                            f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
+                            "‘OOS’/‘OOC’ 또는 비교할 컬럼을 알려주세요.")
+                else:
+                    pool, label = (spec_cols or ctrl_cols), ("규격(OOS)" if spec_cols else "관리한계(OOC)")
+                hi = next((c for c in pool if any(k in cn[c] for k in ["usl", "ucl", "high", "upper", "max"])), None)
+                lo = next((c for c in pool if any(k in cn[c] for k in ["lsl", "lcl", "low", "lower", "min"])), None)
+                vc = vcol or next((c for c in cols if "value" in cn[c]), None) \
+                    or _resolve_col(cols, q, rows=rows, want_numeric=True, exclude=set(pool))
+                if vc and (hi or lo):
+                    bad = []
+                    for r in rows:
+                        v = _to_num(r.get(vc))
+                        if v is None:
+                            continue
+                        h, l = (_to_num(r.get(hi)) if hi else None), (_to_num(r.get(lo)) if lo else None)
+                        if (h is not None and v > h) or (l is not None and v < l):
+                            bad.append(r)
+                    parts = ([f"{vc} > {hi}"] if hi else []) + ([f"{vc} < {lo}"] if lo else [])
+                    return (f"[필터] {label} 위반({' 또는 '.join(parts)}): 전체 {total}행 중 {len(bad)}행 해당.\n"
+                            + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+                return _clarify(cols, f"{label} 위반 — 비교할 값·한계 컬럼")
+
+            # 필터 의도인데 컬럼을 못 잡음 → 되묻기
+            return _clarify(cols, "필터 — 어느 컬럼을 무엇과 비교할지")
 
         # ── 4) 중복 ───────────────────────────────────────────────
         if any(w in ql for w in _DUP):
