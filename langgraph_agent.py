@@ -579,6 +579,20 @@ async def normal_agent(state):
             # 우선순위: ① 집계·필터(코드 계산) → ② 설명(SQL/해석 메타) → ③ 값 조회(고유값)
             _ql = str(q).lower()
             _agg = await asyncio.to_thread(analyze_result, sel, q)  # 집계/필터/그룹별
+
+            # 집계 의도인데 컬럼이 애매하면([확인]), LLM 추측 없이 컬럼 예시로 바로 되묻는다.
+            if _agg and _agg.startswith("[확인]"):
+                _clar = _agg[len("[확인]"):].strip()
+                elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+                print(f"[NORMAL][clarify-col] 컬럼 애매 → 되물음")
+                return {
+                    "answer": _clar,
+                    "payload": {"status": {"label": "Q:AI · 확인",
+                                           "detail": f"확인 필요 · {elapsed}s",
+                                           "model": state.get("model", "")},
+                                "insights": [_clar]},
+                }
+
             _is_explain = any(w in _ql for w in ["왜", "어떻게", "설명", "의미", "뜻", "sql", "쿼리", "근거"])
             if _agg:
                 ctx = _agg

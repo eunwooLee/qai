@@ -21,7 +21,9 @@ _SUM       = ["합계", "총합", "다 더", "sum", "총 합"]
 _UNIQ      = ["유니크", "종류", "어떤 값", "몇 종류", "unique", "distinct", "무슨 값", "어떤 게 있"]
 _COUNT     = ["몇 개", "몇개", "몇 건", "몇건", "총 건", "몇 행", "건수", "개수", "총 몇", "총건수"]
 _DUP       = ["중복", "겹치"]
-_SPEC      = ["스펙", "규격", "spec", "oos", "관리한계", "규격 초과", "스펙 아웃", "스펙아웃", "이상치"]
+_OOS       = ["oos", "스펙", "규격", "spec", "규격 초과", "스펙 아웃", "스펙아웃"]   # USL/LSL 기준
+_OOC       = ["ooc", "관리한계", "컨트롤", "control", "관리 한계", "관리 이탈"]      # UCL/LCL 기준
+_SPEC      = _OOS + ["이상치"]   # 일반 스펙아웃 트리거(진입용)
 _OVER      = ["넘", "초과", "벗어", "이상", "over", "exceed"]
 _UNDER     = ["미만", "이하", "미달", "under", "below"]
 
@@ -90,6 +92,15 @@ def _resolve_col(cols, q, rows=None, want_numeric=None, exclude=None):
     return None
 
 
+def _clarify(cols, op_desc: str) -> str:
+    """컬럼을 확정 못 했을 때, 실제 표 컬럼을 예시로 되묻는 메시지.
+    '[확인]' 접두사를 보고 상위(normal)가 LLM 없이 그대로 사용자에게 되묻는다."""
+    collist = ", ".join(str(c) for c in cols)
+    return (f"[확인] '{op_desc}'을(를) 어느 컬럼 기준으로 할지 확실하지 않아요.\n"
+            f"현재 결과 표의 컬럼: {collist}\n"
+            f"이 중 어떤 컬럼(또는 비교할 컬럼)을 말씀하시는지 알려주시면 바로 계산해 드릴게요.")
+
+
 def _fmt_rows(cols, rows, cap=_ROW_CAP):
     out = []
     for r in rows[:cap]:
@@ -138,10 +149,13 @@ def analyze_result(paths: List[str], question: str) -> str:
                     body = ", ".join(f"{k}: {round(val, 4)}" for k, val in res[:15])
                     return f"[집계] {gcol}별 {vcol} {op} (전체 {total}행): {body}"
 
-        # ── 2) 스펙 아웃 / limit 필터 (명시적 숫자가 있으면 3)의 고정숫자 필터로 양보) ──
+        # ── 2) OOS(규격, USL/LSL) / OOC(관리한계, UCL/LCL) / limit 필터 ──
+        #     명시적 숫자가 있으면 3)의 고정숫자 필터로 양보.
         _has_num = bool(re.search(r"-?\d+(?:\.\d+)?", q))
-        if any(w in ql for w in _SPEC) or (not _has_num and any(w in ql for w in _OVER + _UNDER) and
-                                           any(k in " ".join(_norm(c) for c in cols) for k in ["limit", "usl", "lsl", "ucl", "lcl", "spec"])):
+        _spec_like = any(w in ql for w in _SPEC + _OOC) or (
+            not _has_num and any(w in ql for w in _OVER + _UNDER)
+            and any(k in " ".join(_norm(c) for c in cols) for k in ["limit", "usl", "lsl", "ucl", "lcl", "spec"]))
+        if _spec_like:
             cn = {c: _norm(c) for c in cols}
             vcol = next((c for c in cols if "value" in cn[c]), None) or _resolve_col(cols, q, rows=rows, want_numeric=True)
             usl = next((c for c in cols if "usl" in cn[c]), None)
@@ -149,7 +163,27 @@ def analyze_result(paths: List[str], question: str) -> str:
             ucl = next((c for c in cols if "ucl" in cn[c]), None)
             lcl = next((c for c in cols if "lcl" in cn[c]), None)
             lim = next((c for c in cols if "limit" in cn[c]), None)
-            hi, lo = usl or ucl or lim, lsl or lcl
+
+            want_oos = any(w in ql for w in _OOS) or ("usl" in ql or "lsl" in ql)
+            want_ooc = any(w in ql for w in _OOC) or ("ucl" in ql or "lcl" in ql)
+            has_spec, has_ctrl = (usl or lsl), (ucl or lcl)
+
+            if want_oos and not want_ooc:
+                hi, lo, label = usl, lsl, "규격(OOS: USL/LSL)"
+            elif want_ooc and not want_oos:
+                hi, lo, label = ucl, lcl, "관리한계(OOC: UCL/LCL)"
+            elif has_spec and has_ctrl:
+                # 둘 다 있는데 사용자가 안 정함 → 되묻는다
+                return ("[확인] 규격 기준(OOS: USL/LSL)으로 볼까요, 관리한계 기준(OOC: UCL/LCL)으로 볼까요?\n"
+                        f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
+                        "‘OOS’ 또는 ‘OOC’(또는 기준 컬럼)를 알려주시면 바로 계산해 드릴게요.")
+            elif has_spec:
+                hi, lo, label = usl, lsl, "규격(OOS: USL/LSL)"
+            elif has_ctrl:
+                hi, lo, label = ucl, lcl, "관리한계(OOC: UCL/LCL)"
+            else:
+                hi, lo, label = lim, None, f"한계({lim})"
+
             if vcol and (hi or lo):
                 bad = []
                 for r in rows:
@@ -160,9 +194,11 @@ def analyze_result(paths: List[str], question: str) -> str:
                     l = _to_num(r.get(lo)) if lo else None
                     if (h is not None and v > h) or (l is not None and v < l):
                         bad.append(r)
-                cond = f"{vcol} > {hi}" + (f" 또는 < {lo}" if lo else "")
-                return (f"[필터] 규격/한계 초과 조건({cond}): 전체 {total}행 중 {len(bad)}행 해당.\n"
+                parts = ([f"{vcol} > {hi}"] if hi else []) + ([f"{vcol} < {lo}"] if lo else [])
+                cond = " 또는 ".join(parts)
+                return (f"[필터] {label} 위반({cond}): 전체 {total}행 중 {len(bad)}행 해당.\n"
                         + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+            return _clarify(cols, f"{label} 위반 판정 — 비교할 값·한계 컬럼")
 
         # ── 3) 고정 숫자 기준 필터 ("VALUE 80 넘는") ──────────────
         num = re.search(r"(-?\d+(?:\.\d+)?)", q)
@@ -176,6 +212,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                 cond = f"{vcol} {'>' if over else '<'} {thr}"
                 return (f"[필터] {cond}: 전체 {total}행 중 {len(bad)}행 해당.\n"
                         + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+            return _clarify(cols, "숫자 기준 필터 — 어느 컬럼")
 
         # ── 4) 중복 ───────────────────────────────────────────────
         if any(w in ql for w in _DUP):
@@ -202,6 +239,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                 shown = ", ".join(str(v) for v in uniq[:50])
                 more = f" … 외 {len(uniq) - 50}종" if len(uniq) > 50 else ""
                 return f"[집계] {col} 고유값 {len(uniq)}종 (전체 {total}행): {shown}{more}"
+            return _clarify(cols, "고유값(종류) — 어느 컬럼")
 
         # ── 6) 최빈 / 최소빈도 (범주형 빈도) ─────────────────────
         if any(w in ql for w in _MODE) or any(w in ql for w in _MODE_MIN):
@@ -222,6 +260,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     top = sorted(cnt.items(), key=lambda kv: kv[1], reverse=True)[:5]
                     dist = ", ".join(f"{k}: {c}회" for k, c in top)
                     return f"[집계] {col} {label} = {val} ({n}회). 상위 분포: {dist} (전체 {total}행)"
+            return _clarify(cols, "가장 많은/적은 값(빈도) — 어느 컬럼")
 
         # ── 7) 최대 / 최소 (수치) ────────────────────────────────
         if any(w in ql for w in _MAX) or any(w in ql for w in _MIN):
@@ -234,6 +273,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     label = "최대" if want_max else "최소"
                     row = "{" + ", ".join(f"{c}: {rows[idx].get(c)!r}" for c in cols) + "}"
                     return f"[집계] {col} {label} = {round(val, 4)} (전체 {total}행). 해당 행: {row}"
+            return _clarify(cols, "최대/최소 — 어느 (숫자) 컬럼")
 
         # ── 8) 평균 / 합계 ───────────────────────────────────────
         if any(w in ql for w in _MEAN) or any(w in ql for w in _SUM):
@@ -244,6 +284,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     if any(w in ql for w in _SUM):
                         return f"[집계] {col} 합계 = {round(sum(nums), 4)} (유효 {len(nums)}/{total}행)"
                     return f"[집계] {col} 평균 = {round(sum(nums) / len(nums), 4)} (유효 {len(nums)}/{total}행)"
+            return _clarify(cols, "평균/합계 — 어느 (숫자) 컬럼")
 
         # ── 9) 총 건수 ───────────────────────────────────────────
         if any(w in ql for w in _COUNT):
