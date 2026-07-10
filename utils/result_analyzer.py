@@ -29,6 +29,12 @@ _UNDER     = ["미만", "이하", "미달", "under", "below"]
 
 _ROW_CAP = 15   # 필터/샘플 출력 최대 행
 
+# 코드로 아직 지원하지 않는 계산 단어(감지되면 '지원 안 함'을 솔직히 안내)
+_UNSUPPORTED = ["표준편차", "편차", "분산", "std", "variance", "중앙값", "median",
+                "상관", "correlation", "회귀", "regression", "누적", "cumulative",
+                "분위", "백분위", "percentile", "quantile", "정규화", "가중", "weighted",
+                "추세", "기울기", "공분산"]
+
 
 def _norm(s) -> str:
     return re.sub(r"[^a-z0-9]", "", str(s).casefold())
@@ -289,6 +295,14 @@ def analyze_result(paths: List[str], question: str) -> str:
         # ── 9) 총 건수 ───────────────────────────────────────────
         if any(w in ql for w in _COUNT):
             return f"[집계] 전체 {total}행."
+
+        # ── 10) 미지원 계산 감지 → 솔직히 "지원 안 함" 안내 ──────────
+        #     계산 의도인데 위 어디에도 안 걸린 경우(표준편차·중앙값·상관 등).
+        if any(w in ql for w in _UNSUPPORTED):
+            return ("[확인] 요청하신 계산(표준편차·중앙값·상관 등)은 아직 코드로 지원하지 않아요.\n"
+                    "지원되는 것: 최빈·분포 / 최대·최소 / 평균·합계 / 유니크·건수 / 중복 / "
+                    "필터(OOS·OOC·숫자 기준) / 그룹별 집계.\n"
+                    "전체 데이터로 정확히 필요하시면 SQL로 다시 조회를 요청해 주세요.")
     except Exception as e:
         print(f"[result_analyzer] 오류: {e}")
         return ""

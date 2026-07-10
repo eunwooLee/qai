@@ -602,7 +602,10 @@ async def normal_agent(state):
                 _hdr = "[직전 결과의 질문·해석·SQL — 새로 조회하지 말고 이걸 근거로 설명하라]"
             else:
                 ctx = await asyncio.to_thread(_build_text_answer_context, sel)
-                _hdr = "[이미 조회된 이전 결과 값 — 새로 조회하지 말고 아래에서 찾아 답하라]"
+                _hdr = ("[이미 조회된 이전 결과의 컬럼별 '고유값' 목록 — 여기서 값을 찾아 답하라.\n"
+                        " 주의: 이건 고유값일 뿐 전체 데이터가 아니다. 평균·표준편차·합계·빈도 등 "
+                        "전체를 세거나 계산해야 하는 값은 여기서 알 수 없으니 절대 지어내지 말고, "
+                        "'그 계산은 전체 데이터로 재조회가 필요하다'고 솔직히 답하라.]")
             if ctx:
                 for i in range(len(messages) - 1, -1, -1):
                     if isinstance(messages[i], HumanMessage):
