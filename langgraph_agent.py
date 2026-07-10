@@ -810,10 +810,12 @@ async def recall_router_node(state):
         hist_lines.append(f"{role}: {str(m.content)[:400]}")
     history_text = "\n".join(hist_lines) if hist_lines else "(이전 대화 없음)"
 
-    # [clarify 답변 완성] 직전 assistant가 '되물음(질문)'이고 현재 답이 짧으면,
-    # 되물음 직전의 원 질문과 합쳐 완전한 의도로 만든다.
-    # (예: "공법 코드 말씀해주세요?" → "KAIK" → "공법별 수율 보여줘 [보충: KAIK]")
-    # 이렇게 병합해 두면 라우터도, 전문 agent도 "KAIK" 한 단어가 아니라 완전한 의도를 받는다.
+    # [clarify 답변 완성] 직전 assistant가 '되물음/제안(질문)'이고 현재 답이 짧으면,
+    # 완전한 의도로 재구성한다. 이때 "무엇을 해야 하는지"는 보통 사용자의 원 질문보다
+    # assistant의 확인/제안("공법 코드 주시면 매핑 알려드릴게요")에 담겨 있으므로 그것을 함께 넣는다.
+    # (예: 원질문 "공법이 뭐야?" + assistant "코드 주시면 매핑 알려줄게요?" + "KIK"
+    #      → "KIK 공법 매핑 알려줘"에 해당하는 완전한 의도)
+    clarify_filled = False
     def _looks_like_question(t: str) -> bool:
         t = (t or "").strip()
         return t.endswith("?") or any(k in t for k in
@@ -821,14 +823,21 @@ async def recall_router_node(state):
     if len(hist_msgs) >= 2 and len(question.strip()) <= 40:
         prev = hist_msgs[-2]
         if isinstance(prev, AIMessage) and _looks_like_question(str(prev.content)):
+            answer = question
             orig_req = ""
             for m in reversed(hist_msgs[:-2]):
                 if isinstance(m, HumanMessage):
                     orig_req = str(m.content)
                     break
-            if orig_req:
-                question = f"{orig_req}\n[사용자 보충: {question}]"
-                print(f"[RECALL][clarify-fill] 되물음 답변 병합 → {question[:100]}")
+            prev_ai = str(prev.content).strip()
+            question = (
+                (f"[이전 요청: {orig_req}]\n" if orig_req else "")
+                + f"[직전 assistant 확인/제안: {prev_ai[:300]}]\n"
+                + f"[사용자 답변: {answer}]\n"
+                + "→ assistant의 확인/제안 내용을 사용자 답변으로 채워, 완성된 요청으로 처리하라."
+            )
+            clarify_filled = True
+            print(f"[RECALL][clarify-fill] 병합(assistant 확인질문 포함) → {question[:120]}")
 
     clarify_question = ""
     try:
@@ -868,6 +877,12 @@ async def recall_router_node(state):
                     and not any(w in ql for w in _requery)):
                 print(f"[RECALL][guard] {recall_route.upper()} → TEXT (표에서 값 조회로 판단)")
                 recall_route = "text"
+
+        # clarify 답변을 병합해 '완성된 새 요청'이 됐으면, 이전결과 참조(TEXT/DATA) 대신
+        # 일반 라우팅(main_router)에 맡긴다 → "매핑 알려줘"면 normal, "수율 조회"면 sql 등.
+        if clarify_filled:
+            recall_route = "new"
+            print("[RECALL][clarify-fill] → NEW 라우팅(완성된 의도를 main_router가 판단)")
 
         print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
               + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
