@@ -59,6 +59,41 @@ def glossary_map() -> dict:
     return mapping
 
 
+@lru_cache(maxsize=1)
+def column_alias_map() -> dict:
+    """domain.md의 '개념 → 컬럼 매핑' 표에서 '개념 표현 → 실제 컬럼명'을 파싱한다.
+    표 형식: | 개념(표현) | 의미 | 관련 컬럼/값 |  (표현은 쉼표로 여러 개 가능)
+    3번째 셀에서 첫 코드형 토큰(PROC_ID 등)을 컬럼명으로 뽑는다. 반환 키는 소문자."""
+    import re
+    mapping: dict[str, str] = {}
+    try:
+        in_section = False
+        for line in _DOMAIN_FILE.read_text(encoding="utf-8").splitlines():
+            s = line.strip()
+            if s.startswith("#"):
+                in_section = ("개념" in s and "컬럼" in s) or "컬럼 매핑" in s
+                continue
+            if not in_section or not s.startswith("|"):
+                continue
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) < 3:
+                continue
+            terms, colcell = cells[0], cells[2]
+            if "개념" in terms or "표현" in terms:  # 헤더
+                continue
+            m = re.search(r"[A-Za-z][A-Za-z0-9_]{1,}", colcell)  # 첫 코드형 토큰
+            if not m:
+                continue
+            col = m.group(0)
+            for t in terms.split(","):
+                t = t.strip().casefold()
+                if t:
+                    mapping[t] = col
+    except Exception:
+        pass
+    return mapping
+
+
 def apply_grounding(text: str) -> str:
     """질문에 용어집 매핑을 주석 형태로 반영한다.
     예: "스노우 제품" → "SNOW(스노우) 제품". 매핑이 없거나 이미 코드가 있으면 그대로.

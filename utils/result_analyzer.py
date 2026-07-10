@@ -1,0 +1,254 @@
+"""뽑은 이전 결과 위에서 코드로 집계/필터/그룹별을 계산해 답을 '확정'한다.
+
+약한 모델이 샘플을 눈대중해 "가장 많은 공법"을 못 세는 문제를 해결하기 위해,
+전체 결과 파일 기준으로 pure-python 계산 결과를 만들어 프롬프트에 주입한다.
+집계 의도가 없으면 빈 문자열을 반환한다(그때는 기존 컨텍스트로).
+"""
+from __future__ import annotations
+import re
+from typing import List
+
+from utils.csv_history import csv_manager
+from utils.domain_context import column_alias_map
+
+# ── 트리거 키워드 ────────────────────────────────────────────────
+_MODE      = ["가장 많이", "제일 많이", "가장 많은", "제일 많은", "최다", "가장 흔", "제일 흔"]
+_MODE_MIN  = ["가장 적게", "제일 적게", "가장 드문", "가장 적은", "최소 빈도"]
+_MAX       = ["가장 큰", "가장 높", "제일 큰", "제일 높", "최댓값", "최고값", "최대값", "최대"]
+_MIN       = ["가장 작은", "가장 낮", "제일 작은", "제일 낮", "최솟값", "최저값", "최소값", "최소"]
+_MEAN      = ["평균", "average", "avg"]
+_SUM       = ["합계", "총합", "다 더", "sum", "총 합"]
+_UNIQ      = ["유니크", "종류", "어떤 값", "몇 종류", "unique", "distinct", "무슨 값", "어떤 게 있"]
+_COUNT     = ["몇 개", "몇개", "몇 건", "몇건", "총 건", "몇 행", "건수", "개수", "총 몇", "총건수"]
+_DUP       = ["중복", "겹치"]
+_SPEC      = ["스펙", "규격", "spec", "oos", "관리한계", "규격 초과", "스펙 아웃", "스펙아웃", "이상치"]
+_OVER      = ["넘", "초과", "벗어", "이상", "over", "exceed"]
+_UNDER     = ["미만", "이하", "미달", "under", "below"]
+
+_ROW_CAP = 15   # 필터/샘플 출력 최대 행
+
+
+def _norm(s) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s).casefold())
+
+
+def _is_num(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _to_num(v):
+    if _is_num(v):
+        return float(v)
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def _load_rows_cols(paths):
+    for p in paths or []:
+        tabs = csv_manager.load_result_data(p)
+        if not tabs:
+            continue
+        for tab in tabs:
+            rows = tab.get("rows", [])
+            if rows:
+                cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
+                if not cols:
+                    cols = list(rows[0].keys())
+                return cols, rows
+    return [], []
+
+
+def _numeric_cols(cols, rows):
+    out = []
+    for c in cols:
+        vals = [r.get(c) for r in rows if r.get(c) is not None]
+        if vals and all(_to_num(v) is not None for v in vals):
+            out.append(c)
+    return out
+
+
+def _resolve_col(cols, q, rows=None, want_numeric=None, exclude=None):
+    """질문 언급 → 도메인 별칭 → 유일 후보 순으로 컬럼을 찾는다."""
+    exclude = exclude or set()
+    cand_cols = [c for c in cols if c not in exclude]
+    ql = (q or "").casefold()
+    qn = _norm(q)
+    for c in cand_cols:                       # 1) 직접 이름 매칭
+        if _norm(c) and _norm(c) in qn:
+            return c
+    cbn = {_norm(c): c for c in cand_cols}      # 2) 도메인 별칭
+    for alias, target in column_alias_map().items():
+        if alias in ql and _norm(target) in cbn:
+            return cbn[_norm(target)]
+    if want_numeric is not None and rows is not None:   # 3) 유일 후보
+        nums = set(_numeric_cols(cols, rows))
+        cand = [c for c in cand_cols if (c in nums) == want_numeric]
+        if len(cand) == 1:
+            return cand[0]
+    return None
+
+
+def _fmt_rows(cols, rows, cap=_ROW_CAP):
+    out = []
+    for r in rows[:cap]:
+        out.append("{" + ", ".join(f"{c}: {r.get(c)!r}" for c in cols) + "}")
+    more = f"\n… 외 {len(rows) - cap}행" if len(rows) > cap else ""
+    return "\n".join(out) + more
+
+
+def analyze_result(paths: List[str], question: str) -> str:
+    """집계/필터/그룹별 의도면 계산 결과 문자열, 아니면 ''."""
+    q = question or ""
+    ql = q.casefold()
+    cols, rows = _load_rows_cols(paths)
+    if not rows:
+        return ""
+    total = len(rows)
+    try:
+        # ── 1) 그룹별 ("X별 [집계] Y") ─────────────────────────────
+        gm = re.search(r"([가-힣A-Za-z_]+)\s*별", q)
+        if gm:
+            gcol = _resolve_col(cols, gm.group(1), rows=rows)
+            if gcol:
+                groups: dict = {}
+                for r in rows:
+                    groups.setdefault(r.get(gcol), []).append(r)
+                if any(w in ql for w in _COUNT) or not _numeric_cols(cols, rows):
+                    items = sorted(groups.items(), key=lambda kv: len(kv[1]), reverse=True)
+                    body = ", ".join(f"{k}: {len(v)}개" for k, v in items[:15])
+                    return f"[집계] {gcol}별 건수 (전체 {total}행): {body}"
+                vcol = _resolve_col(cols, q, rows=rows, want_numeric=True, exclude={gcol})
+                if vcol:
+                    if any(w in ql for w in _SUM):
+                        op, fn = "합계", lambda vs: sum(vs)
+                    elif any(w in ql for w in _MAX):
+                        op, fn = "최대", lambda vs: max(vs)
+                    elif any(w in ql for w in _MIN):
+                        op, fn = "최소", lambda vs: min(vs)
+                    else:
+                        op, fn = "평균", lambda vs: sum(vs) / len(vs)
+                    res = []
+                    for k, v in groups.items():
+                        nums = [_to_num(r.get(vcol)) for r in v if _to_num(r.get(vcol)) is not None]
+                        if nums:
+                            res.append((k, fn(nums)))
+                    res.sort(key=lambda kv: kv[1], reverse=True)
+                    body = ", ".join(f"{k}: {round(val, 4)}" for k, val in res[:15])
+                    return f"[집계] {gcol}별 {vcol} {op} (전체 {total}행): {body}"
+
+        # ── 2) 스펙 아웃 / limit 필터 (명시적 숫자가 있으면 3)의 고정숫자 필터로 양보) ──
+        _has_num = bool(re.search(r"-?\d+(?:\.\d+)?", q))
+        if any(w in ql for w in _SPEC) or (not _has_num and any(w in ql for w in _OVER + _UNDER) and
+                                           any(k in " ".join(_norm(c) for c in cols) for k in ["limit", "usl", "lsl", "ucl", "lcl", "spec"])):
+            cn = {c: _norm(c) for c in cols}
+            vcol = next((c for c in cols if "value" in cn[c]), None) or _resolve_col(cols, q, rows=rows, want_numeric=True)
+            usl = next((c for c in cols if "usl" in cn[c]), None)
+            lsl = next((c for c in cols if "lsl" in cn[c]), None)
+            ucl = next((c for c in cols if "ucl" in cn[c]), None)
+            lcl = next((c for c in cols if "lcl" in cn[c]), None)
+            lim = next((c for c in cols if "limit" in cn[c]), None)
+            hi, lo = usl or ucl or lim, lsl or lcl
+            if vcol and (hi or lo):
+                bad = []
+                for r in rows:
+                    v = _to_num(r.get(vcol))
+                    if v is None:
+                        continue
+                    h = _to_num(r.get(hi)) if hi else None
+                    l = _to_num(r.get(lo)) if lo else None
+                    if (h is not None and v > h) or (l is not None and v < l):
+                        bad.append(r)
+                cond = f"{vcol} > {hi}" + (f" 또는 < {lo}" if lo else "")
+                return (f"[필터] 규격/한계 초과 조건({cond}): 전체 {total}행 중 {len(bad)}행 해당.\n"
+                        + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+
+        # ── 3) 고정 숫자 기준 필터 ("VALUE 80 넘는") ──────────────
+        num = re.search(r"(-?\d+(?:\.\d+)?)", q)
+        if num and (any(w in ql for w in _OVER) or any(w in ql for w in _UNDER)):
+            vcol = _resolve_col(cols, q, rows=rows, want_numeric=True)
+            if vcol:
+                thr = float(num.group(1))
+                over = any(w in ql for w in _OVER)
+                bad = [r for r in rows if _to_num(r.get(vcol)) is not None
+                       and (_to_num(r.get(vcol)) > thr if over else _to_num(r.get(vcol)) < thr)]
+                cond = f"{vcol} {'>' if over else '<'} {thr}"
+                return (f"[필터] {cond}: 전체 {total}행 중 {len(bad)}행 해당.\n"
+                        + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
+
+        # ── 4) 중복 ───────────────────────────────────────────────
+        if any(w in ql for w in _DUP):
+            seen: dict = {}
+            for r in rows:
+                k = tuple(str(r.get(c)) for c in cols)
+                seen[k] = seen.get(k, 0) + 1
+            dups = [(k, n) for k, n in seen.items() if n > 1]
+            if not dups:
+                return f"[집계] 완전 중복 행 없음 (전체 {total}행)."
+            body = "\n".join("{" + ", ".join(f"{c}: {v!r}" for c, v in zip(cols, k)) + f"}} (x{n})"
+                             for k, n in dups[:_ROW_CAP])
+            return f"[집계] 완전 중복 행 {len(dups)}종 (전체 {total}행):\n{body}"
+
+        # ── 5) 유니크 / 종류 ─────────────────────────────────────
+        if any(w in ql for w in _UNIQ):
+            col = _resolve_col(cols, q, rows=rows)
+            if col:
+                uniq = []
+                for r in rows:
+                    v = r.get(col)
+                    if v is not None and v not in uniq:
+                        uniq.append(v)
+                shown = ", ".join(str(v) for v in uniq[:50])
+                more = f" … 외 {len(uniq) - 50}종" if len(uniq) > 50 else ""
+                return f"[집계] {col} 고유값 {len(uniq)}종 (전체 {total}행): {shown}{more}"
+
+        # ── 6) 최빈 / 최소빈도 (범주형 빈도) ─────────────────────
+        if any(w in ql for w in _MODE) or any(w in ql for w in _MODE_MIN):
+            col = _resolve_col(cols, q, rows=rows)
+            if col is None:
+                cats = [c for c in cols if c not in _numeric_cols(cols, rows)]
+                col = cats[0] if len(cats) == 1 else None
+            if col:
+                cnt: dict = {}
+                for r in rows:
+                    v = r.get(col)
+                    if v is not None:
+                        cnt[v] = cnt.get(v, 0) + 1
+                if cnt:
+                    want_min = any(w in ql for w in _MODE_MIN)
+                    val, n = (min if want_min else max)(cnt.items(), key=lambda kv: kv[1])
+                    label = "최소빈도" if want_min else "최다"
+                    top = sorted(cnt.items(), key=lambda kv: kv[1], reverse=True)[:5]
+                    dist = ", ".join(f"{k}: {c}회" for k, c in top)
+                    return f"[집계] {col} {label} = {val} ({n}회). 상위 분포: {dist} (전체 {total}행)"
+
+        # ── 7) 최대 / 최소 (수치) ────────────────────────────────
+        if any(w in ql for w in _MAX) or any(w in ql for w in _MIN):
+            col = _resolve_col(cols, q, rows=rows, want_numeric=True)
+            if col:
+                pairs = [(i, _to_num(r.get(col))) for i, r in enumerate(rows) if _to_num(r.get(col)) is not None]
+                if pairs:
+                    want_max = any(w in ql for w in _MAX)
+                    idx, val = (max if want_max else min)(pairs, key=lambda t: t[1])
+                    label = "최대" if want_max else "최소"
+                    row = "{" + ", ".join(f"{c}: {rows[idx].get(c)!r}" for c in cols) + "}"
+                    return f"[집계] {col} {label} = {round(val, 4)} (전체 {total}행). 해당 행: {row}"
+
+        # ── 8) 평균 / 합계 ───────────────────────────────────────
+        if any(w in ql for w in _MEAN) or any(w in ql for w in _SUM):
+            col = _resolve_col(cols, q, rows=rows, want_numeric=True)
+            if col:
+                nums = [_to_num(r.get(col)) for r in rows if _to_num(r.get(col)) is not None]
+                if nums:
+                    if any(w in ql for w in _SUM):
+                        return f"[집계] {col} 합계 = {round(sum(nums), 4)} (유효 {len(nums)}/{total}행)"
+                    return f"[집계] {col} 평균 = {round(sum(nums) / len(nums), 4)} (유효 {len(nums)}/{total}행)"
+
+        # ── 9) 총 건수 ───────────────────────────────────────────
+        if any(w in ql for w in _COUNT):
+            return f"[집계] 전체 {total}행."
+    except Exception as e:
+        print(f"[result_analyzer] 오류: {e}")
+        return ""
+    return ""

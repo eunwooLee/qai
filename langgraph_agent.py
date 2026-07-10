@@ -39,6 +39,7 @@ from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
 from utils.domain_context import common_context, capabilities, apply_grounding, domain_overview
+from utils.result_analyzer import analyze_result
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -575,11 +576,14 @@ async def normal_agent(state):
     if state.get("recall_route") == "text":
         sel = state.get("selected_csv_paths") or []
         if sel:
-            # 설명 요청("왜/이 SQL/어떻게 계산")이면 이전 질문·해석·SQL 메타가 필요하고,
-            # 값 조회("공법명 뭐야")면 컬럼 고유값이 필요하다 → 질문 성격에 맞춰 컨텍스트 선택.
+            # 우선순위: ① 집계·필터(코드 계산) → ② 설명(SQL/해석 메타) → ③ 값 조회(고유값)
             _ql = str(q).lower()
+            _agg = await asyncio.to_thread(analyze_result, sel, q)  # 집계/필터/그룹별
             _is_explain = any(w in _ql for w in ["왜", "어떻게", "설명", "의미", "뜻", "sql", "쿼리", "근거"])
-            if _is_explain:
+            if _agg:
+                ctx = _agg
+                _hdr = "[집계·필터 결과 — 전체 데이터로 코드가 계산한 정확한 값. 새로 조회하지 말고 이 값으로 답하라]"
+            elif _is_explain:
                 ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, sel, 10)
                 _hdr = "[직전 결과의 질문·해석·SQL — 새로 조회하지 말고 이걸 근거로 설명하라]"
             else:
@@ -930,7 +934,10 @@ async def recall_router_node(state):
         if recall_route in ("data", "new"):
             _ref = ["여기서", "여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과",
                     "그중", "그 중", "방금", "아까", "이전", "저 결과"]
-            _lookup = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "알려줘", "보여줘", "어떤 값"]
+            _lookup = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "알려줘", "보여줘", "어떤 값",
+                       # 뽑은 데이터로 코드 계산 가능한 집계·필터도 이전결과 참조 시 TEXT로
+                       "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮", "최대", "최소", "최다",
+                       "평균", "합계", "종류", "유니크", "분포", "중복", "몇 종류", "몇 건"]
             _requery = ["조회", "뽑아", "추출", "이력", "가져와", "필터", "정렬", "다시 검색", "기간",
                         "일치", "3일", "테이블", "수율", "알람", "계측", "다른"]
             ql = question
