@@ -226,6 +226,19 @@ async def tool_agent(state: State) -> dict:
                     break
 
 
+    # [LLMSIZE] 각 메시지 크기(문자수)를 찍어 어느 메시지가 컨텍스트를 폭발시키는지 진단.
+    try:
+        _sizes = []
+        for _m in messages:
+            _c = _m.content
+            _len = len(_c) if isinstance(_c, str) else len(str(_c))
+            _kwlen = len(str(getattr(_m, "additional_kwargs", "") or ""))  # tool_calls args 등
+            _sizes.append(f"{type(_m).__name__}={_len}" + (f"(+kw{_kwlen})" if _kwlen > 200 else ""))
+        _total = sum(len(_m.content) if isinstance(_m.content, str) else len(str(_m.content)) for _m in messages)
+        print(f"[LLMSIZE][tool_agent] total_chars={_total} | " + " ".join(_sizes))
+    except Exception as _e:
+        print(f"[LLMSIZE][tool_agent] 측정 오류: {_e}")
+
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
     response = await llm_tool.ainvoke(messages)
     if getattr(response, "tool_calls", None):
