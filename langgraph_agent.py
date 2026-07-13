@@ -957,47 +957,40 @@ async def recall_router_node(state):
         else:
             recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
-        # [가드레일] 약한 모델이 단순 값조회를 DATA/NEW로 오분류하는 걸 코드로 교정.
-        # "여기서/위 결과 + 뭐야/뭔데 + (조회·추출 등 재조회 동사 없음)"이고
-        # 이전 결과가 있으면 → 표에서 값만 찾으면 되므로 TEXT로 본다(SQL 재실행 방지).
+        # [가드레일] 약한 모델의 오분류를 코드로 교정.
+        # 핵심 신호는 '직전 턴이 실제로 표(데이터 결과)를 냈나'(_last_was_table). 이게 참이면
+        # 참조어에 의존하지 않고, 조회·집계·필터 의도이고 재조회 동사만 없으면 TEXT로 본다.
+        # (참조 표현은 무한하므로 리스트로 쫓지 않고, '직전이 표'라는 강한 신호를 우선한다.)
         if recall_route in ("data", "new"):
-            _ref = ["여기서", "여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과",
-                    "그중", "그 중", "방금", "아까", "이전", "저 결과",
-                    "결과중", "결과 중", "결과에서", "결과에", "이 중", "그 안", "여기에서"]
-            _lookup = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "알려줘", "보여줘", "어떤 값",
-                       # 뽑은 데이터로 코드 계산 가능한 집계·필터도 이전결과 참조 시 TEXT로
-                       "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮", "최대", "최소", "최다",
-                       "평균", "합계", "종류", "유니크", "분포", "중복", "몇 종류", "몇 건"]
-            _requery = ["조회", "뽑아", "추출", "이력", "가져와", "필터", "정렬", "다시 검색", "기간",
-                        "일치", "3일", "테이블", "수율", "알람", "계측", "다른"]
             ql = question
-            has_prev = csv_manager.get_history_count(thread_id=state.get("thread_id", "default")) > 0
-            if (has_prev and any(w in ql for w in _ref) and any(w in ql for w in _lookup)
-                    and not any(w in ql for w in _requery)):
-                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (표에서 값 조회로 판단)")
-                recall_route = "text"
+            _requery = ["조회", "뽑아", "추출", "이력", "가져와", "필터", "정렬", "다시 검색", "기간",
+                        "일치", "3일", "테이블", "수율", "알람", "계측", "다른 "]
+            # 뽑은 데이터로 답 가능한 의도(값조회 + 집계 + 필터)
+            _intent = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "몇 건", "몇건", "개수", "건수",
+                       "알려줘", "보여줘", "어떤 값", "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮",
+                       "최대", "최소", "최다", "평균", "합계", "총합", "종류", "유니크", "분포", "중복",
+                       "몇 종류", "넘는", "초과", "미만", "이하", "스펙", "규격", "oos", "ooc", "비교"]
+            # 참조 표현(있으면 보조 신호. 없어도 _last_was_table이면 충분)
+            _ref = ["여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과", "그중", "그 중",
+                    "방금", "아까", "이전", "저 결과", "결과중", "결과 중", "결과에서", "이 중"]
 
-            # [참조어 없는 순수 집계] "총 몇건이야?", "개수는?", "평균?" 처럼 주어 없이
-            # 집계만 묻는 짧은 질문은 방금 보여준 결과를 가리키는 게 자연스럽다.
-            # 단, 오발동 방지를 위해 '직전 턴이 실제로 표(데이터 결과)를 낸 경우'에만 적용한다.
-            # (같은 방에서 옛날 표 + 지금은 새 질문인 경우를 배제)
-            elif recall_route in ("data", "new"):
-                _pure_agg = ["몇 건", "몇건", "총 몇", "총건수", "건수", "개수", "몇 개", "몇개",
-                             "평균", "합계", "총합", "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮",
-                             "최대", "최소", "최다", "분포", "중복", "유니크", "종류", "몇 종류"]
-                _nq = lambda s: re.sub(r"\s", "", str(s or ""))
-                _prev_user = next((str(m.content) for m in reversed(hist_msgs[:-1])
-                                   if isinstance(m, HumanMessage)), "")
-                _latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
-                _lq = _nq(_latest.get("question")) if _latest else ""
-                # 직전 답이 표였나 = 최신 저장결과의 질문이 '직전 사용자 질문'과 일치
-                _last_was_table = bool(_lq and _prev_user and
-                                       (_lq in _nq(_prev_user) or _nq(_prev_user) in _lq))
-                if (_last_was_table and len(ql.strip()) <= 25
-                        and any(w in ql for w in _pure_agg)
-                        and not any(w in ql for w in _requery)):
-                    print(f"[RECALL][guard] {recall_route.upper()} → TEXT (직전이 표 + 참조어 없는 순수 집계)")
-                    recall_route = "text"
+            _nq = lambda s: re.sub(r"\s", "", str(s or ""))
+            _prev_user = next((str(m.content) for m in reversed(hist_msgs[:-1])
+                               if isinstance(m, HumanMessage)), "")
+            _latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
+            _lq = _nq(_latest.get("question")) if _latest else ""
+            # 직전 답이 표였나 = 최신 저장결과의 질문이 '직전 사용자 질문'과 일치
+            _last_was_table = bool(_lq and _prev_user and
+                                   (_lq in _nq(_prev_user) or _nq(_prev_user) in _lq))
+
+            _has_intent = any(w in ql for w in _intent)
+            _has_requery = any(w in ql for w in _requery)
+            _has_ref = any(w in ql for w in _ref)
+            # 직전이 표면 참조어 없이도, 아니면 명시적 참조어가 있을 때만.
+            if _has_intent and not _has_requery and (_last_was_table or _has_ref):
+                _why = "직전이 표" if _last_was_table else "참조어"
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT ({_why} + 조회/집계 의도)")
+                recall_route = "text"
 
         # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
         # 설명해 달라는 건 새 조회가 아니라 이전 결과로 답하는 것 → TEXT(normal이 맥락으로 설명).
