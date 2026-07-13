@@ -902,7 +902,16 @@ async def recall_router_node(state):
         t = (t or "").strip()
         return t.endswith("?") or any(k in t for k in
             ["말씀", "알려주", "무엇", "어떤", "선택", "골라", "입력", "주실래", "주세요", "해드릴까", "볼까요", "무엇인지"])
-    if len(hist_msgs) >= 2 and len(question.strip()) <= 40:
+    # 현재 발화가 '빈칸 채우는 조각'이 아니라 '그 자체로 완결된 후속 질문'이면
+    # clarify-fill(이전 요청과 병합) 대상이 아니다. (예: "여기서 가장많은 reason code는 뭐야"
+    # → 채우는 값이 아니라 스스로 묻는 집계 질문 → 병합 금지, 아래 TEXT 가드가 처리)
+    def _is_own_question(t: str) -> bool:
+        t = (t or "").strip()
+        return t.endswith("?") or any(k in t for k in
+            ["뭐야", "뭔데", "뭐냐", "뭐임", "뭐예요", "가장", "제일", "몇 ", "몇건", "몇개",
+             "최대", "최소", "최다", "평균", "합계", "총합", "분포", "순위", "개수", "건수",
+             "많은", "큰 ", "작은", "높은", "낮은", "보여줘", "알려줘"])
+    if len(hist_msgs) >= 2 and len(question.strip()) <= 40 and not _is_own_question(question):
         prev = hist_msgs[-2]
         if isinstance(prev, AIMessage) and _looks_like_question(str(prev.content)):
             answer = question
