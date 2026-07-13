@@ -216,7 +216,8 @@ async def tool_agent(state: State) -> dict:
 
     print('status : ',use_previous,selected_csv_paths,has_tool_calls_pending)
     if use_previous and selected_csv_paths and not has_tool_calls_pending:
-        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        # 결과 JSON 파일 읽기(동기)라 크면 루프를 막으므로 스레드로 offload.
+        ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, selected_csv_paths, 10)
         print('ctx : ',ctx)
         if ctx:
             for i in range(len(messages) - 1, -1, -1):
@@ -346,7 +347,8 @@ async def sql_agent_wrapper(state):
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     if use_previous and selected_csv_paths:
-        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        # 결과 JSON 파일 읽기(동기)라 크면 루프를 막으므로 스레드로 offload.
+        ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, selected_csv_paths, 10)
         if ctx:
             print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
             # question에 컨텍스트를 붙여서 SQL Agent에 전달
