@@ -367,7 +367,11 @@ async def sql_agent_wrapper(state):
     # Extract results
     ### CHANGE POINT : ADDED
     final_sql = result.get("final_sql", "")
-    final_answer = result.get("final_answer", "")
+    # final_answer는 보통 {"answer","caveats",...} dict지만, SQL 그래프가 concluder 없이
+    # 종료(route=stop 등)하면 None일 수 있다 → None/비-dict 방어 (아래서 [...] 접근 크래시 방지).
+    final_answer = result.get("final_answer") or {}
+    if not isinstance(final_answer, dict):
+        final_answer = {"answer": str(final_answer)}
     title = result.get("title", "")
     log_file_path = result.get("log_file_path", "")
     conclude_reason = result.get("conclude_reason", "")
@@ -376,9 +380,9 @@ async def sql_agent_wrapper(state):
     print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent({log_file_path})\n{title}\n{final_answer}\n{final_sql}\n{conclude_reason}...) :')
 
     if conclude_reason in ["time_limit_exceeded"]:
-        final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+        final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer.get('answer', '')
     elif conclude_reason in ["max_trial_exceeded"]:
-        final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+        final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer.get('answer', '')
 
     result_id = result.get("result_id", "")
 
@@ -421,9 +425,9 @@ async def sql_agent_wrapper(state):
 
 
     last_sql_summary = (
-        final_answer['answer']
+        (final_answer.get('answer', '') or '')
         + '\n\n[Keywords]\n' + str(keywords)
-        + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
+        + '\n\n[Risk point] ' + '\n*'.join(final_answer.get('caveats', []) or [])
     )
 
     # 히스토리에 기록 (질문 + 해석 포함)
