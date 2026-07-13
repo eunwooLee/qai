@@ -976,6 +976,19 @@ async def recall_router_node(state):
                 print(f"[RECALL][guard] {recall_route.upper()} → TEXT (표에서 값 조회로 판단)")
                 recall_route = "text"
 
+            # [참조어 없는 순수 집계] "총 몇건이야?", "개수는?", "평균?" 처럼 주어 없이
+            # 집계만 묻는 짧은 질문은, 방금 보여준 결과를 가리키는 게 자연스럽다(단독 새 질문일 리 없음).
+            # 이전 결과가 있고 재조회 동사가 없으면 참조어 없이도 TEXT로.
+            elif recall_route in ("data", "new"):
+                _pure_agg = ["몇 건", "몇건", "총 몇", "총건수", "건수", "개수", "몇 개", "몇개",
+                             "평균", "합계", "총합", "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮",
+                             "최대", "최소", "최다", "분포", "중복", "유니크", "종류", "몇 종류"]
+                if (has_prev and len(ql.strip()) <= 25
+                        and any(w in ql for w in _pure_agg)
+                        and not any(w in ql for w in _requery)):
+                    print(f"[RECALL][guard] {recall_route.upper()} → TEXT (참조어 없는 순수 집계 → 직전 결과)")
+                    recall_route = "text"
+
         # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
         # 설명해 달라는 건 새 조회가 아니라 이전 결과로 답하는 것 → TEXT(normal이 맥락으로 설명).
         if not clarify_filled and not corrected and recall_route in ("data", "new"):
