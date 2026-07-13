@@ -74,9 +74,15 @@ def _pick_tab(alltabs, q):
     qn = _norm(q)
     ql = (q or "").casefold()
     # 1) 질문이 특정 컬럼명을 명시 → 그 컬럼을 가진 탭
-    for title, cols, rows in alltabs:
-        if any(_norm(c) and _norm(c) in qn for c in cols):
-            return title, cols, rows
+    #    (여러 탭·컬럼이 substring으로 겹치면 '가장 긴 매칭 컬럼'을 가진 탭 우선)
+    best = None  # (match_len, tab)
+    for tab in alltabs:
+        for c in tab[1]:
+            nc = _norm(c)
+            if nc and nc in qn and (best is None or len(nc) > best[0]):
+                best = (len(nc), tab)
+    if best:
+        return best[1]
     # 2) 도메인 별칭(공법→process_id)이 가리키는 컬럼을 가진 탭
     alias = column_alias_map()
     for title, cols, rows in alltabs:
@@ -107,9 +113,12 @@ def _resolve_col(cols, q, rows=None, want_numeric=None, exclude=None):
     cand_cols = [c for c in cols if c not in exclude]
     ql = (q or "").casefold()
     qn = _norm(q)
-    for c in cand_cols:                       # 1) 직접 이름 매칭
-        if _norm(c) and _norm(c) in qn:
-            return c
+    # 1) 직접 이름 매칭 — 여러 컬럼명이 substring으로 겹칠 때(예: eqp_status ⊂
+    #    eqp_status_change_reason_code) 짧은 접두사 컬럼이 가로채지 않도록
+    #    '가장 긴(가장 구체적인)' 매칭을 우선한다.
+    direct = [c for c in cand_cols if _norm(c) and _norm(c) in qn]
+    if direct:
+        return max(direct, key=lambda c: len(_norm(c)))
     cbn = {_norm(c): c for c in cand_cols}      # 2) 도메인 별칭
     for alias, target in column_alias_map().items():
         if alias in ql and _norm(target) in cbn:
