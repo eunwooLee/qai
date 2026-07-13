@@ -3805,7 +3805,8 @@ async def _run_sql_agent_graph_inner(
                            (((isinstance(v, list) and len(v) > 0)) or (isinstance(v, str)))
                            }
 
-        result_id = save_sql_result_data_with_result_id(
+        result_id = await asyncio.to_thread(
+            save_sql_result_data_with_result_id,
             final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
         print('resulttest2')
 
@@ -3848,7 +3849,8 @@ async def _run_sql_agent_graph_inner(
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
 
-        result_id = save_sql_result_data_with_result_id(
+        result_id = await asyncio.to_thread(
+            save_sql_result_data_with_result_id,
             final_state.get("title", "SQL Agent Timeout") or "SQL Agent Timeout", saved_df)
         print('resulttest2')
 
@@ -3876,7 +3878,8 @@ async def _run_sql_agent_graph_inner(
         saved_sql = logger.read_sql()
         saved_df = logger.read_dataframe()
 
-        result_id = save_sql_result_data_with_result_id("SQL Agent Error", saved_df)
+        result_id = await asyncio.to_thread(
+            save_sql_result_data_with_result_id, "SQL Agent Error", saved_df)
         print('resulttest2')
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
