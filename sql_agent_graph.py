@@ -2045,11 +2045,11 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         # else:
         #     df = await asyncio.to_thread(bdq.getData, sql_query, convert_type=True, user_name='fqa1')
         df = await bdq_getData(sql_query, convert_type=True)
-        data_profile = profile_dataframe(df)
+        data_profile = await asyncio.to_thread(profile_dataframe, df)
 
         # NEW: Save DataFrame to file
         if logger and df is not None and not df.empty:
-            logger.save_dataframe(df, "executor")
+            await asyncio.to_thread(logger.save_dataframe, df, "executor")
             logger.save_executed_sql(sql_query, "executor")
 
         if logger:
