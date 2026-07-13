@@ -1010,6 +1010,9 @@ async def recall_router_node(state):
             _has_intent = any(w in ql for w in _intent)
             _has_requery = any(w in ql for w in _requery)
             _has_ref = any(w in ql for w in _ref)
+            print(f"[RECALL][guard][DIAG] intent={_has_intent} requery={_has_requery} "
+                  f"ref={_has_ref} last_was_table={_last_was_table} | "
+                  f"prev_user='{_prev_user[:40]}' lq='{_lq[:40]}'")
             # 직전이 표면 참조어 없이도, 아니면 명시적 참조어가 있을 때만.
             if _has_intent and not _has_requery and (_last_was_table or _has_ref):
                 _why = "직전이 표" if _last_was_table else "참조어"
