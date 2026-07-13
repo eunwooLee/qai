@@ -977,16 +977,25 @@ async def recall_router_node(state):
                 recall_route = "text"
 
             # [참조어 없는 순수 집계] "총 몇건이야?", "개수는?", "평균?" 처럼 주어 없이
-            # 집계만 묻는 짧은 질문은, 방금 보여준 결과를 가리키는 게 자연스럽다(단독 새 질문일 리 없음).
-            # 이전 결과가 있고 재조회 동사가 없으면 참조어 없이도 TEXT로.
+            # 집계만 묻는 짧은 질문은 방금 보여준 결과를 가리키는 게 자연스럽다.
+            # 단, 오발동 방지를 위해 '직전 턴이 실제로 표(데이터 결과)를 낸 경우'에만 적용한다.
+            # (같은 방에서 옛날 표 + 지금은 새 질문인 경우를 배제)
             elif recall_route in ("data", "new"):
                 _pure_agg = ["몇 건", "몇건", "총 몇", "총건수", "건수", "개수", "몇 개", "몇개",
                              "평균", "합계", "총합", "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮",
                              "최대", "최소", "최다", "분포", "중복", "유니크", "종류", "몇 종류"]
-                if (has_prev and len(ql.strip()) <= 25
+                _nq = lambda s: re.sub(r"\s", "", str(s or ""))
+                _prev_user = next((str(m.content) for m in reversed(hist_msgs[:-1])
+                                   if isinstance(m, HumanMessage)), "")
+                _latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
+                _lq = _nq(_latest.get("question")) if _latest else ""
+                # 직전 답이 표였나 = 최신 저장결과의 질문이 '직전 사용자 질문'과 일치
+                _last_was_table = bool(_lq and _prev_user and
+                                       (_lq in _nq(_prev_user) or _nq(_prev_user) in _lq))
+                if (_last_was_table and len(ql.strip()) <= 25
                         and any(w in ql for w in _pure_agg)
                         and not any(w in ql for w in _requery)):
-                    print(f"[RECALL][guard] {recall_route.upper()} → TEXT (참조어 없는 순수 집계 → 직전 결과)")
+                    print(f"[RECALL][guard] {recall_route.upper()} → TEXT (직전이 표 + 참조어 없는 순수 집계)")
                     recall_route = "text"
 
         # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
