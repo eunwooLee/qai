@@ -53,19 +53,43 @@ def _to_num(v):
         return None
 
 
-def _load_rows_cols(paths):
+def _load_all_tabs(paths):
+    """선택된 결과 파일들의 모든 데이터 탭을 (title, cols, rows) 리스트로."""
+    out = []
     for p in paths or []:
-        tabs = csv_manager.load_result_data(p)
-        if not tabs:
-            continue
+        tabs = csv_manager.load_result_data(p) or []
         for tab in tabs:
             rows = tab.get("rows", [])
             if rows:
                 cols = [c.get("field", c) if isinstance(c, dict) else c for c in tab.get("columns", [])]
                 if not cols:
                     cols = list(rows[0].keys())
-                return cols, rows
-    return [], []
+                out.append((tab.get("title", ""), cols, rows))
+    return out
+
+
+def _pick_tab(alltabs, q):
+    """질문에 맞는 테이블 하나를 고른다: 언급 컬럼 → 별칭 컬럼 → 테이블명 → 첫 탭."""
+    from utils.domain_context import column_alias_map
+    qn = _norm(q)
+    ql = (q or "").casefold()
+    # 1) 질문이 특정 컬럼명을 명시 → 그 컬럼을 가진 탭
+    for title, cols, rows in alltabs:
+        if any(_norm(c) and _norm(c) in qn for c in cols):
+            return title, cols, rows
+    # 2) 도메인 별칭(공법→process_id)이 가리키는 컬럼을 가진 탭
+    alias = column_alias_map()
+    for title, cols, rows in alltabs:
+        cbn = {_norm(c) for c in cols}
+        for a, tcol in alias.items():
+            if a in ql and _norm(tcol) in cbn:
+                return title, cols, rows
+    # 3) 테이블 이름 언급 → 그 탭
+    for title, cols, rows in alltabs:
+        if title and _norm(title) and _norm(title) in qn:
+            return title, cols, rows
+    # 4) 폴백: 첫 탭
+    return alltabs[0]
 
 
 def _numeric_cols(cols, rows):
@@ -98,12 +122,12 @@ def _resolve_col(cols, q, rows=None, want_numeric=None, exclude=None):
     return None
 
 
-def _clarify(cols, op_desc: str) -> str:
+def _clarify(colhint: str, op_desc: str) -> str:
     """컬럼을 확정 못 했을 때, 실제 표 컬럼을 예시로 되묻는 메시지.
-    '[확인]' 접두사를 보고 상위(normal)가 LLM 없이 그대로 사용자에게 되묻는다."""
-    collist = ", ".join(str(c) for c in cols)
+    '[확인]' 접두사를 보고 상위(normal)가 LLM 없이 그대로 사용자에게 되묻는다.
+    colhint는 (여러 테이블 대응) 미리 만든 컬럼 안내 문자열."""
     return (f"[확인] '{op_desc}'을(를) 어느 컬럼 기준으로 할지 확실하지 않아요.\n"
-            f"현재 결과 표의 컬럼: {collist}\n"
+            f"{colhint}\n"
             f"이 중 어떤 컬럼(또는 비교할 컬럼)을 말씀하시는지 알려주시면 바로 계산해 드릴게요.")
 
 
@@ -119,10 +143,20 @@ def analyze_result(paths: List[str], question: str) -> str:
     """집계/필터/그룹별 의도면 계산 결과 문자열, 아니면 ''."""
     q = question or ""
     ql = q.casefold()
-    cols, rows = _load_rows_cols(paths)
+    alltabs = _load_all_tabs(paths)
+    if not alltabs:
+        return ""
+    title, cols, rows = _pick_tab(alltabs, q)   # 질문에 맞는 테이블 선택(여러 tabs 대응)
     if not rows:
         return ""
     total = len(rows)
+    # 되물음용 컬럼 힌트: 여러 테이블이면 표별로 나열
+    if len(alltabs) > 1:
+        _colhint = "결과에 여러 테이블이 있어요. 어느 표·컬럼인지 알려주세요:\n" + "\n".join(
+            f"- {t or ('표' + str(i + 1))}: {', '.join(str(c) for c in cs)}"
+            for i, (t, cs, rs) in enumerate(alltabs))
+    else:
+        _colhint = "현재 결과 표의 컬럼: " + ", ".join(str(c) for c in cols)
     try:
         # ── 1) 그룹별 ("X별 [집계] Y") ─────────────────────────────
         gm = re.search(r"([가-힣A-Za-z_]+)\s*별", q)
@@ -225,7 +259,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     pool, label = spec_cols, "규격(OOS)"
                 elif spec_cols and ctrl_cols:
                     return ("[확인] 규격 기준(OOS)으로 볼까요, 관리한계 기준(OOC)으로 볼까요?\n"
-                            f"현재 컬럼: {', '.join(str(c) for c in cols)}\n"
+                            f"{_colhint}\n"
                             "‘OOS’/‘OOC’ 또는 비교할 컬럼을 알려주세요.")
                 else:
                     pool, label = (spec_cols or ctrl_cols), ("규격(OOS)" if spec_cols else "관리한계(OOC)")
@@ -245,10 +279,10 @@ def analyze_result(paths: List[str], question: str) -> str:
                     parts = ([f"{vc} > {hi}"] if hi else []) + ([f"{vc} < {lo}"] if lo else [])
                     return (f"[필터] {label} 위반({' 또는 '.join(parts)}): 전체 {total}행 중 {len(bad)}행 해당.\n"
                             + (_fmt_rows(cols, bad) if bad else "(해당 없음)"))
-                return _clarify(cols, f"{label} 위반 — 비교할 값·한계 컬럼")
+                return _clarify(_colhint, f"{label} 위반 — 비교할 값·한계 컬럼")
 
             # 필터 의도인데 컬럼을 못 잡음 → 되묻기
-            return _clarify(cols, "필터 — 어느 컬럼을 무엇과 비교할지")
+            return _clarify(_colhint, "필터 — 어느 컬럼을 무엇과 비교할지")
 
         # ── 4) 중복 ───────────────────────────────────────────────
         if any(w in ql for w in _DUP):
@@ -275,14 +309,15 @@ def analyze_result(paths: List[str], question: str) -> str:
                 shown = ", ".join(str(v) for v in uniq[:50])
                 more = f" … 외 {len(uniq) - 50}종" if len(uniq) > 50 else ""
                 return f"[집계] {col} 고유값 {len(uniq)}종 (전체 {total}행): {shown}{more}"
-            return _clarify(cols, "고유값(종류) — 어느 컬럼")
+            return _clarify(_colhint, "고유값(종류) — 어느 컬럼")
 
         # ── 6) 최빈 / 최소빈도 (범주형 빈도) ─────────────────────
         if any(w in ql for w in _MODE) or any(w in ql for w in _MODE_MIN):
             col = _resolve_col(cols, q, rows=rows)
             if col is None:
+                # 여러 테이블이면 유일컬럼 자동추측 금지(엉뚱한 테이블 선택 방지 → 되묻기)
                 cats = [c for c in cols if c not in _numeric_cols(cols, rows)]
-                col = cats[0] if len(cats) == 1 else None
+                col = cats[0] if (len(cats) == 1 and len(alltabs) == 1) else None
             if col:
                 cnt: dict = {}
                 for r in rows:
@@ -296,7 +331,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     top = sorted(cnt.items(), key=lambda kv: kv[1], reverse=True)[:5]
                     dist = ", ".join(f"{k}: {c}회" for k, c in top)
                     return f"[집계] {col} {label} = {val} ({n}회). 상위 분포: {dist} (전체 {total}행)"
-            return _clarify(cols, "가장 많은/적은 값(빈도) — 어느 컬럼")
+            return _clarify(_colhint, "가장 많은/적은 값(빈도) — 어느 컬럼")
 
         # ── 7) 최대 / 최소 (수치) ────────────────────────────────
         if any(w in ql for w in _MAX) or any(w in ql for w in _MIN):
@@ -309,7 +344,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     label = "최대" if want_max else "최소"
                     row = "{" + ", ".join(f"{c}: {rows[idx].get(c)!r}" for c in cols) + "}"
                     return f"[집계] {col} {label} = {round(val, 4)} (전체 {total}행). 해당 행: {row}"
-            return _clarify(cols, "최대/최소 — 어느 (숫자) 컬럼")
+            return _clarify(_colhint, "최대/최소 — 어느 (숫자) 컬럼")
 
         # ── 8) 평균 / 합계 ───────────────────────────────────────
         if any(w in ql for w in _MEAN) or any(w in ql for w in _SUM):
@@ -320,7 +355,7 @@ def analyze_result(paths: List[str], question: str) -> str:
                     if any(w in ql for w in _SUM):
                         return f"[집계] {col} 합계 = {round(sum(nums), 4)} (유효 {len(nums)}/{total}행)"
                     return f"[집계] {col} 평균 = {round(sum(nums) / len(nums), 4)} (유효 {len(nums)}/{total}행)"
-            return _clarify(cols, "평균/합계 — 어느 (숫자) 컬럼")
+            return _clarify(_colhint, "평균/합계 — 어느 (숫자) 컬럼")
 
         # ── 9) 총 건수 ───────────────────────────────────────────
         if any(w in ql for w in _COUNT):
