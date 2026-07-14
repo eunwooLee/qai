@@ -1000,25 +1000,20 @@ async def recall_router_node(state):
             _ref = ["여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과", "그중", "그 중",
                     "방금", "아까", "이전", "저 결과", "결과중", "결과 중", "결과에서", "이 중"]
 
-            _nq = lambda s: re.sub(r"\s", "", str(s or ""))
-            _prev_user = next((str(m.content) for m in reversed(hist_msgs[:-1])
-                               if isinstance(m, HumanMessage)), "")
-            _latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
-            _lq = _nq(_latest.get("question")) if _latest else ""
-            # 직전 답이 표였나 = 최신 저장결과의 질문이 '직전 사용자 질문'과 일치
-            _last_was_table = bool(_lq and _prev_user and
-                                   (_lq in _nq(_prev_user) or _nq(_prev_user) in _lq))
+            # 이 대화(thread)에 이미 뽑아둔 데이터가 있나. 이게 참조 가능성의 강한 신호다.
+            # (텍스트 매칭은 후속질문 연쇄에서 깨지므로, thread에 결과가 있는지로 판단.
+            #  새 대화는 새 thread_id라 결과 0개 → guard 안 켜짐 → NEW 유지.)
+            _has_data = csv_manager.get_history_count(
+                thread_id=state.get("thread_id", "default")) > 0
 
             _has_intent = any(w in ql for w in _intent)
             _has_requery = any(w in ql for w in _requery)
             _has_ref = any(w in ql for w in _ref)
             print(f"[RECALL][guard][DIAG] intent={_has_intent} requery={_has_requery} "
-                  f"ref={_has_ref} last_was_table={_last_was_table} | "
-                  f"prev_user='{_prev_user[:40]}' lq='{_lq[:40]}'")
-            # 직전이 표면 참조어 없이도, 아니면 명시적 참조어가 있을 때만.
-            if _has_intent and not _has_requery and (_last_was_table or _has_ref):
-                _why = "직전이 표" if _last_was_table else "참조어"
-                print(f"[RECALL][guard] {recall_route.upper()} → TEXT ({_why} + 조회/집계 의도)")
+                  f"ref={_has_ref} has_data={_has_data}")
+            # 뽑아둔 데이터가 있고, 집계·조회 의도인데 재조회 동사가 없으면 → 그 데이터로 답(TEXT).
+            if _has_intent and not _has_requery and _has_data:
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (뽑아둔 데이터 + 조회/집계 의도)")
                 recall_route = "text"
 
         # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
