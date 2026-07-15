@@ -33,9 +33,30 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 - `ctx.register_tool(...)` 정확한 키워드 인자 (async Tool 시 `is_async=True` 필요 여부).
 - API Server(gateway) 런타임에서 프로젝트 플러그인이 CLI와 동일하게 로드되는지 (⑤).
 
-## 다음 단계 (로드맵)
+## 등록 Tool (8개) 및 상태
 
-- PoC-1: `run_sql_agent_graph`(async) 를 `query_quality_data` Tool로 등록 +
-  FastAPI 사이드 채널(`get_progress_queue`)로 SQL 세부 진행을 프론트에 중계 (진행 UI 2계층).
-- 이후: search_quality_documents / cpk_ppk_calculation / spc_grade_item / lot_history /
-  audit_alarm_tool / get_lot_info 추가 + Skill 플레이북(lot-analysis 등).
+| Tool | 대상 함수 | 상태 |
+|------|-----------|------|
+| `qai_calculator` | tools.calculator | ✅ 동작 |
+| `query_quality_data` (async) | sql_agent_graph.run_sql_agent_graph | 구조✅ / 구동은 실환경 |
+| `search_quality_documents` | utils.rag_api_utils.search_ragaas_docs | ✅ 동작(mock) |
+| `get_lot_info` | tools.get_lot_info | 파일 존재(본문 DB헬퍼 스텁) |
+| `cpk_ppk_calculation` | tools.cpk_ppk_calculation | ⚠️ 함수 미존재 → 미연결 JSON |
+| `spc_grade_item` | tools.spc_grade_item | ⚠️ 함수 미존재 → 미연결 JSON |
+| `lot_history` | tools.lot_history | ⚠️ 함수 미존재 → 미연결 JSON |
+| `audit_alarm` | tools.audit_alarm_tool | ⚠️ 함수 미존재 → 미연결 JSON |
+
+미존재 Tool은 스키마만 잡아두고 핸들러가 안전하게 "미연결" JSON을 반환한다(플러그인 로드 정상).
+실제 함수가 있는 브랜치/환경에선 `_safe_invoke_langchain_tool` 이 그대로 연결한다.
+미존재 Tool의 `parameters` 는 실제 함수 시그니처로 최종 검증 필요.
+
+## Skill 플레이북 (`skills/`)
+
+- `lot-analysis` — LOT 이상 분석 절차 (query_quality_data → lot_history → spc_grade_item → cpk).
+- `cpk-review` — 공정능력 검토 절차.
+- `ocap-response` — 알람/이상 대응 절차 (audit_alarm → query_quality_data → search_quality_documents).
+
+## 다음 단계
+
+- 실제 Hermes 설치·구동 검증(PoC-0/1 실측): gateway 로딩, /v1/runs SSE, 진행 UI 2계층.
+- 미존재 도메인 함수 연결(실제 브랜치/환경) 및 파라미터 스키마 확정.

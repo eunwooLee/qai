@@ -87,3 +87,93 @@ async def query_quality_data_handler(args, **kwargs):
         ensure_ascii=False,
         default=str,
     )
+
+
+# ── 공통 유틸: 기존 LangChain @tool 을 안전하게 lazy 호출 ─────────────────────
+def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict) -> str:
+    """module_path.attr(@tool)을 lazy import 해 .invoke(invoke_args) 한다.
+
+    함수가 이 체크아웃에 없으면(ImportError/AttributeError) 플러그인을 깨뜨리지 않고
+    "미연결" JSON 을 반환한다. 실제 함수가 있는 환경에선 그대로 동작한다.
+    """
+    import importlib
+
+    try:
+        mod = importlib.import_module(module_path)
+        tool_obj = getattr(mod, attr)
+    except (ImportError, AttributeError) as e:
+        return json.dumps(
+            {
+                "error": f"'{module_path}.{attr}' 가 현재 체크아웃에 없습니다(미연결).",
+                "todo": "실제 함수가 있는 브랜치/환경에서 자동 연결됩니다.",
+                "detail": str(e),
+            },
+            ensure_ascii=False,
+        )
+    try:
+        result = tool_obj.invoke(invoke_args)
+        return json.dumps({"result": result}, ensure_ascii=False, default=str)
+    except Exception as e:  # 런타임 실패도 JSON 으로
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ── search_quality_documents (RAG, 실제 동작) ─────────────────────────────
+def search_quality_documents_handler(args, **kwargs):
+    """기존 utils.rag_api_utils.search_ragaas_docs 를 감싼다.
+
+    dep_ticket/api_key/index 는 Config 기본값을 쓰고, LLM 에게는 query(+n)만 노출한다.
+    """
+    query = (args or {}).get("query", "")
+    n = int((args or {}).get("n", 5) or 5)
+    try:
+        from utils.rag_api_utils import Config, search_ragaas_docs
+
+        raw = search_ragaas_docs(
+            index="quality-docs",
+            dep_ticket=Config.X_DEP_TICKET,
+            api_key=Config.RAG_API_KEY,
+            query=query,
+            n=n,
+        )
+        hits = (raw or {}).get("hits", {}).get("hits", [])
+        docs = [h.get("_source", {}).get("merge_title_content", "") for h in hits]
+        return json.dumps({"query": query, "documents": docs}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+# ── get_lot_info (@tool 존재, 본문은 DB 헬퍼 필요) ────────────────────────
+def get_lot_info_handler(args, **kwargs):
+    a = args or {}
+    return _safe_invoke_langchain_tool(
+        "tools.get_lot_info",
+        "get_lot_info",
+        {
+            "input_root_lot_id": a.get("input_root_lot_id", ""),
+            "call_table_list": a.get("call_table_list", []),
+        },
+    )
+
+
+# ── 아래 4개: 현재 체크아웃에 함수 미존재 → 안전 lazy 호출(미연결 JSON) ──────
+def cpk_ppk_calculation_handler(args, **kwargs):
+    return _safe_invoke_langchain_tool(
+        "tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {}
+    )
+
+
+def spc_grade_item_handler(args, **kwargs):
+    return _safe_invoke_langchain_tool(
+        "tools.spc_grade_item", "get_spc_grade_item_tool", args or {}
+    )
+
+
+def lot_history_handler(args, **kwargs):
+    # 모듈 경로는 실제 함수 위치로 최종 확정 필요(현재 미존재).
+    return _safe_invoke_langchain_tool("tools.lot_history", "lot_history", args or {})
+
+
+def audit_alarm_handler(args, **kwargs):
+    return _safe_invoke_langchain_tool(
+        "tools.audit_alarm_tool", "audit_alarm_tool", args or {}
+    )

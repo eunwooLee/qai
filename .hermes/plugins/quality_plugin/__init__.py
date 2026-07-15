@@ -13,24 +13,65 @@ from __future__ import annotations
 
 from typing import Any
 
-from .schemas import QAI_CALCULATOR_SCHEMA, QUERY_QUALITY_DATA_SCHEMA
-from .tools import qai_calculator_handler, query_quality_data_handler
+from . import schemas as S
+from . import tools as T
 
 
 def register(ctx: Any) -> None:
-    # PoC-0: 동기 스모크테스트 Tool
+    # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",
         toolset="quality",
-        schema=QAI_CALCULATOR_SCHEMA,
-        handler=qai_calculator_handler,
+        schema=S.QAI_CALCULATOR_SCHEMA,
+        handler=T.qai_calculator_handler,
     )
-    # PoC-1: async 업무 Tool (내부에서 run_sql_agent_graph 실행)
+
+    # (async) PoC-1 핵심: 내부에서 run_sql_agent_graph 실행
     # ⚠️ async Tool 의 정확한 등록 방식(is_async 키 이름/필요 여부)은 설치된 Hermes 로 검증.
     ctx.register_tool(
         name="query_quality_data",
         toolset="quality",
-        schema=QUERY_QUALITY_DATA_SCHEMA,
-        handler=query_quality_data_handler,
+        schema=S.QUERY_QUALITY_DATA_SCHEMA,
+        handler=T.query_quality_data_handler,
         is_async=True,
+    )
+
+    # (sync) RAG — 실제 동작(mock)
+    ctx.register_tool(
+        name="search_quality_documents",
+        toolset="quality",
+        schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
+        handler=T.search_quality_documents_handler,
+    )
+
+    # (sync) 아래는 기존 함수 lazy 호출 — 이 체크아웃에 없는 함수는 "미연결" JSON 반환.
+    ctx.register_tool(
+        name="get_lot_info",
+        toolset="quality",
+        schema=S.GET_LOT_INFO_SCHEMA,
+        handler=T.get_lot_info_handler,
+    )
+    ctx.register_tool(
+        name="cpk_ppk_calculation",
+        toolset="quality",
+        schema=S.CPK_PPK_CALCULATION_SCHEMA,
+        handler=T.cpk_ppk_calculation_handler,
+    )
+    ctx.register_tool(
+        name="spc_grade_item",
+        toolset="quality",
+        schema=S.SPC_GRADE_ITEM_SCHEMA,
+        handler=T.spc_grade_item_handler,
+    )
+    ctx.register_tool(
+        name="lot_history",
+        toolset="quality",
+        schema=S.LOT_HISTORY_SCHEMA,
+        handler=T.lot_history_handler,
+    )
+    ctx.register_tool(
+        name="audit_alarm",
+        toolset="quality",
+        schema=S.AUDIT_ALARM_SCHEMA,
+        handler=T.audit_alarm_handler,
     )
