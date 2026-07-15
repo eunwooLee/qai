@@ -529,6 +529,9 @@ async def post_message_stream(
         except asyncio.CancelledError:
             pass
         except Exception as exc:
+            # 전체 트레이스백을 로그로 남겨 어느 await/노드에서 터졌는지 정확히 특정한다.
+            print(f"[ERROR][producer] stream_agent 실패: {exc!r}")
+            traceback.print_exc()
             error_msg = f"AI 응답 오류: {exc}"
             err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
             append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)

@@ -38,7 +38,8 @@ from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from utils.json_encoder import SafeEncoder as _SafeEncoder
 from utils.common import save_result as _save_result
 from utils.llm_diag import llm_timing_handler
-from utils.domain_context import common_context, capabilities, apply_grounding
+from utils.domain_context import common_context, capabilities, apply_grounding, domain_overview
+from utils.result_analyzer import analyze_result
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -201,7 +202,12 @@ async def tool_agent(state: State) -> dict:
     messages = list(state["messages"])
     if not any(isinstance(m, SystemMessage) for m in messages):
         # 그라운딩은 앞단(recall_router)이 질문에 이미 반영하므로 specialist엔 넣지 않는다.
-        messages.insert(0, SystemMessage(content=SYSTEM_PROMPT_TOOL))
+        # 단, 도메인 배경지식은 "이전 데이터에서 공법 값을 뽑아 tool에 넣기" 류에 필요해 함께 준다.
+        _sys_tool = SYSTEM_PROMPT_TOOL
+        _dom = domain_overview()
+        if _dom:
+            _sys_tool += "\n\n" + _dom
+        messages.insert(0, SystemMessage(content=_sys_tool))
 
     # 이전 결과 컨텍스트 주입 (최초 LLM 호출 전, tool 루프 중간이 아닐 때만)
     use_previous       = state.get("use_previous_result", False)
@@ -210,7 +216,8 @@ async def tool_agent(state: State) -> dict:
 
     print('status : ',use_previous,selected_csv_paths,has_tool_calls_pending)
     if use_previous and selected_csv_paths and not has_tool_calls_pending:
-        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        # 결과 JSON 파일 읽기(동기)라 크면 루프를 막으므로 스레드로 offload.
+        ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, selected_csv_paths, 10)
         print('ctx : ',ctx)
         if ctx:
             for i in range(len(messages) - 1, -1, -1):
@@ -220,6 +227,39 @@ async def tool_agent(state: State) -> dict:
                     )
                     break
 
+
+    # [방어 캡] 일부 tool이 결과 데이터를 통째로 ToolMessage에 담아 리턴하면(수십만 자)
+    # 다음 LLM 호출이 컨텍스트 한계를 넘어 죽는다. 실제 데이터는 파일/표(result_id)로 가므로
+    # LLM엔 요약만 있으면 된다 → 거대한 ToolMessage는 잘라서 넣는다.
+    _TOOLMSG_CAP = 8000
+    _capped_msgs = []
+    for _m in messages:
+        _c = _m.content
+        if isinstance(_m, ToolMessage) and isinstance(_c, str) and len(_c) > _TOOLMSG_CAP:
+            _new = ToolMessage(
+                content=(_c[:_TOOLMSG_CAP]
+                         + f"\n…(툴 결과가 커서 {len(_c) - _TOOLMSG_CAP}자 생략. 전체 데이터는 result_id/표를 참조)"),
+                tool_call_id=getattr(_m, "tool_call_id", ""),
+                name=getattr(_m, "name", None),
+            )
+            print(f"[LLMSIZE][cap] ToolMessage {len(_c)} → {_TOOLMSG_CAP}자로 잘림")
+            _capped_msgs.append(_new)
+        else:
+            _capped_msgs.append(_m)
+    messages = _capped_msgs
+
+    # [LLMSIZE] 각 메시지 크기(문자수)를 찍어 어느 메시지가 컨텍스트를 폭발시키는지 진단.
+    try:
+        _sizes = []
+        for _m in messages:
+            _c = _m.content
+            _len = len(_c) if isinstance(_c, str) else len(str(_c))
+            _kwlen = len(str(getattr(_m, "additional_kwargs", "") or ""))  # tool_calls args 등
+            _sizes.append(f"{type(_m).__name__}={_len}" + (f"(+kw{_kwlen})" if _kwlen > 200 else ""))
+        _total = sum(len(_m.content) if isinstance(_m.content, str) else len(str(_m.content)) for _m in messages)
+        print(f"[LLMSIZE][tool_agent] total_chars={_total} | " + " ".join(_sizes))
+    except Exception as _e:
+        print(f"[LLMSIZE][tool_agent] 측정 오류: {_e}")
 
     llm_tool = _get_llm(state.get("model", "")).bind_tools(_tool_list)
     response = await llm_tool.ainvoke(messages)
@@ -307,7 +347,8 @@ async def sql_agent_wrapper(state):
     print(f'[{ts}] [sql_agent] 지난 데이터 사용 여부: {use_previous}')
 
     if use_previous and selected_csv_paths:
-        ctx = csv_manager.load_context_for_prompt(selected_csv_paths, max_rows=10)
+        # 결과 JSON 파일 읽기(동기)라 크면 루프를 막으므로 스레드로 offload.
+        ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, selected_csv_paths, 10)
         if ctx:
             print(f'[{ts}] [sql_agent_wrapper] 이전 결과 컨텍스트 로드: {len(selected_csv_paths)}개 파일')
             # question에 컨텍스트를 붙여서 SQL Agent에 전달
@@ -328,7 +369,11 @@ async def sql_agent_wrapper(state):
     # Extract results
     ### CHANGE POINT : ADDED
     final_sql = result.get("final_sql", "")
-    final_answer = result.get("final_answer", "")
+    # final_answer는 보통 {"answer","caveats",...} dict지만, SQL 그래프가 concluder 없이
+    # 종료(route=stop 등)하면 None일 수 있다 → None/비-dict 방어 (아래서 [...] 접근 크래시 방지).
+    final_answer = result.get("final_answer") or {}
+    if not isinstance(final_answer, dict):
+        final_answer = {"answer": str(final_answer)}
     title = result.get("title", "")
     log_file_path = result.get("log_file_path", "")
     conclude_reason = result.get("conclude_reason", "")
@@ -337,9 +382,9 @@ async def sql_agent_wrapper(state):
     print(f'[{ts}] [sql_agent_wrapper] Call SQL Agent({log_file_path})\n{title}\n{final_answer}\n{final_sql}\n{conclude_reason}...) :')
 
     if conclude_reason in ["time_limit_exceeded"]:
-        final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+        final_answer['answer'] = '[Generation Interrupted(time limit reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer.get('answer', '')
     elif conclude_reason in ["max_trial_exceeded"]:
-        final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer['answer']
+        final_answer['answer'] = '[Generation Interrupted(trial threshold reached): SQL이 완전하지 않을 수 있음. 주의 필요]\n' + final_answer.get('answer', '')
 
     result_id = result.get("result_id", "")
 
@@ -382,9 +427,9 @@ async def sql_agent_wrapper(state):
 
 
     last_sql_summary = (
-        final_answer['answer']
+        (final_answer.get('answer', '') or '')
         + '\n\n[Keywords]\n' + str(keywords)
-        + '\n\n[Risk point] ' + '\n*'.join(final_answer['caveats'])
+        + '\n\n[Risk point] ' + '\n*'.join(final_answer.get('caveats', []) or [])
     )
 
     # 히스토리에 기록 (질문 + 해석 포함)
@@ -491,6 +536,24 @@ rag_app = rag_graph.compile()
 
 WEAK_KEYWORDS = ["모르", "모름", "모르겠", "웹 검색", "구글 검색", "인터넷", "검색","뉴스", "알 수 없", "확인", "ㅠ", "ㅋ", "ㅎ"]
 
+def _build_text_answer_context(paths, per_col: int = 50) -> str:
+    """TEXT 후속질문용 컨텍스트: 이전 결과의 컬럼별 고유값을 컴팩트하게.
+    데이터 총량과 무관하게 크기가 고정된다(컬럼당 최대 per_col개)."""
+    lines = []
+    for p in paths or []:
+        try:
+            uv = csv_manager.load_result_data_with_unique_values(p)
+        except Exception:
+            uv = None
+        if not uv:
+            continue
+        for col, vals in uv.items():
+            sv = [str(v) for v in vals]
+            more = " ..." if len(sv) > per_col else ""
+            lines.append(f"- {col}: {', '.join(sv[:per_col])}{more}")
+    return "\n".join(lines)
+
+
 async def normal_agent(state):
     q = state["messages"][-1].content
     messages = list(state["messages"])  # 🔥 복사
@@ -504,10 +567,63 @@ async def normal_agent(state):
             "Q:AI의 기능·사용법·가능한 데이터에 대한 질문이면 아래 안내 내용을 근거로 정확히 답해.\n\n"
             + common_context()
         )
+        _dom = domain_overview()
+        if _dom:
+            _sys += "\n\n" + _dom
         _cap = capabilities()
         if _cap:
             _sys += "\n\n" + _cap
         messages.insert(0, SystemMessage(content=_sys))
+
+    # [TEXT 경로] 이미 뽑아둔 이전 결과 데이터를 주입해 재조회 없이 답하게 한다.
+    # (recall_router가 text로 판단하고 최신 결과 경로를 실어준 경우만)
+    # 데이터가 아무리 커도 프롬프트가 커지지 않도록, raw 100행이 아니라
+    # 컬럼별 '고유값'(중복 제거·컬럼당 상한)만 주입한다. "공법명이 뭐야" 류에 최적.
+    if state.get("recall_route") == "text":
+        sel = state.get("selected_csv_paths") or []
+        if sel:
+            # 우선순위: ① 집계·필터(코드 계산) → ② 설명(SQL/해석 메타) → ③ 값 조회(고유값)
+            _ql = str(q).lower()
+            _agg = await asyncio.to_thread(analyze_result, sel, q)  # 집계/필터/그룹별
+
+            # 집계 의도인데 컬럼이 애매하면([확인]), LLM 추측 없이 컬럼 예시로 바로 되묻는다.
+            if _agg and _agg.startswith("[확인]"):
+                _clar = _agg[len("[확인]"):].strip()
+                elapsed = round(time.monotonic() - state.get("t0", time.monotonic()), 1)
+                print(f"[NORMAL][clarify-col] 컬럼 애매 → 되물음")
+                return {
+                    "answer": _clar,
+                    "payload": {"status": {"label": "Q:AI · 확인",
+                                           "detail": f"확인 필요 · {elapsed}s",
+                                           "model": state.get("model", "")},
+                                "insights": [_clar]},
+                }
+
+            _is_explain = any(w in _ql for w in ["왜", "어떻게", "설명", "의미", "뜻", "sql", "쿼리", "근거"])
+            if _agg:
+                ctx = _agg
+                _hdr = "[집계·필터 결과 — 전체 데이터로 코드가 계산한 정확한 값. 새로 조회하지 말고 이 값으로 답하라]"
+            elif _is_explain:
+                ctx = await asyncio.to_thread(csv_manager.load_context_for_prompt, sel, 10)
+                _hdr = "[직전 결과의 질문·해석·SQL — 새로 조회하지 말고 이걸 근거로 설명하라]"
+            else:
+                ctx = await asyncio.to_thread(_build_text_answer_context, sel)
+                _hdr = ("[이미 조회된 이전 결과의 컬럼별 '고유값' 목록 — 여기서 값을 찾아 답하라.\n"
+                        " 주의: 이건 고유값일 뿐 전체 데이터가 아니다. 평균·표준편차·합계·빈도 등 "
+                        "전체를 세거나 계산해야 하는 값은 여기서 알 수 없으니 절대 지어내지 말고, "
+                        "'그 계산은 전체 데이터로 재조회가 필요하다'고 솔직히 답하라.]")
+            if ctx:
+                for i in range(len(messages) - 1, -1, -1):
+                    if isinstance(messages[i], HumanMessage):
+                        messages[i] = HumanMessage(
+                            content=(
+                                f"{messages[i].content}\n\n"
+                                f"{_hdr}\n"
+                                f"{ctx}"
+                            )
+                        )
+                        break
+
     llm = _get_llm(state.get("model", ""))
 
     try:
@@ -679,7 +795,6 @@ main_router = (ChatPromptTemplate.from_template(
 - 데이터베이스 조회 요청
 - 테이블 데이터 검색
 - SQL 쿼리 관련 질문
-- master list, fra 등 데이터 조회
 - "데이터로 추출" 요청
 - "SQL로 추출" 요청
 
@@ -687,9 +802,9 @@ main_router = (ChatPromptTemplate.from_template(
 [rag] - 다음 경우에 선택:
 - 표준 문서기반 요청
 - Foundry 표준문서 관련 질문
-- QSS, BOB, WOW 기준 등 문서 내용 질문
 - 가이드, 매뉴얼 관련 질문
-- 반드시 "표준" 이 질문이 언급될 때만 판단 후 호출
+- 반드시 "표준(문서)/매뉴얼/가이드" 를 명시적으로 물을 때만.
+- **주의: "스펙/규격/한계 값"을 물으면 그건 문서가 아니라 데이터다 "문서" 단어가 없으면 rag를 고르지 마라.**
 
 [normal] - 다음 경우에 선택:
 - 일반 대화
@@ -707,13 +822,30 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 """
 사용자 질문과 직전 대화를 분석해, 아래 4가지 중 하나로 분류하라.
 
-[TEXT] 이전 "답변 내용(텍스트)"에 이미 답이 들어 있어, 새 데이터 조회 없이 답할 수 있는 경우
-- 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
-- 이전 답변을 참조·확인·요약·재설명하는 질문 (새 계산/조회 불필요)
+[가장 중요한 판단 원리 — 예시보다 이걸 먼저 적용하라]
+현재 질문을 직전 대화를 전부 지운 채 "홀로" 놓고 판단하라:
+  · 이 문장 하나만으로 "무엇을 / 어떤 조건으로" 조회할지 다 정해지는가?
+    → 그렇다(자기 완결). 앞 대화가 필요 없다. → NEW
+  · 문장에 대상이 비어 있어(무엇의? 어디서?), 답하려면 반드시
+    바로 위 결과를 끌어와야 하는가?
+    → 그렇다(참조 질문). 그 값이 이미 위 데이터 표 안에 있으면 → TEXT
+       위 결과를 조건으로 삼아 DB를 새로 타야만 나오면 → DATA
 
-[DATA] 이전 결과의 값/데이터를 재료로 "새로운 조회·추출·재가공"이 필요한 경우
-- 예: "그 값들로 추가 데이터 뽑아줘", "위 lot들 알람 이력 조회해줘", "첫 번째 값으로 다시 검색"
-- "이어서", "그 중에서", "위 결과로", "필터링해서", "상위 10개만" 등 참조 + 새 작업
+핵심: "결과중 / 위에서 / 방금" 같은 참조 단어가 있느냐로 판단하지 마라.
+그런 단어가 전혀 없어도("총 몇 건이야?", "그럼 공정명은?", "가장 많은 건?")
+문장의 대상이 비어 있으면 그건 앞 결과를 가리키는 참조 질문이다.
+반대로 참조 단어가 있어도 문장이 자기 완결이면("위 설비 말고 S02 알람 뽑아줘")
+NEW/DATA일 수 있다. 단어가 아니라 "이 문장이 홀로 실행 가능한가"로 판단하라.
+
+[TEXT] 이미 뽑아둔 이전 결과(답변 텍스트 + 조회된 데이터 표)만으로 답할 수 있어, DB를 새로 조회할 필요가 없는 경우
+- 예: "방금 중복이라고 한 게 뭐야?", "위에서 첫 번째가 뭐였어?", "몇 개라고 했지?", "그 결과 요약해줘"
+- 예: "위 결과에서 공법명은 뭐야?", "그럼 공정명은?", "거기 값 중 제일 큰 건?" — 답이 **이미 조회된 표 안**에 있으면 TEXT
+- 이전 답변/이전 데이터 표를 참조·확인·요약·재설명하거나, 그 표 안에서 값을 찾기만 하면 되는 질문 (새 DB 조회 불필요)
+- **핵심: 값이 이미 화면에 뽑혀 있는 데이터 표 안에 있으면, 절대 DATA로 보내지 마라. TEXT다.**
+
+[DATA] 이전 결과에 **없는** 데이터를 새로 조회하거나, 다른 테이블/기간으로 확장·재가공해야 하는 경우
+- 예: "그 값들로 다른 테이블 알람 이력 조회해줘", "위 lot들로 계측 이력 3일치 뽑아줘", "그 공정으로 수율 다시 조회"
+- 이미 뽑은 표에는 없어서 DB를 새로 타야만 답이 나오는 참조 + 새 조회
 
 [NEW] 이전 결과와 무관한 완전히 새로운 독립 질문
 
@@ -732,7 +864,13 @@ recall_router_prompt = (ChatPromptTemplate.from_template(
 분류: <TEXT|DATA|NEW|ASK>
 확인질문: <ASK인 경우에만, 사용자에게 되물을 짧고 구체적인 한 문장. 아니면 빈칸>
 
-질문: {q}
+{domain}
+
+[직전 대화]
+{history}
+
+[현재 질문]
+{q}
 """
 ) | router_llm)
 
@@ -743,11 +881,89 @@ async def recall_router_node(state):
     SQL 그래프 진입 전에 메인 그래프에서 먼저 실행됨
     """
     print(state["messages"])
-    question = state["messages"][-1].content
+    orig_last = state["messages"][-1].content
+    question = orig_last
+
+    # 직전 대화 맥락을 프롬프트에 넣어야 "그러면 공정명은?" 같은 후속참조를 판단할 수 있다.
+    # (그래프에 checkpointer가 없어 state["messages"]에 이미 이전 턴이 들어있음)
+    hist_msgs = [m for m in state.get("messages", []) if isinstance(m, (HumanMessage, AIMessage))]
+    hist_lines = []
+    for m in hist_msgs[-5:-1]:  # 현재 질문(마지막) 제외한 최근 몇 턴
+        role = "사용자" if isinstance(m, HumanMessage) else "assistant"
+        hist_lines.append(f"{role}: {str(m.content)[:400]}")
+    history_text = "\n".join(hist_lines) if hist_lines else "(이전 대화 없음)"
+
+    # [clarify 답변 완성] 직전 assistant가 '되물음/제안(질문)'이고 현재 답이 짧으면,
+    # 완전한 의도로 재구성한다. 이때 "무엇을 해야 하는지"는 보통 사용자의 원 질문보다
+    # assistant의 확인/제안("공법 코드 주시면 매핑 알려드릴게요")에 담겨 있으므로 그것을 함께 넣는다.
+    # (예: 원질문 "공법이 뭐야?" + assistant "코드 주시면 매핑 알려줄게요?" + "KIK"
+    #      → "KIK 공법 매핑 알려줘"에 해당하는 완전한 의도)
+    clarify_filled = False
+    clarify_from_analyzer = False   # 되물음이 '집계 컬럼/기준' 확인이었나(→ TEXT로 되돌림)
+    def _looks_like_question(t: str) -> bool:
+        t = (t or "").strip()
+        return t.endswith("?") or any(k in t for k in
+            ["말씀", "알려주", "무엇", "어떤", "선택", "골라", "입력", "주실래", "주세요", "해드릴까", "볼까요", "무엇인지"])
+    # 현재 발화가 '빈칸 채우는 조각'이 아니라 '그 자체로 완결된 후속 질문'이면
+    # clarify-fill(이전 요청과 병합) 대상이 아니다. (예: "여기서 가장많은 reason code는 뭐야"
+    # → 채우는 값이 아니라 스스로 묻는 집계 질문 → 병합 금지, 아래 TEXT 가드가 처리)
+    def _is_own_question(t: str) -> bool:
+        t = (t or "").strip()
+        return t.endswith("?") or any(k in t for k in
+            ["뭐야", "뭔데", "뭐냐", "뭐임", "뭐예요", "가장", "제일", "몇 ", "몇건", "몇개",
+             "최대", "최소", "최다", "평균", "합계", "총합", "분포", "순위", "개수", "건수",
+             "많은", "큰 ", "작은", "높은", "낮은", "보여줘", "알려줘"])
+    if len(hist_msgs) >= 2 and len(question.strip()) <= 40 and not _is_own_question(question):
+        prev = hist_msgs[-2]
+        if isinstance(prev, AIMessage) and _looks_like_question(str(prev.content)):
+            answer = question
+            orig_req = ""
+            for m in reversed(hist_msgs[:-2]):
+                if isinstance(m, HumanMessage):
+                    orig_req = str(m.content)
+                    break
+            prev_ai = str(prev.content).strip()
+            # 되물음이 집계/필터의 '컬럼·기준' 확인이었나(analyzer가 낸 것)
+            clarify_from_analyzer = any(k in prev_ai for k in
+                ["현재 결과 표의 컬럼", "어느 컬럼", "비교할 컬럼", "OOS", "OOC", "계산해 드릴게요", "기준으로 할지"])
+            if clarify_from_analyzer:
+                # 컬럼/기준 확인의 답 → 원 요청에 '기준'만 덧붙인다.
+                # (assistant의 컬럼목록 텍스트를 넣으면 모든 컬럼명이 섞여 컬럼매칭이 오염됨)
+                question = (f"{orig_req} [기준: {answer}]" if orig_req else answer)
+            else:
+                question = (
+                    (f"[이전 요청: {orig_req}]\n" if orig_req else "")
+                    + f"[직전 assistant 확인/제안: {prev_ai[:300]}]\n"
+                    + f"[사용자 답변: {answer}]\n"
+                    + "→ assistant의 확인/제안 내용을 사용자 답변으로 채워, 완성된 요청으로 처리하라."
+                )
+            clarify_filled = True
+            print(f"[RECALL][clarify-fill] 병합{'(집계기준)' if clarify_from_analyzer else ''} → {question[:120]}")
+
+    # [정정 처리] "아니 그거 말고 X" 처럼 직전 요청을 고치는 발화면, 새 질문이 아니라
+    # 직전 사용자 요청 + 정정 지시를 합쳐 '고쳐진 완성 요청'으로 만든다.
+    corrected = False
+    if not clarify_filled:
+        _corr = ["말고", "그게 아니라", "그거 아니라", "그게아니라", "정정", "아니라", "다시 해줘", "다시해줘", "잘못"]
+        ql0 = question.strip()
+        if ql0.startswith("아니") or any(w in ql0 for w in _corr):
+            prev_req = ""
+            for m in reversed(hist_msgs[:-1]):
+                if isinstance(m, HumanMessage):
+                    prev_req = str(m.content)
+                    break
+            if prev_req and prev_req != ql0:
+                question = (
+                    f"[직전 요청: {prev_req}]\n[정정 지시: {ql0}]\n"
+                    "→ 정정 지시를 반영해 직전 요청을 다시 수행하라."
+                )
+                corrected = True
+                print(f"[RECALL][correction] 정정 병합 → {question[:120]}")
 
     clarify_question = ""
     try:
-        response = await recall_router_prompt.ainvoke({"q": question})
+        response = await recall_router_prompt.ainvoke(
+            {"q": question, "history": history_text, "domain": domain_overview()})
         raw = response.content.strip()
         up = raw.upper()
 
@@ -767,6 +983,62 @@ async def recall_router_node(state):
         else:
             recall_route = "new"     # 새 독립 질문 → 일반 라우팅
 
+        # [가드레일] 약한 모델의 오분류를 코드로 교정.
+        # 핵심 신호는 '직전 턴이 실제로 표(데이터 결과)를 냈나'(_last_was_table). 이게 참이면
+        # 참조어에 의존하지 않고, 조회·집계·필터 의도이고 재조회 동사만 없으면 TEXT로 본다.
+        # (참조 표현은 무한하므로 리스트로 쫓지 않고, '직전이 표'라는 강한 신호를 우선한다.)
+        if recall_route in ("data", "new"):
+            ql = question
+            _requery = ["조회", "뽑아", "추출", "이력", "가져와", "필터", "정렬", "다시 검색", "기간",
+                        "일치", "3일", "테이블", "수율", "알람", "계측", "다른 "]
+            # 뽑은 데이터로 답 가능한 의도(값조회 + 집계 + 필터)
+            _intent = ["뭐야", "뭔데", "뭐냐", "뭐임", "무엇", "몇 개", "몇개", "몇 건", "몇건", "개수", "건수",
+                       "알려줘", "보여줘", "어떤 값", "가장 많", "가장 큰", "가장 높", "가장 작", "가장 낮",
+                       "최대", "최소", "최다", "평균", "합계", "총합", "종류", "유니크", "분포", "중복",
+                       "몇 종류", "넘는", "초과", "미만", "이하", "스펙", "규격", "oos", "ooc", "비교"]
+            # 참조 표현(있으면 보조 신호. 없어도 _last_was_table이면 충분)
+            _ref = ["여기", "위 ", "위결과", "위 결과", "위에서", "그 결과", "이 결과", "그중", "그 중",
+                    "방금", "아까", "이전", "저 결과", "결과중", "결과 중", "결과에서", "이 중"]
+
+            # 이 대화(thread)에 이미 뽑아둔 데이터가 있나. 이게 참조 가능성의 강한 신호다.
+            # (텍스트 매칭은 후속질문 연쇄에서 깨지므로, thread에 결과가 있는지로 판단.
+            #  새 대화는 새 thread_id라 결과 0개 → guard 안 켜짐 → NEW 유지.)
+            _has_data = csv_manager.get_history_count(
+                thread_id=state.get("thread_id", "default")) > 0
+
+            _has_intent = any(w in ql for w in _intent)
+            _has_requery = any(w in ql for w in _requery)
+            _has_ref = any(w in ql for w in _ref)
+            print(f"[RECALL][guard][DIAG] intent={_has_intent} requery={_has_requery} "
+                  f"ref={_has_ref} has_data={_has_data}")
+            # 뽑아둔 데이터가 있고, 집계·조회 의도인데 재조회 동사가 없으면 → 그 데이터로 답(TEXT).
+            if _has_intent and not _has_requery and _has_data:
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (뽑아둔 데이터 + 조회/집계 의도)")
+                recall_route = "text"
+
+        # [설명 요청] "왜 그렇게/어떻게 계산/이 SQL 뭐야/방금 거 설명" 처럼 직전 '답변·SQL 자체'를
+        # 설명해 달라는 건 새 조회가 아니라 이전 결과로 답하는 것 → TEXT(normal이 맥락으로 설명).
+        if not clarify_filled and not corrected and recall_route in ("data", "new"):
+            _explain = ["왜 그렇게", "왜 이렇게", "왜 나왔", "왜 이런", "어떻게 계산", "어떻게 나온",
+                        "이 sql", "이 쿼리", "쿼리 설명", "sql 설명", "이거 설명", "방금 설명",
+                        "무슨 의미", "무슨 뜻", "어떤 의미", "설명해줘", "설명해 줘"]
+            has_prev2 = csv_manager.get_history_count(thread_id=state.get("thread_id", "default")) > 0
+            if has_prev2 and any(w in question.lower() for w in _explain):
+                print(f"[RECALL][guard] {recall_route.upper()} → TEXT (직전 답/SQL 설명 요청)")
+                recall_route = "text"
+
+        # clarify 답변/정정을 병합해 '완성된 새 요청'이 됐으면 라우팅 결정:
+        # - 집계 '컬럼/기준' 확인의 답이면 → TEXT(뽑은 데이터로 재계산, analyzer 재실행)
+        # - 그 외(매핑 알려줘 등)면 → NEW(main_router가 normal/sql 판단)
+        if clarify_filled or corrected:
+            if clarify_from_analyzer:
+                recall_route = "text"
+                print("[RECALL][clarify-fill] → TEXT (집계 컬럼 지정 답 → 뽑은 데이터로 재계산)")
+            else:
+                recall_route = "new"
+                _why = "clarify-fill" if clarify_filled else "correction"
+                print(f"[RECALL][{_why}] → NEW 라우팅(완성된 의도를 main_router가 판단)")
+
         print(f"[RECALL] 질문: {question[:50]}... → {recall_route.upper()}"
               + (f" | 확인질문: {clarify_question}" if recall_route == "ask" else ""))
     except Exception as e:
@@ -780,17 +1052,29 @@ async def recall_router_node(state):
         "use_previous_result": recall_route == "data",
     }
 
+    # [TEXT] 이미 뽑아둔 데이터로 답하는 경로. normal이 재조회 없이 답하도록
+    # 최신 결과 경로를 실어준다(값이 표 안에 있는 후속질문 → SQL 재실행 방지).
+    if recall_route == "text":
+        latest = csv_manager.get_latest_path(thread_id=state.get("thread_id", "default"))
+        latest_path = latest.get("path") if latest else None
+        if latest_path and os.path.exists(latest_path):
+            updates["selected_csv_paths"] = [latest_path]
+            print(f"[RECALL] TEXT → 이전 결과 주입(재조회 없이 답): {latest_path}")
+
     # [그라운딩 소유 = 앞단] 용어집 매핑을 여기서 1회 확정 적용(코드, 무LLM).
     # 정규화된 질문을 같은 메시지 id로 교체하면 downstream specialist 전부가
     # "SNOW(스노우)"를 그대로 받는다. (화면/DB의 원본 사용자 메시지는 그래프 실행 전
     #  이미 저장돼 있어 영향 없음)
+    # 그라운딩 + clarify 병합이 반영된 최종 질문을 같은 메시지 id로 교체한다.
+    # 원본 마지막 메시지 내용(orig_last)과 달라졌으면(병합됐거나 치환됐으면) 교체.
     grounded_q = apply_grounding(question)
     last = state["messages"][-1]
     last_id = getattr(last, "id", None)
     # id가 있어야 add_messages가 '교체'로 동작(없으면 중복 추가 위험 → 건너뜀)
-    if grounded_q != question and last_id:
+    if grounded_q != orig_last and last_id:
         updates["messages"] = [HumanMessage(content=grounded_q, id=last_id)]
-        print(f"[GROUNDING] '{question}' → '{grounded_q}'")
+        _tag = "MERGE" if question != orig_last else "GROUNDING"
+        print(f"[RECALL][{_tag}] '{orig_last}' → '{grounded_q}'")
 
     return updates
 
@@ -825,6 +1109,16 @@ async def csv_selector(state: State) -> dict:
     except Exception as e:
         print(f"[csv_selector] 오류: {e}")
         selected_paths = []
+
+    # recall이 DATA로 확정했는데 셀렉터 LLM이 빈손이면, 컨텍스트를 버리지 말고
+    # '가장 최근 결과'로 폴백한다(약한 모델의 선택 실패 방어).
+    if not selected_paths:
+        latest = csv_manager.get_latest_path(thread_id=thread_id)
+        latest_path = latest.get("path") if latest else None
+        if latest_path and os.path.exists(latest_path):
+            selected_paths = [latest_path]
+            print(f"[CSV_SELECT] 셀렉터 빈손 → 최신 결과로 폴백: {latest_path}")
+
     if selected_paths:
         print(f"[CSV_SELECT] 최종 선택 {len(selected_paths)}개 → 이전 결과 컨텍스트 주입 예정")
     else:
@@ -994,10 +1288,16 @@ async def composer_node(state):
         "SQL 코드나 데이터 표는 다시 출력하지 마세요."
     )
 
+    # 결과를 사람 말로 해석할 때 도메인을 알아야 정확하므로 배경지식을 함께 준다.
+    _composer_sys = COMPOSER_SYSTEM_PROMPT
+    _dom = domain_overview()
+    if _dom:
+        _composer_sys += "\n\n" + _dom
+
     llm = _get_llm(state.get("model", ""))
     try:
         response = await llm.ainvoke([
-            SystemMessage(content=COMPOSER_SYSTEM_PROMPT),
+            SystemMessage(content=_composer_sys),
             HumanMessage(content=user_prompt),
         ])
         composed = (response.content or "").strip()

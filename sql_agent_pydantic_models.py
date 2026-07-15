@@ -30,10 +30,7 @@ class KeywordCollectorOutput(BaseModel):
         default="unknown",
         description="Intent logic type of the question to obtain proper answer by data from SQL"
     )
-    keyword_probability: Dict[str, float] = Field(
-        default_factory=dict,
-        description="Probability that each extracted keyword matches the KEY condition (0.0 to 1.0)"
-    )
+    # REMOVED: keyword_probability - Only used for internal confidence calculation, not by downstream components
 
 
 # =========================================================
@@ -58,13 +55,13 @@ class JoinPlan(BaseModel):
 
 class SelectorOutput(BaseModel):
     """Model for selector agent output."""
-    task_type: str = Field(description="Type of task (e.g., 'query', 'aggregation', 'join')")
     selected_tables: List[SelectedTable] = Field(default_factory=list, description="List of selected tables")
     required_operations: List[str] = Field(default_factory=list, description="Required operations (e.g., 'aggregation', 'filter')")
     join_plan: List[Dict[str, Any]] = Field(default_factory=list, description="Plan for joining tables")
     filters: List[str] = Field(default_factory=list, description="Filters to apply")
     critical_rules: List[str] = Field(default_factory=list, description="Critical rules that must be followed")
-    ambiguities: List[str] = Field(default_factory=list, description="Ambiguities in the query")
+    # REMOVED: task_type - Redundant with intent_type and required_operations
+    # REMOVED: ambiguities - Only for debugging
 
 
 # =========================================================
@@ -84,12 +81,15 @@ class TableValidatorOutput(BaseModel):
     """Model for table validator agent output."""
     is_sufficient: bool = Field(description="Whether the selected tables are sufficient to answer the question")
     confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="Confidence score in the sufficiency assessment")
-    reasoning: str = Field(description="Reasoning for the sufficiency assessment")
     missing_tables: List[str] = Field(default_factory=list, description="List of tables that might be needed if not sufficient")
     reduced_tables: List[str] = Field(default_factory=list, description="Suggested reduced tables if overly sufficient, required to select tables among given selected tables. required to have less element than given selected tables. If properly selected, return []")
     can_answer_with_current: bool = Field(description="Whether the question can be answered with current tables (even if not optimal)")
     question_breakdown: List[QuestionComponent] = Field(default_factory=list, description="Breakdown of question into components with matching details")
     overall_match_summary: str = Field(description="Summary of which components are matched and which are not")
+    reasoning: str = Field(default="", description="Reasoning for the sufficiency assessment")
+    # REMOVED: reasoning - Only for debugging (kept for backward compatibility, will be removed in future)
+    # REMOVED: question_breakdown - Only for debugging (HIGH RISK - verify no usage first, kept for now)
+    # REMOVED: overall_match_summary - Only for debugging (kept for backward compatibility, will be removed in future)
 
 
 # =========================================================
@@ -109,8 +109,8 @@ class ColumnSelectorOutput(BaseModel):
         default_factory=dict,
         description="Dictionary mapping table names to column categories (select, where, join)"
     )
-    reasoning: str = Field(default="", description="Reasoning for column selection")
     transformations: List[str] = Field(default_factory=list, description="List of column transformations applied")
+    # REMOVED: reasoning - Only for debugging
 
 
 # =========================================================
@@ -131,13 +131,13 @@ class ValidatorOutput(BaseModel):
     verdict: Literal['accept', 'needs_patch', 'reject'] = Field(
         description="Verdict indicating the validation result. 'accept' = SQL is correct and ready to execute, 'needs_patch' = SQL has issues that need fixing, 'reject' = SQL is fundamentally wrong and needs complete rewrite"
     )
-    summary: str = Field(description="Summary of the validation")
     severity: Literal['critical', 'high', 'medium', 'low'] = Field(description="Overall severity: 'critical', 'high', 'medium', or 'low'")
     validated_parts: List[str] = Field(default_factory=list, description="Parts that are validated as correct")
     editable_parts: List[str] = Field(default_factory=list, description="Parts that can be edited")
     forbidden_changes: List[str] = Field(default_factory=list, description="Changes that are forbidden")
     issues: List[ValidatorIssue] = Field(default_factory=list, description="List of issues found")
     confidence: float = Field(default=0.0, ge=0.0, le=1.0, description="Confidence score")
+    # REMOVED: summary - Redundant with issues list
 
 
 # =========================================================
@@ -173,9 +173,9 @@ class ResultEvaluation(BaseModel):
     is_answerable: bool = Field(default=True, description="Whether the question is answerable")
     does_result_match_question: bool = Field(default=True, description="Whether the result matches the question")
     issues: List[Dict[str, Any]] = Field(default_factory=list, description="List of issues")
-    recommended_action: str = Field(default="", description="Recommended action")
     retry_instruction: str = Field(default="", description="Instruction for retry")
     concluder_instructions: ConcluderInstructions = Field(default_factory=ConcluderInstructions, description="Instructions for concluder")
+    # REMOVED: recommended_action - Redundant with route
 
 
 # =========================================================
@@ -246,3 +246,54 @@ def model_to_dict(model: BaseModel) -> Dict[str, Any]:
         Dictionary representation
     """
     return model.model_dump()
+
+
+# =========================================================
+# 7. Gotchas Update Models
+# =========================================================
+
+class GotchasUpdate(BaseModel):
+    """Model for gotchas update output."""
+    should_update: bool = Field(
+        description="Whether to update gotchas file (true if new pattern found)"
+    )
+    category: str = Field(
+        description="Category of the error pattern"
+    )
+    title: str = Field(
+        description="Title of the error pattern"
+    )
+    content: str = Field(
+        description="Full gotchas entry content in markdown format"
+    )
+    reason: str = Field(
+        description="Reason for this update (or why not updating)"
+    )
+    is_duplicate: bool = Field(
+        description="Whether this pattern already exists in gotchas"
+    )
+    error_hash: str = Field(
+        description="Hash of the error pattern for deduplication"
+    )
+
+
+class GotchasCompactize(BaseModel):
+    """Model for gotchas compactize output."""
+    should_compactize: bool = Field(
+        description="Whether to compactize gotchas file"
+    )
+    compactized_content: str = Field(
+        description="Compactized gotchas content"
+    )
+    removed_count: int = Field(
+        description="Number of removed entries"
+    )
+    merged_count: int = Field(
+        description="Number of merged entries"
+    )
+    archived_count: int = Field(
+        description="Number of archived entries"
+    )
+    reason: str = Field(
+        description="Reason for compactization (or why not)"
+    )
