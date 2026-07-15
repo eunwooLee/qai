@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 
 # 이 파일 경로: <qai_root>/.hermes/plugins/quality_plugin/tools.py
@@ -32,3 +33,57 @@ def qai_calculator_handler(args, **kwargs):
         return json.dumps({"result": result}, ensure_ascii=False)
     except Exception as e:  # 핸들러는 항상 JSON 문자열을 돌려줘야 함
         return json.dumps({"error": str(e)}, ensure_ascii=False)
+
+
+def _resolve_thread_id(args, kwargs) -> str:
+    """진행 UI 상관용 thread_id 결정.
+
+    우선순위:
+      1) 명시적으로 넘어온 args["thread_id"]
+      2) Hermes 핸들러 컨텍스트(kwargs)의 run/task 식별자
+         ⚠️ 키 이름(run_id/task_id/ctx)은 설치된 Hermes 핸들러 시그니처로 검증 필요.
+      3) 없으면 새로 생성
+
+    이 thread_id 를 run_sql_agent_graph(thread_id=...) 로 넘기면 내부 진행이
+    get_progress_queue(thread_id) 로 흐르고, FastAPI 사이드 채널이 같은 키로 프론트에 중계한다.
+    """
+    tid = (args or {}).get("thread_id")
+    if tid:
+        return str(tid)
+    ctx = kwargs.get("ctx") or {}
+    getter = ctx.get if isinstance(ctx, dict) else lambda k, d=None: getattr(ctx, k, d)
+    for key in ("thread_id", "run_id", "task_id", "tool_call_id"):
+        val = kwargs.get(key) or getter(key)
+        if val:
+            return str(val)
+    return uuid.uuid4().hex
+
+
+async def query_quality_data_handler(args, **kwargs):
+    """query_quality_data Tool 핸들러 (async) — 기존 run_sql_agent_graph 를 그대로 호출.
+
+    - run_sql_agent_graph 는 무거운 모듈이라 호출 시점에 lazy import 한다.
+    - LLM 에게는 요약 텍스트 + 상관 id 만 돌려준다. 실제 표/데이터는 result_id 로
+      프론트가 별도 렌더하므로 여기서 데이터프레임 원본은 반환하지 않는다.
+    """
+    question = (args or {}).get("question", "")
+    thread_id = _resolve_thread_id(args, kwargs)
+    try:
+        from sql_agent_graph import run_sql_agent_graph  # lazy import (heavy)
+
+        result = await run_sql_agent_graph(question, thread_id=thread_id)
+    except Exception as e:
+        return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
+
+    return json.dumps(
+        {
+            "thread_id": thread_id,  # 프론트가 이 키로 진행 SSE 를 매칭
+            "answer": result.get("final_answer"),
+            "result_id": result.get("result_id"),
+            "final_sql": result.get("final_sql"),
+            "termination_reason": result.get("termination_reason"),
+            "error": result.get("error"),
+        },
+        ensure_ascii=False,
+        default=str,
+    )

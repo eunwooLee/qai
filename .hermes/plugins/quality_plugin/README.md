@@ -4,10 +4,12 @@
 LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 Agent Runtime(의도 이해·Tool 선택·
 반복 호출·결과 종합)만 담당하는 것이 목표.
 
-## 현재 상태: PoC-0 (스모크테스트)
+## 현재 상태: PoC-0 + PoC-1
 
-- 등록 Tool: `qai_calculator` (기존 `tools/calculator.py` 래핑) — DB/LLM 불필요, 확실히 실행됨.
-- 목적: **프로젝트 플러그인이 로드되고(특히 API Server/gateway) Tool 호출이 되는지** 최소 단위로 확인.
+- **PoC-0** `qai_calculator` (기존 `tools/calculator.py` 래핑) — DB/LLM 불필요 스모크테스트. 로컬 실행 검증 완료.
+- **PoC-1** `query_quality_data` (async, 기존 `sql_agent_graph.run_sql_agent_graph` 래핑) —
+  내부 SQL 생성·검증·실행·요약을 Tool 경계 안에 캡슐화. 진행 UI는 `../../hermes_bridge` 사이드 채널로 유지.
+  구조 검증(등록/async/스키마 정합) 완료. 실제 구동은 qai 런타임 환경 필요.
 - 비파괴: 기존 파일(`langgraph_agent.py`, `sql_agent_graph.py`, `app_server.py` 등)은 건드리지 않음.
 
 ## 파일
