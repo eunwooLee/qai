@@ -3,10 +3,10 @@ import json
 import pandas as pd
 from langchain_core.tools import tool
 from pydantic import BaseModel
-from utils.common import _to_tabs, save_result
+from qai_utils.common import _to_tabs, save_result
 import asyncio
 
-# from tools.lot_utils import extract_root_lot_id, get_lot_info_from_DB  # 실제 import
+# from qai_tools.lot_utils import extract_root_lot_id, get_lot_info_from_DB  # 실제 import
 
 
 class LotInfoArgs(BaseModel):

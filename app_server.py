@@ -39,7 +39,7 @@ from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
 from bigdataquery_func import bdq_login
-from utils.json_encoder import SafeEncoder as _SafeEncoder
+from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
@@ -443,7 +443,7 @@ async def remove_message_pair(
     user_message_id: str,
     x_session_token: Optional[str] = Header(default=None),
 ) -> dict:
-    from utils.csv_history import csv_manager
+    from qai_utils.csv_history import csv_manager
 
     user = current_user(x_session_token)
     info = delete_message_pair(user["id"], thread_id, user_message_id)

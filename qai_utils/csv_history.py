@@ -6,7 +6,7 @@ from typing import List, Dict, Optional
 from pathlib import Path
 from typing import Dict, List, Optional
 import pandas as pd
-from utils.json_encoder import SafeEncoder as _SafeEncoder
+from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
 _BASE_DIR = Path(__file__).resolve().parent.parent

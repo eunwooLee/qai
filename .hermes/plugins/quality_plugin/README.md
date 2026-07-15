@@ -21,17 +21,28 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 | `schemas.py`  | Tool JSON schema (LLM이 보는 description) |
 | `tools.py`    | 핸들러 — 기존 qai 함수 import 후 호출, JSON 문자열 반환 |
 
-## 활성화 방법 (설치된 Hermes 기준)
+## 활성화 방법 (실제 Hermes 0.18.2 로 검증 완료 ✅)
 
-1. 프로젝트 로컬 플러그인 스캔 켜기: 환경변수 `HERMES_ENABLE_PROJECT_PLUGINS=true`
-2. `~/.hermes/config.yaml` 의 `plugins.enabled` 에 `quality_plugin` 추가
-3. (API Server) `hermes gateway` 기동 후 Tool Registry에 `quality` 툴셋 / `qai_calculator` 가 뜨는지 확인
+1. 프로젝트 로컬 플러그인 스캔 켜기: `export HERMES_ENABLE_PROJECT_PLUGINS=1`
+2. `~/.hermes/config.yaml` 에 플러그인 활성화(프로젝트 플러그인은 CLI `enable`이 관리하지 않으므로 직접 편집):
+   ```yaml
+   plugins:
+     enabled:
+       - quality_plugin
+   ```
+3. qai 루트에서 확인:
+   ```
+   hermes tools list        # → "✓ enabled  quality  🔌 Quality" 표시
+   ```
+   실측 결과: `quality_plugin | enabled: True | error: None`, 8개 tool 전부 registry 등록 확인.
 
-## ⚠️ 설치된 Hermes에서 검증할 항목 (문서 원문 403/404로 미확정)
+## 검증된 사실 (실제 소스/구동 기준)
 
-- `plugin.yaml` 의 tool 선언 키가 `provides.tools` 가 맞는지 (async 예제는 `provides.commands` 사용).
-- `ctx.register_tool(...)` 정확한 키워드 인자 (async Tool 시 `is_async=True` 필요 여부).
-- API Server(gateway) 런타임에서 프로젝트 플러그인이 CLI와 동일하게 로드되는지 (⑤).
+- `register_tool(name, toolset, schema, handler, check_fn=None, requires_env=None, is_async=False,
+  description="", emoji="", override=False)` — 시그니처 확인, 본 스캐폴드와 일치.
+- `provides.tools` 키로 tool 선언, `dispatch_tool(tool_name, args)` 실재.
+- **네임스페이스 충돌 해결**: Hermes가 top-level `tools`/`utils` 를 심으므로, qai 의 `tools`→`qai_tools`,
+  `utils`→`qai_utils` 로 개명해야 같은 프로세스에서 import 충돌이 없다(개명 후 로드 성공 확인).
 
 ## 등록 Tool (8개) 및 상태
 

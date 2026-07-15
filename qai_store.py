@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import text
 
 from db_connect import get_engine_eve
-from utils.json_encoder import SafeEncoder as _SafeEncoder
+from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
 
 # DB에는 한국시간(KST, +09:00) 기준으로 저장한다.

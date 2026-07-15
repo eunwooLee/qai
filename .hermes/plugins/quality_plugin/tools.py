@@ -21,7 +21,7 @@ if str(_QAI_ROOT) not in sys.path:
     sys.path.insert(0, str(_QAI_ROOT))
 
 # 기존 함수 재사용. calculator 는 LangChain @tool 객체이므로 .invoke 로 호출한다.
-from tools.calculator import calculator  # noqa: E402
+from qai_tools.calculator import calculator  # noqa: E402
 
 
 def qai_calculator_handler(args, **kwargs):
@@ -126,7 +126,7 @@ def search_quality_documents_handler(args, **kwargs):
     query = (args or {}).get("query", "")
     n = int((args or {}).get("n", 5) or 5)
     try:
-        from utils.rag_api_utils import Config, search_ragaas_docs
+        from qai_utils.rag_api_utils import Config, search_ragaas_docs
 
         raw = search_ragaas_docs(
             index="quality-docs",
@@ -146,7 +146,7 @@ def search_quality_documents_handler(args, **kwargs):
 def get_lot_info_handler(args, **kwargs):
     a = args or {}
     return _safe_invoke_langchain_tool(
-        "tools.get_lot_info",
+        "qai_tools.get_lot_info",
         "get_lot_info",
         {
             "input_root_lot_id": a.get("input_root_lot_id", ""),
@@ -158,22 +158,22 @@ def get_lot_info_handler(args, **kwargs):
 # ── 아래 4개: 현재 체크아웃에 함수 미존재 → 안전 lazy 호출(미연결 JSON) ──────
 def cpk_ppk_calculation_handler(args, **kwargs):
     return _safe_invoke_langchain_tool(
-        "tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {}
+        "qai_tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {}
     )
 
 
 def spc_grade_item_handler(args, **kwargs):
     return _safe_invoke_langchain_tool(
-        "tools.spc_grade_item", "get_spc_grade_item_tool", args or {}
+        "qai_tools.spc_grade_item", "get_spc_grade_item_tool", args or {}
     )
 
 
 def lot_history_handler(args, **kwargs):
     # 모듈 경로는 실제 함수 위치로 최종 확정 필요(현재 미존재).
-    return _safe_invoke_langchain_tool("tools.lot_history", "lot_history", args or {})
+    return _safe_invoke_langchain_tool("qai_tools.lot_history", "lot_history", args or {})
 
 
 def audit_alarm_handler(args, **kwargs):
     return _safe_invoke_langchain_tool(
-        "tools.audit_alarm_tool", "audit_alarm_tool", args or {}
+        "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {}
     )

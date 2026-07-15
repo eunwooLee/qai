@@ -10,7 +10,7 @@ from pathlib import Path
 RESULT_DIR = Path(__file__).resolve().parent.parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
-from utils.json_encoder import SafeEncoder
+from qai_utils.json_encoder import SafeEncoder
 
 
 def save_result(tabs: list[dict], node: str = "tool") -> str:
