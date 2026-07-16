@@ -64,12 +64,6 @@ def register(ctx: Any) -> None:
         handler=T.spc_grade_item_handler,
     )
     ctx.register_tool(
-        name="lot_history",
-        toolset="quality",
-        schema=S.LOT_HISTORY_SCHEMA,
-        handler=T.lot_history_handler,
-    )
-    ctx.register_tool(
         name="audit_alarm",
         toolset="quality",
         schema=S.AUDIT_ALARM_SCHEMA,

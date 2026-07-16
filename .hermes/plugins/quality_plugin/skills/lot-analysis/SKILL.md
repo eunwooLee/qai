@@ -8,7 +8,7 @@ description: 특정 LOT의 이상/품질을 분석할 때 어떤 Tool을 어떤 
 
 ## Procedure
 1. `query_quality_data()` — 해당 LOT의 품질 데이터(불량률/수율/측정치)를 자연어로 조회한다.
-2. `lot_history()` — LOT의 공정/설비 진행 이력을 확인한다.
+2. `get_lot_info()` — LOT 정보(공정/설비 진행 등)를 확인한다.
 3. `spc_grade_item()` — 관련 SPC GRADE 항목 기준을 조회해 기준 대비 위치를 본다.
 4. (필요 시) `cpk_ppk_calculation()` — 지표 이상이 의심되면 공정능력(CPK/PPK)을 확인한다.
 5. (근거 필요 시) `search_quality_documents()` — 관련 표준/절차 문서를 찾아 판단 근거를 보강한다.

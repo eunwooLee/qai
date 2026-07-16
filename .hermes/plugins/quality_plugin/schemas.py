@@ -46,7 +46,7 @@ QUERY_QUALITY_DATA_SCHEMA = {
 # ── 나머지 품질 도메인 Tool ───────────────────────────────────────────────
 # 원칙: 기존 함수는 수정하지 않고 lazy import 로 호출.
 # ⚠️ 이 체크아웃에 존재: search_quality_documents(=search_ragaas_docs), get_lot_info(@tool).
-#    미존재(다른 브랜치/미포함): cpk_ppk / spc_grade / lot_history / audit_alarm.
+#    미존재(다른 브랜치/미포함): cpk_ppk / spc_grade / audit_alarm.
 #    → 미존재 Tool은 스키마만 잡아두고, 핸들러가 안전하게 "미연결" JSON을 반환한다(플러그인 로드는 정상).
 #    미존재 Tool의 parameters 는 실제 함수 시그니처로 최종 검증 필요.
 
@@ -103,18 +103,6 @@ SPC_GRADE_ITEM_SCHEMA = {
             "item": {"type": "string", "description": "조회할 항목/기준."},
         },
         "required": ["item"],
-    },
-}
-
-LOT_HISTORY_SCHEMA = {
-    "name": "lot_history",
-    "description": "LOT의 이력(공정/설비 진행 이력)을 조회한다.",
-    "parameters": {
-        "type": "object",
-        "properties": {
-            "lot_id": {"type": "string", "description": "이력을 조회할 LOT ID."},
-        },
-        "required": ["lot_id"],
     },
 }
 

@@ -20,5 +20,4 @@ provides:
     - get_lot_info
     - cpk_ppk_calculation     # ⚠️ 함수 미존재(스캐폴드)
     - spc_grade_item          # ⚠️ 함수 미존재(스캐폴드)
-    - lot_history             # ⚠️ 함수 미존재(스캐폴드)
     - audit_alarm             # ⚠️ 함수 미존재(스캐폴드)

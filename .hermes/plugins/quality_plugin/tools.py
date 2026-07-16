@@ -168,11 +168,6 @@ def spc_grade_item_handler(args, **kwargs):
     )
 
 
-def lot_history_handler(args, **kwargs):
-    # 모듈 경로는 실제 함수 위치로 최종 확정 필요(현재 미존재).
-    return _safe_invoke_langchain_tool("qai_tools.lot_history", "lot_history", args or {})
-
-
 def audit_alarm_handler(args, **kwargs):
     return _safe_invoke_langchain_tool(
         "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {}

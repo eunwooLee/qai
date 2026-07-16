@@ -52,10 +52,9 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 | `query_quality_data` (async) | sql_agent_graph.run_sql_agent_graph | 구조✅ / 구동은 실환경 |
 | `search_quality_documents` | utils.rag_api_utils.search_ragaas_docs | ✅ 동작(mock) |
 | `get_lot_info` | tools.get_lot_info | 파일 존재(본문 DB헬퍼 스텁) |
-| `cpk_ppk_calculation` | tools.cpk_ppk_calculation | ⚠️ 함수 미존재 → 미연결 JSON |
-| `spc_grade_item` | tools.spc_grade_item | ⚠️ 함수 미존재 → 미연결 JSON |
-| `lot_history` | tools.lot_history | ⚠️ 함수 미존재 → 미연결 JSON |
-| `audit_alarm` | tools.audit_alarm_tool | ⚠️ 함수 미존재 → 미연결 JSON |
+| `cpk_ppk_calculation` | qai_tools.cpk_ppk_calculation | ⚠️ 함수 미존재 → 미연결 JSON |
+| `spc_grade_item` | qai_tools.spc_grade_item | ⚠️ 함수 미존재 → 미연결 JSON |
+| `audit_alarm` | qai_tools.audit_alarm_tool | ⚠️ 함수 미존재 → 미연결 JSON |
 
 미존재 Tool은 스키마만 잡아두고 핸들러가 안전하게 "미연결" JSON을 반환한다(플러그인 로드 정상).
 실제 함수가 있는 브랜치/환경에선 `_safe_invoke_langchain_tool` 이 그대로 연결한다.
@@ -63,7 +62,7 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 
 ## Skill 플레이북 (`skills/`)
 
-- `lot-analysis` — LOT 이상 분석 절차 (query_quality_data → lot_history → spc_grade_item → cpk).
+- `lot-analysis` — LOT 이상 분석 절차 (query_quality_data → get_lot_info → spc_grade_item → cpk).
 - `cpk-review` — 공정능력 검토 절차.
 - `ocap-response` — 알람/이상 대응 절차 (audit_alarm → query_quality_data → search_quality_documents).
 
