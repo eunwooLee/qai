@@ -44,28 +44,33 @@ def register(ctx: Any) -> None:
         handler=T.search_quality_documents_handler,
     )
 
-    # (sync) 아래는 기존 함수 lazy 호출 — 이 체크아웃에 없는 함수는 "미연결" JSON 반환.
+    # (async) 아래는 기존 LangChain @tool 을 ainvoke 로 호출(동기/비동기 모두 안전).
+    #          이 체크아웃에 함수가 없으면 "미연결" JSON 을 반환.
     ctx.register_tool(
         name="get_lot_info",
         toolset="quality",
         schema=S.GET_LOT_INFO_SCHEMA,
         handler=T.get_lot_info_handler,
+        is_async=True,
     )
     ctx.register_tool(
         name="cpk_ppk_calculation",
         toolset="quality",
         schema=S.CPK_PPK_CALCULATION_SCHEMA,
         handler=T.cpk_ppk_calculation_handler,
+        is_async=True,
     )
     ctx.register_tool(
         name="spc_grade_item",
         toolset="quality",
         schema=S.SPC_GRADE_ITEM_SCHEMA,
         handler=T.spc_grade_item_handler,
+        is_async=True,
     )
     ctx.register_tool(
         name="audit_alarm",
         toolset="quality",
         schema=S.AUDIT_ALARM_SCHEMA,
         handler=T.audit_alarm_handler,
+        is_async=True,
     )

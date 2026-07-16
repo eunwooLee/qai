@@ -89,12 +89,16 @@ async def query_quality_data_handler(args, **kwargs):
     )
 
 
-# ── 공통 유틸: 기존 LangChain @tool 을 안전하게 lazy 호출 ─────────────────────
-def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict) -> str:
-    """module_path.attr(@tool)을 lazy import 해 .invoke(invoke_args) 한다.
+# ── 공통 유틸: 기존 LangChain @tool 을 안전하게 lazy 호출 (async) ──────────────
+async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict) -> str:
+    """module_path.attr(@tool)을 lazy import 해 호출한다.
+
+    LangChain @tool 은 동기(invoke)/비동기(ainvoke) 지원이 함수마다 다르다.
+    (예: get_lot_info 는 async 전용 → sync invoke 시 "does not support sync invocation")
+    ainvoke 는 sync tool 도 executor 로 감싸 실행하므로 **양쪽 다 안전**하다. ainvoke 로 통일한다.
 
     함수가 이 체크아웃에 없으면(ImportError/AttributeError) 플러그인을 깨뜨리지 않고
-    "미연결" JSON 을 반환한다. 실제 함수가 있는 환경에선 그대로 동작한다.
+    "미연결" JSON 을 반환한다.
     """
     import importlib
 
@@ -111,7 +115,13 @@ def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict) 
             ensure_ascii=False,
         )
     try:
-        result = tool_obj.invoke(invoke_args)
+        # LangChain Runnable/@tool 은 ainvoke 지원(동기 tool 도 executor 로 실행).
+        if hasattr(tool_obj, "ainvoke"):
+            result = await tool_obj.ainvoke(invoke_args)
+        elif callable(getattr(tool_obj, "func", None)):
+            result = tool_obj.func(**invoke_args)   # 최후: 원 함수 직접 호출
+        else:
+            result = tool_obj(**invoke_args)
         return json.dumps({"result": result}, ensure_ascii=False, default=str)
     except Exception as e:  # 런타임 실패도 JSON 으로
         return json.dumps({"error": str(e)}, ensure_ascii=False)
@@ -143,9 +153,9 @@ def search_quality_documents_handler(args, **kwargs):
 
 
 # ── get_lot_info (@tool 존재, 본문은 DB 헬퍼 필요) ────────────────────────
-def get_lot_info_handler(args, **kwargs):
+async def get_lot_info_handler(args, **kwargs):
     a = args or {}
-    return _safe_invoke_langchain_tool(
+    return await _safe_invoke_langchain_tool(
         "qai_tools.get_lot_info",
         "get_lot_info",
         {
@@ -155,20 +165,20 @@ def get_lot_info_handler(args, **kwargs):
     )
 
 
-# ── 아래 4개: 현재 체크아웃에 함수 미존재 → 안전 lazy 호출(미연결 JSON) ──────
-def cpk_ppk_calculation_handler(args, **kwargs):
-    return _safe_invoke_langchain_tool(
+# ── 아래 3개: 현재 체크아웃에 함수 미존재 → 안전 lazy 호출(미연결 JSON) ──────
+async def cpk_ppk_calculation_handler(args, **kwargs):
+    return await _safe_invoke_langchain_tool(
         "qai_tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {}
     )
 
 
-def spc_grade_item_handler(args, **kwargs):
-    return _safe_invoke_langchain_tool(
+async def spc_grade_item_handler(args, **kwargs):
+    return await _safe_invoke_langchain_tool(
         "qai_tools.spc_grade_item", "get_spc_grade_item_tool", args or {}
     )
 
 
-def audit_alarm_handler(args, **kwargs):
-    return _safe_invoke_langchain_tool(
+async def audit_alarm_handler(args, **kwargs):
+    return await _safe_invoke_langchain_tool(
         "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {}
     )
