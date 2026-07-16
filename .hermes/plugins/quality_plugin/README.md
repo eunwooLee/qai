@@ -23,18 +23,26 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 
 ## 활성화 방법 (실제 Hermes 0.18.2 로 검증 완료 ✅)
 
-1. 프로젝트 로컬 플러그인 스캔 켜기: `export HERMES_ENABLE_PROJECT_PLUGINS=1`
-2. `~/.hermes/config.yaml` 에 플러그인 활성화(프로젝트 플러그인은 CLI `enable`이 관리하지 않으므로 직접 편집):
-   ```yaml
-   plugins:
-     enabled:
-       - quality_plugin
-   ```
-3. qai 루트에서 확인:
-   ```
-   hermes tools list        # → "✓ enabled  quality  🔌 Quality" 표시
-   ```
-   실측 결과: `quality_plugin | enabled: True | error: None`, 8개 tool 전부 registry 등록 확인.
+### 권장: HERMES_HOME 을 레포의 .hermes 로 지정 (clone-이식 가능)
+
+운영서버에 clone 만으로 재현하려면 설정을 레포 안에 둔다. `HERMES_HOME` 을 `<repo>/.hermes` 로
+지정하면 config 도 플러그인도 전부 레포 안에서 로드된다(플러그인이 `$HERMES_HOME/plugins/` 에 있으므로
+`HERMES_ENABLE_PROJECT_PLUGINS` 도 불필요).
+
+- 레포에 커밋됨: `.hermes/config.yaml`(`plugins.enabled: [quality_plugin]`), `.hermes/plugins/`.
+- 실행(PowerShell 예):
+  ```powershell
+  $env:HERMES_HOME = "C:\...\QAI\.hermes"
+  hermes tools list        # → "✓ enabled  quality  🔌 Quality"
+  ```
+- 실측 결과: `quality_plugin | enabled: True | error: None`, source=user, 툴 전부 registry 등록.
+- ⚠️ `HERMES_HOME` 을 이 폴더로 잡으면 Hermes 가 auth.json/세션/로그도 여기에 쓴다 →
+  `.hermes/.gitignore` 가 config.yaml/plugins 외 런타임 상태를 커밋에서 제외한다.
+
+### 대안: 글로벌 홈(~/.hermes) 사용
+
+`HERMES_HOME` 없이 쓰면 `~/.hermes/config.yaml` 에 `plugins.enabled` 를 넣고,
+프로젝트 플러그인은 `HERMES_ENABLE_PROJECT_PLUGINS=1` + qai 루트에서 실행. (서버마다 수동 설정 필요)
 
 ## 검증된 사실 (실제 소스/구동 기준)
 
