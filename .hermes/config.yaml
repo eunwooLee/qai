@@ -1,41 +1,50 @@
 # Hermes 설정 — HERMES_HOME=<repo>/.hermes 로 로드된다.
-# 전부 선언적(파일 기반)이라 인터랙티브 `hermes model` 없이 Docker/운영에서 그대로 재현된다.
+# 선언적(파일 기반)이라 인터랙티브 `hermes model` 없이 Docker/운영에서 그대로 재현된다.
+# 비밀(크레덴셜)은 config 에 직접 쓰지 않고 ${VAR} 로 참조 → 실제 값은 .hermes/.env(gitignore)에 둔다.
 
 plugins:
   enabled:
     - quality_plugin
 
-# 사내 OpenAI-호환 엔드포인트를 custom_providers 로 정의.
-# 요청 키는 key_env 가 가리키는 '환경변수'에서 읽어 Authorization 헤더로 전송한다.
-#   → 런타임에 OPENAI_API_KEY 를 반드시 세팅해야 함(게이트웨이가 검증 안 하면 더미 'api_key' 로 충분).
-# ⚠️ 폐쇄망 안전: base_url 이 사내 게이트웨이여야 데이터가 외부로 안 나간다.
+# 사내 OpenAI-호환 게이트웨이.
+# - 이 게이트웨이는 표준 Authorization 이 아니라 커스텀 헤더(x-dep-ticket)로 인증한다
+#   (qai 의 ChatOpenAI default_headers 와 동일).
+# - key_env(OPENAI_API_KEY): OpenAI SDK 가 요구하는 표준 키 자리(게이트웨이 미검증이면 더미면 됨).
+# - extra_headers: 게이트웨이 실제 인증/식별 헤더. 값은 ${VAR} 로 .env 에서 주입한다.
 custom_providers:
-  - name: samsung-gpt-oss
+  - name: gpt-oss
     base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
     key_env: OPENAI_API_KEY
+    extra_headers:
+      x-dep-ticket: ${CREDENTIAL_KEY}        # 실제 인증 크레덴셜(비밀) — .env
+      Send-System-Name: ${SEND_SYSTEM_NAME}
+      User-Id: ${USER_ID}
+      User-Type: ${USER_ID}
   # GaussO4.1 대안:
-  # - name: samsung-gausso4
+  # - name: gausso4
   #   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
   #   key_env: OPENAI_API_KEY
+  #   extra_headers:
+  #     x-dep-ticket: ${CREDENTIAL_KEY}
+  #     Send-System-Name: ${SEND_SYSTEM_NAME}
+  #     User-Id: ${USER_ID}
+  #     User-Type: ${USER_ID}
 
 model:
-  default: openai/gpt-oss
-  provider: custom:samsung-gpt-oss
-  # GaussO4.1 로 교체 시: default: GaussO4.1 / provider: custom:samsung-gausso4
+  default: openai/gpt-oss          # qai 의 LLM_MODEL_GPT_OSS 값. (URL 경로의 -120b 는 엔드포인트 라우팅)
+  provider: custom:gpt-oss
+  # GaussO4.1 로 교체 시: default: GaussO4.1 / provider: custom:gausso4
 
 # ── 툴 잠금(폐쇄망/표면 최소화) ──────────────────────────────────────────
 # platform_toolsets 는 '내장(built-in) 툴셋'의 allowlist. 여기 있는 것만 활성.
-# 외부로 나가는/불필요한 내장 툴(web, browser, terminal, file, code_execution,
-# vision, image_gen, tts, memory, computer_use, cronjob, delegation, todo,
-# session_search, x_search 등)은 목록에서 빼서 전부 비활성화한다.
-# quality 플러그인 툴(qai_calculator, query_quality_data, ...)은 위 plugins.enabled
-# 로 자동 활성되므로 이 목록과 무관하게 항상 동작한다(검증: registry 등록 확인).
+# 외부로 나가는/불필요한 내장 툴은 목록에서 빼서 전부 비활성화한다.
+# quality 플러그인 툴은 plugins.enabled 로 자동 활성되어 이 목록과 무관하게 항상 동작한다.
 platform_toolsets:
   cli:
     - skills          # SKILL.md 절차 플레이북(lot-analysis 등)
     - clarify         # 정보 부족 시 되묻기
     - context_engine  # 대화 문맥 처리(여러 대화 이어가기)
     # 필요하면 아래를 추가로 켤 수 있음(전부 로컬, 외부 유출 없음):
-    # - todo         # 멀티스텝 작업 계획
-    # - delegation   # 서브에이전트 위임
-    # - session_search  # 과거 세션 검색
+    # - todo
+    # - delegation
+    # - session_search
