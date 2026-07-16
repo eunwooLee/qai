@@ -1,0 +1,30 @@
+# Q:AI 런타임 의존성 (코드 import 스캔 기준, 버전 미고정)
+# 생성 방법: qai *.py 의 외부 top-level import 를 수집.
+# 설치: python -m pip install -r requirements.txt
+#
+# ⚠️ 사내 전용 패키지(공개 PyPI 없음) — 사내 미러(repo.samsungds.net 등)에서 설치됨.
+#     기존 qai env(pythonProject)엔 이미 있을 것.
+# bigdataquery
+# bigdataquery_func
+
+# 웹 서버
+fastapi
+uvicorn
+
+# LLM / 에이전트
+langchain-core
+langchain-openai
+langgraph
+
+# 데이터
+pandas
+numpy
+sqlalchemy
+
+# 설정 / 검증 / 기타
+pydantic
+pydantic-settings
+python-dotenv
+pyyaml
+requests
+typing-extensions
