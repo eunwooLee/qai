@@ -19,3 +19,19 @@ model:
 # GaussO4.1 로 교체 시:
 #   default: GaussO4.1
 #   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+
+# ── 툴 잠금(폐쇄망/표면 최소화) ──────────────────────────────────────────
+# platform_toolsets 는 '내장(built-in) 툴셋'의 allowlist. 여기 있는 것만 활성.
+# 외부로 나가는/불필요한 내장 툴(web, browser, terminal, file, code_execution,
+# vision, image_gen, tts, memory, computer_use, cronjob, delegation, todo,
+# session_search, x_search 등)은 목록에서 빼서 전부 비활성화한다.
+# quality 플러그인 툴(qai_calculator, query_quality_data, ...)은 위 plugins.enabled
+# 로 자동 활성되므로 이 목록과 무관하게 항상 동작한다(검증: registry 등록 확인).
+platform_toolsets:
+  cli:
+    - skills     # SKILL.md 절차 플레이북(lot-analysis 등)
+    - clarify    # 정보 부족 시 되묻기
+    # 필요하면 아래를 추가로 켤 수 있음(전부 로컬, 외부 유출 없음):
+    # - todo         # 멀티스텝 작업 계획
+    # - delegation   # 서브에이전트 위임
+    # - session_search  # 과거 세션 검색
