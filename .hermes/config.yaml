@@ -1,3 +1,21 @@
+# Hermes 설정 — HERMES_HOME=<repo>/.hermes 로 로드된다.
+# 전부 선언적(파일 기반)이라 인터랙티브 `hermes model` 없이 Docker/운영에서 그대로 재현된다.
+
 plugins:
   enabled:
     - quality_plugin
+
+# 모델 = 사내 OpenAI-호환 게이트웨이.
+# provider: custom + base_url 지정 → Hermes 가 "Custom endpoint" 로 인식(검증: hermes status).
+# ⚠️ 폐쇄망 안전: base_url 이 사내 게이트웨이여야 데이터가 외부로 안 나간다.
+model:
+  default: openai/gpt-oss
+  provider: custom
+  base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
+  # 사내 게이트웨이가 키 검증을 안 하므로 더미. 실제 키가 필요하면 이 줄을 지우고
+  # 컨테이너 런타임에 환경변수 OPENAI_API_KEY 를 주입한다(비밀은 커밋 금지).
+  api_key: api_key
+
+# GaussO4.1 로 교체 시:
+#   default: GaussO4.1
+#   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
