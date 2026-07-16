@@ -5,20 +5,23 @@ plugins:
   enabled:
     - quality_plugin
 
-# 모델 = 사내 OpenAI-호환 게이트웨이.
-# provider: custom + base_url 지정 → Hermes 가 "Custom endpoint" 로 인식(검증: hermes status).
+# 사내 OpenAI-호환 엔드포인트를 custom_providers 로 정의.
+# 요청 키는 key_env 가 가리키는 '환경변수'에서 읽어 Authorization 헤더로 전송한다.
+#   → 런타임에 OPENAI_API_KEY 를 반드시 세팅해야 함(게이트웨이가 검증 안 하면 더미 'api_key' 로 충분).
 # ⚠️ 폐쇄망 안전: base_url 이 사내 게이트웨이여야 데이터가 외부로 안 나간다.
+custom_providers:
+  - name: samsung-gpt-oss
+    base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
+    key_env: OPENAI_API_KEY
+  # GaussO4.1 대안:
+  # - name: samsung-gausso4
+  #   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+  #   key_env: OPENAI_API_KEY
+
 model:
   default: openai/gpt-oss
-  provider: custom
-  base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
-  # 사내 게이트웨이가 키 검증을 안 하므로 더미. 실제 키가 필요하면 이 줄을 지우고
-  # 컨테이너 런타임에 환경변수 OPENAI_API_KEY 를 주입한다(비밀은 커밋 금지).
-  api_key: api_key
-
-# GaussO4.1 로 교체 시:
-#   default: GaussO4.1
-#   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+  provider: custom:samsung-gpt-oss
+  # GaussO4.1 로 교체 시: default: GaussO4.1 / provider: custom:samsung-gausso4
 
 # ── 툴 잠금(폐쇄망/표면 최소화) ──────────────────────────────────────────
 # platform_toolsets 는 '내장(built-in) 툴셋'의 allowlist. 여기 있는 것만 활성.
