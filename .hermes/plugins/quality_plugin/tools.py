@@ -114,14 +114,25 @@ async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: 
             },
             ensure_ascii=False,
         )
+    import asyncio
+    import inspect
+
+    # 핵심: qai 의 일부 @tool(예: get_lot_info)은 내부에서 asyncio.run(_to_tabs(...)) 을 호출한다.
+    # Hermes 는 async 이벤트루프에서 우리 핸들러를 부르므로, 그 안에서 그 함수를 그대로 돌리면
+    # "asyncio.run() cannot be called from a running event loop" 로 터진다.
+    # → 원 함수를 **별도 스레드**(도는 루프 없음)에서 실행해 내부 asyncio.run() 이 동작하게 한다.
+    raw = getattr(tool_obj, "func", None)          # LangChain @tool 의 원 함수(동기)
+    araw = getattr(tool_obj, "coroutine", None)    # 비동기 원함수(있으면)
     try:
-        # LangChain Runnable/@tool 은 ainvoke 지원(동기 tool 도 executor 로 실행).
-        if hasattr(tool_obj, "ainvoke"):
+        if callable(raw) and not inspect.iscoroutinefunction(raw):
+            result = await asyncio.to_thread(lambda: raw(**invoke_args))
+        elif callable(araw):
+            # 비동기 원함수: 스레드 안에서 새 이벤트루프로 실행(내부 asyncio.run 충돌 회피)
+            result = await asyncio.to_thread(lambda: asyncio.run(araw(**invoke_args)))
+        elif hasattr(tool_obj, "ainvoke"):
             result = await tool_obj.ainvoke(invoke_args)
-        elif callable(getattr(tool_obj, "func", None)):
-            result = tool_obj.func(**invoke_args)   # 최후: 원 함수 직접 호출
         else:
-            result = tool_obj(**invoke_args)
+            result = await asyncio.to_thread(lambda: tool_obj(**invoke_args))
         return json.dumps({"result": result}, ensure_ascii=False, default=str)
     except Exception as e:  # 런타임 실패도 JSON 으로
         return json.dumps({"error": str(e)}, ensure_ascii=False)
