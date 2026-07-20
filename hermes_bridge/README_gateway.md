@@ -56,10 +56,37 @@ POST /hermes/ask
 { "question": "3 더하기 5 계산해줘", "session_id": "optional-대화ID" }
 ```
 
-## 진행 UI 2계층 (참고)
-- **coarse**: 이 프록시의 `/hermes/ask/stream` = Hermes Run SSE (질문분석·툴 시작/종료)
-- **fine**: `hermes_bridge/progress_sse.py` = sql_agent_graph 내부 세부단계(키워드추출→SQL생성→…)
-  프론트에서 두 스트림을 병합하면 기존 NODE_LABELS 수준의 진행표시가 된다.
+## 진행 UI 2계층 (구현됨 — stream_agent 경로)
+`AGENT_BACKEND=hermes` 로 `stream_agent`(hermes_bridge/hermes_agent.py)를 쓰면 두 계층이
+**한 스트림으로 병합**되어 프론트로 나간다(별도 스트림 병합 불필요):
+- **coarse**: Hermes Run SSE 의 툴 경계(tool.started) → "데이터 조회 중" 등.
+- **fine**: SQL 통짜 툴 내부 세부단계(키워드추출→SQL생성→검증→조회→정리).
+
+fine 이 흐르는 경로(프로세스 벽 우회):
+```
+게이트웨이 프로세스                         FastAPI 프로세스
+ quality_plugin.query_quality_data
+   └ run_sql_agent_graph(thread_id)
+       └ get_progress_queue(thread_id)  ──drain──▶ POST /internal/hermes/progress
+                                                     └ fine_progress.py: node→(icon,label)
+                                                        → thread_id 큐 → stream_agent 가
+                                                          coarse 와 병합해 프론트로
+```
+상관키 = **thread_id = Hermes run 의 session_id**. stream_agent 가 `/v1/runs` 에
+`session_id=thread_id` 를 실어 보내면, 게이트웨이가 그 session_id 를 툴 핸들러 kwargs 로
+전달하고, 플러그인이 그 값으로 progress 를 되쏜다.
+
+### fine 진행에 필요한 환경변수
+게이트웨이(플러그인)가 FastAPI 를 찾도록, **게이트웨이를 띄우는 셸/.hermes/.env** 에:
+```
+QAI_PROGRESS_URL=http://127.0.0.1:8001/internal/hermes/progress
+QAI_PROGRESS_TOKEN=<선택: 설정 시 FastAPI 도 같은 값>   # 폐쇄망이면 생략 가능
+```
+미설정 시 fine 은 그냥 생략되고 coarse 만 나온다(오류 아님).
+
+> ⚠️ 이 사이드채널은 **SQL 이 통짜인 동안만** 필요하다. sql_agent_graph 를 하위 툴로
+> 분해하면 각 단계가 Hermes tool.started 로 나와 이 경로는 불필요해진다(그때 제거).
+> (구버전 참고 구현 `hermes_bridge/progress_sse.py` 는 별도 SSE 라우터 방식 — 미사용.)
 
 ## 의존성
 프록시는 `httpx`(async HTTP)를 쓴다. qai 환경엔 보통 이미 있음(openai/langchain 의존). 없으면:

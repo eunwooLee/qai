@@ -22,6 +22,7 @@ Hermes 게이트웨이(0.18.2) 이벤트 필드 — 실제 소스(gateway/platfo
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import AsyncGenerator, List, Optional
@@ -105,12 +106,16 @@ async def stream_agent(
     ch = _to_conversation_history(history)
     if ch:
         body["conversation_history"] = ch
+    if thread_id:
+        # 상관키: 이 session_id 로 quality_plugin 이 SQL 세부 진행(fine)을 FastAPI 로 되쏜다
+        # (fine_progress.py 수신 → 같은 thread_id 큐 → 아래 _fine 태스크가 병합).
+        body["session_id"] = thread_id
 
-    last_node: Optional[str] = None
-    answer = ""
-    usage: dict = {}
-    errored: Optional[str] = None
-    reasoning_parts: List[str] = []   # 추론 텍스트 누적(패널 영속용)
+    # 코루틴 간 공유 상태(제너레이터 본체 ↔ coarse 태스크).
+    state = {"answer": "", "usage": {}, "errored": None}
+    reasoning_parts: List[str] = []
+    last_node_box = {"v": None}
+    _SENTINEL = object()
 
     try:
         async with httpx.AsyncClient(timeout=None) as client:
@@ -128,55 +133,97 @@ async def stream_agent(
                             detail=r.text, model=model, last_node=None)
                 return
 
-            # 시작 즉시 '질문 분석 중' 한 컷 (기존 recall_router 톤).
+            merged: "asyncio.Queue" = asyncio.Queue()
+
+            async def _coarse() -> None:
+                """Hermes Run SSE(툴 경계·추론·완료)를 merged 로 흘린다."""
+                try:
+                    async with client.stream(
+                        "GET", f"{HERMES_API_URL}/v1/runs/{run_id}/events", headers=_headers()
+                    ) as resp:
+                        buffer = ""
+                        async for chunk in resp.aiter_text():
+                            buffer += chunk
+                            while "\n\n" in buffer:
+                                block, buffer = buffer.split("\n\n", 1)
+                                evt = _parse_sse_data(block)
+                                if not evt:
+                                    continue
+                                etype = evt.get("event")
+                                if etype == "tool.started":
+                                    tool = evt.get("tool") or ""
+                                    icon, label = _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE)
+                                    last_node_box["v"] = tool or last_node_box["v"]
+                                    await merged.put({"event": "stage", "node": tool,
+                                                      "icon": icon, "label": label})
+                                elif etype == "reasoning.available":
+                                    text = (evt.get("text") or "").strip()
+                                    await merged.put({"event": "stage", "node": "agent",
+                                                      "icon": _REASON_STAGE[0], "label": _REASON_STAGE[1]})
+                                    if text:
+                                        reasoning_parts.append(text)
+                                        await merged.put({"event": "reasoning",
+                                                          "index": len(reasoning_parts) - 1, "text": text})
+                                elif etype == "run.completed":
+                                    state["answer"] = evt.get("output", "") or state["answer"]
+                                    state["usage"] = evt.get("usage", {}) or state["usage"]
+                                elif etype == "run.failed":
+                                    state["errored"] = evt.get("error", "agent run failed")
+                                elif etype == "run.cancelled":
+                                    state["errored"] = state["errored"] or "취소됨"
+                finally:
+                    await merged.put(_SENTINEL)
+
+            async def _fine() -> None:
+                """게이트웨이가 되쏜 SQL 세부 진행(fine_progress 큐)을 merged 로 합류."""
+                if not thread_id:
+                    return
+                try:
+                    from hermes_bridge.fine_progress import get_fine_queue
+                except Exception:
+                    return
+                q = get_fine_queue(thread_id)
+                try:
+                    while True:
+                        item = await q.get()
+                        if item:
+                            await merged.put(item)  # 이미 {event:stage,icon,label} 로 매핑돼 옴
+                except asyncio.CancelledError:
+                    pass
+
+            coarse_task = asyncio.create_task(_coarse())
+            fine_task = asyncio.create_task(_fine())
+
+            # 시작 즉시 '질문 분석 중' 한 컷.
             yield {"event": "stage", "node": "agent",
                    "icon": _ANALYZE_STAGE[0], "label": _ANALYZE_STAGE[1]}
-
-            async with client.stream(
-                "GET", f"{HERMES_API_URL}/v1/runs/{run_id}/events", headers=_headers()
-            ) as resp:
-                buffer = ""
-                async for chunk in resp.aiter_text():
-                    buffer += chunk
-                    while "\n\n" in buffer:
-                        block, buffer = buffer.split("\n\n", 1)
-                        evt = _parse_sse_data(block)
-                        if not evt:
-                            continue
-                        etype = evt.get("event")
-                        if etype == "tool.started":
-                            tool = evt.get("tool") or ""
-                            icon, label = _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE)
-                            last_node = tool or last_node
-                            yield {"event": "stage", "node": tool, "icon": icon, "label": label}
-                        elif etype == "reasoning.available":
-                            text = (evt.get("text") or "").strip()
-                            # 진행 pill 은 '추론 중' 으로 갱신하고,
-                            # 실제 추론 본문은 별도 reasoning 이벤트로 흘려 패널에 쌓는다.
-                            yield {"event": "stage", "node": "agent",
-                                   "icon": _REASON_STAGE[0], "label": _REASON_STAGE[1]}
-                            if text:
-                                reasoning_parts.append(text)
-                                yield {"event": "reasoning",
-                                       "index": len(reasoning_parts) - 1, "text": text}
-                        elif etype == "run.completed":
-                            answer = evt.get("output", "") or answer
-                            usage = evt.get("usage", {}) or usage
-                        elif etype == "run.failed":
-                            errored = evt.get("error", "agent run failed")
-                        elif etype == "run.cancelled":
-                            errored = errored or "취소됨"
+            try:
+                while True:
+                    item = await merged.get()
+                    if item is _SENTINEL:      # coarse 종료 = run 완료 → 병합 종료
+                        break
+                    yield item
+            finally:
+                for t in (coarse_task, fine_task):
+                    t.cancel()
+                await asyncio.gather(coarse_task, fine_task, return_exceptions=True)
+                if thread_id:
+                    try:
+                        from hermes_bridge.fine_progress import drop_fine_queue
+                        drop_fine_queue(thread_id)
+                    except Exception:
+                        pass
     except httpx.HTTPError as e:
         yield _done(f"Hermes 연결 오류: {e}", label="Q:AI · Error",
-                    detail=str(e), model=model, last_node=last_node)
+                    detail=str(e), model=model, last_node=last_node_box["v"])
         return
 
-    if errored:
-        yield _done(f"AI 응답 오류: {errored}", label="Q:AI · Error",
-                    detail=str(errored), model=model, last_node=last_node)
+    if state["errored"]:
+        yield _done(f"AI 응답 오류: {state['errored']}", label="Q:AI · Error",
+                    detail=str(state["errored"]), model=model, last_node=last_node_box["v"])
         return
 
-    answer = answer or "분석 완료"
+    answer = state["answer"] or "분석 완료"
     yield _done(answer, label="Q:AI · Hermes", detail=answer,
-                model=model, last_node=last_node, usage=usage,
+                model=model, last_node=last_node_box["v"], usage=state["usage"],
                 reasoning=reasoning_parts or None)

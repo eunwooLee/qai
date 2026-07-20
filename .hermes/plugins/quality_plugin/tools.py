@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -59,21 +60,86 @@ def _resolve_thread_id(args, kwargs) -> str:
     return uuid.uuid4().hex
 
 
+async def _relay_fine_progress(thread_id: str, progress_url: str, queue, stop_event) -> None:
+    """sql_agent_graph 의 get_progress_queue 를 draining 해 FastAPI 로 POST 한다.
+
+    이 핸들러는 게이트웨이 프로세스에서 돈다. 세부 진행은 프로세스 벽 때문에 FastAPI 가
+    직접 못 읽으므로 HTTP 로 되쏜다(fine_progress.py 수신). 실패는 조용히 무시한다
+    (진행표시는 부가기능 — 본 SQL 작업에 절대 영향 주지 않는다).
+    """
+    import asyncio
+    try:
+        import httpx
+    except ImportError:
+        return
+    headers = {}
+    tok = os.getenv("QAI_PROGRESS_TOKEN", "")
+    if tok:
+        headers["X-Progress-Token"] = tok
+    try:
+        async with httpx.AsyncClient(timeout=2) as client:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=0.4)
+                except asyncio.TimeoutError:
+                    if stop_event.is_set():
+                        break
+                    continue
+                if item is None:  # _close_progress_queue 센티넬
+                    break
+                node = item.get("node") if isinstance(item, dict) else None
+                if not node:
+                    continue
+                try:
+                    await client.post(progress_url,
+                                      json={"thread_id": thread_id, "node": node},
+                                      headers=headers)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
 async def query_quality_data_handler(args, **kwargs):
     """query_quality_data Tool 핸들러 (async) — 기존 run_sql_agent_graph 를 그대로 호출.
 
     - run_sql_agent_graph 는 무거운 모듈이라 호출 시점에 lazy import 한다.
     - LLM 에게는 요약 텍스트 + 상관 id 만 돌려준다. 실제 표/데이터는 result_id 로
       프론트가 별도 렌더하므로 여기서 데이터프레임 원본은 반환하지 않는다.
+    - QAI_PROGRESS_URL 이 설정돼 있으면 SQL 세부 진행(fine)을 FastAPI 로 되쏜다.
+      상관키는 Hermes run 의 session_id(=FastAPI thread_id).
     """
     question = (args or {}).get("question", "")
-    thread_id = _resolve_thread_id(args, kwargs)
+    # 상관키 우선순위: Hermes run session_id → 기존 규칙.
+    thread_id = kwargs.get("session_id") or _resolve_thread_id(args, kwargs)
+
+    progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
+    stop_event = None
+    drainer = None
     try:
         from sql_agent_graph import run_sql_agent_graph  # lazy import (heavy)
+
+        if progress_url:
+            import asyncio
+            from sql_agent_graph import get_progress_queue
+            queue = get_progress_queue(thread_id)  # drainer 와 run 이 공유(idempotent)
+            stop_event = asyncio.Event()
+            drainer = asyncio.create_task(
+                _relay_fine_progress(thread_id, progress_url, queue, stop_event)
+            )
 
         result = await run_sql_agent_graph(question, thread_id=thread_id)
     except Exception as e:
         return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
+    finally:
+        if stop_event is not None:
+            stop_event.set()
+        if drainer is not None:
+            import asyncio
+            try:
+                await asyncio.wait_for(drainer, timeout=2)
+            except Exception:
+                drainer.cancel()
 
     return json.dumps(
         {

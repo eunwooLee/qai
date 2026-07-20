@@ -190,6 +190,12 @@ app.add_middleware(
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
+# Hermes 백엔드일 때만: SQL 세부 진행(fine) 수신 라우터를 얹는다.
+# (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
+if os.getenv("AGENT_BACKEND", "langgraph").lower() == "hermes":
+    from hermes_bridge.fine_progress import router as _fine_progress_router
+    app.include_router(_fine_progress_router)
+
 load_dotenv()
 
 SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")

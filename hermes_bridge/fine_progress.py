@@ -1,0 +1,86 @@
+"""FastAPI 수신부 — 게이트웨이 플러그인이 보내는 SQL '세부 진행(fine)'을 받는다.
+
+배경:
+    Hermes 게이트웨이(별도 프로세스)에서 quality_plugin 이 sql_agent_graph 를 실행한다.
+    그 내부 세부단계(키워드추출→SQL생성→검증→조회→분석)는 sql_agent_graph 의
+    get_progress_queue(thread_id) 로 흐르지만, 그 큐는 **게이트웨이 프로세스**에만 있어
+    FastAPI 가 직접 못 읽는다(프로세스 벽).
+
+해법(2계층 진행 UI 중 fine):
+    플러그인이 그 큐를 draining 해 이 엔드포인트로 HTTP POST 한다. 상관키는 thread_id
+    (= Hermes run 의 session_id = FastAPI 의 thread_id). 여기서 node→(icon,label) 로
+    매핑해 **프로세스-로컬 큐**에 넣으면, hermes_agent.stream_agent 가 coarse(Hermes Run
+    SSE)와 병합해 프론트로 흘린다. (coarse=툴 경계, fine=이 채널)
+
+주의: sql_agent_graph 를 분해해 하위 툴로 만들면 각 단계가 Hermes tool.started 로 나와
+    이 사이드채널은 불필요해진다(그때 제거). 지금은 SQL 통짜라 필요.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Dict, Optional
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel
+
+# thread_id -> fine 진행 이벤트 큐 (FastAPI 프로세스-로컬; stream_agent 와 같은 이벤트루프)
+_fine_queues: Dict[str, "asyncio.Queue"] = {}
+
+
+def get_fine_queue(thread_id: str) -> "asyncio.Queue":
+    q = _fine_queues.get(thread_id)
+    if q is None:
+        q = asyncio.Queue()
+        _fine_queues[thread_id] = q
+    return q
+
+
+def drop_fine_queue(thread_id: str) -> None:
+    _fine_queues.pop(thread_id, None)
+
+
+# sql_agent_graph 노드명 → (material-symbol 아이콘, 한글 라벨).
+# langgraph_agent.NODE_LABELS 의 SQL 하위집합을 그대로 미러(프론트에서 동일하게 보이도록).
+SQL_NODE_LABELS: Dict[str, tuple] = {
+    "keyword_collector":  ("key",          "키워드 추출 중"),
+    "selector":           ("table_view",   "테이블 선정 중"),
+    "table_validator":    ("fact_check",   "테이블 검증 중"),
+    "selector_retry_all": ("replay",       "테이블 재탐색 중"),
+    "column_selector":    ("view_column",  "컬럼 선정 중"),
+    "generator":          ("code",         "SQL 생성 중"),
+    "validator":          ("rule",         "SQL 검증 중"),
+    "patcher":            ("build_circle", "SQL 수정 중"),
+    "executor":           ("play_circle",  "빅데이터쿼리 실행 중"),
+    "result_evaluator":   ("fact_check",   "결과 평가 중"),
+    "concluder":          ("summarize",    "결과 정리 중"),
+}
+_DEFAULT_STAGE = ("database", "데이터 조회 중")
+
+# 선택적 공유 시크릿(폐쇄망이면 생략 가능). 설정 시 플러그인도 같은 값을 헤더로 보내야 한다.
+_PROGRESS_TOKEN = os.getenv("QAI_PROGRESS_TOKEN", "")
+
+router = APIRouter(prefix="/internal/hermes", tags=["hermes-fine-progress"])
+
+
+class FineProgress(BaseModel):
+    thread_id: str
+    node: Optional[str] = None
+
+
+@router.post("/progress")
+async def fine_progress(
+    body: FineProgress,
+    x_progress_token: Optional[str] = Header(default=None),
+):
+    """게이트웨이 플러그인 → 세부 진행 1건 수신 → 매핑 후 프로세스-로컬 큐에 적재."""
+    if _PROGRESS_TOKEN and x_progress_token != _PROGRESS_TOKEN:
+        raise HTTPException(status_code=401, detail="bad progress token")
+    if not body.node:
+        return {"ok": True}
+    icon, label = SQL_NODE_LABELS.get(body.node, _DEFAULT_STAGE)
+    get_fine_queue(body.thread_id).put_nowait({
+        "event": "stage", "node": body.node, "icon": icon, "label": label, "fine": True,
+    })
+    return {"ok": True}
