@@ -69,5 +69,16 @@ pip install httpx
 
 ## 상태
 - Run API 계약은 실제 gateway(0.18.2)로 실측 확인.
-- 이 컨테이너엔 사내 모델이 없어 end-to-end(실답변)까진 미검증 → qai 환경에서 gateway 띄우고
-  `/hermes/health` → `/hermes/ask` 순으로 확인 필요.
+- FastAPI ↔ Hermes gateway 연동, 한국어 응답까지 end-to-end 확인 완료.
+
+## 트러블슈팅: 한글 응답이 깨져 보임 (Windows PowerShell)
+`Invoke-RestMethod`/`Invoke-WebRequest` (Windows PowerShell 5.1)는 응답 `Content-Type`에
+`charset`이 없으면 UTF-8 대신 ISO-8859-1로 잘못 디코딩해 한글이 mojibake로 보인다
+(실제 바이트는 정상 UTF-8). `/hermes/ask`, `/hermes/health`는 `charset=utf-8`을 명시하는
+`UTF8JSONResponse`를 쓰도록 고쳐 해결했다. 그래도 깨져 보이면 PowerShell 버전을
+`pwsh`(7+)로 바꾸거나, 5.1에서는 아래처럼 응답 바이트를 직접 UTF-8로 디코딩:
+```powershell
+$raw = Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:8001/hermes/ask" `
+  -ContentType "application/json; charset=utf-8" -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+[System.Text.Encoding]::UTF8.GetString($raw.RawContentStream.ToArray()) | ConvertFrom-Json
+```

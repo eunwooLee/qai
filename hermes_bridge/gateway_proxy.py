@@ -30,8 +30,14 @@ from typing import AsyncGenerator, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
+
+# Starlette 기본 JSONResponse 는 "application/json"만 보내고 charset 을 명시하지 않는다.
+# Windows PowerShell 5.1 의 Invoke-RestMethod 는 charset 이 없으면 응답을 ISO-8859-1 로
+# 잘못 디코딩해 한글이 깨진다(mojibake). charset=utf-8 을 명시해 해결한다.
+class UTF8JSONResponse(JSONResponse):
+    media_type = "application/json; charset=utf-8"
 
 HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
 HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
@@ -66,7 +72,7 @@ def _run_body(req: "AskRequest") -> dict:
     return body
 
 
-@router.post("/ask")
+@router.post("/ask", response_class=UTF8JSONResponse)
 async def ask(req: AskRequest):
     """단순 요청/응답 — Hermes run 을 만들고 완료까지 폴링해 최종 답변을 반환한다.
 
@@ -134,7 +140,7 @@ async def ask_stream(req: AskRequest):
     )
 
 
-@router.get("/health")
+@router.get("/health", response_class=UTF8JSONResponse)
 async def health():
     """gateway 연결 상태 점검."""
     try:
