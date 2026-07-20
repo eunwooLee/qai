@@ -80,41 +80,67 @@ GET_LOT_INFO_SCHEMA = {
     },
 }
 
-# ⚠️ 아래 4개는 현재 체크아웃에 함수 미존재 → parameters 는 잠정(placeholder).
+# 실제 qai @tool 시그니처에 맞춘 스키마.
 CPK_PPK_CALCULATION_SCHEMA = {
     "name": "cpk_ppk_calculation",
-    "description": "공정능력지수(CPK/PPK)를 계산한다.",
+    "description": "공정능력지수(CPK/PPK)를 계산한다. 라인/공정/아이템/스텝/기간/LOT타입 등으로 필터링 가능(모두 선택).",
     "parameters": {
         "type": "object",
         "properties": {
-            "lot_id": {"type": "string", "description": "대상 LOT ID."},
-            "item": {"type": "string", "description": "대상 측정 항목."},
+            "step_seq":     {"type": "array", "items": {"type": "string"}, "description": "스텝 시퀀스 목록."},
+            "item_id":      {"type": "array", "items": {"type": "string"}, "description": "측정 항목 ID 목록."},
+            "line_id":      {"type": "array", "items": {"type": "string"}, "description": "라인 ID 목록."},
+            "process_id":   {"type": "array", "items": {"type": "string"}, "description": "공정 ID 목록."},
+            "from_date":    {"type": "string", "description": "조회 시작일 (예: 2026-01-01)."},
+            "to_date":      {"type": "string", "description": "조회 종료일 (예: 2026-03-31)."},
+            "include_edge": {"type": "boolean", "description": "엣지 포함 여부 (기본 true).", "default": True},
+            "split":        {"type": "boolean", "description": "분할 여부 (기본 true).", "default": True},
+            "lot_type":     {"type": "array", "items": {"type": "string"}, "description": "LOT 타입 목록."},
         },
-        "required": ["lot_id"],
+        "required": [],
+    },
+}
+
+SPC_INTEGRATED_SETTING_SCHEMA = {
+    "name": "spc_integrated_setting",
+    "description": "SPC 통합 기준정보(설정)를 조회한다. 라인/공정/공정그룹/SPC등급으로 필터(모두 선택).",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "line_ids":            {"type": "array", "items": {"type": "string"}, "description": "라인 ID 목록."},
+            "process_ids":         {"type": "array", "items": {"type": "string"}, "description": "공정 ID 목록."},
+            "process_group_names": {"type": "array", "items": {"type": "string"}, "description": "공정 그룹명 목록."},
+            "target_spc_grades":   {"type": "array", "items": {"type": "string"}, "description": "대상 SPC 등급 목록."},
+        },
+        "required": [],
     },
 }
 
 SPC_GRADE_ITEM_SCHEMA = {
     "name": "spc_grade_item",
-    "description": "SPC GRADE 항목 정보를 조회한다.",
+    "description": "SPC GRADE 항목 정보를 조회한다. 라인/공정/공정그룹/SPC등급 필터, 관리한계 포함 옵션(모두 선택).",
     "parameters": {
         "type": "object",
         "properties": {
-            "item": {"type": "string", "description": "조회할 항목/기준."},
+            "line_ids":            {"type": "array", "items": {"type": "string"}, "description": "라인 ID 목록."},
+            "process_ids":         {"type": "array", "items": {"type": "string"}, "description": "공정 ID 목록."},
+            "process_group_names": {"type": "array", "items": {"type": "string"}, "description": "공정 그룹명 목록."},
+            "target_spc_grades":   {"type": "array", "items": {"type": "string"}, "description": "대상 SPC 등급 목록."},
+            "include_control_limit": {"type": "boolean", "description": "관리한계(control limit) 포함 여부 (기본 false).", "default": False},
         },
-        "required": ["item"],
+        "required": [],
     },
 }
 
 AUDIT_ALARM_SCHEMA = {
     "name": "audit_alarm",
-    "description": "설비 알람(감사/이상) 이력을 조회한다.",
+    "description": "설비 Alarm/알람의 전체 Raw Data 또는 요약 정보를 조회한다.",
     "parameters": {
         "type": "object",
         "properties": {
-            "equipment": {"type": "string", "description": "설비 ID/이름."},
-            "period": {"type": "string", "description": "조회 기간(예: '최근 7일')."},
+            "EQPIP":     {"type": "string", "description": "설비 ID (EQP ID)."},
+            "DATA_TYPE": {"type": "string", "description": "데이터 유형 (예: raw=전체 원자료, summary=요약)."},
         },
-        "required": [],
+        "required": ["EQPIP", "DATA_TYPE"],
     },
 }

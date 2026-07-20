@@ -18,6 +18,7 @@ provides:
     - query_quality_data      # 핵심: run_sql_agent_graph 래핑(async)
     - search_quality_documents # RAG
     - get_lot_info
-    - cpk_ppk_calculation     # ⚠️ 함수 미존재(스캐폴드)
-    - spc_grade_item          # ⚠️ 함수 미존재(스캐폴드)
-    - audit_alarm             # ⚠️ 함수 미존재(스캐폴드)
+    - cpk_ppk_calculation
+    - spc_grade_item
+    - spc_integrated_setting
+    - audit_alarm

@@ -189,6 +189,12 @@ async def spc_grade_item_handler(args, **kwargs):
     )
 
 
+async def spc_integrated_setting_handler(args, **kwargs):
+    return await _safe_invoke_langchain_tool(
+        "qai_tools.spc_integrated_setting", "get_spc_integrated_setting_tool", args or {}
+    )
+
+
 async def audit_alarm_handler(args, **kwargs):
     return await _safe_invoke_langchain_tool(
         "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {}

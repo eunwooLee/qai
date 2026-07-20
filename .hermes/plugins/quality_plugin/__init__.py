@@ -68,6 +68,13 @@ def register(ctx: Any) -> None:
         is_async=True,
     )
     ctx.register_tool(
+        name="spc_integrated_setting",
+        toolset="quality",
+        schema=S.SPC_INTEGRATED_SETTING_SCHEMA,
+        handler=T.spc_integrated_setting_handler,
+        is_async=True,
+    )
+    ctx.register_tool(
         name="audit_alarm",
         toolset="quality",
         schema=S.AUDIT_ALARM_SCHEMA,
