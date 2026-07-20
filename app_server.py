@@ -38,6 +38,13 @@ from qai_store import (
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
+# ── Agent 백엔드 스왑(가역적) ────────────────────────────────────────────────
+# AGENT_BACKEND=hermes 이면 stream_agent 를 Hermes 게이트웨이 기반 드롭인으로 교체한다.
+# 계약(async generator: stage/done)이 동일하므로 producer/thread저장/reconnect/프론트는
+# 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
+if os.getenv("AGENT_BACKEND", "langgraph").lower() == "hermes":
+    from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
+    print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes gateway")
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
