@@ -42,6 +42,9 @@ from langgraph_agent import run_agent, stream_agent
 # AGENT_BACKEND=hermes 이면 stream_agent 를 Hermes 게이트웨이 기반 드롭인으로 교체한다.
 # 계약(async generator: stage/done)이 동일하므로 producer/thread저장/reconnect/프론트는
 # 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
+# 아래 load_dotenv() 는 이 시점에 .env(AGENT_BACKEND/HERMES_*)가 확실히 로드되도록
+# 명시 호출한다(멱등). 하단 189줄의 load_dotenv() 보다 먼저 필요하기 때문.
+load_dotenv()
 if os.getenv("AGENT_BACKEND", "langgraph").lower() == "hermes":
     from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
     print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes gateway")
