@@ -34,6 +34,15 @@ model:
   default: openai/gpt-oss          # qai 의 LLM_MODEL_GPT_OSS 값. (URL 경로의 -120b 는 엔드포인트 라우팅)
   provider: custom:gpt-oss
   # GaussO4.1 로 교체 시: default: GaussO4.1 / provider: custom:gausso4
+  # model.extra_headers: auxiliary(title 생성 등) 클라이언트는 custom_providers 의
+  #   extra_headers 를 안 읽고 model.extra_headers/default_headers 만 읽는다
+  #   (_apply_user_default_headers). 사내 게이트웨이 인증(x-dep-ticket)을 aux 호출에도
+  #   실어보내려면 여기에도 같은 헤더를 둔다.
+  extra_headers:
+    x-dep-ticket: ${CREDENTIAL_KEY}
+    Send-System-Name: ${SEND_SYSTEM_NAME}
+    User-Id: ${USER_ID}
+    User-Type: ${USER_ID}
 
 # ── Auxiliary(보조) 모델 — 세션 제목생성/컨텍스트압축 등 뒷일 ─────────────────
 # 미설정 시 기본값이 외부 HTTPS(OpenRouter 등)로 나가려다 폐쇄망에서
