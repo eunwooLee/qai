@@ -35,6 +35,18 @@ model:
   provider: custom:gpt-oss
   # GaussO4.1 로 교체 시: default: GaussO4.1 / provider: custom:gausso4
 
+# ── Auxiliary(보조) 모델 — 세션 제목생성/컨텍스트압축 등 뒷일 ─────────────────
+# 미설정 시 기본값이 외부 HTTPS(OpenRouter 등)로 나가려다 폐쇄망에서
+# "CERTIFICATE_VERIFY_FAILED" 로 실패한다(본 기능엔 무해하나, 외부 호출 시도 자체를
+# 없애기 위해 메인과 동일한 사내 provider 로 고정한다).
+# provider 를 custom_providers 항목과 같은 base_url 로 resolve 시키면
+# extra_headers(x-dep-ticket 등) 인증도 base_url 매칭으로 자동 적용된다(검증 완료).
+auxiliary:
+  title_generation:
+    provider: custom:gpt-oss
+    model: openai/gpt-oss
+    language: ko            # 세션 제목도 한국어로
+
 # ── 툴 잠금(폐쇄망/표면 최소화) ──────────────────────────────────────────
 # platform_toolsets 는 '내장(built-in) 툴셋'의 allowlist. 여기 있는 것만 활성.
 # 외부로 나가는/불필요한 내장 툴은 목록에서 빼서 전부 비활성화한다.
