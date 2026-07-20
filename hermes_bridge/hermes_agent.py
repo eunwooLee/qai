@@ -82,10 +82,15 @@ def _parse_sse_data(block: str) -> Optional[dict]:
 
 
 def _done(answer: str, *, label: str, detail: str, model: Optional[str],
-          last_node: Optional[str], usage: Optional[dict] = None) -> dict:
+          last_node: Optional[str], usage: Optional[dict] = None,
+          reasoning: Optional[list] = None) -> dict:
     payload = {"status": {"label": label, "detail": detail[:200], "model": model or "gpt-oss"}}
     if usage:
         payload["usage"] = usage
+    # 추론 누적본을 payload 에 실으면 app_server 가 메시지에 그대로 저장한다
+    # → 새로고침/재접속 후에도 '추론 과정' 패널이 남는다(영속).
+    if reasoning:
+        payload["reasoning"] = reasoning
     return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
 
 
@@ -105,6 +110,7 @@ async def stream_agent(
     answer = ""
     usage: dict = {}
     errored: Optional[str] = None
+    reasoning_parts: List[str] = []   # 추론 텍스트 누적(패널 영속용)
 
     try:
         async with httpx.AsyncClient(timeout=None) as client:
@@ -144,8 +150,15 @@ async def stream_agent(
                             last_node = tool or last_node
                             yield {"event": "stage", "node": tool, "icon": icon, "label": label}
                         elif etype == "reasoning.available":
+                            text = (evt.get("text") or "").strip()
+                            # 진행 pill 은 '추론 중' 으로 갱신하고,
+                            # 실제 추론 본문은 별도 reasoning 이벤트로 흘려 패널에 쌓는다.
                             yield {"event": "stage", "node": "agent",
                                    "icon": _REASON_STAGE[0], "label": _REASON_STAGE[1]}
+                            if text:
+                                reasoning_parts.append(text)
+                                yield {"event": "reasoning",
+                                       "index": len(reasoning_parts) - 1, "text": text}
                         elif etype == "run.completed":
                             answer = evt.get("output", "") or answer
                             usage = evt.get("usage", {}) or usage
@@ -165,4 +178,5 @@ async def stream_agent(
 
     answer = answer or "분석 완료"
     yield _done(answer, label="Q:AI · Hermes", detail=answer,
-                model=model, last_node=last_node, usage=usage)
+                model=model, last_node=last_node, usage=usage,
+                reasoning=reasoning_parts or None)

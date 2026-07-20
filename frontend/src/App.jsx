@@ -2373,6 +2373,33 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
   );
 }
 
+// Hermes 추론 과정 패널 — 접이식.
+//  live=true: 스트리밍 중(진행 중 표시, 기본 펼침)
+//  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
+function ReasoningPanel({ parts, live = false }) {
+  const [open, setOpen] = useState(live);
+  if (!parts || (Array.isArray(parts) && parts.length === 0)) return null;
+  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts);
+  if (!text.trim()) return null;
+  return (
+    <div className={`reasoning-panel ${live ? "reasoning-panel--live" : ""}`}>
+      <button type="button" className="reasoning-toggle" onClick={() => setOpen((o) => !o)}>
+        <span className="material-symbols-outlined reasoning-caret">
+          {open ? "expand_more" : "chevron_right"}
+        </span>
+        <span className="material-symbols-outlined reasoning-icon">psychology</span>
+        <span className="reasoning-title">{live ? "추론 중…" : "추론 과정"}</span>
+        <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
+      </button>
+      {open ? (
+        <div className="reasoning-body">
+          <MarkdownContent content={text} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AssistantMessage({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
@@ -2383,6 +2410,7 @@ function AssistantMessage({ message, token }) {
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
+      {payload.reasoning?.length ? <ReasoningPanel parts={payload.reasoning} /> : null}
       {showRawContent ? (
         <MarkdownContent content={message.content} style={{ padding: "4px 16px 8px" }} />
       ) : null}
@@ -2816,6 +2844,13 @@ export default function App() {
               ...prev,
               [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
+          } else if (evt.event === "reasoning") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              const parts = cur.reasoning ? [...cur.reasoning] : [];
+              if (evt.text) parts.push(evt.text);
+              return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+            });
           } else if (evt.event === "done") {
             setSession((prev) => ({
               ...prev,
@@ -2876,6 +2911,7 @@ export default function App() {
   const isStreaming = !!activeStreaming;
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
+  const pendingReasoning = activeStreaming?.reasoning ?? null;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3016,6 +3052,13 @@ if (activeThread) {
                           ...prev,
                           [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
                         }));
+                      } else if (evt.event === "reasoning") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          const parts = cur.reasoning ? [...cur.reasoning] : [];
+                          if (evt.text) parts.push(evt.text);
+                          return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+                        });
                       } else if (evt.event === "done") {
                         // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
                         setSession((prev) => ({
@@ -3302,6 +3345,13 @@ const deleteThread = async (threadId) => {
               ...prev,
               [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
+          } else if (evt.event === "reasoning") {
+            setStreamingByThread(prev => {
+              const cur = prev[threadId] || {};
+              const parts = cur.reasoning ? [...cur.reasoning] : [];
+              if (evt.text) parts.push(evt.text);
+              return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+            });
           } else if (evt.event === "done") {
             sawDone = true;
             setSession(prev => ({
@@ -3680,6 +3730,7 @@ const deleteThread = async (threadId) => {
                 </div>
               ) : null}
               {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
             </div>
           </main>
 

@@ -74,7 +74,8 @@ class _StreamSession:
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
-        if event.get("event") == "stage":
+        # stage/reasoning 은 재접속(late-join) 시 replay 되도록 버퍼링한다.
+        if event.get("event") in ("stage", "reasoning"):
             self._stage_events.append(event)
         for q in self._waiters:
             q.put_nowait(event)
@@ -488,6 +489,8 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield ": ping\n\n"
         elif event["event"] == "stage":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "reasoning":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "done":
             final = {
                 "event": "done",
@@ -528,6 +531,8 @@ async def post_message_stream(
         try:
             async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
                 if event["event"] == "stage":
+                    stream_session.put(event)
+                elif event["event"] == "reasoning":
                     stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"

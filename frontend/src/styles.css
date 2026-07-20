@@ -3894,3 +3894,54 @@ tbody tr:last-child td {
     justify-content: flex-end;
   }
 }
+
+/* ── Hermes 추론 과정 패널 (접이식) ───────────────────────────────────────── */
+.reasoning-panel {
+  margin: 6px 16px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface-soft);
+  overflow: hidden;
+}
+.reasoning-panel--live {
+  border-style: dashed;
+  border-color: var(--primary-soft);
+  background: var(--surface-mid);
+}
+.reasoning-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+}
+.reasoning-toggle:hover { color: var(--text); }
+.reasoning-caret,
+.reasoning-icon { font-size: 18px; line-height: 1; }
+.reasoning-icon { color: var(--primary); }
+.reasoning-title { flex: 0 0 auto; }
+.reasoning-hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.reasoning-body {
+  padding: 4px 14px 12px 36px;
+  border-top: 1px solid var(--outline);
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.reasoning-panel--live .reasoning-body { max-height: 220px; }
