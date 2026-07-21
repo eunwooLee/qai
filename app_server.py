@@ -497,6 +497,8 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "reasoning":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "token":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "done":
             final = {
                 "event": "done",
@@ -539,6 +541,8 @@ async def post_message_stream(
                 if event["event"] == "stage":
                     stream_session.put(event)
                 elif event["event"] == "reasoning":
+                    stream_session.put(event)
+                elif event["event"] == "token":
                     stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"

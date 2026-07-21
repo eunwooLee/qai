@@ -154,7 +154,7 @@ async def stream_agent(
         body["session_id"] = thread_id
 
     # 코루틴 간 공유 상태(제너레이터 본체 ↔ coarse 태스크).
-    state = {"answer": "", "usage": {}, "errored": None}
+    state = {"answer": "", "answer_stream": "", "usage": {}, "errored": None}
     reasoning_parts: List[str] = []
     artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
     last_node_box = {"v": None}
@@ -199,8 +199,18 @@ async def stream_agent(
                                     last_node_box["v"] = tool or last_node_box["v"]
                                     await merged.put({"event": "stage", "node": tool,
                                                       "icon": icon, "label": label})
+                                elif etype == "message.delta":
+                                    # 답변 토큰(한 글자~단어씩) — 실시간 스트리밍용.
+                                    # 프론트가 자라나는 답변으로 렌더 → 터미널 같은 속도감.
+                                    delta = evt.get("delta")
+                                    if delta:
+                                        state["answer_stream"] += delta
+                                        await merged.put({"event": "token", "delta": delta})
                                 elif etype == "reasoning.available":
                                     text = (evt.get("text") or "").strip()
+                                    # 진단: 실제로 뭐가 오는지(길이/미리보기) — 추론 미표시 원인 규명용.
+                                    print(f"[hermes_agent] reasoning.available len={len(text)} "
+                                          f"preview={text[:60]!r}", flush=True)
                                     await merged.put({"event": "stage", "node": "agent",
                                                       "icon": _REASON_STAGE[0], "label": _REASON_STAGE[1]})
                                     if text:
@@ -269,7 +279,8 @@ async def stream_agent(
                     detail=str(state["errored"]), model=model, last_node=last_node_box["v"])
         return
 
-    answer = state["answer"] or "분석 완료"
+    # run.completed 의 output 이 정답. 비었으면 스트리밍으로 모은 토큰으로 폴백.
+    answer = state["answer"] or state["answer_stream"] or "분석 완료"
     reasoning_final = _dedup_reasoning(reasoning_parts, answer)
     # 상태줄 문구(짧게) — 답변 본문 아님. 카드가 있으면 "데이터 응답", 아니면 "일반 응답".
     status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"

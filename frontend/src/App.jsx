@@ -2851,6 +2851,11 @@ export default function App() {
               if (evt.text) parts.push(evt.text);
               return { ...prev, [threadId]: { ...cur, reasoning: parts } };
             });
+          } else if (evt.event === "token") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
           } else if (evt.event === "done") {
             setSession((prev) => ({
               ...prev,
@@ -2912,6 +2917,7 @@ export default function App() {
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
+  const pendingAnswer = activeStreaming?.answer ?? "";
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3058,6 +3064,11 @@ if (activeThread) {
                           const parts = cur.reasoning ? [...cur.reasoning] : [];
                           if (evt.text) parts.push(evt.text);
                           return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+                        });
+                      } else if (evt.event === "token") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
                         });
                       } else if (evt.event === "done") {
                         // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
@@ -3351,6 +3362,11 @@ const deleteThread = async (threadId) => {
               const parts = cur.reasoning ? [...cur.reasoning] : [];
               if (evt.text) parts.push(evt.text);
               return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+            });
+          } else if (evt.event === "token") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
           } else if (evt.event === "done") {
             sawDone = true;
@@ -3729,8 +3745,14 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
-              {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
               {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
+              {pendingAnswer ? (
+                <article className="assistant-message">
+                  <MarkdownContent content={pendingAnswer} style={{ padding: "4px 16px 8px" }} />
+                </article>
+              ) : (
+                pendingStage ? <PendingMessage stage={pendingStage} /> : null
+              )}
             </div>
           </main>
 
