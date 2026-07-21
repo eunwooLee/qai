@@ -114,5 +114,46 @@ Hermes gateway 는 안 꺼도 무관(FastAPI 가 안 부름).
 
 문제 생기면: 어느 창의 로그에 에러가 찍혔는지 + 몇 번 체크리스트에서 멈췄는지 알려주면 원인 좁혀서 확인.
 
-## 5) 참고 문서
+## 5) 실시간 추론 스트리밍 (선택 기능 · 몽키패치 · 언제든 제거 가능) ⚠️
+
+**무엇**: 모델의 진짜 사고과정(chain-of-thought)을 답변 생성 전/중에 "추론 과정" 패널에
+실시간으로 흘려보낸다(CLI `hermes chat` 의 Reasoning 박스와 동일한 내용).
+
+**왜 몽키패치인가**: gpt-oss 의 추론(reasoning_content)은 Hermes Run API(/v1/runs) 이벤트
+스트림으로 **원래 안 나온다**(게이트웨이가 reasoning 콜백을 run SSE 에 안 걸음 — hermes
+0.18.2 소스로 확인). 설정으로 켤 수 있는 옵션도 없다. 그래서 게이트웨이 내부 함수 2개를
+런타임에 **감싸서**(원본 수정 없이) reasoning 델타를 run SSE 로 흘린다.
+
+**구성 (전부 우리 레포 안, site-packages 미수정)**:
+```
+.hermes/plugins/quality_plugin/reasoning_stream_patch.py   ← 몽키패치 본체(게이트웨이 프로세스)
+.hermes/plugins/quality_plugin/__init__.py  register()     → reasoning_stream_patch.apply() 호출
+hermes_bridge/hermes_agent.py                              ← reasoning.delta 수신 → 패널 누적
+frontend/src/App.jsx (ReasoningPanel)                      ← 실시간 렌더(이미 있음)
+```
+데이터 흐름:
+```
+모델 CoT 델타 → agent._fire_reasoning_delta → agent.reasoning_callback(패치가 주입)
+   → run SSE {"event":"reasoning.delta","text":...} → hermes_agent 가 {event:reasoning,delta}
+   → React "추론 과정" 패널에 실시간 누적, done 시 payload.reasoning 로 영속
+```
+
+**켜고 끄기**:
+- 켜짐: `quality_plugin` 이 로드되면(=플러그인 enabled) 게이트웨이에서 자동 적용.
+  게이트웨이 로그에 `[quality_plugin] reasoning_stream_patch 적용 …` 이 뜨면 ON.
+- **끄기(제거)**: `quality_plugin/__init__.py` 의 `reasoning_stream_patch.apply()` 호출
+  한 줄(try 블록)만 지우면 끝. (또는 `reasoning_stream_patch.py` 파일 삭제) → 즉시 원복,
+  나머지 기능(툴/진행표시/카드)엔 영향 없음.
+
+**⚠️ 업그레이드 주의**: Hermes 내부 API(`APIServerAdapter._make_run_event_callback` /
+`_create_agent` / `self._run_streams` / `agent.reasoning_callback`)에 의존한다.
+hermes-agent 버전을 올리면 이 심볼이 바뀔 수 있다. 모든 접근을 방어적으로 감쌌으므로
+**패치가 안 먹어도 게이트웨이는 정상 동작**(실시간 추론만 사라짐). 버전 업 후엔
+`reasoning_stream_patch.py` 상단에 적힌 의존 심볼이 유효한지 재확인할 것. 상세는 그 파일
+docstring 참고.
+
+**한계**: 이건 "실시간 표시"용이다. reasoning 은 답변과 별개 채널이라, 모델이 추론을 많이
+안 하면(간단한 질문) 패널이 짧거나 빌 수 있다 — 정상이다.
+
+## 6) 참고 문서
 - `README_gateway.md` — Hermes Run API 원본 계약(실측) + Windows PowerShell 한글 인코딩 이슈.

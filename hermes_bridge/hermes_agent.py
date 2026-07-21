@@ -154,7 +154,7 @@ async def stream_agent(
         body["session_id"] = thread_id
 
     # 코루틴 간 공유 상태(제너레이터 본체 ↔ coarse 태스크).
-    state = {"answer": "", "answer_stream": "", "usage": {}, "errored": None}
+    state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
     reasoning_parts: List[str] = []
     artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
     last_node_box = {"v": None}
@@ -206,17 +206,18 @@ async def stream_agent(
                                     if delta:
                                         state["answer_stream"] += delta
                                         await merged.put({"event": "token", "delta": delta})
+                                elif etype == "reasoning.delta":
+                                    # 진짜 추론(chain-of-thought) 델타 — reasoning_stream_patch 가
+                                    # 게이트웨이에서 흘려준다. 실시간으로 패널에 누적.
+                                    delta = evt.get("text") or ""
+                                    if delta:
+                                        state["reasoning_stream"] += delta
+                                        await merged.put({"event": "reasoning", "delta": delta})
                                 elif etype == "reasoning.available":
-                                    text = (evt.get("text") or "").strip()
-                                    # 진단: 실제로 뭐가 오는지(길이/미리보기) — 추론 미표시 원인 규명용.
-                                    print(f"[hermes_agent] reasoning.available len={len(text)} "
-                                          f"preview={text[:60]!r}", flush=True)
+                                    # 이건 '보이는 content'(주로 최종 답변)라 패널 본문으론 안 쓴다
+                                    # (진짜 추론은 reasoning.delta). 진행 pill 만 '추론 중' 으로.
                                     await merged.put({"event": "stage", "node": "agent",
                                                       "icon": _REASON_STAGE[0], "label": _REASON_STAGE[1]})
-                                    if text:
-                                        reasoning_parts.append(text)
-                                        await merged.put({"event": "reasoning",
-                                                          "index": len(reasoning_parts) - 1, "text": text})
                                 elif etype == "run.completed":
                                     state["answer"] = evt.get("output", "") or state["answer"]
                                     state["usage"] = evt.get("usage", {}) or state["usage"]
@@ -281,9 +282,15 @@ async def stream_agent(
 
     # run.completed 의 output 이 정답. 비었으면 스트리밍으로 모은 토큰으로 폴백.
     answer = state["answer"] or state["answer_stream"] or "분석 완료"
-    reasoning_final = _dedup_reasoning(reasoning_parts, answer)
+    # 추론 패널 영속본: reasoning.delta 로 실시간 누적한 진짜 CoT.
+    # (구식 reasoning.available 누적본이 있으면 폴백으로만 사용 — 답변 중복분은 제거)
+    reasoning_final = None
+    if state["reasoning_stream"].strip():
+        reasoning_final = [state["reasoning_stream"]]
+    elif reasoning_parts:
+        reasoning_final = _dedup_reasoning(reasoning_parts, answer) or None
     # 상태줄 문구(짧게) — 답변 본문 아님. 카드가 있으면 "데이터 응답", 아니면 "일반 응답".
     status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"
     yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
-                reasoning=reasoning_final or None, artifacts=artifacts)
+                reasoning=reasoning_final, artifacts=artifacts)

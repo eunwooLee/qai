@@ -18,6 +18,15 @@ from . import tools as T
 
 
 def register(ctx: Any) -> None:
+    # (선택 기능·제거 가능) 게이트웨이에 실시간 추론 스트리밍 몽키패치를 적용.
+    # 게이트웨이 프로세스에서만 먹고(그 외엔 안전 스킵), 실패해도 툴 등록엔 영향 없음.
+    # 빼려면 이 try 블록만 지우면 됨. 자세한 내용: reasoning_stream_patch.py
+    try:
+        from . import reasoning_stream_patch
+        reasoning_stream_patch.apply()
+    except Exception:
+        pass
+
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",

@@ -2847,9 +2847,8 @@ export default function App() {
           } else if (evt.event === "reasoning") {
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
-              const parts = cur.reasoning ? [...cur.reasoning] : [];
-              if (evt.text) parts.push(evt.text);
-              return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
+              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
             });
           } else if (evt.event === "token") {
             setStreamingByThread((prev) => {
@@ -3061,9 +3060,8 @@ if (activeThread) {
                       } else if (evt.event === "reasoning") {
                         setStreamingByThread((prev) => {
                           const cur = prev[threadId] || {};
-                          const parts = cur.reasoning ? [...cur.reasoning] : [];
-                          if (evt.text) parts.push(evt.text);
-                          return { ...prev, [threadId]: { ...cur, reasoning: parts } };
+                          const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
+                          return { ...prev, [threadId]: { ...cur, reasoning: acc } };
                         });
                       } else if (evt.event === "token") {
                         setStreamingByThread((prev) => {
