@@ -255,6 +255,8 @@ async def stream_agent(
                         from hermes_bridge.fine_progress import drop_fine_queue, pop_artifacts
                         artifacts = pop_artifacts(thread_id)  # drop 전에 회수(드롭이 함께 지움)
                         drop_fine_queue(thread_id)
+                        print(f"[hermes_agent] done thread={thread_id} "
+                              f"artifact_keys={sorted(artifacts.keys())}", flush=True)
                     except Exception:
                         pass
     except httpx.HTTPError as e:
