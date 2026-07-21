@@ -104,15 +104,16 @@ def _done(answer: str, *, label: str, detail: str, model: Optional[str],
     # → 새로고침/재접속 후에도 '추론 과정' 패널이 남는다(영속).
     if reasoning:
         payload["reasoning"] = reasoning
-    # 툴이 되쏜 답변 카드 재료(sql/result_id/keywords) → langgraph 경로와 동일한
-    # payload 키로 실어 기존 SqlCard/TablesCard/InsightCard 가 그대로 뜨게 한다.
-    # (프론트는 insights/sql/result_id 가 있으면 카드 그룹을, 없으면 본문 마크다운을 렌더)
+    # 답변은 **항상** insights 로 싣는다 → 기존 InsightCard(마크다운 카드)에 담긴다.
+    # langgraph 의 모든 노드(일반응답·SQL·에러)가 insights=[answer] 를 넣는 것과 동일.
+    # (insights 가 있으면 프론트가 answer-group 카드를 렌더 → 인사말/일반답변도 카드로 뜸)
+    if answer:
+        payload["insights"] = [answer]
+    # SQL 툴이 되쏜 카드 재료가 있으면 SqlCard/TablesCard 재료도 함께.
     if artifacts:
         for k in ("sql", "result_id", "keywords", "log_file_path"):
             if artifacts.get(k):
                 payload[k] = artifacts[k]
-        if answer and (payload.get("sql") or payload.get("result_id")):
-            payload.setdefault("insights", [answer])
     return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
 
 
