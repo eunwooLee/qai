@@ -94,7 +94,10 @@ def _parse_sse_data(block: str) -> Optional[dict]:
 def _done(answer: str, *, label: str, detail: str, model: Optional[str],
           last_node: Optional[str], usage: Optional[dict] = None,
           reasoning: Optional[list] = None, artifacts: Optional[dict] = None) -> dict:
-    payload = {"status": {"label": label, "detail": detail[:200], "model": model or "gpt-oss"}}
+    # detail 은 상태줄(AssistantStatus)에 그대로 뜨는 **짧은 문구**다. 답변 본문을 넣으면
+    # 안 된다(답변은 message.content / insights 로 렌더된다). 안전하게 한 줄·길이 제한.
+    detail_line = (detail or "").splitlines()[0][:80] if detail else ""
+    payload = {"status": {"label": label, "detail": detail_line, "model": model or "gpt-oss"}}
     if usage:
         payload["usage"] = usage
     # 추론 누적본을 payload 에 실으면 app_server 가 메시지에 그대로 저장한다
@@ -264,6 +267,8 @@ async def stream_agent(
 
     answer = state["answer"] or "분석 완료"
     reasoning_final = _dedup_reasoning(reasoning_parts, answer)
-    yield _done(answer, label="Q:AI · Hermes", detail=answer,
+    # 상태줄 문구(짧게) — 답변 본문 아님. 카드가 있으면 "데이터 응답", 아니면 "일반 응답".
+    status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"
+    yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
                 reasoning=reasoning_final or None, artifacts=artifacts)
