@@ -141,6 +141,28 @@ async def query_quality_data_handler(args, **kwargs):
             except Exception:
                 drainer.cancel()
 
+    # 답변 카드 재료(sql/result_id/keywords)를 FastAPI 로 되쏜다 → done payload 에 병합돼
+    # 기존 SqlCard/TablesCard/InsightCard 가 langgraph 경로와 동일하게 뜬다.
+    if progress_url:
+        try:
+            import httpx
+            headers = {}
+            tok = os.getenv("QAI_PROGRESS_TOKEN", "")
+            if tok:
+                headers["X-Progress-Token"] = tok
+            artifact = {
+                "sql": result.get("final_sql"),
+                "result_id": result.get("result_id"),
+                "keywords": result.get("keywords"),
+                "log_file_path": str(result.get("log_file_path") or ""),
+            }
+            async with httpx.AsyncClient(timeout=3) as client:
+                await client.post(progress_url,
+                                  json={"thread_id": thread_id, "artifact": artifact},
+                                  headers=headers)
+        except Exception:
+            pass  # 카드 전달 실패해도 본 답변에는 영향 없음
+
     return json.dumps(
         {
             "thread_id": thread_id,  # 프론트가 이 키로 진행 SSE 를 매칭

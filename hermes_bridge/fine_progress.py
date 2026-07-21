@@ -28,6 +28,15 @@ from pydantic import BaseModel
 # thread_id -> fine 진행 이벤트 큐 (FastAPI 프로세스-로컬; stream_agent 와 같은 이벤트루프)
 _fine_queues: Dict[str, "asyncio.Queue"] = {}
 
+# thread_id -> 답변 카드용 아티팩트(sql/result_id/keywords 등).
+# 툴 결과물은 게이트웨이 프로세스에 갇혀 있으므로, 플러그인이 완료 시 여기로 되쏘고
+# stream_agent 가 done payload 에 병합한다 → 기존 SqlCard/TablesCard/InsightCard 가 그대로 뜬다.
+_artifacts: Dict[str, dict] = {}
+
+
+def pop_artifacts(thread_id: str) -> dict:
+    return _artifacts.pop(thread_id, {})
+
 
 def get_fine_queue(thread_id: str) -> "asyncio.Queue":
     q = _fine_queues.get(thread_id)
@@ -39,6 +48,7 @@ def get_fine_queue(thread_id: str) -> "asyncio.Queue":
 
 def drop_fine_queue(thread_id: str) -> None:
     _fine_queues.pop(thread_id, None)
+    _artifacts.pop(thread_id, None)   # 비정상 종료 시 잔여물 누수 방지
 
 
 # sql_agent_graph 노드명 → (material-symbol 아이콘, 한글 라벨).
@@ -67,6 +77,7 @@ router = APIRouter(prefix="/internal/hermes", tags=["hermes-fine-progress"])
 class FineProgress(BaseModel):
     thread_id: str
     node: Optional[str] = None
+    artifact: Optional[dict] = None   # 완료 시 1회: {"sql","result_id","keywords",...}
 
 
 @router.post("/progress")
@@ -74,13 +85,19 @@ async def fine_progress(
     body: FineProgress,
     x_progress_token: Optional[str] = Header(default=None),
 ):
-    """게이트웨이 플러그인 → 세부 진행 1건 수신 → 매핑 후 프로세스-로컬 큐에 적재."""
+    """게이트웨이 플러그인 → 세부 진행/아티팩트 수신.
+
+    - node: 진행 1건 → (icon,label) 매핑 후 프로세스-로컬 큐에 적재(stream_agent 가 병합).
+    - artifact: 답변 카드 재료(sql/result_id 등) → 보관했다가 done payload 에 병합.
+    """
     if _PROGRESS_TOKEN and x_progress_token != _PROGRESS_TOKEN:
         raise HTTPException(status_code=401, detail="bad progress token")
-    if not body.node:
-        return {"ok": True}
-    icon, label = SQL_NODE_LABELS.get(body.node, _DEFAULT_STAGE)
-    get_fine_queue(body.thread_id).put_nowait({
-        "event": "stage", "node": body.node, "icon": icon, "label": label, "fine": True,
-    })
+    if body.artifact:
+        cur = _artifacts.setdefault(body.thread_id, {})
+        cur.update({k: v for k, v in body.artifact.items() if v not in (None, "", [], {})})
+    if body.node:
+        icon, label = SQL_NODE_LABELS.get(body.node, _DEFAULT_STAGE)
+        get_fine_queue(body.thread_id).put_nowait({
+            "event": "stage", "node": body.node, "icon": icon, "label": label, "fine": True,
+        })
     return {"ok": True}

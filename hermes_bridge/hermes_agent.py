@@ -93,7 +93,7 @@ def _parse_sse_data(block: str) -> Optional[dict]:
 
 def _done(answer: str, *, label: str, detail: str, model: Optional[str],
           last_node: Optional[str], usage: Optional[dict] = None,
-          reasoning: Optional[list] = None) -> dict:
+          reasoning: Optional[list] = None, artifacts: Optional[dict] = None) -> dict:
     payload = {"status": {"label": label, "detail": detail[:200], "model": model or "gpt-oss"}}
     if usage:
         payload["usage"] = usage
@@ -101,7 +101,35 @@ def _done(answer: str, *, label: str, detail: str, model: Optional[str],
     # → 새로고침/재접속 후에도 '추론 과정' 패널이 남는다(영속).
     if reasoning:
         payload["reasoning"] = reasoning
+    # 툴이 되쏜 답변 카드 재료(sql/result_id/keywords) → langgraph 경로와 동일한
+    # payload 키로 실어 기존 SqlCard/TablesCard/InsightCard 가 그대로 뜨게 한다.
+    # (프론트는 insights/sql/result_id 가 있으면 카드 그룹을, 없으면 본문 마크다운을 렌더)
+    if artifacts:
+        for k in ("sql", "result_id", "keywords", "log_file_path"):
+            if artifacts.get(k):
+                payload[k] = artifacts[k]
+        if answer and (payload.get("sql") or payload.get("result_id")):
+            payload.setdefault("insights", [answer])
     return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
+
+
+def _dedup_reasoning(parts: List[str], answer: str) -> List[str]:
+    """최종 답변과 중복인 '추론' 조각 제거.
+
+    Hermes(conversation_loop)는 reasoning.available 을 content 가 있는 **모든** assistant
+    메시지에 대해 발화한다 — 최종 답변 텍스트도 500자 컷으로 한 번 더 온다. 그대로 두면
+    추론 패널에 답변이 복제되어 보이므로, 답변의 앞부분과 일치하는 조각은 걷어낸다.
+    """
+    if not parts:
+        return parts
+    a = (answer or "").strip()
+    out = []
+    for p in parts:
+        ps = (p or "").strip()
+        if ps and a and (a.startswith(ps[:400]) or ps.startswith(a[:400])):
+            continue  # 답변 중복분
+        out.append(p)
+    return out
 
 
 async def stream_agent(
@@ -123,6 +151,7 @@ async def stream_agent(
     # 코루틴 간 공유 상태(제너레이터 본체 ↔ coarse 태스크).
     state = {"answer": "", "usage": {}, "errored": None}
     reasoning_parts: List[str] = []
+    artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
     last_node_box = {"v": None}
     _SENTINEL = object()
 
@@ -218,7 +247,8 @@ async def stream_agent(
                 await asyncio.gather(coarse_task, fine_task, return_exceptions=True)
                 if thread_id:
                     try:
-                        from hermes_bridge.fine_progress import drop_fine_queue
+                        from hermes_bridge.fine_progress import drop_fine_queue, pop_artifacts
+                        artifacts = pop_artifacts(thread_id)  # drop 전에 회수(드롭이 함께 지움)
                         drop_fine_queue(thread_id)
                     except Exception:
                         pass
@@ -233,6 +263,7 @@ async def stream_agent(
         return
 
     answer = state["answer"] or "분석 완료"
+    reasoning_final = _dedup_reasoning(reasoning_parts, answer)
     yield _done(answer, label="Q:AI · Hermes", detail=answer,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
-                reasoning=reasoning_parts or None)
+                reasoning=reasoning_final or None, artifacts=artifacts)
