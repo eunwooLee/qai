@@ -100,6 +100,52 @@ async def _relay_fine_progress(thread_id: str, progress_url: str, queue, stop_ev
         pass
 
 
+async def _post_artifact(thread_id: str, artifact: dict) -> None:
+    """답변 카드 재료(result_id/sql/tabs 등)를 FastAPI(fine_progress)로 되쏜다.
+
+    게이트웨이 프로세스의 툴 결과를 프론트 payload 로 옮기는 유일한 통로.
+    실패는 무시(카드가 안 떠도 본 답변에는 영향 없음). QAI_PROGRESS_URL 미설정이면 조용히 스킵.
+    """
+    progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
+    if not progress_url or not thread_id or not artifact:
+        return
+    try:
+        import httpx
+        headers = {}
+        tok = os.getenv("QAI_PROGRESS_TOKEN", "")
+        if tok:
+            headers["X-Progress-Token"] = tok
+        async with httpx.AsyncClient(timeout=3) as client:
+            await client.post(progress_url,
+                              json={"thread_id": thread_id, "artifact": artifact},
+                              headers=headers)
+    except Exception:
+        pass
+
+
+def _extract_card_artifact(result) -> dict:
+    """툴 반환값에서 프론트 렌더용 재료(result_id/tabs)를 뽑는다.
+
+    quality @tool 들은 테이블을 파일로 저장하고 {"result_id","summary"|"tabs",...} JSON 을
+    반환한다(get_lot_info 참고). 그 result_id 를 payload.result_id 로 넘기면 TablesCard 가
+    풀스크린 포함 테이블을 렌더한다(langgraph tool 노드와 동일).
+    """
+    data = result
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:
+            return {}
+    if not isinstance(data, dict):
+        return {}
+    art = {}
+    if data.get("result_id"):
+        art["result_id"] = data["result_id"]
+    if data.get("tabs"):
+        art["tabs"] = data["tabs"]
+    return art
+
+
 async def query_quality_data_handler(args, **kwargs):
     """query_quality_data Tool 핸들러 (async) — 기존 run_sql_agent_graph 를 그대로 호출.
 
@@ -143,25 +189,12 @@ async def query_quality_data_handler(args, **kwargs):
 
     # 답변 카드 재료(sql/result_id/keywords)를 FastAPI 로 되쏜다 → done payload 에 병합돼
     # 기존 SqlCard/TablesCard/InsightCard 가 langgraph 경로와 동일하게 뜬다.
-    if progress_url:
-        try:
-            import httpx
-            headers = {}
-            tok = os.getenv("QAI_PROGRESS_TOKEN", "")
-            if tok:
-                headers["X-Progress-Token"] = tok
-            artifact = {
-                "sql": result.get("final_sql"),
-                "result_id": result.get("result_id"),
-                "keywords": result.get("keywords"),
-                "log_file_path": str(result.get("log_file_path") or ""),
-            }
-            async with httpx.AsyncClient(timeout=3) as client:
-                await client.post(progress_url,
-                                  json={"thread_id": thread_id, "artifact": artifact},
-                                  headers=headers)
-        except Exception:
-            pass  # 카드 전달 실패해도 본 답변에는 영향 없음
+    await _post_artifact(thread_id, {
+        "sql": result.get("final_sql"),
+        "result_id": result.get("result_id"),
+        "keywords": result.get("keywords"),
+        "log_file_path": str(result.get("log_file_path") or ""),
+    })
 
     return json.dumps(
         {
@@ -178,7 +211,8 @@ async def query_quality_data_handler(args, **kwargs):
 
 
 # ── 공통 유틸: 기존 LangChain @tool 을 안전하게 lazy 호출 (async) ──────────────
-async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict) -> str:
+async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: dict,
+                                      thread_id: str = None) -> str:
     """module_path.attr(@tool)을 lazy import 해 호출한다.
 
     LangChain @tool 은 동기(invoke)/비동기(ainvoke) 지원이 함수마다 다르다.
@@ -221,6 +255,10 @@ async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: 
             result = await tool_obj.ainvoke(invoke_args)
         else:
             result = await asyncio.to_thread(lambda: tool_obj(**invoke_args))
+        # 테이블 결과(result_id/tabs)를 프론트로 되쏜다 → TablesCard(풀스크린) 렌더.
+        art = _extract_card_artifact(result)
+        if art:
+            await _post_artifact(thread_id, art)
         return json.dumps({"result": result}, ensure_ascii=False, default=str)
     except Exception as e:  # 런타임 실패도 JSON 으로
         return json.dumps({"error": str(e)}, ensure_ascii=False)
@@ -261,29 +299,34 @@ async def get_lot_info_handler(args, **kwargs):
             "input_root_lot_id": a.get("input_root_lot_id", ""),
             "call_table_list": a.get("call_table_list", []),
         },
+        thread_id=kwargs.get("session_id"),
     )
 
 
 # ── 아래 3개: 현재 체크아웃에 함수 미존재 → 안전 lazy 호출(미연결 JSON) ──────
 async def cpk_ppk_calculation_handler(args, **kwargs):
     return await _safe_invoke_langchain_tool(
-        "qai_tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {}
+        "qai_tools.cpk_ppk_calculation", "calculate_cpk_ppk_tool", args or {},
+        thread_id=kwargs.get("session_id"),
     )
 
 
 async def spc_grade_item_handler(args, **kwargs):
     return await _safe_invoke_langchain_tool(
-        "qai_tools.spc_grade_item", "get_spc_grade_item_tool", args or {}
+        "qai_tools.spc_grade_item", "get_spc_grade_item_tool", args or {},
+        thread_id=kwargs.get("session_id"),
     )
 
 
 async def spc_integrated_setting_handler(args, **kwargs):
     return await _safe_invoke_langchain_tool(
-        "qai_tools.spc_integrated_setting", "get_spc_integrated_setting_tool", args or {}
+        "qai_tools.spc_integrated_setting", "get_spc_integrated_setting_tool", args or {},
+        thread_id=kwargs.get("session_id"),
     )
 
 
 async def audit_alarm_handler(args, **kwargs):
     return await _safe_invoke_langchain_tool(
-        "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {}
+        "qai_tools.audit_alarm_tool", "audit_alarm_tool", args or {},
+        thread_id=kwargs.get("session_id"),
     )

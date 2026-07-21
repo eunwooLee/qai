@@ -109,9 +109,10 @@ def _done(answer: str, *, label: str, detail: str, model: Optional[str],
     # (insights 가 있으면 프론트가 answer-group 카드를 렌더 → 인사말/일반답변도 카드로 뜸)
     if answer:
         payload["insights"] = [answer]
-    # SQL 툴이 되쏜 카드 재료가 있으면 SqlCard/TablesCard 재료도 함께.
+    # 툴이 되쏜 카드 재료가 있으면 SqlCard/TablesCard 재료도 함께
+    # (result_id: get_lot_info/cpk/spc/SQL 공통 → TablesCard 풀스크린 렌더).
     if artifacts:
-        for k in ("sql", "result_id", "keywords", "log_file_path"):
+        for k in ("sql", "result_id", "tabs", "keywords", "log_file_path"):
             if artifacts.get(k):
                 payload[k] = artifacts[k]
     return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
