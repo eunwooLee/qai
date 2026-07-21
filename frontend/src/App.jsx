@@ -3745,8 +3745,13 @@ const deleteThread = async (threadId) => {
               ) : null}
               {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
               {pendingAnswer ? (
+                // 스트리밍 답변을 최종 답변과 동일한 카드 구조로 렌더(아이콘+InsightCard)
+                // → 완료 시 시각적 점프 없이 자연스럽게 이어짐.
                 <article className="assistant-message">
-                  <MarkdownContent content={pendingAnswer} style={{ padding: "4px 16px 8px" }} />
+                  <AssistantStatus status={{ label: "Q:AI · Hermes", detail: "응답 생성 중", model: selectedModel }} />
+                  <div className="answer-group">
+                    <InsightCard insights={[pendingAnswer]} />
+                  </div>
                 </article>
               ) : (
                 pendingStage ? <PendingMessage stage={pendingStage} /> : null
