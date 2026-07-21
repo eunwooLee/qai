@@ -32,6 +32,15 @@ import httpx
 HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
 HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
 
+# 401 디버깅용 — 값은 절대 안 남기고 길이/앞자리만. uvicorn 이 실제로 이 프로세스에서
+# 어떤 키를 물고 있는지(파일 내용이 아니라 "지금 메모리에 로드된 값")를 기동 로그로 즉시 확인.
+if HERMES_API_KEY:
+    print(f"[hermes_agent] HERMES_API_URL={HERMES_API_URL}  "
+          f"HERMES_API_KEY len={len(HERMES_API_KEY)} prefix={HERMES_API_KEY[:4]!r}", flush=True)
+else:
+    print("[hermes_agent] WARNING: HERMES_API_KEY / API_SERVER_KEY 가 비어 있습니다 "
+          "(.env 를 못 찾았거나 로드 전에 import 된 상태일 수 있음)", flush=True)
+
 # Hermes 툴 이름 → (material-symbol 아이콘, 한글 라벨).
 # 기존 langgraph_agent.NODE_LABELS 톤에 맞춰 프론트에서 동일하게 보이도록 한다.
 _TOOL_STAGE = {
