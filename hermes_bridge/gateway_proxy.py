@@ -1,13 +1,13 @@
-"""FastAPI → Hermes API Server(gateway) 프록시 라우터 (PoC).
+"""[디버그 전용, app_server 에 미마운트] Hermes gateway 단독 점검용 프록시 라우터.
 
-목표 아키텍처의 연결 고리:
-    React → FastAPI(app_server) → [이 라우터] → Hermes gateway /v1/runs → Quality Plugin → qai 함수
+⚠️ 실제 서비스 경로가 아니다. React 채팅은 hermes_bridge/hermes_agent.py (stream_agent
+드롭인, AGENT_BACKEND=hermes) 를 탄다 — 진행 UI(stage/reasoning)까지 포함하는 정식 경로.
 
-- Hermes 를 별도 프로세스(`hermes gateway run`, API_SERVER_ENABLED=true, :8642)로 띄우고,
-  FastAPI 는 그 Run API 를 HTTP 로 호출한다.
-- 기존 app_server.py 를 수정하지 않는 **추가 라우터**다. 아래 한 줄로 마운트:
-      from hermes_bridge.gateway_proxy import router as hermes_router
-      app.include_router(hermes_router)
+이 파일은 그 앞 단계에서 "게이트웨이가 살아있고 인증이 맞는지"만 curl/Postman 등으로
+빠르게 찔러보기 위한 것이다(README_gateway.md 의 "② gateway 단독 테스트" 참고).
+필요할 때만 아래처럼 임시로 마운트해서 쓴다(상시 마운트 불필요):
+    from hermes_bridge.gateway_proxy import router as hermes_debug_router
+    app.include_router(hermes_debug_router)
 
 실측 확인된 Run API (hermes 0.18.2):
     POST /v1/runs            {"input": "..."} (+옵션 session_id/instructions/conversation_history)
@@ -111,7 +111,7 @@ async def ask_stream(req: AskRequest):
     """진행 UI 용 — Hermes run 을 만들고 /events SSE 를 프론트로 패스스루한다.
 
     프론트는 이 SSE 로 tool.started/completed·assistant.delta·run.completed 를 받는다.
-    (sql_agent_graph 내부 세부 진행은 별도 채널 hermes_bridge.progress_sse 로 병합)
+    (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_agent.stream_agent 가 담당한다)
     """
     async def gen() -> AsyncGenerator[str, None]:
         async with httpx.AsyncClient(timeout=None) as client:
