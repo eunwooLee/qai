@@ -3742,24 +3742,31 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
-              {/* 순서: 진행 pill(빅데이터쿼리 실행 중…) → 추론 패널 → 답변 카드 */}
-              {!pendingAnswer && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
-              {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
-              {pendingAnswer ? (
-                // 스트리밍 답변을 최종과 같은 카드 구조(아이콘+insight-card)로 렌더.
-                // 단 본문은 **평문(pre-wrap)** 으로 — 토큰마다 마크다운을 다시 파싱하면
-                // 답변이 길수록 O(n²) 로 느려지므로. 마크다운 렌더는 완료된 최종 메시지에서만.
+              {/* 순서: 진행 pill → Hermes 아이콘 → 추론 패널 → 답변 카드 */}
+              {!pendingReasoning?.length && !pendingAnswer && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {pendingReasoning?.length || pendingAnswer ? (
                 <article className="assistant-message">
-                  <AssistantStatus status={{ label: "Q:AI · Hermes", detail: "응답 생성 중", model: selectedModel }} />
-                  <div className="answer-group">
-                    <section className="insight-card card">
-                      <div className="card-top-accent"></div>
-                      <div className="insight-row">
-                        <span className="material-symbols-outlined">insights</span>
-                        <div className="streaming-answer">{pendingAnswer}</div>
-                      </div>
-                    </section>
-                  </div>
+                  <AssistantStatus
+                    status={{
+                      label: "Q:AI · Hermes",
+                      detail: pendingAnswer ? "응답 생성 중" : "추론 중",
+                      model: selectedModel,
+                    }}
+                  />
+                  {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
+                  {pendingAnswer ? (
+                    // 본문은 스트리밍 중 평문(pre-wrap)으로 렌더하고,
+                    // 마크다운 렌더는 완료된 최종 메시지에서만 수행한다.
+                    <div className="answer-group">
+                      <section className="insight-card card">
+                        <div className="card-top-accent"></div>
+                        <div className="insight-row">
+                          <span className="material-symbols-outlined">insights</span>
+                          <div className="streaming-answer">{pendingAnswer}</div>
+                        </div>
+                      </section>
+                    </div>
+                  ) : null}
                 </article>
               ) : null}
             </div>
