@@ -4,6 +4,14 @@
 Hermes/LLM은 이 description을 보고 언제 이 Tool을 부를지 판단한다.
 """
 
+from .rag_config import RAG_CONFIG
+
+
+_RAG_DB_KEYS = list(RAG_CONFIG)
+_RAG_DB_GUIDE = "; ".join(
+    f"{key}: {config['name']}" for key, config in RAG_CONFIG.items()
+)
+
 # PoC-0 스모크테스트 Tool: 기존 tools/calculator.py 를 감싼다.
 QAI_CALCULATOR_SCHEMA = {
     "name": "qai_calculator",
@@ -52,14 +60,22 @@ QUERY_QUALITY_DATA_SCHEMA = {
 
 SEARCH_QUALITY_DOCUMENTS_SCHEMA = {
     "name": "search_quality_documents",
-    "description": "품질 표준/절차 문서를 검색한다(RAG). OCAP·기준·프로세스 등 문서 근거가 필요할 때 사용.",
+    "description": (
+        "품질 표준/절차 문서를 검색한다(RAG). OCAP·기준·프로세스 등 문서 근거가 필요할 때 사용. "
+        f"질문에 맞는 문서 DB를 db_key로 선택한다. 사용 가능한 DB: {_RAG_DB_GUIDE}"
+    ),
     "parameters": {
         "type": "object",
         "properties": {
             "query": {"type": "string", "description": "검색할 자연어 질의."},
+            "db_key": {
+                "type": "string",
+                "enum": _RAG_DB_KEYS,
+                "description": f"검색할 문서 DB 키. 질문에 맞게 선택: {_RAG_DB_GUIDE}",
+            },
             "n": {"type": "integer", "description": "반환 문서 수 (기본 5).", "default": 5},
         },
-        "required": ["query"],
+        "required": ["query", "db_key"],
     },
 }
 
