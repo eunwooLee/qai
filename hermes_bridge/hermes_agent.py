@@ -57,6 +57,13 @@ _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
 _REASON_STAGE = ("psychology", "LLM 추론 중")
 
+# AGENTS.md 로드 여부나 Tool 결과 언어와 무관하게 최종 사용자 응답을 한국어로 고정한다.
+_KOREAN_RESPONSE_INSTRUCTION = """[필수 응답 언어 지침]
+최종 답변과 Tool 결과의 해석·요약은 반드시 자연스러운 한국어로 작성한다.
+Tool 결과, 문서 원문, 오류 메시지 또는 이전 답변이 영어여도 설명과 결론은 한국어로 작성한다.
+SQL, 코드, 컬럼명, LOT ID, 고유명사 등 원문 유지가 필요한 식별자만 그대로 둔다.
+영어로 사고 과정이나 답변을 이어 쓰지 않는다."""
+
 
 def _headers() -> dict:
     return {"Authorization": f"Bearer {HERMES_API_KEY}", "Content-Type": "application/json"}
@@ -144,7 +151,11 @@ async def stream_agent(
     thread_id: Optional[str] = None,
 ) -> AsyncGenerator[dict, None]:
     """Hermes 게이트웨이로 한 run 을 돌리며 진행 stage → 최종 done 을 yield."""
-    body: dict = {"input": content}
+    prompted_content = (
+        f"{_KOREAN_RESPONSE_INSTRUCTION}\n\n"
+        f"[사용자 질문]\n{content}"
+    )
+    body: dict = {"input": prompted_content}
     ch = _to_conversation_history(history)
     if ch:
         body["conversation_history"] = ch
