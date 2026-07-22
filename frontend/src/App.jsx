@@ -3743,6 +3743,11 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
+              {isStreaming ? (
+                <div style={{ fontSize: 11, color: "#f59e0b", padding: "2px 16px", fontFamily: "monospace" }}>
+                  [debug] 추론 {pendingReasoning?.length || 0}자 · 답변 {pendingAnswer?.length || 0}자
+                </div>
+              ) : null}
               {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
               {pendingAnswer ? (
                 // 스트리밍 답변을 최종과 같은 카드 구조(아이콘+insight-card)로 렌더.
