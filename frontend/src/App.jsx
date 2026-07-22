@@ -2376,8 +2376,15 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
 // Hermes Reasoning 패널 — 접이식.
 //  live=true: 스트리밍 중(진행 중 표시, 기본 펼침)
 //  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
-function ReasoningPanel({ parts, live = false }) {
-  const [open, setOpen] = useState(live);
+function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
+  const [open, setOpen] = useState(live && !autoCollapse);
+
+  // SQL/테이블 결과가 준비되면 Reasoning을 자동으로 접는다.
+  // 이후 사용자가 직접 다시 펼치는 동작은 유지한다.
+  useEffect(() => {
+    if (autoCollapse) setOpen(false);
+  }, [autoCollapse]);
+
   if (!parts || (Array.isArray(parts) && parts.length === 0)) return null;
   const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts);
   if (!text.trim()) return null;
@@ -2931,6 +2938,11 @@ export default function App() {
   const pendingReasoning = activeStreaming?.reasoning ?? null;
   const pendingAnswer = activeStreaming?.answer ?? "";
   const pendingArtifact = activeStreaming?.artifact ?? null;
+  const hasPendingResult = !!(
+    pendingArtifact?.sql ||
+    pendingArtifact?.result_id ||
+    pendingArtifact?.tabs?.length
+  );
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3772,8 +3784,14 @@ const deleteThread = async (threadId) => {
                 <article className="assistant-message">
                   {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
                   <div className="answer-group">
-                    {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
-                    {pendingArtifact && (pendingArtifact.sql || pendingArtifact.result_id || pendingArtifact.tabs?.length) ? (
+                    {pendingReasoning?.length ? (
+                      <ReasoningPanel
+                        parts={pendingReasoning}
+                        live
+                        autoCollapse={hasPendingResult}
+                      />
+                    ) : null}
+                    {hasPendingResult ? (
                       // 결과(코드/테이블)를 해석보다 먼저 — SQL 툴 완료 시 이미 준비됨.
                       <>
                         <SqlCard sql={pendingArtifact.sql} />
