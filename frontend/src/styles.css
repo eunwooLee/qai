@@ -3953,12 +3953,12 @@ tbody tr:last-child td {
 }
 
 .reasoning-icon {
-  color: var(--primary);
+  color: var(--text-muted);
 }
 
 .reasoning-title {
   flex: 0 0 auto;
-  color: var(--text);
+  color: var(--text-muted);
 }
 
 .reasoning-hint {
