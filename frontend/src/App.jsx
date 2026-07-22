@@ -2388,7 +2388,7 @@ function ReasoningPanel({ parts, live = false }) {
           {open ? "expand_more" : "chevron_right"}
         </span>
         <span className="material-symbols-outlined reasoning-icon">psychology</span>
-        <span className="reasoning-title">{live ? "추론 중…" : "추론 과정"}</span>
+        <span className="reasoning-title">{live ? "Reasoning…" : "Reasoning"}</span>
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
