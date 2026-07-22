@@ -2943,6 +2943,7 @@ export default function App() {
     pendingArtifact?.result_id ||
     pendingArtifact?.tabs?.length
   );
+  const shouldCollapseReasoning = hasPendingResult || !!pendingAnswer;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3788,7 +3789,7 @@ const deleteThread = async (threadId) => {
                       <ReasoningPanel
                         parts={pendingReasoning}
                         live
-                        autoCollapse={hasPendingResult}
+                        autoCollapse={shouldCollapseReasoning}
                       />
                     ) : null}
                     {hasPendingResult ? (
