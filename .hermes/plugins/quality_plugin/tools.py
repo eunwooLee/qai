@@ -272,7 +272,7 @@ def search_quality_documents_handler(args, **kwargs):
     - dep_ticket = 게이트웨이 .env 의 CREDENTIAL_KEY(사내 인증값, LLM 인증과 공용),
       api_key = RAG_API_KEY(있으면). 둘 다 없으면 Config 기본값(placeholder → 실제 RAG 는
       "티켓 오류"로 거부되므로 운영에선 .env 로 실제 값을 넣어야 한다).
-    - LLM 에게는 query(+n)만 노출한다.
+    - LLM 에게는 query, db_key, n만 노출한다.
     - 실패 시 **명확한 에러 문자열**을 돌려준다 → 에이전트가 파일 시스템 등 다른 수단으로
       우회하지 않고 "문서 검색 실패"로 사용자에게 보고하도록.
     """
