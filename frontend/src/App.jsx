@@ -3800,13 +3800,12 @@ const deleteThread = async (threadId) => {
                       </>
                     ) : null}
                     {pendingAnswer ? (
-                      // 본문은 스트리밍 중 평문(pre-wrap)으로 렌더하고,
-                      // 마크다운 렌더는 완료된 최종 메시지에서만 수행한다.
+                      // 해석 스트리밍 중에도 Markdown을 실시간 렌더링한다.
                       <section className="insight-card card">
                         <div className="card-top-accent"></div>
                         <div className="insight-row">
                           <span className="material-symbols-outlined">insights</span>
-                          <div className="streaming-answer">{pendingAnswer}</div>
+                          <MarkdownContent content={pendingAnswer} style={{ marginTop: 0 }} />
                         </div>
                       </section>
                     ) : null}
