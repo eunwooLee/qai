@@ -95,8 +95,6 @@ async def fine_progress(
     if body.artifact:
         cur = _artifacts.setdefault(body.thread_id, {})
         cur.update({k: v for k, v in body.artifact.items() if v not in (None, "", [], {})})
-        print(f"[fine_progress] artifact 수신 thread={body.thread_id} "
-              f"keys={sorted(cur.keys())}", flush=True)
     if body.node:
         icon, label = SQL_NODE_LABELS.get(body.node, _DEFAULT_STAGE)
         get_fine_queue(body.thread_id).put_nowait({

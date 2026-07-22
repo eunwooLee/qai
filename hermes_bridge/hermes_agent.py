@@ -158,8 +158,6 @@ async def stream_agent(
     reasoning_parts: List[str] = []
     artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
     last_node_box = {"v": None}
-    # 진단: reasoning.delta 와 message.delta 중 뭐가 먼저 오는지(순서 규명용).
-    _ord = {"n": 0, "reasoning_at": None, "answer_at": None}
     _SENTINEL = object()
 
     try:
@@ -206,12 +204,6 @@ async def stream_agent(
                                     # 프론트가 자라나는 답변으로 렌더 → 터미널 같은 속도감.
                                     delta = evt.get("delta")
                                     if delta:
-                                        _ord["n"] += 1
-                                        if _ord["answer_at"] is None:
-                                            _ord["answer_at"] = _ord["n"]
-                                            _think = "<think" in delta or "reasoning" in delta.lower()
-                                            print(f"[ORDER] first message.delta @seq {_ord['n']} "
-                                                  f"has_think_tag={_think} preview={delta[:40]!r}", flush=True)
                                         state["answer_stream"] += delta
                                         await merged.put({"event": "token", "delta": delta})
                                 elif etype == "reasoning.delta":
@@ -219,11 +211,6 @@ async def stream_agent(
                                     # 게이트웨이에서 흘려준다. 실시간으로 패널에 누적.
                                     delta = evt.get("text") or ""
                                     if delta:
-                                        _ord["n"] += 1
-                                        if _ord["reasoning_at"] is None:
-                                            _ord["reasoning_at"] = _ord["n"]
-                                            print(f"[ORDER] first reasoning.delta @seq {_ord['n']} "
-                                                  f"preview={delta[:40]!r}", flush=True)
                                         state["reasoning_stream"] += delta
                                         await merged.put({"event": "reasoning", "delta": delta})
                                 elif etype == "reasoning.available":
@@ -279,11 +266,6 @@ async def stream_agent(
                         from hermes_bridge.fine_progress import drop_fine_queue, pop_artifacts
                         artifacts = pop_artifacts(thread_id)  # drop 전에 회수(드롭이 함께 지움)
                         drop_fine_queue(thread_id)
-                        print(f"[hermes_agent] done thread={thread_id} "
-                              f"artifact_keys={sorted(artifacts.keys())} "
-                              f"| ORDER reasoning_first_seq={_ord['reasoning_at']} "
-                              f"answer_first_seq={_ord['answer_at']} "
-                              f"reasoning_len={len(state['reasoning_stream'])}", flush=True)
                     except Exception:
                         pass
     except httpx.HTTPError as e:
