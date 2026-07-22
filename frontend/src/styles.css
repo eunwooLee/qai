@@ -1294,7 +1294,7 @@ button {
   left: 0;
   right: 0;
   height: 4px;
-  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+  background: #d4d4d4;
 }
 
 .table-card-header {
@@ -3898,7 +3898,7 @@ tbody tr:last-child td {
 /* ── Hermes 추론 과정 패널 (기존 답변 카드 스타일과 통일) ─────────────────── */
 .reasoning-panel {
   position: relative;
-  margin: 0 16px;
+  margin: 0;
   border: 1px solid var(--outline);
   border-radius: 16px;
   background: var(--surface);
