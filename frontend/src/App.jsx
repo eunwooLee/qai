@@ -3754,13 +3754,7 @@ const deleteThread = async (threadId) => {
               {!pendingReasoning?.length && !pendingAnswer && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
               {pendingReasoning?.length || pendingAnswer ? (
                 <article className="assistant-message">
-                  <AssistantStatus
-                    status={{
-                      label: "Q:AI · Hermes",
-                      detail: pendingStage?.label || (pendingAnswer ? "응답 생성 중" : "추론 중"),
-                      model: selectedModel,
-                    }}
-                  />
+                  {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
                   <div className="answer-group">
                     {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
                     {pendingAnswer ? (
