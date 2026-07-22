@@ -2407,18 +2407,26 @@ function AssistantMessage({ message, token }) {
   const hasTabs = payload.result_id || payload.tabs?.length;
   const hasGroupContent = payload.sql || hasTabs || payload.insights?.length;
   const showRawContent = message.content && !hasGroupContent;
+  const hasReasoning = !!payload.reasoning?.length;
+  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
-      {payload.reasoning?.length ? <ReasoningPanel parts={payload.reasoning} /> : null}
-      {showRawContent ? (
-        <MarkdownContent content={message.content} style={{ padding: "4px 16px 8px" }} />
-      ) : null}
-      {hasGroupContent ? (
+      {hasAnswerGroup ? (
         <div className="answer-group">
-          <SqlCard sql={payload.sql} />
-          <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
-          <InsightCard insights={payload.insights} />
+          {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
+          {showRawContent ? (
+            <section className="insight-card card">
+              <MarkdownContent content={message.content} style={{ marginTop: 0 }} />
+            </section>
+          ) : null}
+          {hasGroupContent ? (
+            <>
+              <SqlCard sql={payload.sql} />
+              <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
+              <InsightCard insights={payload.insights} />
+            </>
+          ) : null}
         </div>
       ) : null}
       <FeedbackBar
@@ -3753,11 +3761,11 @@ const deleteThread = async (threadId) => {
                       model: selectedModel,
                     }}
                   />
-                  {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
-                  {pendingAnswer ? (
-                    // 본문은 스트리밍 중 평문(pre-wrap)으로 렌더하고,
-                    // 마크다운 렌더는 완료된 최종 메시지에서만 수행한다.
-                    <div className="answer-group">
+                  <div className="answer-group">
+                    {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
+                    {pendingAnswer ? (
+                      // 본문은 스트리밍 중 평문(pre-wrap)으로 렌더하고,
+                      // 마크다운 렌더는 완료된 최종 메시지에서만 수행한다.
                       <section className="insight-card card">
                         <div className="card-top-accent"></div>
                         <div className="insight-row">
@@ -3765,8 +3773,8 @@ const deleteThread = async (threadId) => {
                           <div className="streaming-answer">{pendingAnswer}</div>
                         </div>
                       </section>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </div>
                 </article>
               ) : null}
             </div>
