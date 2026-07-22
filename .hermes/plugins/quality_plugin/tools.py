@@ -280,7 +280,10 @@ def search_quality_documents_handler(args, **kwargs):
     try:
         from qai_utils.rag_api_utils import Config, search_ragaas_docs
 
-        dep_ticket = os.getenv("X_DEP_TICKET") or getattr(Config, "X_DEP_TICKET", "")
+        # dep-ticket 은 사내 CREDENTIAL_KEY 와 동일하다 → X_DEP_TICKET 미설정 시 CREDENTIAL_KEY 로 폴백.
+        # (게이트웨이 .env 에 이미 있는 CREDENTIAL_KEY 하나로 LLM 인증·RAG 둘 다 커버)
+        dep_ticket = (os.getenv("X_DEP_TICKET") or os.getenv("CREDENTIAL_KEY")
+                      or getattr(Config, "X_DEP_TICKET", ""))
         api_key = os.getenv("RAG_API_KEY") or getattr(Config, "RAG_API_KEY", "")
         raw = search_ragaas_docs(
             index="quality-docs",
