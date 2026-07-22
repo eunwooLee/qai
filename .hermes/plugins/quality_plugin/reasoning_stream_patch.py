@@ -73,15 +73,9 @@ def apply() -> bool:
     def _patched_make_cb(self, run_id, loop):
         base_cb = _orig_make_cb(self, run_id, loop)
 
-        _dbg = {"n": 0}
-
         def _cb(event_type, tool_name=None, preview=None, args=None, **kwargs):
             if event_type == "reasoning.delta":
                 try:
-                    _dbg["n"] += 1
-                    if _dbg["n"] == 1:
-                        print(f"[reasoning_patch] run={run_id[:12]} 첫 reasoning.delta 발화 "
-                              f"len={len(preview or '')}", flush=True)
                     q = self._run_streams.get(run_id)
                     if q is not None:
                         loop.call_soon_threadsafe(q.put_nowait, {

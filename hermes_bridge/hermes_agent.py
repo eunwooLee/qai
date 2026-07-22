@@ -158,7 +158,6 @@ async def stream_agent(
     reasoning_parts: List[str] = []
     artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
     last_node_box = {"v": None}
-    _ord = {"n": 0, "r": None, "a": None}   # 진단: FastAPI 도착 순서(reasoning vs answer)
     _SENTINEL = object()
 
     try:
@@ -205,10 +204,6 @@ async def stream_agent(
                                     # 프론트가 자라나는 답변으로 렌더 → 터미널 같은 속도감.
                                     delta = evt.get("delta")
                                     if delta:
-                                        _ord["n"] += 1
-                                        if _ord["a"] is None:
-                                            _ord["a"] = _ord["n"]
-                                            print(f"[hermes_agent] FastAPI 도착: first message.delta @seq {_ord['n']}", flush=True)
                                         state["answer_stream"] += delta
                                         await merged.put({"event": "token", "delta": delta})
                                 elif etype == "reasoning.delta":
@@ -216,10 +211,6 @@ async def stream_agent(
                                     # 게이트웨이에서 흘려준다. 실시간으로 패널에 누적.
                                     delta = evt.get("text") or ""
                                     if delta:
-                                        _ord["n"] += 1
-                                        if _ord["r"] is None:
-                                            _ord["r"] = _ord["n"]
-                                            print(f"[hermes_agent] FastAPI 도착: first reasoning.delta @seq {_ord['n']}", flush=True)
                                         state["reasoning_stream"] += delta
                                         await merged.put({"event": "reasoning", "delta": delta})
                                 elif etype == "reasoning.available":
