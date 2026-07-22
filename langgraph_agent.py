@@ -467,12 +467,7 @@ sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge
 sql_app = sql_graph.compile()
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────
-RAG_CONFIG = {
-    "standard": {
-        "index": "fdry_qa_standard_m3_v20250729",
-        "name": "Foundry 표준문서"
-    },
-}
+from qai_utils.rag_config import RAG_CONFIG
 
 async def rag_agent(state):
     if not RAG_CONFIG:
