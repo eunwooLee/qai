@@ -25,6 +25,16 @@ if str(_QAI_ROOT) not in sys.path:
 from qai_tools.calculator import calculator  # noqa: E402
 
 
+# LangGraph RAG Agent와 동일한 문서 DB 설정.
+# 인덱스를 Tool 핸들러 안에 직접 쓰지 않고 이 설정을 통해 선택한다.
+RAG_CONFIG = {
+    "standard": {
+        "index": "fdry_qa_standard_m3_v20250729",
+        "name": "Foundry 표준문서",
+    },
+}
+
+
 def qai_calculator_handler(args, **kwargs):
     """qai_calculator Tool 핸들러 — 기존 calculator(@tool)를 그대로 호출."""
     expression = (args or {}).get("expression", "")
@@ -277,6 +287,17 @@ def search_quality_documents_handler(args, **kwargs):
     """
     query = (args or {}).get("query", "")
     n = int((args or {}).get("n", 5) or 5)
+    if not RAG_CONFIG:
+        return json.dumps({"error": "문서 DB가 설정되어 있지 않습니다."}, ensure_ascii=False)
+
+    # 현재는 standard 하나이므로 자동 선택한다. 설정이 추가되면 db_key 인자로 확장 가능하다.
+    requested_key = str((args or {}).get("db_key", "")).strip().lower()
+    db_key = next(
+        (key for key in RAG_CONFIG if key.lower() == requested_key),
+        next(iter(RAG_CONFIG)),
+    )
+    rag_config = RAG_CONFIG[db_key]
+
     try:
         from qai_utils.rag_api_utils import Config, search_ragaas_docs
 
@@ -284,7 +305,7 @@ def search_quality_documents_handler(args, **kwargs):
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")
         api_key = os.getenv("RAG_API_KEY") or getattr(Config, "RAG_API_KEY", "")
         raw = search_ragaas_docs(
-            index="quality-docs",
+            index=rag_config["index"],
             dep_ticket=dep_ticket,
             api_key=api_key,
             query=query,
@@ -297,7 +318,15 @@ def search_quality_documents_handler(args, **kwargs):
                 {"query": query, "documents": [],
                  "note": "검색 결과가 없습니다. (문서 인덱스에 해당 내용이 없거나 인증 문제)"},
                 ensure_ascii=False)
-        return json.dumps({"query": query, "documents": docs}, ensure_ascii=False)
+        return json.dumps(
+            {
+                "query": query,
+                "db_key": db_key,
+                "document_db": rag_config["name"],
+                "documents": docs,
+            },
+            ensure_ascii=False,
+        )
     except Exception as e:
         # 명확한 실패 메시지 — 에이전트는 이걸 사용자에게 그대로 보고하고,
         # 파일/셸 등 다른 수단으로 우회하지 말 것.
