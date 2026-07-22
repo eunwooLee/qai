@@ -95,6 +95,9 @@ async def fine_progress(
     if body.artifact:
         cur = _artifacts.setdefault(body.thread_id, {})
         cur.update({k: v for k, v in body.artifact.items() if v not in (None, "", [], {})})
+        # 스트리밍 중에도 코드/테이블을 먼저 띄우려면 artifact 를 라이브로 흘려야 한다.
+        # fine 큐에 실어 stream_agent 가 즉시 프론트로 전달(해석 스트리밍보다 먼저 도착).
+        get_fine_queue(body.thread_id).put_nowait({"event": "artifact", "artifact": dict(cur)})
     if body.node:
         icon, label = SQL_NODE_LABELS.get(body.node, _DEFAULT_STAGE)
         get_fine_queue(body.thread_id).put_nowait({

@@ -2863,6 +2863,11 @@ export default function App() {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
+          } else if (evt.event === "artifact") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+            });
           } else if (evt.event === "done") {
             setSession((prev) => ({
               ...prev,
@@ -2925,6 +2930,7 @@ export default function App() {
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
   const pendingAnswer = activeStreaming?.answer ?? "";
+  const pendingArtifact = activeStreaming?.artifact ?? null;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3075,6 +3081,11 @@ if (activeThread) {
                         setStreamingByThread((prev) => {
                           const cur = prev[threadId] || {};
                           return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+                        });
+                      } else if (evt.event === "artifact") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
                         });
                       } else if (evt.event === "done") {
                         // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
@@ -3372,6 +3383,11 @@ const deleteThread = async (threadId) => {
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
+          } else if (evt.event === "artifact") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
             });
           } else if (evt.event === "done") {
             sawDone = true;
@@ -3750,13 +3766,20 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
-              {/* 순서: 진행 pill → Hermes 아이콘 → 추론 패널 → 답변 카드 */}
-              {!pendingReasoning?.length && !pendingAnswer && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
-              {pendingReasoning?.length || pendingAnswer ? (
+              {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}
+              {!pendingReasoning?.length && !pendingAnswer && !pendingArtifact && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {pendingReasoning?.length || pendingAnswer || pendingArtifact ? (
                 <article className="assistant-message">
                   {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
                   <div className="answer-group">
                     {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
+                    {pendingArtifact && (pendingArtifact.sql || pendingArtifact.result_id || pendingArtifact.tabs?.length) ? (
+                      // 결과(코드/테이블)를 해석보다 먼저 — SQL 툴 완료 시 이미 준비됨.
+                      <>
+                        <SqlCard sql={pendingArtifact.sql} />
+                        <TablesCard tabs={pendingArtifact.tabs} resultId={pendingArtifact.result_id} token={session.token} />
+                      </>
+                    ) : null}
                     {pendingAnswer ? (
                       // 본문은 스트리밍 중 평문(pre-wrap)으로 렌더하고,
                       // 마크다운 렌더는 완료된 최종 메시지에서만 수행한다.

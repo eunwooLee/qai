@@ -74,8 +74,8 @@ class _StreamSession:
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
-        # stage/reasoning 은 재접속(late-join) 시 replay 되도록 버퍼링한다.
-        if event.get("event") in ("stage", "reasoning"):
+        # stage/reasoning/artifact 는 재접속(late-join) 시 replay 되도록 버퍼링한다.
+        if event.get("event") in ("stage", "reasoning", "artifact"):
             self._stage_events.append(event)
         for q in self._waiters:
             q.put_nowait(event)
@@ -499,6 +499,8 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "token":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "artifact":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "done":
             final = {
                 "event": "done",
@@ -543,6 +545,8 @@ async def post_message_stream(
                 elif event["event"] == "reasoning":
                     stream_session.put(event)
                 elif event["event"] == "token":
+                    stream_session.put(event)
+                elif event["event"] == "artifact":
                     stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
