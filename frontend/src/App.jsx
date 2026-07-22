@@ -3757,7 +3757,7 @@ const deleteThread = async (threadId) => {
                   <AssistantStatus
                     status={{
                       label: "Q:AI · Hermes",
-                      detail: pendingAnswer ? "응답 생성 중" : "추론 중",
+                      detail: pendingStage?.label || (pendingAnswer ? "응답 생성 중" : "추론 중"),
                       model: selectedModel,
                     }}
                   />
