@@ -3742,6 +3742,8 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
+              {/* 순서: 진행 pill(빅데이터쿼리 실행 중…) → 추론 패널 → 답변 카드 */}
+              {!pendingAnswer && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
               {pendingReasoning?.length ? <ReasoningPanel parts={pendingReasoning} live /> : null}
               {pendingAnswer ? (
                 // 스트리밍 답변을 최종과 같은 카드 구조(아이콘+insight-card)로 렌더.
@@ -3759,9 +3761,7 @@ const deleteThread = async (threadId) => {
                     </section>
                   </div>
                 </article>
-              ) : (
-                pendingStage ? <PendingMessage stage={pendingStage} /> : null
-              )}
+              ) : null}
             </div>
           </main>
 
