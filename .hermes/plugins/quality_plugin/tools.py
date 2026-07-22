@@ -296,12 +296,14 @@ def search_quality_documents_handler(args, **kwargs):
         # dep-ticket = 사내 CREDENTIAL_KEY (게이트웨이 .env 에 이미 있는 값 하나로 LLM 인증·RAG 공용).
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")
         api_key = os.getenv("RAG_API_KEY") or getattr(Config, "RAG_API_KEY", "")
+        # 운영 RAG 함수의 파라미터명이 환경별로 다를 수 있으므로,
+        # 기존 LangGraph 호출과 동일하게 위치 인자를 사용한다.
         raw = search_ragaas_docs(
-            index=rag_config["index"],
-            dep_ticket=dep_ticket,
-            api_key=api_key,
-            query=query,
-            n=n,
+            rag_config["index"],
+            dep_ticket,
+            api_key,
+            query,
+            n,
         )
         hits = (raw or {}).get("hits", {}).get("hits", [])
         docs = [h.get("_source", {}).get("merge_title_content", "") for h in hits]
