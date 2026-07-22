@@ -2373,7 +2373,7 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
   );
 }
 
-// Hermes 추론 과정 패널 — 접이식.
+// Hermes Reasoning 패널 — 접이식.
 //  live=true: 스트리밍 중(진행 중 표시, 기본 펼침)
 //  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
 function ReasoningPanel({ parts, live = false }) {
@@ -2388,7 +2388,7 @@ function ReasoningPanel({ parts, live = false }) {
           {open ? "expand_more" : "chevron_right"}
         </span>
         <span className="material-symbols-outlined reasoning-icon">psychology</span>
-        <span className="reasoning-title">{live ? "Reasoning…" : "Reasoning"}</span>
+        <span className="reasoning-title">Reasoning</span>
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
