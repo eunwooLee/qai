@@ -1294,7 +1294,7 @@ button {
   left: 0;
   right: 0;
   height: 4px;
-  background: #d4d4d4;
+  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
 }
 
 .table-card-header {
@@ -3913,7 +3913,7 @@ tbody tr:last-child td {
   left: 0;
   right: 0;
   height: 4px;
-  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+  background: #d4d4d4;
 }
 
 .reasoning-panel--live {
