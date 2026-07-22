@@ -268,9 +268,9 @@ async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: 
 def search_quality_documents_handler(args, **kwargs):
     """표준/절차/OCAP 문서 검색(RAG). qai_utils.rag_api_utils.search_ragaas_docs 래핑.
 
-    - dep_ticket/api_key: 게이트웨이 .env 의 X_DEP_TICKET / RAG_API_KEY 를 우선 사용하고
-      없으면 Config 기본값. (Config 가 placeholder 면 실제 RAG 가 "티켓 오류"로 거부되므로
-      운영에선 .env 로 실제 값을 주입해야 한다.)
+    - dep_ticket = 게이트웨이 .env 의 CREDENTIAL_KEY(사내 인증값, LLM 인증과 공용),
+      api_key = RAG_API_KEY(있으면). 둘 다 없으면 Config 기본값(placeholder → 실제 RAG 는
+      "티켓 오류"로 거부되므로 운영에선 .env 로 실제 값을 넣어야 한다).
     - LLM 에게는 query(+n)만 노출한다.
     - 실패 시 **명확한 에러 문자열**을 돌려준다 → 에이전트가 파일 시스템 등 다른 수단으로
       우회하지 않고 "문서 검색 실패"로 사용자에게 보고하도록.
@@ -280,10 +280,8 @@ def search_quality_documents_handler(args, **kwargs):
     try:
         from qai_utils.rag_api_utils import Config, search_ragaas_docs
 
-        # dep-ticket 은 사내 CREDENTIAL_KEY 와 동일하다 → X_DEP_TICKET 미설정 시 CREDENTIAL_KEY 로 폴백.
-        # (게이트웨이 .env 에 이미 있는 CREDENTIAL_KEY 하나로 LLM 인증·RAG 둘 다 커버)
-        dep_ticket = (os.getenv("X_DEP_TICKET") or os.getenv("CREDENTIAL_KEY")
-                      or getattr(Config, "X_DEP_TICKET", ""))
+        # dep-ticket = 사내 CREDENTIAL_KEY (게이트웨이 .env 에 이미 있는 값 하나로 LLM 인증·RAG 공용).
+        dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")
         api_key = os.getenv("RAG_API_KEY") or getattr(Config, "RAG_API_KEY", "")
         raw = search_ragaas_docs(
             index="quality-docs",
@@ -305,7 +303,7 @@ def search_quality_documents_handler(args, **kwargs):
         # 파일/셸 등 다른 수단으로 우회하지 말 것.
         return json.dumps(
             {"error": f"문서 검색(RAG) 실패: {e}",
-             "hint": "X_DEP_TICKET/RAG_API_KEY 인증 또는 RAG 서버 연결 문제일 수 있음. "
+             "hint": "CREDENTIAL_KEY 인증 또는 RAG 서버 연결 문제일 수 있음. "
                      "다른 도구(파일 접근 등)로 대체하지 말고 이 실패를 사용자에게 알릴 것."},
             ensure_ascii=False)
 
