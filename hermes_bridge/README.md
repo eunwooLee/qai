@@ -66,20 +66,27 @@ HERMES_API_KEY=<위 .hermes/.env 의 API_SERVER_KEY 와 동일한 값>
 
 ## 3) 실행 순서 (Windows PowerShell, 창 3개)
 
+> **HERMES_HOME 주의**: Hermes CLI/게이트웨이는 `HERMES_HOME` 환경변수로 설정 폴더(`.hermes`)를
+> 찾는다. PowerShell 의 `$env:` 는 **그 창에서만** 유효 → 새 창마다 다시 설정해야 한다. 안 하면
+> 게이트웨이가 `~/.hermes` 를 봐서 "no API keys/providers" 또는 FastAPI 쪽 "All connection
+> attempts failed"(게이트웨이 미기동) 가 난다. 세 가지 방법:
+> - **영구 등록(1회)**: `setx HERMES_HOME "<repo>\.hermes"` → 이후 **새** 창에 자동 적용.
+> - **실행 스크립트**: 아래 `scripts\start-*.ps1` 이 HERMES_HOME 을 자동 설정하고 실행.
+> - **Docker(운영)**: Dockerfile 에 `ENV HERMES_HOME=/app/.hermes` (영구).
+
 **① Hermes gateway**
 ```powershell
-cd C:\Users\eunwooo.lee\Desktop\QAI
-activate hermes311
-$env:HERMES_HOME = "$PWD\.hermes"
-hermes gateway run
+conda activate hermes311
+.\scripts\start-gateway.ps1        # HERMES_HOME 자동 설정 + hermes gateway run
 ```
-로그에 `API server listening on http://127.0.0.1:8642` 뜨면 성공.
+로그에 `API server listening on http://127.0.0.1:8642` +
+`[quality_plugin] reasoning_stream_patch 적용 …` 뜨면 성공.
+(스크립트 없이 수동: `$env:HERMES_HOME="$PWD\.hermes"; hermes gateway run`)
 
 **② FastAPI**
 ```powershell
-cd C:\Users\eunwooo.lee\Desktop\QAI
-activate hermes311
-uvicorn app_server:app --port 8001
+conda activate hermes311
+.\scripts\start-api.ps1            # uvicorn app_server:app --port 8001
 ```
 로그에 `[AGENT_BACKEND] hermes — stream_agent routed to Hermes gateway` 가 뜨면
 `qai/.env` 의 `AGENT_BACKEND=hermes` 가 정상 적용된 것.
