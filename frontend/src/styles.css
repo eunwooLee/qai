@@ -3945,3 +3945,12 @@ tbody tr:last-child td {
   overflow-y: auto;
 }
 .reasoning-panel--live .reasoning-body { max-height: 220px; }
+
+/* 스트리밍 중 답변 본문 — 평문(마크다운 파싱 없이) 빠른 렌더 */
+.streaming-answer {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+}
