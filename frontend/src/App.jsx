@@ -2943,7 +2943,6 @@ export default function App() {
     pendingArtifact?.result_id ||
     pendingArtifact?.tabs?.length
   );
-  const shouldCollapseReasoning = hasPendingResult || !!pendingAnswer;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3786,11 +3785,10 @@ const deleteThread = async (threadId) => {
                   {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
                   <div className="answer-group">
                     {pendingReasoning?.length ? (
-                      <ReasoningPanel
-                        parts={pendingReasoning}
-                        live
-                        autoCollapse={shouldCollapseReasoning}
-                      />
+                      // 스트리밍 내내 펼쳐 둔다(추론→결과→해석 전부 실시간으로 보이게).
+                      // done 이 오면 이 스트리밍 렌더가 최종 AssistantMessage(추론 기본 접힘)로
+                      // 교체되면서 자동으로 접힌다 → "다 끝나면 딱 닫힘".
+                      <ReasoningPanel parts={pendingReasoning} live />
                     ) : null}
                     {hasPendingResult ? (
                       // 결과(코드/테이블)를 해석보다 먼저 — SQL 툴 완료 시 이미 준비됨.
