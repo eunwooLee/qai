@@ -109,6 +109,8 @@ async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str,
                         answer += evt.get("delta") or ""
                     elif et == "assistant.completed":
                         completed = evt.get("content") or completed
+                    elif et == "tool.started":
+                        stats["tools"][evt.get("tool_name") or "?"] += 1
                     elif et == "error":
                         stats["errors"].append(f"{session_id}: {evt.get('message')}")
     except Exception as e:
@@ -160,6 +162,8 @@ async def _chat_turn_runs(client: httpx.AsyncClient, session_id: str, message: s
                         answer += evt.get("delta") or ""
                     elif et == "run.completed":
                         output = evt.get("output") or output
+                    elif et == "tool.started":
+                        stats["tools"][evt.get("tool") or evt.get("tool_name") or "?"] += 1
                     elif et in ("run.failed", "error"):
                         stats["errors"].append(f"{session_id}: {evt.get('error') or evt.get('message')}")
     except Exception as e:
@@ -209,7 +213,8 @@ async def main():
             "word": word, "num": num, "code": f"{word}-{num}",
         })
 
-    stats = {"errors": []}
+    from collections import Counter as _C
+    stats = {"errors": [], "tools": _C()}
     print(f"API_URL={API_URL}  users={args.users} rounds={args.rounds} mode={args.mode}")
     print("비밀코드:", ", ".join(u["code"] for u in users))
 
@@ -304,6 +309,7 @@ async def main():
         print(f"   - {e}")
     # 진단: 이벤트 종류별 총계 + 빈 응답 턴(왜 비었는지)
     print(f"\n[진단] 전체 이벤트 카운트: {dict(ev_total)}")
+    print(f"[진단] 호출된 툴: {dict(stats['tools']) or '(없음)'}")
     total_turns = args.users * (1 + args.rounds)
     if empties:
         print(f"[진단] 빈 응답 턴: {len(empties)}/{total_turns} (phase, http, events)")
