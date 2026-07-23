@@ -543,6 +543,9 @@ async def post_message_stream(
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session
 
+    # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
+    _t0 = _time.monotonic()
+
     async def producer():
         try:
             async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
@@ -559,6 +562,14 @@ async def post_message_stream(
                     agent_payload = event.get("payload") or {}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
+                    # 응답시간(질문→완료)을 상태줄 detail 에 붙인다 → 프론트가 "detail · model" 로
+                    # 렌더하므로 "…응답 · 3.2s · GaussO4.1" 형태로 보인다.
+                    elapsed = round(_time.monotonic() - _t0, 1)
+                    status = agent_payload.get("status")
+                    if isinstance(status, dict):
+                        base = (status.get("detail") or "").strip()
+                        status["detail"] = f"{base} · {elapsed}s" if base else f"{elapsed}s"
+                        status["latency_ms"] = elapsed
                     append_message(thread_id, "assistant", answer, agent_payload, user_id=user_id, **ui)
                     stream_session.put({"event": "done"})
         except asyncio.CancelledError:
