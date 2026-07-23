@@ -177,10 +177,10 @@ async def _diag_monitor() -> None:
         if lag > 0.5:
             print(f"[DIAG][WARN] event loop stalled ~{lag:.2f}s "
                   f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
-        # 약 10초(20틱)마다 요약
+        # 약 10초(20틱)마다 요약 (주석처리: 로그 소음 감소. 즉시 WARN 은 위에서 계속 동작)
         if count >= 20:
-            print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
-                  f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
+            # print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
+            #       f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
             max_lag = 0.0
             count = 0
 
