@@ -36,6 +36,15 @@ def register(ctx: Any) -> None:
     except Exception:
         pass
 
+    # (중요·멀티유저 격리) 동시 세션 교차오염(#46303) 차단: 세션ID 를 프로세스 전역
+    # os.environ 에 미러링하는 것을 막고 contextvar 만 쓰게 한다. 자세한 내용:
+    # session_isolation_patch.py  (효과는 scripts/poc_session_isolation.py 로 실증)
+    try:
+        from . import session_isolation_patch
+        session_isolation_patch.apply()
+    except Exception:
+        pass
+
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",
