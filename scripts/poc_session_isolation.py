@@ -116,6 +116,57 @@ async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str,
     return {"answer": (completed or answer or "").strip(), "http": http, "events": events, "raw": raw}
 
 
+async def _chat_turn_runs(client: httpx.AsyncClient, session_id: str, message: str,
+                          history: list, stats: dict, debug: bool = False) -> dict:
+    """stateless /v1/runs 경로로 한 턴. 대화이력은 우리가 명시적으로 주입한다
+    (SessionDB 안 씀 → 세션 machinery 교차오염과 분리해 비교하기 위함).
+
+    /v1/runs 이벤트: message.delta(delta) / run.completed(output) / run.failed(error).
+    """
+    from collections import Counter
+    answer, output = "", ""
+    events = Counter()
+    http = None
+    raw = [] if debug else None
+    body = {"input": message, "session_id": session_id}
+    if history:
+        body["conversation_history"] = history
+    try:
+        r = await client.post(f"{API_URL}/v1/runs", headers=_headers(), json=body, timeout=60)
+        http = r.status_code
+        if r.status_code >= 400:
+            stats["errors"].append(f"{session_id}: runs HTTP {r.status_code} {r.text[:150]}")
+            return {"answer": "", "http": http, "events": events, "raw": raw}
+        run_id = r.json().get("run_id")
+        if not run_id:
+            stats["errors"].append(f"{session_id}: no run_id")
+            return {"answer": "", "http": http, "events": events, "raw": raw}
+        async with client.stream(
+            "GET", f"{API_URL}/v1/runs/{run_id}/events", headers=_headers(), timeout=None,
+        ) as resp:
+            buffer = ""
+            async for chunk in resp.aiter_text():
+                buffer += chunk
+                while "\n\n" in buffer:
+                    block, buffer = buffer.split("\n\n", 1)
+                    if debug and block.strip():
+                        raw.append(block.strip()[:200])
+                    evt = _parse_sse_block(block)
+                    if not evt:
+                        continue
+                    et = evt.get("event") or "?"
+                    events[et] += 1
+                    if et == "message.delta":
+                        answer += evt.get("delta") or ""
+                    elif et == "run.completed":
+                        output = evt.get("output") or output
+                    elif et in ("run.failed", "error"):
+                        stats["errors"].append(f"{session_id}: {evt.get('error') or evt.get('message')}")
+    except Exception as e:
+        stats["errors"].append(f"{session_id}: {e!r}")
+    return {"answer": (output or answer or "").strip(), "http": http, "events": events, "raw": raw}
+
+
 async def _ensure_session(client: httpx.AsyncClient, session_id: str, stats: dict) -> bool:
     try:
         r = await client.post(f"{API_URL}/api/sessions", headers=_headers(),
@@ -135,6 +186,8 @@ async def main():
     ap.add_argument("--rounds", type=int, default=2, help="비밀코드 재질문 라운드 수")
     ap.add_argument("--keep", action="store_true", help="끝나고 세션 삭제 안 함")
     ap.add_argument("--debug", action="store_true", help="첫 사용자 턴의 raw 이벤트 덤프")
+    ap.add_argument("--mode", choices=["session", "runs"], default="session",
+                    help="session=세션 엔드포인트(SessionDB 이력) / runs=stateless /v1/runs(이력 우리가 주입)")
     args = ap.parse_args()
 
     if not API_KEY:
@@ -157,14 +210,28 @@ async def main():
         })
 
     stats = {"errors": []}
-    print(f"API_URL={API_URL}  users={args.users} rounds={args.rounds}")
+    print(f"API_URL={API_URL}  users={args.users} rounds={args.rounds} mode={args.mode}")
     print("비밀코드:", ", ".join(u["code"] for u in users))
 
+    # runs 모드: 이력을 우리가 관리(사용자별). session 모드: SessionDB 가 관리(주입 안 함).
+    hist = {u["sid"]: [] for u in users}
+
+    async def _turn(client, u, msg, debug=False):
+        if args.mode == "runs":
+            res = await _chat_turn_runs(client, u["sid"], msg, hist[u["sid"]], stats, debug=debug)
+            # stateless 는 이력을 우리가 이어붙여야 다음 턴이 맥락을 안다.
+            hist[u["sid"]].append({"role": "user", "content": msg})
+            if res["answer"]:
+                hist[u["sid"]].append({"role": "assistant", "content": res["answer"]})
+            return res
+        return await _chat_turn(client, u["sid"], msg, stats, debug=debug)
+
     async with httpx.AsyncClient() as client:
-        # 0) 세션 생성(동시)
-        oks = await asyncio.gather(*[_ensure_session(client, u["sid"], stats) for u in users])
-        if not all(oks):
-            print("⚠️ 일부 세션 생성 실패:", [e for e in stats["errors"]])
+        # 0) 세션 생성(동시) — session 모드만.
+        if args.mode == "session":
+            oks = await asyncio.gather(*[_ensure_session(client, u["sid"], stats) for u in users])
+            if not all(oks):
+                print("⚠️ 일부 세션 생성 실패:", [e for e in stats["errors"]])
 
         from collections import Counter
         ev_total = Counter()     # 전체 이벤트 종류별 누적(왜 비는지 판별)
@@ -181,8 +248,7 @@ async def main():
         seed_msg = ("아래 내 비밀코드를 기억해. 앞으로 '비밀코드'를 물으면 이 값만 답해. "
                     "다른 사람 코드는 모른다. 내 비밀코드: {code}")
         seed_res = await asyncio.gather(*[
-            _chat_turn(client, u["sid"], seed_msg.format(code=u["code"]), stats,
-                       debug=(args.debug and i == 0))
+            _turn(client, u, seed_msg.format(code=u["code"]), debug=(args.debug and i == 0))
             for i, u in enumerate(users)
         ])
         for u, r in zip(users, seed_res):
@@ -197,15 +263,15 @@ async def main():
         round_answers = []
         for rnd in range(args.rounds):
             results = await asyncio.gather(*[
-                _chat_turn(client, u["sid"], recall_msg, stats) for u in users
+                _turn(client, u, recall_msg) for u in users
             ])
             for u, r in zip(users, results):
                 _acc(f"recall{rnd+1}", u, r)
             round_answers.append([r["answer"] for r in results])
         elapsed = round(time.monotonic() - t0, 1)
 
-        # 3) 정리
-        if not args.keep:
+        # 3) 정리 — session 모드만.
+        if args.mode == "session" and not args.keep:
             await asyncio.gather(*[
                 client.delete(f"{API_URL}/api/sessions/{u['sid']}", headers=_headers(), timeout=30)
                 for u in users
