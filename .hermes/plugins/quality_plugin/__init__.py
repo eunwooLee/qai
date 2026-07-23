@@ -27,6 +27,15 @@ def register(ctx: Any) -> None:
     except Exception:
         pass
 
+    # (선택 기능·제거 가능) 세션 경로 멀티모델(A2): 요청 body["model"] 을 model_routes 와
+    # 매칭해 세션 엔드포인트에서도 모델 전환이 되게 한다. 게이트웨이에서만 먹고 실패해도
+    # 툴 등록엔 영향 없음. 자세한 내용: model_route_patch.py
+    try:
+        from . import model_route_patch
+        model_route_patch.apply()
+    except Exception:
+        pass
+
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",

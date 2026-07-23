@@ -57,6 +57,22 @@ from hermes_bridge.hermes_agent import (
 )
 
 
+# 프론트/앱이 보내는 모델 표기(대소문자·공백 제각각)를 config 의 model_routes alias 로
+# 정규화한다. 매칭되는 route 가 게이트웨이에 없으면(=아직 미설정) 게이트웨이가 무시하고
+# 기본 모델로 답하므로, 값이 뭐든 보내도 안전하다(A2 config 전에도 무해).
+_MODEL_ALIAS = {
+    "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
+    "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4", "gauss": "gausso4",
+}
+
+
+def _model_alias(model: Optional[str]) -> Optional[str]:
+    if not model or not isinstance(model, str) or not model.strip():
+        return None
+    key = model.strip().lower().replace(" ", "-")
+    return _MODEL_ALIAS.get(key, key)
+
+
 def _parse_sse_block(block: str) -> Optional[dict]:
     """SSE 블록에서 data: JSON 파싱. event: 라인이 따로 있으면 data 에 병합.
 
@@ -122,6 +138,11 @@ async def stream_agent(
     # 답변 언어 고정은 ephemeral system_message 로(대화이력 DB 를 오염시키지 않음).
     # history 는 세션이 native 로 관리하므로 여기서 주입하지 않는다(A1 의 핵심).
     body: dict = {"message": content, "system_message": _KOREAN_RESPONSE_INSTRUCTION}
+    # 멀티모델(A2): 선택 모델을 model_routes alias 로 실어보낸다. model_route_patch 가
+    # 세션 경로에서 이 값을 route 로 주입한다(미설정이면 게이트웨이가 무시 → 기본 모델).
+    alias = _model_alias(model)
+    if alias:
+        body["model"] = alias
 
     state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
     reasoning_parts: list = []          # tool.progress 완결본 폴백용
