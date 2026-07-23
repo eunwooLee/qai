@@ -79,16 +79,18 @@ platform_toolsets:
     - clarify         # 되묻기(게이트웨이 blocking clarify)
     - context_engine  # 멀티턴 문맥
 
-# ── 자동학습(자가개선) OFF — 결정성/보안 ───────────────────────────────────
-# Hermes 는 세션 중/후에 스킬을 스스로 만들고(skill_manage) 장기기억을 자동 저장한다.
-# 이게 켜져 있으면 "Desktop 폴더를 pdftotext/grep 으로 뒤져라" 같은 **파일·셸 접근을
-# 지시하는 스킬을 자동 생성**해 계속 재사용한다(사용자가 겪은 spc_severe_criteria 문제).
-# 폐쇄망 품질 챗봇은 결정적이어야 하고 학습형이면 안 되므로 끈다.
+# ── 스킬 ────────────────────────────────────────────────────────────────────
+# 자가학습(스킬 자동생성)은 ON(기본값). 에이전트가 세션 중 유용한 절차를 스킬로 축적한다.
+#  - 자동생성 스킬은 HERMES_HOME/skills/ 에 저장(gitignore, 우리 플레이북과 분리).
+#  - 파일/셸 접근은 api_server 툴셋 잠금으로 이미 차단 → 나쁜 파일탐색 스킬을 만들어도
+#    실행 불가. 이상한 스킬이 쌓이면 .hermes/skills/ 에서 지우면 된다.
 skills:
-  # 스킬 쓰기(생성/편집)를 '스테이징'만 한다 → 승인 절차가 없는 API 서버에선 커밋되지
-  # 않음 = 자동생성 차단. 포그라운드 턴 + 백그라운드 자가개선 fork 둘 다에 적용된다.
-  # 플레이북 '읽기'(skills_list/skill_view)는 그대로 동작한다.
-  write_approval: true
+  # 우리 품질 플레이북(lot-analysis/cpk-review/ocap-response)은 플러그인 폴더에 있어
+  # 기본 탐색 경로(HERMES_HOME/skills) 밖이다 → 그대로면 LLM 의 <available_skills>
+  # 인덱스에 안 떠서 "스킬 못 찾음"이 된다. external_dirs 에 추가해 발견·인덱싱시킨다.
+  # (external_dirs 는 읽기 전용이라 에이전트가 우리 플레이북을 수정하지 못한다 → 안전)
+  external_dirs:
+    - ${HERMES_HOME}/plugins/quality_plugin/skills
 memory:
   # 장기기억 자동저장 OFF. 대화이력은 FastAPI(conversation_history)가 관리하므로 불필요.
   memory_enabled: false
