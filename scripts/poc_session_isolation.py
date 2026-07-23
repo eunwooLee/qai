@@ -49,16 +49,24 @@ def _headers() -> dict:
 
 
 def _parse_sse_block(block: str):
+    """세션 SSE는 이벤트 종류를 `event:` 라인에 싣고 `data:` 엔 페이로드만 담는다.
+    둘 다 읽어, data JSON 에 event 키가 없으면 event: 라인 값으로 채운다."""
+    event_name = None
     data_line = None
     for line in block.split("\n"):
-        if line.startswith("data:"):
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
             data_line = line[5:].strip()
     if not data_line:
         return None
     try:
-        return json.loads(data_line)
+        data = json.loads(data_line)
     except Exception:
         return None
+    if isinstance(data, dict) and not data.get("event") and event_name:
+        data["event"] = event_name
+    return data
 
 
 async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str,
