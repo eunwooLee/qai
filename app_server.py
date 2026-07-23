@@ -45,9 +45,15 @@ from langgraph_agent import run_agent, stream_agent
 # 아래 load_dotenv() 는 이 시점에 .env(AGENT_BACKEND/HERMES_*)가 확실히 로드되도록
 # 명시 호출한다(멱등). 하단 189줄의 load_dotenv() 보다 먼저 필요하기 때문.
 load_dotenv()
-if os.getenv("AGENT_BACKEND", "langgraph").lower() == "hermes":
+_AGENT_BACKEND = os.getenv("AGENT_BACKEND", "langgraph").lower()
+if _AGENT_BACKEND == "hermes":
+    # /v1/runs (stateless) — 대화이력을 매 요청 주입.
     from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
-    print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes gateway")
+    print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes /v1/runs")
+elif _AGENT_BACKEND == "hermes_session":
+    # 세션-네이티브(A1) — Hermes SessionDB 가 대화이력을 관리(멀티턴 native).
+    from hermes_bridge.hermes_session_agent import stream_agent  # noqa: F811
+    print("[AGENT_BACKEND] hermes_session — stream_agent routed to Hermes 세션 엔드포인트")
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
@@ -190,9 +196,9 @@ app.add_middleware(
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
-# Hermes 백엔드일 때만: SQL 세부 진행(fine) 수신 라우터를 얹는다.
+# Hermes 백엔드(runs/세션)일 때만: SQL 세부 진행(fine) 수신 라우터를 얹는다.
 # (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
-if os.getenv("AGENT_BACKEND", "langgraph").lower() == "hermes":
+if _AGENT_BACKEND in ("hermes", "hermes_session"):
     from hermes_bridge.fine_progress import router as _fine_progress_router
     app.include_router(_fine_progress_router)
 
