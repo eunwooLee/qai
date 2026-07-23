@@ -166,10 +166,13 @@ async def stream_agent(
                                         state["answer_stream"] += delta
                                         await merged.put({"event": "token", "delta": delta})
                                 elif etype == "tool.progress":
-                                    # 추론(reasoning.available 이 _tool_progress 를 통해 여기로).
-                                    # 증분이면 델타가 여러 번, 완결본이면 한 번 온다 — 둘 다 누적.
+                                    # tool.progress 는 두 종류로 온다(tool_name 으로 구분):
+                                    #  · "_cot"      → 진짜 사고과정(reasoning_stream_patch 가
+                                    #                  agent.reasoning_callback 로 흘린 실시간 CoT델타)
+                                    #  · "_thinking" → 답변 content echo(reasoning.available 원본).
+                                    #                  answer 와 중복이라 추론패널엔 안 씀(무시).
                                     delta = evt.get("delta") or ""
-                                    if delta:
+                                    if delta and evt.get("tool_name") == "_cot":
                                         state["reasoning_stream"] += delta
                                         reasoning_parts.append(delta)
                                         await merged.put({"event": "reasoning", "delta": delta})

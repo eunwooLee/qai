@@ -98,9 +98,14 @@ def stream_turn(client: httpx.Client, session_id: str, message: str, t0: float, 
                     print(f"[t+{dt:6.3f}s] assistant.delta   token={_short(frag, 40)}")
                 elif etype == "tool.progress":
                     frag = d.get("delta", "")
-                    stats["reasoning_parts"] += 1
-                    stats["reasoning_len"] += len(frag)
-                    print(f"[t+{dt:6.3f}s] tool.progress     tool={d.get('tool_name')!r} "
+                    tname = d.get("tool_name")
+                    if tname == "_cot":
+                        stats["cot_parts"] += 1
+                        stats["cot_len"] += len(frag)
+                    else:  # _thinking = 답변 echo
+                        stats["echo_parts"] += 1
+                        stats["echo_len"] += len(frag)
+                    print(f"[t+{dt:6.3f}s] tool.progress     tool={tname!r} "
                           f"delta={_short(frag, 60)}")
                 elif etype in ("tool.started", "tool.completed", "tool.failed"):
                     print(f"[t+{dt:6.3f}s] {etype:<16} tool={d.get('tool_name')!r} "
@@ -131,7 +136,8 @@ def main():
     session_id = f"poc_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     print(f"API_URL={API_URL}\nsession_id={session_id}")
 
-    stats = {"counter": Counter(), "answer_len": 0, "reasoning_parts": 0, "reasoning_len": 0}
+    stats = {"counter": Counter(), "answer_len": 0,
+             "cot_parts": 0, "cot_len": 0, "echo_parts": 0, "echo_len": 0}
     with httpx.Client() as client:
         # 1) 세션 생성
         cr = client.post(f"{API_URL}/api/sessions", headers=_headers(),
@@ -160,13 +166,15 @@ def main():
     for k, v in stats["counter"].most_common():
         print(f"  {k:<20} {v}")
     print(f"\n답변 토큰 총길이(assistant.delta 합): {stats['answer_len']}자")
-    print(f"reasoning 조각 수(tool.progress): {stats['reasoning_parts']}개, "
-          f"총길이: {stats['reasoning_len']}자")
+    print(f"실시간 추론 CoT(tool.progress tool='_cot'): {stats['cot_parts']}조각, "
+          f"총 {stats['cot_len']}자")
+    print(f"답변 echo(tool.progress tool='_thinking'): {stats['echo_parts']}조각, "
+          f"총 {stats['echo_len']}자")
     print("\n판별 가이드:")
-    print("  · reasoning 조각이 여러 개(수십~수백)면 → 증분 스트리밍 ✅ "
-          "(세션 경로만으로 실시간 추론 됨)")
-    print("  · reasoning 조각이 1~2개인데 총길이가 길면 → 완결본 1회 "
-          "(실시간 원하면 monkeypatch 보강 필요)")
+    print("  · _cot 조각이 여러 개(수십~수백)면 → 실시간 추론 스트리밍 복원 ✅ "
+          "(reasoning_stream_patch 보강 성공)")
+    print("  · _cot 이 0개면 → 아직 실시간 추론 안 붙음(패치/게이트웨이 재기동 확인). "
+          "echo 만 있으면 답변 복제본일 뿐 추론 아님")
     print("  · 턴2가 턴1 내용을 알고 답하면 → 멀티턴 이력유지 ✅ (세션 DB native)")
 
 

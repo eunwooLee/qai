@@ -99,8 +99,17 @@ def apply() -> bool:
         try:
             tpc = kwargs.get("tool_progress_callback")
             if tpc is not None:
-                # _fire_reasoning_delta(text) → 이 콜백 → run 큐(reasoning.delta)
-                agent.reasoning_callback = lambda text: tpc("reasoning.delta", None, text, None)
+                # _fire_reasoning_delta(text) → 이 콜백 → 실시간 추론 스트리밍.
+                # 경로별로 콜백 시그니처/처리 분기가 달라 event_type 을 맞춰준다:
+                #  · 세션(/api/sessions/{id}/chat/stream): 콜백은 _tool_progress 이고
+                #    "reasoning.delta" 분기가 없어 버려진다 → "reasoning.available" + tool_name="_cot"
+                #    로 흘려 기존 분기를 태운다(답변 echo 는 tool_name None→"_thinking" 로 구분됨).
+                #  · /v1/runs: patch1 이 _make_run_event_callback 에 "reasoning.delta" 분기를
+                #    직접 추가해 뒀으므로 그대로 "reasoning.delta" 로 쏜다.
+                if getattr(tpc, "__name__", "") == "_tool_progress":
+                    agent.reasoning_callback = lambda text: tpc("reasoning.available", "_cot", text, None)
+                else:
+                    agent.reasoning_callback = lambda text: tpc("reasoning.delta", None, text, None)
         except Exception:
             pass
         return agent
