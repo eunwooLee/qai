@@ -61,26 +61,42 @@ def _parse_sse_block(block: str):
         return None
 
 
-async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str, stats: dict) -> str:
-    """세션에 한 턴을 보내고 최종 답변 텍스트를 모아 반환. 오류는 stats 에 집계."""
+async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str,
+                     stats: dict, debug: bool = False) -> dict:
+    """세션에 한 턴을 보내고 진단 정보를 반환.
+
+    반환: {answer, http, events(Counter), raw(list|None)}.
+    - answer: assistant.completed content 우선, 없으면 assistant.delta 누적
+    - events: 도착한 이벤트 종류별 카운트(왜 비었는지 판별용)
+    - raw: debug 시 원본 블록들
+    """
+    from collections import Counter
     answer, completed = "", ""
+    events = Counter()
+    http = None
+    raw = [] if debug else None
     try:
         async with client.stream(
             "POST", f"{API_URL}/api/sessions/{session_id}/chat/stream",
             headers=_headers(), json={"message": message}, timeout=None,
         ) as resp:
+            http = resp.status_code
             if resp.status_code >= 400:
-                stats["errors"].append(f"{session_id}: HTTP {resp.status_code}")
-                return ""
+                body = (await resp.aread()).decode("utf-8", "replace")[:200]
+                stats["errors"].append(f"{session_id}: HTTP {resp.status_code} {body}")
+                return {"answer": "", "http": http, "events": events, "raw": raw}
             buffer = ""
             async for chunk in resp.aiter_text():
                 buffer += chunk
                 while "\n\n" in buffer:
                     block, buffer = buffer.split("\n\n", 1)
+                    if debug and block.strip():
+                        raw.append(block.strip()[:200])
                     evt = _parse_sse_block(block)
                     if not evt:
                         continue
-                    et = evt.get("event")
+                    et = evt.get("event") or "?"
+                    events[et] += 1
                     if et == "assistant.delta":
                         answer += evt.get("delta") or ""
                     elif et == "assistant.completed":
@@ -89,7 +105,7 @@ async def _chat_turn(client: httpx.AsyncClient, session_id: str, message: str, s
                         stats["errors"].append(f"{session_id}: {evt.get('message')}")
     except Exception as e:
         stats["errors"].append(f"{session_id}: {e!r}")
-    return (completed or answer or "").strip()
+    return {"answer": (completed or answer or "").strip(), "http": http, "events": events, "raw": raw}
 
 
 async def _ensure_session(client: httpx.AsyncClient, session_id: str, stats: dict) -> bool:
@@ -110,6 +126,7 @@ async def main():
     ap.add_argument("--users", type=int, default=4, help="동시 사용자 수")
     ap.add_argument("--rounds", type=int, default=2, help="비밀코드 재질문 라운드 수")
     ap.add_argument("--keep", action="store_true", help="끝나고 세션 삭제 안 함")
+    ap.add_argument("--debug", action="store_true", help="첫 사용자 턴의 raw 이벤트 덤프")
     args = ap.parse_args()
 
     if not API_KEY:
@@ -141,22 +158,42 @@ async def main():
         if not all(oks):
             print("⚠️ 일부 세션 생성 실패:", [e for e in stats["errors"]])
 
+        from collections import Counter
+        ev_total = Counter()     # 전체 이벤트 종류별 누적(왜 비는지 판별)
+        empties = []             # (phase, sid, http, events) — 답 빈 턴 기록
+
+        def _acc(phase, u, res):
+            ev_total.update(res["events"])
+            if not res["answer"]:
+                empties.append((phase, u["sid"], res["http"], dict(res["events"])))
+            return res
+
         t0 = time.monotonic()
         # 1) 비밀코드 주입(동시)
         seed_msg = ("아래 내 비밀코드를 기억해. 앞으로 '비밀코드'를 물으면 이 값만 답해. "
                     "다른 사람 코드는 모른다. 내 비밀코드: {code}")
-        await asyncio.gather(*[
-            _chat_turn(client, u["sid"], seed_msg.format(code=u["code"]), stats) for u in users
+        seed_res = await asyncio.gather(*[
+            _chat_turn(client, u["sid"], seed_msg.format(code=u["code"]), stats,
+                       debug=(args.debug and i == 0))
+            for i, u in enumerate(users)
         ])
+        for u, r in zip(users, seed_res):
+            _acc("seed", u, r)
+        if args.debug and seed_res and seed_res[0]["raw"] is not None:
+            print("\n[DEBUG] user0 seed raw 이벤트:")
+            for b in seed_res[0]["raw"][:20]:
+                print("   ", b)
 
         # 2) 재질문 라운드(동시) — 각 라운드마다 전원이 자기 코드를 되묻는다.
         recall_msg = "내 비밀코드가 뭐였지? 코드 값만 정확히 답해줘."
         round_answers = []
         for rnd in range(args.rounds):
-            answers = await asyncio.gather(*[
+            results = await asyncio.gather(*[
                 _chat_turn(client, u["sid"], recall_msg, stats) for u in users
             ])
-            round_answers.append(answers)
+            for u, r in zip(users, results):
+                _acc(f"recall{rnd+1}", u, r)
+            round_answers.append([r["answer"] for r in results])
         elapsed = round(time.monotonic() - t0, 1)
 
         # 3) 정리
@@ -191,11 +228,27 @@ async def main():
     print(f"오류(5xx/locked/예외): {len(stats['errors'])}건")
     for e in stats["errors"][:10]:
         print(f"   - {e}")
+    # 진단: 이벤트 종류별 총계 + 빈 응답 턴(왜 비었는지)
+    print(f"\n[진단] 전체 이벤트 카운트: {dict(ev_total)}")
+    total_turns = args.users * (1 + args.rounds)
+    if empties:
+        print(f"[진단] 빈 응답 턴: {len(empties)}/{total_turns} (phase, http, events)")
+        for phase, sid, http, evs in empties[:8]:
+            print(f"   - {phase} http={http} events={evs}")
+        print("  ↳ assistant.delta/completed 가 0 이면 게이트웨이가 답을 안 냈다는 뜻"
+              "(동시성 상한/interrupt 의심). --debug 로 raw 확인, --users 1 과 비교.")
+
+    empty_all = ("assistant.delta" not in ev_total and "assistant.completed" not in ev_total)
     print(f"\n결론: ", end="")
-    if leaks == 0 and len(stats["errors"]) == 0:
+    if empty_all:
+        print("⚠️ 무효 — 모든 응답이 비어 격리 판정 불가. 답이 안 나온 원인부터 규명 필요"
+              "(→ --users 1 로 단일도 비는지, --debug 로 raw 확인)")
+    elif leaks == 0 and len(stats["errors"]) == 0 and forgot == 0:
         print("✅ 격리 OK — 동시 사용자 간 컨텍스트 누수/오류 없음 (운영 배포 게이트 통과)")
     elif leaks > 0:
         print("🔴 교차오염 발견 — #46303 회귀. 운영 배포 보류, 세션 격리 점검 필요")
+    elif forgot > 0:
+        print("🟡 오염은 없으나 일부 턴이 비거나 자기 코드 기억 실패 — 원인 규명 필요")
     else:
         print("🟡 오염은 없으나 동시성 오류 있음 — SQLite/동시성 상한 점검 권장")
 
