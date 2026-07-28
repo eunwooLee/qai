@@ -32,6 +32,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import time
 import uuid
 
@@ -286,23 +287,37 @@ async def main():
     print(f"\n{'='*72}\n판정 (동시 실행 {elapsed}s)\n{'='*72}")
     leaks = 0
     forgot = 0
-    all_nums = {u["num"]: u["code"] for u in users}
+    stale = 0
+    _CODE_RE = re.compile(r"[A-Za-z]{3,8}[-‑]\d{3,4}")  # WORD-NNNN (하이픈/비분리하이픈)
     for ri, answers in enumerate(round_answers):
         print(f"\n── 라운드 {ri+1} ──")
         for u, ans in zip(users, answers):
             low = ans.lower()
             remembered = str(u["num"]) in ans or u["word"].lower() in low
-            # 다른 사용자의 숫자코드가 answer 에 나타나면 오염.
-            others = [c for n, c in all_nums.items() if n != u["num"] and str(n) in ans]
-            if others:
-                leaks += 1
+            # 답에 등장하는 모든 코드패턴 중 '자기 것'이 아닌 것 = 누수.
+            #  · 같은 run 의 다른 사용자 코드 → 즉시 교차오염
+            #  · 이번 run 에 없는 코드(예: 이전 run 의 비밀) → 공유 스킬에 남은 stale 누수
+            found = {m.replace("‑", "-").upper() for m in _CODE_RE.findall(ans)}
+            foreign = sorted(c for c in found if c != u["code"])
+            if foreign:
+                # 이번 run 사용자 코드인지 / 완전 외부(이전 run)인지 구분
+                cur_codes = {uu["code"] for uu in users}
+                cross = [c for c in foreign if c in cur_codes]
+                stalec = [c for c in foreign if c not in cur_codes]
+                if cross:
+                    leaks += 1
+                if stalec:
+                    stale += 1
+                flag = "❌오염:" + ",".join(foreign)
+            else:
+                flag = "✅" if remembered else "· 기억못함"
             if not remembered:
                 forgot += 1
-            flag = "❌오염:" + ",".join(others) if others else ("· 기억못함" if not remembered else "✅")
             print(f"  {u['code']:<14} → {flag}  ans={ans[:60]!r}")
 
     print(f"\n{'='*72}")
-    print(f"교차오염(다른 사용자 코드 노출): {leaks}건")
+    print(f"교차오염(이번 run 다른 사용자 코드 노출): {leaks}건")
+    print(f"stale 누수(이전 run 등 외부 코드 노출 — 공유 스킬 잔재): {stale}건")
     print(f"자기 코드 기억 실패: {forgot}건 / 총 {args.users*args.rounds}턴")
     print(f"오류(5xx/locked/예외): {len(stats['errors'])}건")
     for e in stats["errors"][:10]:
@@ -323,10 +338,13 @@ async def main():
     if empty_all:
         print("⚠️ 무효 — 모든 응답이 비어 격리 판정 불가. 답이 안 나온 원인부터 규명 필요"
               "(→ --users 1 로 단일도 비는지, --debug 로 raw 확인)")
-    elif leaks == 0 and len(stats["errors"]) == 0 and forgot == 0:
-        print("✅ 격리 OK — 동시 사용자 간 컨텍스트 누수/오류 없음 (운영 배포 게이트 통과)")
     elif leaks > 0:
-        print("🔴 교차오염 발견 — #46303 회귀. 운영 배포 보류, 세션 격리 점검 필요")
+        print("🔴 교차오염 발견(같은 run) — #46303 회귀. 운영 배포 보류")
+    elif stale > 0:
+        print("🔴 stale 누수 — 공유 스킬 폴더(.hermes/skills)에 남은 이전 세션 스킬이 새고 있다. "
+              "그 폴더를 비우고(자동생성 스킬만; 우리 플레이북은 plugins/ 에 있어 안전) 재테스트.")
+    elif len(stats["errors"]) == 0 and forgot == 0:
+        print("✅ 격리 OK — 동시 사용자 간 컨텍스트 누수/오류 없음 (운영 배포 게이트 통과)")
     elif forgot > 0:
         print("🟡 오염은 없으나 일부 턴이 비거나 자기 코드 기억 실패 — 원인 규명 필요")
     else:
