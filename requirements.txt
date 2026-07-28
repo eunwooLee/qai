@@ -9,18 +9,17 @@
 
 # 상위 에이전트 런타임 (Hermes 게이트웨이 + 세션/멀티모델/플러그인)
 #  ⚠️ Python >=3.11 필요(<3.14). Docker 베이스 이미지를 3.11 로 맞출 것.
-#  버전: 0.19.0(사내 git 공식 버전). 0.18.2 에서 검증한 monkeypatch 정조준 심볼이
-#        0.19.0 에도 동일함을 정적 비교로 확인(격리/reasoning/model_route/write_approval).
-#        ※ 배포 전 poc_session_isolation.py 로 0.19.0 에서 교차오염 0 재실증할 것.
-#
-#  [폐쇄망 설치] 공개 PyPI 접근 불가 → hermes 본체는 **사내 git 소스**에서 설치한다.
-#   아래 한 줄의 <..> 를 사내 git URL/태그로 채우고 주석 해제(그러면 hermes 는 git 에서,
-#   의존성 ~30개(openai==2.24.0, cryptography==46.0.7, pydantic==2.13.4, Pillow==12.2.0 등)는
-#   사내 미러에서 설치된다). 대안: Dockerfile 에서 clone 후 `pip install /tmp/hermes`.
-#   ⚠️ 위 고정 의존성들이 사내 미러에 있어야 설치 성공한다(0.19.0 이 사내 공식이면 대개 있음).
-# hermes-agent @ git+https://<사내-git-호스트>/nousresearch/hermes-agent.git@<0.19.0-태그>
-#
+#  버전 0.19.0 — 로컬(hermes311)에서 실측 검증 완료: 패치 3개(reasoning/model_route/
+#  session_isolation) 정상 적용 + 멀티유저 격리 테스트 교차오염 0/stale 0.
 #  플러그인이 qai 코드를 native import → langchain-openai/langgraph 와 같은 env 에 설치된다.
+#
+#  [폐쇄망 설치] 공개 PyPI/github.com 접근 불가. 아래 둘 중 하나로 hermes 를 설치:
+#   (a) devops 에 요청해 사내 PyPI 미러(pypi-remote)에 hermes-agent 허용 → 이 핀 그대로 설치.
+#   (b) 사내 git 에서 설치: Dockerfile 에서 clone 후 `pip install /tmp/hermes`, 또는
+#       requirements 에 `hermes-agent @ git+https://<사내-git>/.../hermes-agent.git@<ref>`.
+#   ※ 어느 쪽이든 hermes 의 고정 의존성(openai==2.24.0, cryptography==46.0.7, pydantic==2.13.4,
+#     Pillow==12.2.0 등 ~30개)은 사내 미러에서 설치돼야 한다.
+hermes-agent==0.19.0
 
 # 웹 서버
 fastapi
