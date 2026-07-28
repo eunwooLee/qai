@@ -290,16 +290,20 @@ async def main():
     leaks = 0
     forgot = 0
     stale = 0
-    _CODE_RE = re.compile(r"[A-Za-z]{3,8}[-‑]\d{3,4}")  # WORD-NNNN (하이픈/비분리하이픈)
+    # 유니코드 쓰레기(zero-width/비분리공백)와 하이픈 변형을 정규화해 오탐을 막는다.
+    _JUNK = dict.fromkeys(map(ord, "​‌‍﻿\xa0"), None)
+    # 정확히 4자리 코드만(뒤에 숫자가 더 붙지 않음) → 잘린 3자리/반복글리치("ALPHA-111111") 배제.
+    _CODE_RE = re.compile(r"[A-Za-z]{3,8}-\d{4}(?!\d)")
     for ri, answers in enumerate(round_answers):
         print(f"\n── 라운드 {ri+1} ──")
         for u, ans in zip(users, answers):
-            low = ans.lower()
-            remembered = str(u["num"]) in ans or u["word"].lower() in low
+            clean = ans.translate(_JUNK).replace("‑", "-")
+            low = clean.lower()
+            remembered = str(u["num"]) in clean or u["word"].lower() in low
             # 답에 등장하는 모든 코드패턴 중 '자기 것'이 아닌 것 = 누수.
             #  · 같은 run 의 다른 사용자 코드 → 즉시 교차오염
             #  · 이번 run 에 없는 코드(예: 이전 run 의 비밀) → 공유 스킬에 남은 stale 누수
-            found = {m.replace("‑", "-").upper() for m in _CODE_RE.findall(ans)}
+            found = {m.upper() for m in _CODE_RE.findall(clean)}
             foreign = sorted(c for c in found if c != u["code"])
             if foreign:
                 # 이번 run 사용자 코드인지 / 완전 외부(이전 run)인지 구분
