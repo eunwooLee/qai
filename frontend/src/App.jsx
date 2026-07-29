@@ -2790,7 +2790,7 @@ export default function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedModel, setSelectedModel] = useState(
-    () => localStorage.getItem("qai_model") || "GPT-OSS",
+    () => localStorage.getItem("qai_model") || "GaussO4.1",
   );
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
@@ -2914,7 +2914,7 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  const MODELS = ["GPT-OSS", "GaussO4.1"];
+  const MODELS = ["GaussO4.1", "GPT-OSS"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {

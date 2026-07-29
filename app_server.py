@@ -538,7 +538,7 @@ async def post_message_stream(
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
     user_id = user["id"]
-    selected_model = payload.model or "GPT-OSS"
+    selected_model = payload.model or "GaussO4.1"
 
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session
