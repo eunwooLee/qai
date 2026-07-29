@@ -2981,6 +2981,7 @@ export default function App() {
       if (ssoToken && loginid) {
         // SSO에서 정상 복귀 — 로그인 처리하고 리다이렉트 가드를 해제한다.
         sessionStorage.removeItem("qai_sso_redirecting");
+        sessionStorage.removeItem("qai_relogin_attempted");   // 재로그인 성공 → 가드 리셋
         ssoLogin({
           token: ssoToken,
           username: params.get("username") || "",
@@ -3028,6 +3029,7 @@ export default function App() {
     (async () => {
       try {
         const data = await api(token, "/api/me");
+        sessionStorage.removeItem("qai_relogin_attempted");   // 유효 토큰 확인 → 가드 리셋
         const threads = data.threads || [];
         const exists = savedThreadId && threads.some((t) => t.id === savedThreadId);
 
@@ -3137,8 +3139,19 @@ if (activeThread) {
       } catch (error) {
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
-        if (error?.message && error.message !== "Request failed.") {
-          setLoginError(error.message);
+        // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
+        // 1회 자동 시도한다(새로고침하면 로그인되던 동작을 자동화). 재로그인 후에도 실패하면
+        // (진짜 권한없음 등) qai_relogin_attempted 가드로 무한루프 없이 에러를 보여준다.
+        const _msg = error?.message || "";
+        const _isAuthErr = /expired|invalid|권한/i.test(_msg);
+        const _ssoUrl = ssoLogoutUrlRef.current;
+        if (_isAuthErr && _ssoUrl && !sessionStorage.getItem("qai_relogin_attempted")) {
+          sessionStorage.setItem("qai_relogin_attempted", "1");
+          window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
+          return;
+        }
+        if (_msg && _msg !== "Request failed.") {
+          setLoginError(_msg);
         }
         } finally {
         setInitializing(false);
