@@ -1,44 +1,41 @@
-# Q:AI 런타임 의존성 (코드 import 스캔 기준, 버전 미고정)
-# 생성 방법: qai *.py 의 외부 top-level import 를 수집.
-# 설치: python -m pip install -r requirements.txt
-#
-# ⚠️ 사내 전용 패키지(공개 PyPI 없음) — 사내 미러(repo.samsungds.net 등)에서 설치됨.
-#     기존 qai env(pythonProject)엔 이미 있을 것.
-# bigdataquery
-# bigdataquery_func
-
-# 상위 에이전트 런타임 (Hermes 게이트웨이 + 세션/멀티모델/플러그인)
-#  ⚠️ Python >=3.11 필요(<3.14). Docker 베이스 이미지를 3.11 로 맞출 것.
-#  버전 0.19.0 — 로컬(hermes311)에서 실측 검증 완료: 패치 3개(reasoning/model_route/
-#  session_isolation) 정상 적용 + 멀티유저 격리 테스트 교차오염 0/stale 0.
-#  플러그인이 qai 코드를 native import → langchain-openai/langgraph 와 같은 env 에 설치된다.
-#
-#  [폐쇄망 설치] 공개 PyPI/github.com 접근 불가. 아래 둘 중 하나로 hermes 를 설치:
-#   (a) devops 에 요청해 사내 PyPI 미러(pypi-remote)에 hermes-agent 허용 → 이 핀 그대로 설치.
-#   (b) 사내 git 에서 설치: Dockerfile 에서 clone 후 `pip install /tmp/hermes`, 또는
-#       requirements 에 `hermes-agent @ git+https://<사내-git>/.../hermes-agent.git@<ref>`.
-#   ※ 어느 쪽이든 hermes 의 고정 의존성(openai==2.24.0, cryptography==46.0.7, pydantic==2.13.4,
-#     Pillow==12.2.0 등 ~30개)은 사내 미러에서 설치돼야 한다.
-hermes-agent==0.19.0
-
-# 웹 서버
-fastapi
-uvicorn
-
-# LLM / 에이전트
-langchain-core
-langchain-openai
-langgraph
-
-# 데이터
-pandas
-numpy
-sqlalchemy
-
-# 설정 / 검증 / 기타
-pydantic
-pydantic-settings
-python-dotenv
-pyyaml
-requests
-typing-extensions
+# Q:AI 런타임 의존성 (폐쇄망 배포용 — 버전 고정)
+#  - qai 자체 의존성 + Hermes(0.19.0)의 고정 의존성을 호환되게 병합·핀한 목록.
+#  - hermes-agent 본체는 여기 두지 않고 Docker 에서 소스/휠로 별도 설치한다
+#    (사내 미러엔 hermes-agent 가 없으므로). 예: pip install /project/hermes-agent
+#  - 설치 시 sudo 를 쓰면 pip 프록시/인덱스 설정이 안 넘어가 사내 미러 연결이 끊긴다
+#    (ConnectionResetError). sudo 없이 설치할 것.
+aiohttp==3.13.3
+aiosqlite==0.22.1
+bcrypt==5.0.0
+bigdataquery==2.5.0
+boto3==1.42.89
+chromadb==1.4.1
+concurrent-log-handler==0.9.29
+cryptography==46.0.7
+fastapi==0.128.7
+httpx==0.28.1
+langchain==1.2.15
+langchain-openai==1.1.10
+langgraph==1.1.6
+numpy==2.2.6
+openai==2.24.0
+openpyxl==3.1.5
+orjson==3.11.9
+pandas==2.2.3
+psutil==7.2.2
+pydantic==2.13.4
+pydantic-settings==2.12.0
+PyJWT==2.13.0
+PyMySQL==1.1.2
+pyodbc==5.3.0
+python-dotenv==1.2.2
+python-multipart==0.0.22
+PyYAML==6.0.3
+requests==2.33.0
+SQLAlchemy==2.0.46
+sse-starlette==3.2.0
+tenacity==9.1.4
+tiktoken==0.13.0
+uvicorn==0.40.0
+watchfiles==1.2.0
+websockets==15.0.1
