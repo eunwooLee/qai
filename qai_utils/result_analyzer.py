@@ -8,8 +8,8 @@ from __future__ import annotations
 import re
 from typing import List
 
-from utils.csv_history import csv_manager
-from utils.domain_context import column_alias_map
+from qai_utils.csv_history import csv_manager
+from qai_utils.domain_context import column_alias_map
 
 # ── 트리거 키워드 ────────────────────────────────────────────────
 _MODE      = ["가장 많이", "제일 많이", "가장 많은", "제일 많은", "최다", "가장 흔", "제일 흔"]
@@ -70,7 +70,7 @@ def _load_all_tabs(paths):
 
 def _pick_tab(alltabs, q):
     """질문에 맞는 테이블 하나를 고른다: 언급 컬럼 → 별칭 컬럼 → 테이블명 → 첫 탭."""
-    from utils.domain_context import column_alias_map
+    from qai_utils.domain_context import column_alias_map
     qn = _norm(q)
     ql = (q or "").casefold()
     # 1) 질문이 특정 컬럼명을 명시 → 그 컬럼을 가진 탭

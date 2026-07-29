@@ -33,7 +33,7 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage, AIMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from utils.llm_diag import llm_timing_handler
+from qai_utils.llm_diag import llm_timing_handler
 
 from sql_agent import (
     TableDocRepository,
@@ -43,8 +43,8 @@ from sql_agent import (
     extract_json,
 )
 
-from utils.common import _to_tabs, save_result
-from utils.csv_history import CSVHistoryManager
+from qai_utils.common import _to_tabs, save_result
+from qai_utils.csv_history import CSVHistoryManager
 csv_manager = CSVHistoryManager()
 
 from sql_agent_pydantic_models import (

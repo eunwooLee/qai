@@ -3894,3 +3894,110 @@ tbody tr:last-child td {
     justify-content: flex-end;
   }
 }
+
+/* ── Hermes 추론 과정 패널 (기존 답변 카드 스타일과 통일) ─────────────────── */
+.reasoning-panel {
+  position: relative;
+  margin: 0;
+  border: 1px solid var(--outline);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.reasoning-panel::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: #d4d4d4;
+}
+
+.reasoning-panel--live {
+  border-color: var(--outline);
+  background: var(--surface);
+}
+
+.reasoning-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 17px 20px 13px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.reasoning-toggle:hover {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+
+.reasoning-caret,
+.reasoning-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.reasoning-caret {
+  color: var(--text-muted);
+}
+
+.reasoning-icon {
+  color: var(--text-muted);
+}
+
+.reasoning-title {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.reasoning-hint {
+  margin-left: auto;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface-mid);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.reasoning-body {
+  padding: 14px 20px 18px 54px;
+  border-top: 1px solid var(--outline);
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.reasoning-body .insight-markdown {
+  margin-top: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.reasoning-panel--live .reasoning-body {
+  max-height: 220px;
+}
+
+/* 스트리밍 중 답변 본문 — 평문(마크다운 파싱 없이) 빠른 렌더 */
+.streaming-answer {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--text);
+}

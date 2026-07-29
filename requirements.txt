@@ -1,0 +1,41 @@
+# Q:AI 런타임 의존성 (폐쇄망 배포용 — 버전 고정)
+#  - qai 자체 의존성 + Hermes(0.19.0)의 고정 의존성을 호환되게 병합·핀한 목록.
+#  - hermes-agent 본체는 여기 두지 않고 Docker 에서 소스/휠로 별도 설치한다
+#    (사내 미러엔 hermes-agent 가 없으므로). 예: pip install /project/hermes-agent
+#  - 설치 시 sudo 를 쓰면 pip 프록시/인덱스 설정이 안 넘어가 사내 미러 연결이 끊긴다
+#    (ConnectionResetError). sudo 없이 설치할 것.
+aiohttp==3.13.3
+aiosqlite==0.22.1
+bcrypt==5.0.0
+bigdataquery==2.5.0
+boto3==1.42.89
+chromadb==1.4.1
+concurrent-log-handler==0.9.29
+cryptography==46.0.7
+fastapi==0.128.7
+httpx==0.28.1
+langchain==1.2.15
+langchain-openai==1.1.10
+langgraph==1.1.6
+numpy==2.2.6
+openai==2.24.0
+openpyxl==3.1.5
+orjson==3.11.9
+pandas==2.2.3
+psutil==7.2.2
+pydantic==2.13.4
+pydantic-settings==2.12.0
+PyJWT==2.13.0
+PyMySQL==1.1.2
+pyodbc==5.3.0
+python-dotenv==1.2.2
+python-multipart==0.0.22
+PyYAML==6.0.3
+requests==2.33.0
+SQLAlchemy==2.0.46
+sse-starlette==3.2.0
+tenacity==9.1.4
+tiktoken==0.13.0
+uvicorn==0.40.0
+watchfiles==1.2.0
+websockets==15.0.1

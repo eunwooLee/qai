@@ -38,8 +38,24 @@ from qai_store import (
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
 from langgraph_agent import run_agent, stream_agent
+# ── Agent 백엔드 스왑(가역적) ────────────────────────────────────────────────
+# AGENT_BACKEND=hermes 이면 stream_agent 를 Hermes 게이트웨이 기반 드롭인으로 교체한다.
+# 계약(async generator: stage/done)이 동일하므로 producer/thread저장/reconnect/프론트는
+# 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
+# 아래 load_dotenv() 는 이 시점에 .env(AGENT_BACKEND/HERMES_*)가 확실히 로드되도록
+# 명시 호출한다(멱등). 하단 189줄의 load_dotenv() 보다 먼저 필요하기 때문.
+load_dotenv()
+_AGENT_BACKEND = os.getenv("AGENT_BACKEND", "langgraph").lower()
+if _AGENT_BACKEND == "hermes":
+    # /v1/runs (stateless) — 대화이력을 매 요청 주입.
+    from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
+    print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes /v1/runs")
+elif _AGENT_BACKEND == "hermes_session":
+    # 세션-네이티브(A1) — Hermes SessionDB 가 대화이력을 관리(멀티턴 native).
+    from hermes_bridge.hermes_session_agent import stream_agent  # noqa: F811
+    print("[AGENT_BACKEND] hermes_session — stream_agent routed to Hermes 세션 엔드포인트")
 from bigdataquery_func import bdq_login
-from utils.json_encoder import SafeEncoder as _SafeEncoder
+from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
@@ -64,7 +80,8 @@ class _StreamSession:
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
-        if event.get("event") == "stage":
+        # stage/reasoning/artifact 는 재접속(late-join) 시 replay 되도록 버퍼링한다.
+        if event.get("event") in ("stage", "reasoning", "artifact"):
             self._stage_events.append(event)
         for q in self._waiters:
             q.put_nowait(event)
@@ -160,10 +177,10 @@ async def _diag_monitor() -> None:
         if lag > 0.5:
             print(f"[DIAG][WARN] event loop stalled ~{lag:.2f}s "
                   f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
-        # 약 10초(20틱)마다 요약
+        # 약 10초(20틱)마다 요약 (주석처리: 로그 소음 감소. 즉시 WARN 은 위에서 계속 동작)
         if count >= 20:
-            print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
-                  f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
+            # print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
+            #       f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
             max_lag = 0.0
             count = 0
 
@@ -178,6 +195,12 @@ app.add_middleware(
 )
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
+
+# Hermes 백엔드(runs/세션)일 때만: SQL 세부 진행(fine) 수신 라우터를 얹는다.
+# (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
+if _AGENT_BACKEND in ("hermes", "hermes_session"):
+    from hermes_bridge.fine_progress import router as _fine_progress_router
+    app.include_router(_fine_progress_router)
 
 load_dotenv()
 
@@ -443,7 +466,7 @@ async def remove_message_pair(
     user_message_id: str,
     x_session_token: Optional[str] = Header(default=None),
 ) -> dict:
-    from utils.csv_history import csv_manager
+    from qai_utils.csv_history import csv_manager
 
     user = current_user(x_session_token)
     info = delete_message_pair(user["id"], thread_id, user_message_id)
@@ -478,6 +501,12 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield ": ping\n\n"
         elif event["event"] == "stage":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "reasoning":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "token":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
+        elif event["event"] == "artifact":
+            yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "done":
             final = {
                 "event": "done",
@@ -509,21 +538,38 @@ async def post_message_stream(
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
     user_id = user["id"]
-    selected_model = payload.model or "GPT-OSS"
+    selected_model = payload.model or "GaussO4.1"
 
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session
+
+    # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
+    _t0 = _time.monotonic()
 
     async def producer():
         try:
             async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
                 if event["event"] == "stage":
                     stream_session.put(event)
+                elif event["event"] == "reasoning":
+                    stream_session.put(event)
+                elif event["event"] == "token":
+                    stream_session.put(event)
+                elif event["event"] == "artifact":
+                    stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
+                    # 응답시간(질문→완료)을 상태줄 detail 에 붙인다 → 프론트가 "detail · model" 로
+                    # 렌더하므로 "…응답 · 3.2s · GaussO4.1" 형태로 보인다.
+                    elapsed = round(_time.monotonic() - _t0, 1)
+                    status = agent_payload.get("status")
+                    if isinstance(status, dict):
+                        base = (status.get("detail") or "").strip()
+                        status["detail"] = f"{base} · {elapsed}s" if base else f"{elapsed}s"
+                        status["latency_ms"] = elapsed
                     append_message(thread_id, "assistant", answer, agent_payload, user_id=user_id, **ui)
                     stream_session.put({"event": "done"})
         except asyncio.CancelledError:

@@ -25,21 +25,21 @@ from langchain_openai import ChatOpenAI
 import pandas as pd
 import yaml
 from config import API_BASE_URL, CREDENTIAL_KEY, LLM_MODEL, SEND_SYSTEM_NAME
-from tools.calculator import calculator
-from tools.get_lot_info import get_lot_info
-from tools.audit_alarm_tool import audit_alarm_tool
-from tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
-from tools.spc_grade_item import get_spc_grade_item_tool
-from tools.spc_integrated_setting import get_spc_integrated_setting_tool
-from tools.execute_bigdataquery import execute_bigdataquery_tool
-from utils.csv_history import csv_manager
-from utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
+from qai_tools.calculator import calculator
+from qai_tools.get_lot_info import get_lot_info
+from qai_tools.audit_alarm_tool import audit_alarm_tool
+from qai_tools.cpk_ppk_calculation import calculate_cpk_ppk_tool
+from qai_tools.spc_grade_item import get_spc_grade_item_tool
+from qai_tools.spc_integrated_setting import get_spc_integrated_setting_tool
+from qai_tools.execute_bigdataquery import execute_bigdataquery_tool
+from qai_utils.csv_history import csv_manager
+from qai_utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
-from utils.json_encoder import SafeEncoder as _SafeEncoder
-from utils.common import save_result as _save_result
-from utils.llm_diag import llm_timing_handler
-from utils.domain_context import common_context, capabilities, apply_grounding, domain_overview
-from utils.result_analyzer import analyze_result
+from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
+from qai_utils.common import save_result as _save_result
+from qai_utils.llm_diag import llm_timing_handler
+from qai_utils.domain_context import common_context, capabilities, apply_grounding, domain_overview
+from qai_utils.result_analyzer import analyze_result
 # ── 설정 ──────────────────────────────────────────────────────────────────────
 
 NODE_LABELS = {
@@ -467,12 +467,7 @@ sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge
 sql_app = sql_graph.compile()
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────
-RAG_CONFIG = {
-    "standard": {
-        "index": "fdry_qa_standard_m3_v20250729",
-        "name": "Foundry 표준문서"
-    },
-}
+from qai_utils.rag_config import RAG_CONFIG
 
 async def rag_agent(state):
     if not RAG_CONFIG:

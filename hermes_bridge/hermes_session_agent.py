@@ -1,0 +1,285 @@
+"""Hermes **세션-네이티브** stream_agent — langgraph_agent.stream_agent 의 드롭인 대체 (A1).
+
+hermes_agent.py(/v1/runs, stateless)와 **출력 계약은 100% 동일**하되, 백엔드를 Hermes 의
+세션 엔드포인트로 바꾼 버전이다. 프론트/producer 는 손대지 않는다(AGENT_BACKEND=hermes_session).
+
+왜 세션인가 (A1)
+────────────────────────────────────────────────────────────────────────────
+- /v1/runs 는 stateless → 매 요청 conversation_history 를 우리가 통째로 주입해야 함.
+- 세션(/api/sessions/{id}/chat/stream)은 Hermes 가 SessionDB 로 대화이력을 **직접 관리** →
+  멀티턴/재질문이 Hermes 기본 machinery 로 처리되고, 뒤에 A2(멀티모델 턴 전환)로 확장 가능.
+
+세션 경로 이벤트 스키마 — 실제 소스(gateway/platforms/api_server._handle_session_chat_stream)로 확인:
+    run.started            {"user_message":{...}}
+    message.started        {"message":{"id","role"}}
+    assistant.delta        {"message_id","delta"}          ← 답변 토큰(=/v1/runs 의 message.delta)
+    tool.progress          {"message_id","tool_name","delta"}  ← 추론(reasoning.available 을 여기로)
+    tool.started           {"message_id","tool_name","preview","args"}
+    tool.completed         {"message_id","tool_name",...}
+    assistant.completed    {"content", ...}                ← 최종 답변 본문
+    run.completed          {"messages"(턴 전사),"usage"}
+    error                  {"message"}
+    done                   {}                              ← 종료 센티넬
+  프레이밍: `data: {json}\n\n` (SSE). chat/stream 은 **POST 1회로 바로 스트리밍**(runs 처럼
+  POST 후 별도 GET /events 아님).
+
+주의(실측 #2): reasoning 토큰단위 실시간 여부는 tool.progress 가 증분이냐 완결본이냐에 달림.
+  이 파서는 **둘 다 안전**하다(증분이면 조각들이 누적, 완결본이면 한 조각). PoC 로 확정.
+
+환경변수:
+    HERMES_API_URL   기본 http://127.0.0.1:8642
+    HERMES_API_KEY   = 게이트웨이 API_SERVER_KEY (Bearer)
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import time
+import uuid
+from typing import AsyncGenerator, Optional
+
+import httpx
+
+# hermes_agent 의 검증된 헬퍼/상수 재사용(중복 정의 방지).
+from hermes_bridge.hermes_agent import (
+    HERMES_API_URL,
+    HERMES_API_KEY,
+    _TOOL_STAGE,
+    _DEFAULT_TOOL_STAGE,
+    _ANALYZE_STAGE,
+    _REASON_STAGE,
+    _KOREAN_RESPONSE_INSTRUCTION,
+    _headers,
+    _done,
+    _dedup_reasoning,
+)
+
+
+# 프론트/앱이 보내는 모델 표기(대소문자·공백 제각각)를 config 의 model_routes alias 로
+# 정규화한다. 매칭되는 route 가 게이트웨이에 없으면(=아직 미설정) 게이트웨이가 무시하고
+# 기본 모델로 답하므로, 값이 뭐든 보내도 안전하다(A2 config 전에도 무해).
+_MODEL_ALIAS = {
+    "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
+    "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4", "gauss": "gausso4",
+}
+
+
+def _model_alias(model: Optional[str]) -> Optional[str]:
+    if not model or not isinstance(model, str) or not model.strip():
+        return None
+    key = model.strip().lower().replace(" ", "-")
+    return _MODEL_ALIAS.get(key, key)
+
+
+def _parse_sse_block(block: str) -> Optional[dict]:
+    """SSE 블록에서 data: JSON 파싱. event: 라인이 따로 있으면 data 에 병합.
+
+    세션 스트림은 payload.event 로 종류를 실어주지만(_event_payload), 방어적으로
+    `event:` 라인도 함께 읽어 data 에 없으면 채운다. keepalive(`: ...`)/빈 블록 → None.
+    """
+    event_name = None
+    data_line = None
+    for line in block.split("\n"):
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_line = line[5:].strip()
+    if not data_line:
+        return None
+    try:
+        data = json.loads(data_line)
+    except Exception:
+        return None
+    if isinstance(data, dict) and not data.get("event") and event_name:
+        data["event"] = event_name
+    return data
+
+
+async def _ensure_session(client: httpx.AsyncClient, session_id: str,
+                          model: Optional[str]) -> Optional[str]:
+    """세션이 없으면 생성. 있으면(409) 그대로 재사용 → 멀티턴 이력이 이어진다.
+
+    반환: 에러 메시지(문자열) 또는 None(성공).
+    """
+    body: dict = {"id": session_id}
+    if model:
+        body["model"] = model
+    try:
+        r = await client.post(f"{HERMES_API_URL}/api/sessions", headers=_headers(),
+                              json=body, timeout=30)
+    except httpx.HTTPError as e:
+        return f"세션 생성 연결 오류: {e}"
+    if r.status_code == 409:
+        return None  # 이미 존재 = 정상(같은 thread 의 다음 턴)
+    if r.status_code >= 400:
+        return f"세션 생성 실패 {r.status_code}: {r.text[:200]}"
+    return None
+
+
+async def stream_agent(
+    content: str,
+    model: Optional[str] = None,
+    history=None,
+    thread_id: Optional[str] = None,
+) -> AsyncGenerator[dict, None]:
+    """Hermes 세션으로 한 턴을 돌리며 진행 stage/token/reasoning → 최종 done 을 yield.
+
+    출력 계약은 hermes_agent.stream_agent 와 동일(프론트 무변경):
+        {"event":"stage",  "node","icon","label"}
+        {"event":"token",  "delta"}
+        {"event":"reasoning","delta"}
+        {"event":"done",   "answer","payload","last_node"}
+    """
+    # 세션 id = thread_id (상관키). fine_progress(quality_plugin) 도 이 값으로 되쏜다.
+    session_id = thread_id or f"qai_{int(time.time())}_{uuid.uuid4().hex[:8]}"
+
+    # 답변 언어 고정은 ephemeral system_message 로(대화이력 DB 를 오염시키지 않음).
+    # history 는 세션이 native 로 관리하므로 여기서 주입하지 않는다(A1 의 핵심).
+    body: dict = {"message": content, "system_message": _KOREAN_RESPONSE_INSTRUCTION}
+    # 멀티모델(A2): 선택 모델을 model_routes alias 로 실어보낸다. model_route_patch 가
+    # 세션 경로에서 이 값을 route 로 주입한다(미설정이면 게이트웨이가 무시 → 기본 모델).
+    alias = _model_alias(model)
+    if alias:
+        body["model"] = alias
+
+    state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
+    reasoning_parts: list = []          # tool.progress 완결본 폴백용
+    artifacts: dict = {}
+    last_node_box = {"v": None}
+    _SENTINEL = object()
+
+    try:
+        async with httpx.AsyncClient(timeout=None) as client:
+            err = await _ensure_session(client, session_id, model)
+            if err:
+                yield _done(f"AI 응답 오류: {err}", label="Q:AI · Error",
+                            detail=err, model=model, last_node=None)
+                return
+
+            merged: "asyncio.Queue" = asyncio.Queue()
+
+            async def _coarse() -> None:
+                """세션 chat/stream(POST) SSE 를 파싱해 merged 로 흘린다."""
+                try:
+                    async with client.stream(
+                        "POST", f"{HERMES_API_URL}/api/sessions/{session_id}/chat/stream",
+                        headers=_headers(), json=body,
+                    ) as resp:
+                        if resp.status_code >= 400:
+                            txt = (await resp.aread()).decode("utf-8", "replace")
+                            state["errored"] = f"chat/stream {resp.status_code}: {txt[:200]}"
+                            return
+                        buffer = ""
+                        async for chunk in resp.aiter_text():
+                            buffer += chunk
+                            while "\n\n" in buffer:
+                                block, buffer = buffer.split("\n\n", 1)
+                                evt = _parse_sse_block(block)
+                                if not evt:
+                                    continue
+                                etype = evt.get("event")
+                                if etype == "assistant.delta":
+                                    # 답변 토큰 — 실시간 스트리밍(=/v1/runs message.delta).
+                                    delta = evt.get("delta")
+                                    if delta:
+                                        state["answer_stream"] += delta
+                                        await merged.put({"event": "token", "delta": delta})
+                                elif etype == "tool.progress":
+                                    # tool.progress 는 두 종류로 온다(tool_name 으로 구분):
+                                    #  · "_cot"      → 진짜 사고과정(reasoning_stream_patch 가
+                                    #                  agent.reasoning_callback 로 흘린 실시간 CoT델타)
+                                    #  · "_thinking" → 답변 content echo(reasoning.available 원본).
+                                    #                  answer 와 중복이라 추론패널엔 안 씀(무시).
+                                    delta = evt.get("delta") or ""
+                                    if delta and evt.get("tool_name") == "_cot":
+                                        state["reasoning_stream"] += delta
+                                        reasoning_parts.append(delta)
+                                        await merged.put({"event": "reasoning", "delta": delta})
+                                elif etype == "tool.started":
+                                    tool = evt.get("tool_name") or ""   # 세션은 tool_name 필드
+                                    icon, label = _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE)
+                                    last_node_box["v"] = tool or last_node_box["v"]
+                                    await merged.put({"event": "stage", "node": tool,
+                                                      "icon": icon, "label": label})
+                                elif etype == "assistant.completed":
+                                    state["answer"] = evt.get("content", "") or state["answer"]
+                                elif etype == "run.completed":
+                                    state["usage"] = evt.get("usage", {}) or state["usage"]
+                                    if not state["answer"]:
+                                        # 폴백: 턴 전사에서 마지막 assistant 메시지.
+                                        msgs = evt.get("messages")
+                                        if isinstance(msgs, list):
+                                            for m in reversed(msgs):
+                                                if isinstance(m, dict) and m.get("role") == "assistant" \
+                                                        and isinstance(m.get("content"), str):
+                                                    state["answer"] = m["content"]
+                                                    break
+                                elif etype == "error":
+                                    state["errored"] = evt.get("message") or "session chat failed"
+                finally:
+                    await merged.put(_SENTINEL)
+
+            async def _fine() -> None:
+                """quality_plugin 이 되쏜 SQL 세부 진행(fine_progress 큐)을 merged 로 합류."""
+                if not thread_id:
+                    return
+                try:
+                    from hermes_bridge.fine_progress import get_fine_queue
+                except Exception:
+                    return
+                q = get_fine_queue(thread_id)
+                try:
+                    while True:
+                        item = await q.get()
+                        if item:
+                            await merged.put(item)  # 이미 {event:stage,...} 로 매핑돼 옴
+                except asyncio.CancelledError:
+                    pass
+
+            coarse_task = asyncio.create_task(_coarse())
+            fine_task = asyncio.create_task(_fine())
+
+            # 시작 즉시 '질문 분석 중' 한 컷(기존 UX 동일).
+            yield {"event": "stage", "node": "agent",
+                   "icon": _ANALYZE_STAGE[0], "label": _ANALYZE_STAGE[1]}
+            try:
+                while True:
+                    item = await merged.get()
+                    if item is _SENTINEL:   # coarse 종료 = 턴 완료
+                        break
+                    yield item
+            finally:
+                for t in (coarse_task, fine_task):
+                    t.cancel()
+                await asyncio.gather(coarse_task, fine_task, return_exceptions=True)
+                if thread_id:
+                    try:
+                        from hermes_bridge.fine_progress import drop_fine_queue, pop_artifacts
+                        artifacts = pop_artifacts(thread_id)
+                        drop_fine_queue(thread_id)
+                    except Exception:
+                        pass
+    except httpx.HTTPError as e:
+        yield _done(f"Hermes 연결 오류: {e}", label="Q:AI · Error",
+                    detail=str(e), model=model, last_node=last_node_box["v"])
+        return
+
+    if state["errored"]:
+        yield _done(f"AI 응답 오류: {state['errored']}", label="Q:AI · Error",
+                    detail=str(state["errored"]), model=model, last_node=last_node_box["v"])
+        return
+
+    answer = state["answer"] or state["answer_stream"] or "분석 완료"
+    # 추론 패널 영속본: 스트리밍으로 누적한 추론. 답변과 중복인 조각(완결본 echo)은 제거.
+    reasoning_final = None
+    if state["reasoning_stream"].strip():
+        cleaned = _dedup_reasoning([state["reasoning_stream"]], answer)
+        reasoning_final = cleaned or None
+    elif reasoning_parts:
+        reasoning_final = _dedup_reasoning(reasoning_parts, answer) or None
+    status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"
+    yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
+                model=model, last_node=last_node_box["v"], usage=state["usage"],
+                reasoning=reasoning_final, artifacts=artifacts)

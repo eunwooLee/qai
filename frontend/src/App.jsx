@@ -2373,6 +2373,40 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
   );
 }
 
+// Hermes Reasoning 패널 — 접이식.
+//  live=true: 스트리밍 중(진행 중 표시, 기본 펼침)
+//  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
+function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
+  const [open, setOpen] = useState(live && !autoCollapse);
+
+  // SQL/테이블 결과가 준비되면 Reasoning을 자동으로 접는다.
+  // 이후 사용자가 직접 다시 펼치는 동작은 유지한다.
+  useEffect(() => {
+    if (autoCollapse) setOpen(false);
+  }, [autoCollapse]);
+
+  if (!parts || (Array.isArray(parts) && parts.length === 0)) return null;
+  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts);
+  if (!text.trim()) return null;
+  return (
+    <div className={`reasoning-panel ${live ? "reasoning-panel--live" : ""}`}>
+      <button type="button" className="reasoning-toggle" onClick={() => setOpen((o) => !o)}>
+        <span className="material-symbols-outlined reasoning-caret">
+          {open ? "expand_more" : "chevron_right"}
+        </span>
+        <span className="material-symbols-outlined reasoning-icon">psychology</span>
+        <span className="reasoning-title">Reasoning</span>
+        <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
+      </button>
+      {open ? (
+        <div className="reasoning-body">
+          <MarkdownContent content={text} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AssistantMessage({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
@@ -2380,17 +2414,26 @@ function AssistantMessage({ message, token }) {
   const hasTabs = payload.result_id || payload.tabs?.length;
   const hasGroupContent = payload.sql || hasTabs || payload.insights?.length;
   const showRawContent = message.content && !hasGroupContent;
+  const hasReasoning = !!payload.reasoning?.length;
+  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
-      {showRawContent ? (
-        <MarkdownContent content={message.content} style={{ padding: "4px 16px 8px" }} />
-      ) : null}
-      {hasGroupContent ? (
+      {hasAnswerGroup ? (
         <div className="answer-group">
-          <SqlCard sql={payload.sql} />
-          <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
-          <InsightCard insights={payload.insights} />
+          {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
+          {showRawContent ? (
+            <section className="insight-card card">
+              <MarkdownContent content={message.content} style={{ marginTop: 0 }} />
+            </section>
+          ) : null}
+          {hasGroupContent ? (
+            <>
+              <SqlCard sql={payload.sql} />
+              <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
+              <InsightCard insights={payload.insights} />
+            </>
+          ) : null}
         </div>
       ) : null}
       <FeedbackBar
@@ -2747,7 +2790,7 @@ export default function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [selectedModel, setSelectedModel] = useState(
-    () => localStorage.getItem("qai_model") || "GPT-OSS",
+    () => localStorage.getItem("qai_model") || "GaussO4.1",
   );
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
@@ -2816,6 +2859,22 @@ export default function App() {
               ...prev,
               [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
+          } else if (evt.event === "reasoning") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
+              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
+            });
+          } else if (evt.event === "token") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
+          } else if (evt.event === "artifact") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+            });
           } else if (evt.event === "done") {
             setSession((prev) => ({
               ...prev,
@@ -2855,7 +2914,7 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  const MODELS = ["GPT-OSS", "GaussO4.1"];
+  const MODELS = ["GaussO4.1", "GPT-OSS"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {
@@ -2876,6 +2935,14 @@ export default function App() {
   const isStreaming = !!activeStreaming;
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
+  const pendingReasoning = activeStreaming?.reasoning ?? null;
+  const pendingAnswer = activeStreaming?.answer ?? "";
+  const pendingArtifact = activeStreaming?.artifact ?? null;
+  const hasPendingResult = !!(
+    pendingArtifact?.sql ||
+    pendingArtifact?.result_id ||
+    pendingArtifact?.tabs?.length
+  );
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -2914,6 +2981,7 @@ export default function App() {
       if (ssoToken && loginid) {
         // SSO에서 정상 복귀 — 로그인 처리하고 리다이렉트 가드를 해제한다.
         sessionStorage.removeItem("qai_sso_redirecting");
+        sessionStorage.removeItem("qai_relogin_attempted");   // 재로그인 성공 → 가드 리셋
         ssoLogin({
           token: ssoToken,
           username: params.get("username") || "",
@@ -2961,6 +3029,7 @@ export default function App() {
     (async () => {
       try {
         const data = await api(token, "/api/me");
+        sessionStorage.removeItem("qai_relogin_attempted");   // 유효 토큰 확인 → 가드 리셋
         const threads = data.threads || [];
         const exists = savedThreadId && threads.some((t) => t.id === savedThreadId);
 
@@ -3016,6 +3085,22 @@ if (activeThread) {
                           ...prev,
                           [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
                         }));
+                      } else if (evt.event === "reasoning") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
+                          return { ...prev, [threadId]: { ...cur, reasoning: acc } };
+                        });
+                      } else if (evt.event === "token") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+                        });
+                      } else if (evt.event === "artifact") {
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+                        });
                       } else if (evt.event === "done") {
                         // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
                         setSession((prev) => ({
@@ -3054,8 +3139,19 @@ if (activeThread) {
       } catch (error) {
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
-        if (error?.message && error.message !== "Request failed.") {
-          setLoginError(error.message);
+        // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
+        // 1회 자동 시도한다(새로고침하면 로그인되던 동작을 자동화). 재로그인 후에도 실패하면
+        // (진짜 권한없음 등) qai_relogin_attempted 가드로 무한루프 없이 에러를 보여준다.
+        const _msg = error?.message || "";
+        const _isAuthErr = /expired|invalid|권한/i.test(_msg);
+        const _ssoUrl = ssoLogoutUrlRef.current;
+        if (_isAuthErr && _ssoUrl && !sessionStorage.getItem("qai_relogin_attempted")) {
+          sessionStorage.setItem("qai_relogin_attempted", "1");
+          window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
+          return;
+        }
+        if (_msg && _msg !== "Request failed.") {
+          setLoginError(_msg);
         }
         } finally {
         setInitializing(false);
@@ -3302,6 +3398,22 @@ const deleteThread = async (threadId) => {
               ...prev,
               [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
             }));
+          } else if (evt.event === "reasoning") {
+            setStreamingByThread(prev => {
+              const cur = prev[threadId] || {};
+              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
+              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
+            });
+          } else if (evt.event === "token") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
+          } else if (evt.event === "artifact") {
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+            });
           } else if (evt.event === "done") {
             sawDone = true;
             setSession(prev => ({
@@ -3679,7 +3791,38 @@ const deleteThread = async (threadId) => {
                   <div className="user-bubble">{pendingUser}</div>
                 </div>
               ) : null}
-              {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}
+              {!pendingReasoning?.length && !pendingAnswer && !pendingArtifact && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {pendingReasoning?.length || pendingAnswer || pendingArtifact ? (
+                <article className="assistant-message">
+                  {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+                  <div className="answer-group">
+                    {pendingReasoning?.length ? (
+                      // 스트리밍 내내 펼쳐 둔다(추론→결과→해석 전부 실시간으로 보이게).
+                      // done 이 오면 이 스트리밍 렌더가 최종 AssistantMessage(추론 기본 접힘)로
+                      // 교체되면서 자동으로 접힌다 → "다 끝나면 딱 닫힘".
+                      <ReasoningPanel parts={pendingReasoning} live />
+                    ) : null}
+                    {hasPendingResult ? (
+                      // 결과(코드/테이블)를 해석보다 먼저 — SQL 툴 완료 시 이미 준비됨.
+                      <>
+                        <SqlCard sql={pendingArtifact.sql} />
+                        <TablesCard tabs={pendingArtifact.tabs} resultId={pendingArtifact.result_id} token={session.token} />
+                      </>
+                    ) : null}
+                    {pendingAnswer ? (
+                      // 해석 스트리밍 중에도 Markdown을 실시간 렌더링한다.
+                      <section className="insight-card card">
+                        <div className="card-top-accent"></div>
+                        <div className="insight-row">
+                          <span className="material-symbols-outlined">insights</span>
+                          <MarkdownContent content={pendingAnswer} style={{ marginTop: 0 }} />
+                        </div>
+                      </section>
+                    ) : null}
+                  </div>
+                </article>
+              ) : null}
             </div>
           </main>
 
