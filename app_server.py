@@ -628,9 +628,36 @@ async def cancel_thread_stream(
     x_session_token: Optional[str] = Header(default=None),
 ):
     current_user(x_session_token)
+    # 세션 백엔드(hermes_session): 프론트 정지 시 SSE 만 끊지 말고 게이트웨이 실행도
+    # 실제로 멈춘다. thread_id == Hermes session_id 이므로 표준 정지 API 를 그 값으로 부른다.
+    #   POST /v1/runs/{session_id}/stop → _handle_stop_run 이 agent.interrupt() (LLM/Tool 중단).
+    # (게이트웨이의 session_interrupt_patch 가 session_id 키로 에이전트를 등록해 둬야 동작.
+    #  미적용/이미 종료면 404 → 무시하고 아래 task.cancel() 로 폴백.)
+    if _AGENT_BACKEND == "hermes_session":
+        try:
+            import httpx
+            from hermes_bridge.hermes_agent import HERMES_API_URL, _headers
+            async with httpx.AsyncClient(timeout=5.0) as _c:
+                await _c.post(f"{HERMES_API_URL}/v1/runs/{thread_id}/stop", headers=_headers())
+        except Exception as _e:
+            print(f"[cancel] 게이트웨이 stop 호출 실패(무시): {_e!r}", flush=True)
+
     session_obj = _active_sessions.pop(thread_id, None)
     if session_obj and session_obj.task and not session_obj.task.done():
-        session_obj.task.cancel()
+        # interrupt 를 받으면 게이트웨이가 곧 done 을 보내 스트림이 '자연 종료'된다.
+        # 이때는 httpx 를 강제로 닫지 않으므로 게이트웨이의 ClientConnectionResetError
+        # 트레이스백을 피할 수 있다. 잠깐 자연 종료를 기다리고(shield 로 조기취소 방지),
+        # 그래도 안 끝나면 그때 강제 취소한다(무한 대기 방지 상한).
+        try:
+            await asyncio.wait_for(asyncio.shield(session_obj.task), timeout=3.0)
+        except asyncio.TimeoutError:
+            session_obj.task.cancel()
+            try:
+                await session_obj.task
+            except (asyncio.CancelledError, Exception):
+                pass
+        except (asyncio.CancelledError, Exception):
+            pass
     return {"ok": True}
 
 

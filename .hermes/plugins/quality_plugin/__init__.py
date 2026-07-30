@@ -45,6 +45,15 @@ def register(ctx: Any) -> None:
     except Exception:
         pass
 
+    # (중요·정지 UX) 세션 경로에서 '정지=클라이언트 끊김' 시 게이트웨이 에이전트를 실제로
+    # 인터럽트해, 정지 후에도 LLM 재시도가 계속 도는 문제를 막는다. 게이트웨이에서만
+    # 먹고 실패해도 툴 등록엔 영향 없음. 자세한 내용: session_interrupt_patch.py
+    try:
+        from . import session_interrupt_patch
+        session_interrupt_patch.apply()
+    except Exception:
+        pass
+
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",
