@@ -2932,7 +2932,10 @@ export default function App() {
   // 현재 활성 스레드의 스트리밍 상태 파생
   const activeThreadId = session.activeThread?.id ?? null;
   const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
-  const isStreaming = !!activeStreaming;
+  // stopped 마커는 "정지 직후 note 저장 대기" 상태다. 스트리밍(스핀너·정지버튼)은 아니지만
+  // pendingUser(사용자 질문 버블)는 유지해, 첫 질문 정지 시 저장된 메시지가 아직 없어
+  // 히어로(메인) 화면으로 깜빡이는 것을 막는다.
+  const isStreaming = !!activeStreaming && !activeStreaming.stopped;
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
@@ -3336,15 +3339,18 @@ const deleteThread = async (threadId) => {
     // 2) UI 즉시 정리 — fetch/consume 종료 체인(finally)에 의존하지 않는다.
     //    SQL 중처럼 스트림이 조용할 때 abort 가 pending read 를 늦게 깨우거나 서버 정리가
     //    지연되면 finally 가 안 돌아 정지버튼/진행표시가 남는(프리즈) 문제를 막는다.
+    //    다만 완전히 삭제하지 않고 stopped 마커로 바꿔 pendingUser(질문 버블)는 남긴다.
+    //    첫 질문은 아직 저장된 메시지가 없어, 여기서 지워버리면 messages.length·pendingUser
+    //    가 동시에 0 이 되어 히어로(메인) 화면으로 잠깐 깜빡였다가 돌아온다.
     setStreamingByThread((prev) => {
-      if (!(tid in prev)) return prev;
-      const next = { ...prev };
-      delete next[tid];
-      return next;
+      const cur = prev[tid];
+      if (!cur) return prev;
+      return { ...prev, [tid]: { pendingUser: cur.pendingUser ?? null, stopped: true } };
     });
     // 3) "중지됨" note 를 여기서 즉시 저장한다. consume 쪽 catch 는 abort 시 note 를
     //    안 남기므로(중복 방지), SQL/추론 중 consume 체인이 늦게 깨어나거나 멈춰 있어도
     //    AI 아이콘이 사라지지 않고 "답변이 중지됐습니다" 가 확실히 남도록 한다.
+    //    note 가 저장돼 실제 스레드가 돌아오면 stopped 마커를 제거한다.
     api(session.token, `/api/threads/${tid}/messages/note`, {
       method: "POST",
       body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
@@ -3354,6 +3360,12 @@ const deleteThread = async (threadId) => {
         threads: data.threads || prev.threads,
         activeThread: prev.activeThread?.id === tid ? (data.thread || prev.activeThread) : prev.activeThread,
       }));
+      setStreamingByThread((prev) => {
+        if (!prev[tid]?.stopped) return prev;
+        const next = { ...prev };
+        delete next[tid];
+        return next;
+      });
     }).catch(() => {});
   };
 
@@ -3565,6 +3577,9 @@ const deleteThread = async (threadId) => {
     } finally {
       const tid = activeThread.id;
       setStreamingByThread(prev => {
+        // stopped 마커면 지우지 않는다 — stopStreaming 이 note 저장 후 정리한다.
+        // (여기서 지우면 첫 질문 정지 시 히어로 화면으로 잠깐 깜빡일 수 있다)
+        if (prev[tid]?.stopped) return prev;
         const next = { ...prev };
         delete next[tid];
         return next;
