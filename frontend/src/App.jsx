@@ -3327,10 +3327,21 @@ const deleteThread = async (threadId) => {
   };
 
   const stopStreaming = () => {
-    if (activeThreadId) {
-      abortControllersRef.current[activeThreadId]?.abort();
-      api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
-    }
+    if (!activeThreadId) return;
+    // 1) 진행 중 요청 중단(client) + 서버측 작업 취소
+    abortControllersRef.current[activeThreadId]?.abort();
+    delete abortControllersRef.current[activeThreadId];
+    api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
+    // 2) UI 즉시 정리 — fetch/consume 종료 체인(finally)에 의존하지 않는다.
+    //    SQL 중처럼 스트림이 조용할 때 abort 가 pending read 를 늦게 깨우거나 서버 정리가
+    //    지연되면 finally 가 안 돌아 정지버튼/진행표시가 남는(프리즈) 문제를 막는다.
+    //    (남은 note/최종상태 저장은 consume 쪽에서 뒤늦게라도 처리됨)
+    setStreamingByThread((prev) => {
+      if (!(activeThreadId in prev)) return prev;
+      const next = { ...prev };
+      delete next[activeThreadId];
+      return next;
+    });
   };
 
   const submitMessage = async (event) => {
