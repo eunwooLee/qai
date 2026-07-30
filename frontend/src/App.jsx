@@ -3327,10 +3327,51 @@ const deleteThread = async (threadId) => {
   };
 
   const stopStreaming = () => {
-    if (activeThreadId) {
-      abortControllersRef.current[activeThreadId]?.abort();
-      api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
-    }
+    if (!activeThreadId) return;
+    const tid = activeThreadId;
+    const questionText = streamingByThread[tid]?.pendingUser ?? null;
+    // 1) 진행 중 요청 중단(client) + 서버측 작업 취소
+    abortControllersRef.current[tid]?.abort();
+    delete abortControllersRef.current[tid];
+    api(session.token, `/api/threads/${tid}/cancel`, { method: "POST" }).catch(() => {});
+    // 2) 낙관적으로 "질문 + 중지 note" 를 스레드에 바로 붙이고 스트리밍 상태를 제거한다.
+    //    두 setState 는 한 이벤트 핸들러에서 동기 호출되어 한 번의 렌더로 배치된다 →
+    //    스트리밍 표시가 사라진 '빈 프레임' 없이 곧바로 최종 모양으로 바뀌어 깜빡임이 없다.
+    //    (서버는 질문을 스트림 시작 시 이미 저장하므로, 낙관적 질문은 note 응답으로 재조정된다.)
+    setSession((prev) => {
+      if (!prev.activeThread || prev.activeThread.id !== tid) return prev;
+      const msgs = prev.activeThread.messages || [];
+      const last = msgs[msgs.length - 1];
+      const optimistic = [...msgs];
+      // 질문이 아직 클라이언트 메시지에 없으면(대개 스트리밍 중엔 pendingUser 로만 존재) 추가
+      if (questionText && !(last && last.role === "user" && last.content === questionText)) {
+        optimistic.push({ id: `local-user-${tid}-${Date.now()}`, role: "user", content: questionText });
+      }
+      optimistic.push({
+        id: `local-stop-${tid}-${Date.now()}`,
+        role: "assistant",
+        content: "",
+        payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } },
+      });
+      return { ...prev, activeThread: { ...prev.activeThread, messages: optimistic } };
+    });
+    setStreamingByThread((prev) => {
+      if (!(tid in prev)) return prev;
+      const next = { ...prev };
+      delete next[tid];
+      return next;
+    });
+    // 3) 서버에도 중지 note 를 저장하고, 권위 스레드(질문+note 포함)로 재조정한다.
+    api(session.token, `/api/threads/${tid}/messages/note`, {
+      method: "POST",
+      body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
+    }).then((data) => {
+      setSession((prev) => ({
+        ...prev,
+        threads: data.threads || prev.threads,
+        activeThread: prev.activeThread?.id === tid ? (data.thread || prev.activeThread) : prev.activeThread,
+      }));
+    }).catch(() => {});
   };
 
   const submitMessage = async (event) => {
@@ -3386,6 +3427,10 @@ const deleteThread = async (threadId) => {
         const blocks = buffer.split("\n\n");
         buffer = blocks.pop() ?? "";
         for (const block of blocks) {
+          // 정지(abort) 후 버퍼에 남아있던 이벤트는 무시한다. 안 그러면 삭제된 스트리밍
+          // 상태를 이 이벤트들이 되살려(cur = prev||{}) 어시스턴트 진행표시가 잠깐 다시
+          // 떴다 사라지며 깜빡인다.
+          if (ctrl.signal.aborted) break;
           if (!block.startsWith("data: ")) continue;
           let evt;
           try {
@@ -3518,12 +3563,11 @@ const deleteThread = async (threadId) => {
       if (!isAbort && !isHttp) {
         try { await resumeFromServer(); } catch {}
       }
-      // 재접속으로도 답변을 못 받았을 때만(또는 중지/서버오류) note를 남긴다.
-      if (!sawDone) {
+      // 오류일 때만 note를 남긴다. (사용자 중지=abort 는 stopStreaming 이 즉시 "중지됨"을
+      // 남기므로 여기선 처리하지 않는다 → 중복 방지)
+      if (!sawDone && !isAbort) {
         try {
-          const notePayload = isAbort
-            ? { content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }
-            : { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
+          const notePayload = { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
           const data = await api(session.token, `/api/threads/${threadId}/messages/note`, {
             method: "POST",
             body: JSON.stringify(notePayload),
