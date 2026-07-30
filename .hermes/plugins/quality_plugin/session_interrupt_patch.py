@@ -49,16 +49,32 @@ logger = logging.getLogger(__name__)
 _APPLIED = False
 
 
+def _signal_tool_cancel(sid: str) -> None:
+    """실행 중인 Tool(sql_agent_graph)까지 협조적으로 취소하도록 신호(같은 프로세스 공유)."""
+    if not sid:
+        return
+    try:
+        from . import cancel_registry
+        cancel_registry.signal_cancel(sid)
+    except Exception:
+        pass
+
+
 class _AgentInterruptProxy:
     """_active_run_agents 에 등록되는 지연 바인딩 프록시. 정지 핸들러가 .interrupt() 만
-    부르므로 그것만 agent_ref[0] 로 전달한다."""
+    부르므로 그것만 agent_ref[0] 로 전달하고, 동시에 실행 중 Tool 취소도 신호한다."""
 
-    __slots__ = ("_ref",)
+    __slots__ = ("_ref", "_sid")
 
-    def __init__(self, ref: list):
+    def __init__(self, ref: list, sid: str):
         self._ref = ref
+        self._sid = sid
 
     def interrupt(self, reason: str = "") -> None:
+        # 1) 실행 중인 Tool(SQL 그래프) 협조적 취소 신호 — 에이전트 interrupt 는 대화 루프만
+        #    멈추므로 이 신호로 실행 중 Tool 도 다음 await 에서 끊기게 한다.
+        _signal_tool_cancel(self._sid)
+        # 2) 에이전트 대화 루프 interrupt(스텝 사이 중단).
         agent = self._ref[0] if self._ref else None
         if agent is not None:
             fn = getattr(agent, "interrupt", None)
@@ -96,14 +112,15 @@ def apply() -> bool:
             try:
                 store = self._active_run_agents
                 if sid not in store:
-                    store[sid] = _AgentInterruptProxy(ref)
+                    store[sid] = _AgentInterruptProxy(ref, sid)
                     registered = True
             except Exception:
                 registered = False
         try:
             return await _orig_run_agent(self, *args, **kwargs)
         except (asyncio.CancelledError, GeneratorExit):
-            # 끊김/취소 → 스레드에서 도는 대화 루프를 실제로 멈춘다.
+            # 끊김/취소 → 실행 중 Tool 취소 신호 + 대화 루프 interrupt.
+            _signal_tool_cancel(sid)
             agent = ref[0] if ref else None
             if agent is not None:
                 try:

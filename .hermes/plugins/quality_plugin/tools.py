@@ -163,11 +163,26 @@ async def query_quality_data_handler(args, **kwargs):
     progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
     stop_event = None
     drainer = None
+    import asyncio
+
+    # (정지·Tool 취소) 이 실행의 취소 신호를 초기화·감시한다. 사용자가 정지하면
+    # session_interrupt_patch 가 signal_cancel(thread_id) 로 이벤트를 세팅하고, 아래
+    # 워처가 실행 중인 sql_agent_graph task 를 cancel → 그래프가 다음 await(노드 사이/
+    # LLM/SQL)에서 CancelledError 로 끊긴다. (그래프는 전 노드가 async 라 취소가 먹는다.)
+    cancel_ev = None
+    watcher = None
+    graph_task = None
+    try:
+        from . import cancel_registry
+        cancel_registry.reset_cancel(thread_id)
+        cancel_ev = cancel_registry.get_cancel_event(thread_id)
+    except Exception:
+        cancel_ev = None
+
     try:
         from sql_agent_graph import run_sql_agent_graph  # lazy import (heavy)
 
         if progress_url:
-            import asyncio
             from sql_agent_graph import get_progress_queue
             queue = get_progress_queue(thread_id)  # drainer 와 run 이 공유(idempotent)
             stop_event = asyncio.Event()
@@ -175,18 +190,50 @@ async def query_quality_data_handler(args, **kwargs):
                 _relay_fine_progress(thread_id, progress_url, queue, stop_event)
             )
 
-        result = await run_sql_agent_graph(question, thread_id=thread_id)
+        graph_task = asyncio.ensure_future(run_sql_agent_graph(question, thread_id=thread_id))
+
+        if cancel_ev is not None:
+            async def _watch_cancel():
+                try:
+                    while not graph_task.done():
+                        if cancel_ev.is_set():
+                            graph_task.cancel()
+                            return
+                        await asyncio.sleep(0.2)
+                except asyncio.CancelledError:
+                    pass
+            watcher = asyncio.ensure_future(_watch_cancel())
+
+        try:
+            result = await graph_task
+        except asyncio.CancelledError:
+            # 사용자 정지로 그래프가 중단됨(취소 신호가 세팅된 경우만 그렇게 취급).
+            # 에이전트에 '중지됨' 툴 결과를 돌려주면 에이전트도 곧 멈춘다.
+            if cancel_ev is not None and cancel_ev.is_set():
+                return json.dumps(
+                    {"cancelled": True, "thread_id": thread_id,
+                     "answer": "사용자가 요청을 중지했습니다.",
+                     "termination_reason": "cancelled_by_user"},
+                    ensure_ascii=False,
+                )
+            raise  # 그 외 취소는 그대로 전파
     except Exception as e:
         return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
     finally:
+        if watcher is not None:
+            watcher.cancel()
         if stop_event is not None:
             stop_event.set()
         if drainer is not None:
-            import asyncio
             try:
                 await asyncio.wait_for(drainer, timeout=2)
             except Exception:
                 drainer.cancel()
+        try:
+            from . import cancel_registry
+            cancel_registry.drop_cancel(thread_id)
+        except Exception:
+            pass
 
     # 답변 카드 재료(sql/result_id/keywords)를 FastAPI 로 되쏜다 → done payload 에 병합돼
     # 기존 SqlCard/TablesCard/InsightCard 가 langgraph 경로와 동일하게 뜬다.
