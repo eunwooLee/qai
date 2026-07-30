@@ -3899,7 +3899,7 @@ tbody tr:last-child td {
 .reasoning-panel {
   position: relative;
   margin: 0;
-  border: 1px solid var(--outline);
+  border: 1px solid #d4d4d4;
   border-radius: 16px;
   background: var(--surface);
   box-shadow: var(--shadow);
@@ -3913,11 +3913,11 @@ tbody tr:last-child td {
   left: 0;
   right: 0;
   height: 4px;
-  background: #d4d4d4;
+  background: #b0b0b0;
 }
 
 .reasoning-panel--live {
-  border-color: var(--outline);
+  border-color: #d4d4d4;
   background: var(--surface);
 }
 
@@ -3949,31 +3949,31 @@ tbody tr:last-child td {
 }
 
 .reasoning-caret {
-  color: var(--text-muted);
+  color: #6b6b6b;
 }
 
 .reasoning-icon {
-  color: var(--text-muted);
+  color: #6b6b6b;
 }
 
 .reasoning-title {
   flex: 0 0 auto;
-  color: var(--text-muted);
+  color: #404040;
 }
 
 .reasoning-hint {
   margin-left: auto;
   padding: 3px 8px;
   border-radius: 6px;
-  background: var(--surface-mid);
+  background: #e2e2e2;
   font-size: 11px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: #525252;
 }
 
 .reasoning-body {
   padding: 14px 20px 18px 54px;
-  border-top: 1px solid var(--outline);
+  border-top: 1px solid #d4d4d4;
   color: var(--text-soft);
   font-size: 13px;
   line-height: 1.7;
