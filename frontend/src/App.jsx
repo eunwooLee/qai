@@ -3328,20 +3328,33 @@ const deleteThread = async (threadId) => {
 
   const stopStreaming = () => {
     if (!activeThreadId) return;
+    const tid = activeThreadId;
     // 1) 진행 중 요청 중단(client) + 서버측 작업 취소
-    abortControllersRef.current[activeThreadId]?.abort();
-    delete abortControllersRef.current[activeThreadId];
-    api(session.token, `/api/threads/${activeThreadId}/cancel`, { method: "POST" }).catch(() => {});
+    abortControllersRef.current[tid]?.abort();
+    delete abortControllersRef.current[tid];
+    api(session.token, `/api/threads/${tid}/cancel`, { method: "POST" }).catch(() => {});
     // 2) UI 즉시 정리 — fetch/consume 종료 체인(finally)에 의존하지 않는다.
     //    SQL 중처럼 스트림이 조용할 때 abort 가 pending read 를 늦게 깨우거나 서버 정리가
     //    지연되면 finally 가 안 돌아 정지버튼/진행표시가 남는(프리즈) 문제를 막는다.
-    //    (남은 note/최종상태 저장은 consume 쪽에서 뒤늦게라도 처리됨)
     setStreamingByThread((prev) => {
-      if (!(activeThreadId in prev)) return prev;
+      if (!(tid in prev)) return prev;
       const next = { ...prev };
-      delete next[activeThreadId];
+      delete next[tid];
       return next;
     });
+    // 3) "중지됨" note 를 여기서 즉시 저장한다. consume 쪽 catch 는 abort 시 note 를
+    //    안 남기므로(중복 방지), SQL/추론 중 consume 체인이 늦게 깨어나거나 멈춰 있어도
+    //    AI 아이콘이 사라지지 않고 "답변이 중지됐습니다" 가 확실히 남도록 한다.
+    api(session.token, `/api/threads/${tid}/messages/note`, {
+      method: "POST",
+      body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
+    }).then((data) => {
+      setSession((prev) => ({
+        ...prev,
+        threads: data.threads || prev.threads,
+        activeThread: prev.activeThread?.id === tid ? (data.thread || prev.activeThread) : prev.activeThread,
+      }));
+    }).catch(() => {});
   };
 
   const submitMessage = async (event) => {
@@ -3529,12 +3542,11 @@ const deleteThread = async (threadId) => {
       if (!isAbort && !isHttp) {
         try { await resumeFromServer(); } catch {}
       }
-      // 재접속으로도 답변을 못 받았을 때만(또는 중지/서버오류) note를 남긴다.
-      if (!sawDone) {
+      // 오류일 때만 note를 남긴다. (사용자 중지=abort 는 stopStreaming 이 즉시 "중지됨"을
+      // 남기므로 여기선 처리하지 않는다 → 중복 방지)
+      if (!sawDone && !isAbort) {
         try {
-          const notePayload = isAbort
-            ? { content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }
-            : { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
+          const notePayload = { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
           const data = await api(session.token, `/api/threads/${threadId}/messages/note`, {
             method: "POST",
             body: JSON.stringify(notePayload),
