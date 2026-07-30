@@ -3430,23 +3430,28 @@ const deleteThread = async (threadId) => {
             continue;
           }
           if (evt.event === "stage") {
-            setStreamingByThread(prev => ({
-              ...prev,
-              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-            }));
+            setStreamingByThread(prev => {
+              // 정지 직후 stopped 마커면 뒤늦게 들어온 이벤트로 되살리지 않는다
+              // (되살리면 어시스턴트 진행표시가 잠깐 다시 떴다 사라져 아이콘이 깜빡인다)
+              if (prev[threadId]?.stopped) return prev;
+              return { ...prev, [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } } };
+            });
           } else if (evt.event === "reasoning") {
             setStreamingByThread(prev => {
+              if (prev[threadId]?.stopped) return prev;
               const cur = prev[threadId] || {};
               const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
               return { ...prev, [threadId]: { ...cur, reasoning: acc } };
             });
           } else if (evt.event === "token") {
             setStreamingByThread((prev) => {
+              if (prev[threadId]?.stopped) return prev;
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
           } else if (evt.event === "artifact") {
             setStreamingByThread((prev) => {
+              if (prev[threadId]?.stopped) return prev;
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
             });
