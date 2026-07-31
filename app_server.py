@@ -9,6 +9,34 @@ from typing import Optional
 import requests
 from urllib.parse import urlencode
 from dotenv import load_dotenv
+
+# ── [진단·임시] 시작 시 주입된 환경변수 확인 ───────────────────────────────────
+# app_server 가 뜨자마자(무거운 import·LLM 생성 전에) 어떤 env 가 들어왔는지 찍는다.
+# 모델명 env 누락으로 langgraph_agent import 중 ChatOpenAI(model=None) 크래시가 났으므로
+# 여기서 먼저 present/None 을 눈으로 확인한다. 진단 끝나면 이 블록만 지우면 됨.
+load_dotenv()  # .env 주입 방식이면 로드(멱등). 컨테이너 env(os.getenv)면 이미 보임.
+
+def _env_mask(_v):
+    if _v is None or _v == "":
+        return "❌ (없음/None)"
+    return _v if len(_v) <= 8 else f"{_v[:4]}…{_v[-3:]} (len={len(_v)})"
+
+_DIAG_ENV_KEYS = [
+    "AGENT_BACKEND", "DEFAULT_MODEL",
+    "API_BASE_URL_GAUSSO4.1", "LLM_MODEL_GAUSSO4.1",
+    "API_BASE_URL_GPT_OSS", "LLM_MODEL_GPT_OSS",
+    "CREDENTIAL_KEY", "USER_ID", "SEND_SYSTEM_NAME", "RAG_API_KEY",
+    "HERMES_API_URL", "HERMES_API_KEY", "API_SERVER_KEY",
+    "QAI_PROGRESS_URL", "QAI_PROGRESS_TOKEN",
+]
+print("=" * 60, flush=True)
+print("[ENV DUMP] app_server 시작 — 주입된 환경변수 (비밀값은 마스킹):", flush=True)
+for _k in _DIAG_ENV_KEYS:
+    print(f"  {_k:<24} = {_env_mask(os.getenv(_k))}", flush=True)
+print(f"[ENV DUMP] 전체 주입 키 개수 = {len(os.environ)}", flush=True)
+print("=" * 60, flush=True)
+# ── [진단·임시] 끝 ─────────────────────────────────────────────────────────────
+
 import re as _re
 import json
 import pandas as pd
