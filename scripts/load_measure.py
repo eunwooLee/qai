@@ -91,7 +91,7 @@ class RamSampler(threading.Thread):
         self.patterns = [p.lower() for p in match_patterns if p]
         self.interval = interval
         self.csv_path = csv_path
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         # pid -> {"label":str, "peak":int, "base":int, "last":int}
         self.procs: dict[int, dict] = {}
         self.sys_avail_min = None
@@ -146,9 +146,9 @@ class RamSampler(threading.Thread):
         if psutil is None:
             return
         # baseline: 부하 전 첫 스캔값을 base 로 잡는다(외부에서 mark_baseline 호출).
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             self._scan_once()
-            self._stop.wait(self.interval)
+            self._halt.wait(self.interval)
 
     def mark_baseline(self):
         """현재 last 값을 baseline 으로 고정(부하 시작 직전에 호출)."""
@@ -156,7 +156,7 @@ class RamSampler(threading.Thread):
             rec["base"] = rec["last"]
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def write_csv(self):
         if not self.csv_path or not self.samples:
