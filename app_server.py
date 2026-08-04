@@ -10,11 +10,24 @@ import requests
 from urllib.parse import urlencode
 from dotenv import load_dotenv
 
+# ── 환경변수 로드 — .hermes/.env 도 함께 읽는다 ────────────────────────────────
+# 운영에선 게이트웨이가 .hermes/.env(gitignore, 비밀값 보관)에서 CREDENTIAL_KEY/USER_ID/
+# SEND_SYSTEM_NAME 등을 읽는다. app_server(별도 프로세스)는 그 파일을 안 읽어 전부 None 이
+# 되고, 그 상태로 langgraph_agent import 시 ChatOpenAI(model=None) 로 크래시했다.
+# → app_server 도 같은 .hermes/.env 를 로드해 한 파일로 통일한다(이름이 이미 동일).
+#   (DEFAULT_MODEL/LLM_MODEL_*/API_BASE_URL_*/HERMES_API_URL/HERMES_API_KEY 는 그 파일에
+#    추가하면 됨. k8s Secret/ConfigMap 없이 이 한 파일로 관리.)
+load_dotenv()  # 기본 ./.env (있으면)
+_HERMES_HOME = os.getenv("HERMES_HOME", ".hermes")
+_HERMES_ENV = os.path.join(_HERMES_HOME, ".env")
+if os.path.isfile(_HERMES_ENV):
+    load_dotenv(_HERMES_ENV, override=False)  # 기존 값은 덮지 않음(프로세스 env 우선)
+    print(f"[ENV] .hermes/.env 로드: {_HERMES_ENV}", flush=True)
+else:
+    print(f"[ENV] .hermes/.env 없음: {_HERMES_ENV}", flush=True)
+
 # ── [진단·임시] 시작 시 주입된 환경변수 확인 ───────────────────────────────────
-# app_server 가 뜨자마자(무거운 import·LLM 생성 전에) 어떤 env 가 들어왔는지 찍는다.
-# 모델명 env 누락으로 langgraph_agent import 중 ChatOpenAI(model=None) 크래시가 났으므로
-# 여기서 먼저 present/None 을 눈으로 확인한다. 진단 끝나면 이 블록만 지우면 됨.
-load_dotenv()  # .env 주입 방식이면 로드(멱등). 컨테이너 env(os.getenv)면 이미 보임.
+# 진단 끝나면 아래 덤프 블록만 지우면 됨(위 .hermes/.env 로드는 남겨둘 것).
 
 def _env_mask(_v):
     if _v is None or _v == "":
