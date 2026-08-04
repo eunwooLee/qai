@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib as _contextlib
 import math
 import os
 import traceback
@@ -194,7 +195,48 @@ async def _diag_monitor() -> None:
             count = 0
 
 
-app = FastAPI(title="Q:AI")
+# ── MCP 서버 (표준 툴 프로토콜) — 옵트인 ──────────────────────────────────────
+# 기존 Hermes 네이티브 플러그인(.hermes/plugins/quality_plugin)을 업계 표준인 MCP 로
+# 옮기는 중간 단계. QAI_MCP_ENABLED=1 일 때만 켜지므로 기본 배포에는 영향이 없다.
+# 여기(app_server) 안에 마운트하는 이유: 프로세스를 늘리지 않고 qai 모듈을 그대로
+# import 할 수 있고(게이트웨이 쪽 sys.path 해킹 불필요), 대형 SQL 결과의 RAM 도
+# 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
+_MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
+_mcp_server = None
+if _MCP_ENABLED:
+    try:
+        from mcp_server import build_server as _build_mcp
+        _mcp_server = _build_mcp()
+        if _mcp_server is None:
+            print("[MCP] mcp SDK 미설치 — MCP 비활성 (pip install mcp)", flush=True)
+    except Exception as _e:
+        print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
+
+
+@_contextlib.asynccontextmanager
+async def _lifespan(_app):
+    """앱 수명주기. 기존 startup 로직 + (활성 시) MCP 세션매니저를 함께 연다.
+
+    ⚠️ FastAPI 는 lifespan 을 주면 @app.on_event("startup") 을 실행하지 않는다
+    (Starlette 동작, 실측 확인). 그래서 기존 startup 내용을 여기로 합쳤다 —
+    on_event 를 그대로 두면 init_db 가 조용히 안 돌아 DB 가 없는 채로 뜬다.
+    """
+    init_db()
+    # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
+    print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
+          f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
+    asyncio.create_task(_diag_monitor())
+
+    if _mcp_server is not None:
+        # streamable HTTP 는 세션매니저가 살아있어야 동작한다(없으면 500).
+        async with _mcp_server.session_manager.run():
+            print("[MCP] 활성 — POST /mcp (streamable http)", flush=True)
+            yield
+    else:
+        yield
+
+
+app = FastAPI(title="Q:AI", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -210,6 +252,12 @@ if FRONTEND_ASSETS_DIR.exists():
 if _AGENT_BACKEND in ("hermes", "hermes_session"):
     from hermes_bridge.fine_progress import router as _fine_progress_router
     app.include_router(_fine_progress_router)
+
+# MCP 엔드포인트: 서브앱 내부 경로를 "/" 로 두고 /mcp 에 마운트한다
+# → 최종 URL 은 http://127.0.0.1:8001/mcp (게이트웨이 config 의 mcp_servers.qai.url).
+# "/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 /mcp 로.
+if _mcp_server is not None:
+    app.mount("/mcp", _mcp_server.streamable_http_app(streamable_http_path="/"))
 
 load_dotenv()
 
@@ -284,13 +332,8 @@ def _ui(user: dict) -> dict:
     return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    init_db()
-    # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
-    print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
-          f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
-    asyncio.create_task(_diag_monitor())
+# (startup 로직은 위 _lifespan 으로 이동 — FastAPI 는 lifespan 이 있으면
+#  on_event("startup") 을 실행하지 않기 때문. 중복 정의하면 조용히 안 돈다.)
 
 
 @app.get("/")
