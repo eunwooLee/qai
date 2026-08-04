@@ -54,6 +54,15 @@ def register(ctx: Any) -> None:
     except Exception:
         pass
 
+    # (기능 안내) UI 사용가이드(frontend/src/docs)를 정본으로 qai-capabilities 스킬을
+    # 생성한다. "뭘 할 수 있어?/무슨 데이터 있어?" 메타 질문에만 온디맨드로 로드되므로
+    # 매 턴 프롬프트에 4KB 를 붙이지 않는다. 자세한 내용: capabilities_skill.py
+    try:
+        from . import capabilities_skill
+        capabilities_skill.generate()
+    except Exception:
+        pass
+
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
         name="qai_calculator",
