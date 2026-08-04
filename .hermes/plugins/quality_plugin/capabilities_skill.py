@@ -74,21 +74,30 @@ def _build_body() -> str:
 
 
 def generate() -> bool:
-    """정본 문서에서 qai-capabilities SKILL.md 를 생성(멱등). 성공 True."""
+    """정본 문서에서 qai-capabilities SKILL.md 를 생성(멱등). 성공 True.
+
+    실패해도 예외를 던지지 않지만(플러그인 로딩을 깨면 안 됨), 게이트웨이 기동 로그에
+    이유를 남긴다 — 조용히 스킵되면 "왜 스킬이 안 생기지?"를 진단할 수 없기 때문.
+    """
     body = _build_body()
     if not body:
-        logger.debug("capabilities_skill: 문서(guide.md/data.md) 없음 — 생성 스킵")
+        print(f"[quality_plugin] qai-capabilities 스킵 — 문서를 못 찾음. "
+              f"찾은 경로={_DOCS_DIR} (guide.md/data.md 존재 여부 확인)", flush=True)
         return False
     content = _FRONTMATTER + body + "\n"
     try:
         # 내용이 이미 같으면 쓰지 않는다(멱등 — 불필요한 쓰기/파일변경 방지).
         if _SKILL_FILE.is_file() and _SKILL_FILE.read_text(encoding="utf-8") == content:
+            print(f"[quality_plugin] qai-capabilities 최신 상태 — 변경 없음 ({_SKILL_FILE})",
+                  flush=True)
             return True
         _SKILL_DIR.mkdir(parents=True, exist_ok=True)
         _SKILL_FILE.write_text(content, encoding="utf-8")
-        logger.info("capabilities_skill: qai-capabilities SKILL.md 갱신 (%d자)", len(content))
+        print(f"[quality_plugin] qai-capabilities SKILL.md 생성/갱신 "
+              f"({len(content)}자) → {_SKILL_FILE}", flush=True)
         return True
     except Exception as e:
         # 읽기전용 FS 등 — 이미 커밋된 SKILL.md 가 그대로 쓰이므로 기능 저하 없음.
-        logger.debug("capabilities_skill: 생성 실패(무시) %s", e)
+        print(f"[quality_plugin] qai-capabilities 생성 실패(무시): {e!r} "
+              f"— 기존 SKILL.md 사용", flush=True)
         return False

@@ -60,8 +60,9 @@ def register(ctx: Any) -> None:
     try:
         from . import capabilities_skill
         capabilities_skill.generate()
-    except Exception:
-        pass
+    except Exception as e:
+        # 조용히 삼키면 "왜 스킬이 안 생기지?"를 진단할 수 없다 → 이유는 남긴다.
+        print(f"[quality_plugin] qai-capabilities 생성 건너뜀: {e!r}", flush=True)
 
     # (sync) PoC-0 스모크테스트
     ctx.register_tool(
