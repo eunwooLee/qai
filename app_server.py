@@ -37,23 +37,32 @@ from qai_store import (
 )
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
-from langgraph_agent import run_agent, stream_agent
 # ── Agent 백엔드 스왑(가역적) ────────────────────────────────────────────────
-# AGENT_BACKEND=hermes 이면 stream_agent 를 Hermes 게이트웨이 기반 드롭인으로 교체한다.
-# 계약(async generator: stage/done)이 동일하므로 producer/thread저장/reconnect/프론트는
-# 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
-# 아래 load_dotenv() 는 이 시점에 .env(AGENT_BACKEND/HERMES_*)가 확실히 로드되도록
-# 명시 호출한다(멱등). 하단 189줄의 load_dotenv() 보다 먼저 필요하기 때문.
+# AGENT_BACKEND=hermes/hermes_session 이면 stream_agent 를 Hermes 게이트웨이 기반
+# 드롭인으로 쓴다. 계약(async generator: stage/done)이 동일하므로 producer/thread저장/
+# reconnect/프론트는 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
+#
+# ⚠️ import 를 '조건부'로 하는 이유:
+#   langgraph_agent 는 모듈 로드 시점에 router_llm = _get_llm(DEFAULT_MODEL) 을 실행한다.
+#   그래서 Hermes 백엔드를 쓰는데 모델 env 가 하나라도 없으면, 정작 쓰지도 않는 모듈
+#   때문에 app_server 전체가 import 단계에서 죽는다(운영 크래시 실사례).
+#   → Hermes 경로에선 아예 import 하지 않는다. 파일은 그대로 두므로
+#     AGENT_BACKEND=langgraph 로 언제든 되돌릴 수 있다.
+# load_dotenv() 는 이 판정 전에 .env 가 확실히 로드되도록 명시 호출한다(멱등).
 load_dotenv()
 _AGENT_BACKEND = os.getenv("AGENT_BACKEND", "langgraph").lower()
+run_agent = None  # langgraph 백엔드에서만 채워진다(아래 post_message 에서 가드)
 if _AGENT_BACKEND == "hermes":
     # /v1/runs (stateless) — 대화이력을 매 요청 주입.
-    from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
+    from hermes_bridge.hermes_agent import stream_agent
     print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes /v1/runs")
 elif _AGENT_BACKEND == "hermes_session":
     # 세션-네이티브(A1) — Hermes SessionDB 가 대화이력을 관리(멀티턴 native).
-    from hermes_bridge.hermes_session_agent import stream_agent  # noqa: F811
+    from hermes_bridge.hermes_session_agent import stream_agent
     print("[AGENT_BACKEND] hermes_session — stream_agent routed to Hermes 세션 엔드포인트")
+else:
+    from langgraph_agent import run_agent, stream_agent
+    print("[AGENT_BACKEND] langgraph — 기존 LangGraph 경로")
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
@@ -688,6 +697,15 @@ async def post_message(
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Message content is required.")
+
+    # 비스트리밍 경로는 langgraph 백엔드 전용이다(프론트는 /messages/stream 만 사용).
+    # Hermes 백엔드에선 langgraph_agent 를 import 하지 않으므로 run_agent 가 없다.
+    if run_agent is None:
+        raise HTTPException(
+            status_code=501,
+            detail=f"비스트리밍 경로는 AGENT_BACKEND=langgraph 에서만 지원합니다 "
+                   f"(현재: {_AGENT_BACKEND}). 스트리밍 경로(/messages/stream)를 사용하세요.",
+        )
 
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
