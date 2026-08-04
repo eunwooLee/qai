@@ -34,6 +34,10 @@ print("[ENV DUMP] app_server 시작 — 주입된 환경변수 (비밀값은 마
 for _k in _DIAG_ENV_KEYS:
     print(f"  {_k:<24} = {_env_mask(os.getenv(_k))}", flush=True)
 print(f"[ENV DUMP] 전체 주입 키 개수 = {len(os.environ)}", flush=True)
+# 실제 주입된 키 '이름'만 전부 나열(값 노출 안 함) → QAI 변수가 다른 이름으로
+# 들어왔는지 / 아예 빠졌는지 판별용.
+print("[ENV DUMP] 주입된 전체 키 이름:", flush=True)
+print("  " + ", ".join(sorted(os.environ.keys())), flush=True)
 print("=" * 60, flush=True)
 # ── [진단·임시] 끝 ─────────────────────────────────────────────────────────────
 
