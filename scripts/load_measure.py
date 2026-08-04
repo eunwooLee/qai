@@ -11,6 +11,13 @@ pandas 후처리가 도는 게이트웨이 프로세스의 RSS 가 그대로 잡
 ────────────────────────────────────────────────────────────────────────────
 - 대상 프로세스(기본: hermes 게이트웨이 / uvicorn app_server / memory_controller /
   nginx)의 RSS 를 백그라운드 스레드에서 주기 샘플링 → 프로세스별 baseline·peak·Δ.
+- 같은 스레드에서 CPU% 도 함께 샘플링 → 프로세스별 peak(비동기 독립 최대) + 시점 동기화
+  합계(peak_total) + 시스템 전체 CPU%. RAM 과 달리 CPU 는 "상주 사용량"이 아니라
+  순간 버스트(예: SQL 결과 pandas 가공 몇 초)라서 baseline 개념이 없다 — peak 만 의미있다.
+  psutil 의 cpu_percent() 는 프로세스 전체 스레드 합산이라 멀티코어를 쓰면 100% 를
+  넘을 수 있다(예: 350% = 코어 3.5개 분). 파이썬 GIL 특성상 순수 파이썬 코드는 한
+  순간 한 코어만 쓰므로, pandas/numpy 의 C 레벨 연산이 GIL 을 놓아주는 구간에서만
+  100% 를 넘는 실질 병렬이 난다 — 그래서 "코어 수 = 동시처리량" 이 선형이 아니다.
 - 시스템 가용메모리(available) 의 최저점 → OOM 여유 판단.
 - 턴별 지연(p50/p95/max), HTTP/에러, 툴 호출 카운트.
 
@@ -82,9 +89,9 @@ def _parse_sse_block(block: str):
     return data
 
 
-# ── RAM 샘플러 (백그라운드 스레드) ──────────────────────────────────────────
-class RamSampler(threading.Thread):
-    """대상 프로세스들의 RSS 와 시스템 가용메모리를 주기적으로 기록한다."""
+# ── 자원 샘플러 (백그라운드 스레드, RAM+CPU) ─────────────────────────────────
+class ResourceSampler(threading.Thread):
+    """대상 프로세스들의 RSS·CPU% 와 시스템 전체 자원을 주기적으로 기록한다."""
 
     def __init__(self, match_patterns, interval=0.5, csv_path=None):
         super().__init__(daemon=True)
@@ -92,12 +99,20 @@ class RamSampler(threading.Thread):
         self.interval = interval
         self.csv_path = csv_path
         self._halt = threading.Event()
-        # pid -> {"label":str, "peak":int, "base":int, "last":int}
+        # pid -> {"label":str, "peak":int, "base":int, "last":int,
+        #         "cpu_peak":float, "cpu_last":float}
         self.procs: dict[int, dict] = {}
+        # pid -> psutil.Process (재사용해야 cpu_percent() 의 interval 계산이 맞음)
+        self._proc_handles: dict[int, "psutil.Process"] = {}
         self.sys_avail_min = None
         self.sys_total = None
-        self.samples = []  # (t, total_rss, sys_avail)
+        self.sys_cpu_peak = 0.0
+        self.cpu_count_logical = psutil.cpu_count(logical=True) if psutil else None
+        self.cpu_count_physical = psutil.cpu_count(logical=False) if psutil else None
+        self.samples = []  # (t, total_rss, sys_avail, total_cpu_pct, sys_cpu_pct)
         self._t0 = time.monotonic()
+        if psutil is not None:
+            psutil.cpu_percent(None)  # 시스템 CPU% interval 계산 프라이밍(첫 값은 버림)
 
     def _match(self, proc) -> str | None:
         try:
@@ -117,30 +132,55 @@ class RamSampler(threading.Thread):
     def _scan_once(self):
         if psutil is None:
             return
-        total = 0
+        total_rss = 0
+        total_cpu = 0.0
+        seen_pids = set()
         for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
             label = self._match(proc)
             if not label:
                 continue
+            pid = proc.info["pid"]
+            seen_pids.add(pid)
+            # cpu_percent(None) 은 '같은 Process 객체에 대한 이전 호출 이후 경과 시간' 기준
+            # interval 사용량이다. process_iter() 는 내부적으로 pid 별 Process 를 캐싱해
+            # 재사용하지만, 명시적으로 우리 쪽에서도 핸들을 잡아둬 캐시가 갱신되어도 안전하게 한다.
+            handle = self._proc_handles.get(pid)
+            if handle is None or handle.pid != pid:
+                handle = proc
+                self._proc_handles[pid] = handle
+                try:
+                    handle.cpu_percent(None)  # 프라이밍(첫 값은 버림)
+                except Exception:
+                    pass
             try:
-                rss = proc.memory_info().rss
+                rss = handle.memory_info().rss
+                cpu = handle.cpu_percent(None)  # 마지막 호출 이후 interval 사용량(%)
             except Exception:
                 continue
-            total += rss
-            rec = self.procs.get(proc.info["pid"])
+            total_rss += rss
+            total_cpu += cpu
+            rec = self.procs.get(pid)
             if rec is None:
-                self.procs[proc.info["pid"]] = {
-                    "label": label, "peak": rss, "base": rss, "last": rss}
+                self.procs[pid] = {
+                    "label": label, "peak": rss, "base": rss, "last": rss,
+                    "cpu_peak": cpu, "cpu_last": cpu}
             else:
                 rec["last"] = rss
+                rec["cpu_last"] = cpu
                 if rss > rec["peak"]:
                     rec["peak"] = rss
+                if cpu > rec["cpu_peak"]:
+                    rec["cpu_peak"] = cpu
+        sys_cpu = psutil.cpu_percent(None)  # 시스템 전체(이미 0~100 정규화됨)
+        if sys_cpu > self.sys_cpu_peak:
+            self.sys_cpu_peak = sys_cpu
         vm = psutil.virtual_memory()
         if self.sys_total is None:
             self.sys_total = vm.total
         if self.sys_avail_min is None or vm.available < self.sys_avail_min:
             self.sys_avail_min = vm.available
-        self.samples.append((round(time.monotonic() - self._t0, 2), total, vm.available))
+        self.samples.append((round(time.monotonic() - self._t0, 2),
+                             total_rss, vm.available, round(total_cpu, 1), sys_cpu))
 
     def run(self):
         if psutil is None:
@@ -151,7 +191,8 @@ class RamSampler(threading.Thread):
             self._halt.wait(self.interval)
 
     def mark_baseline(self):
-        """현재 last 값을 baseline 으로 고정(부하 시작 직전에 호출)."""
+        """현재 last(RSS) 값을 baseline 으로 고정(부하 시작 직전에 호출).
+        CPU 는 상주 사용량이 아니라 순간 버스트라 baseline 개념이 없다(peak 만 본다)."""
         for rec in self.procs.values():
             rec["base"] = rec["last"]
 
@@ -163,9 +204,10 @@ class RamSampler(threading.Thread):
             return
         try:
             with open(self.csv_path, "w", encoding="utf-8") as f:
-                f.write("t_sec,total_rss_bytes,sys_available_bytes\n")
-                for t, tot, av in self.samples:
-                    f.write(f"{t},{tot},{av}\n")
+                f.write("t_sec,total_rss_bytes,sys_available_bytes,"
+                        "total_cpu_pct,sys_cpu_pct\n")
+                for t, tot, av, cpu, syscpu in self.samples:
+                    f.write(f"{t},{tot},{av},{cpu},{syscpu}\n")
         except Exception as e:
             print(f"[warn] CSV 쓰기 실패: {e!r}")
 
@@ -247,10 +289,10 @@ async def main():
                     help="보낼 질문(큰 결과셋 측정 시 행 많이 나오는 SQL 질문을 넣을 것)")
     ap.add_argument("--ramp", type=float, default=0.0,
                     help="사용자 시작을 이 시간(초)에 걸쳐 균등 분산(0=동시)")
-    ap.add_argument("--interval", type=float, default=0.5, help="RAM 샘플 주기(초)")
+    ap.add_argument("--interval", type=float, default=0.5, help="RAM/CPU 샘플 주기(초)")
     ap.add_argument("--match", default="hermes,uvicorn,memory_controller,nginx",
-                    help="RSS 측정할 프로세스 cmdline 패턴(쉼표구분)")
-    ap.add_argument("--out", default="", help="RAM 타임라인 CSV 저장 경로")
+                    help="RSS/CPU 측정할 프로세스 cmdline 패턴(쉼표구분)")
+    ap.add_argument("--out", default="", help="RAM/CPU 타임라인 CSV 저장 경로")
     ap.add_argument("--keep", action="store_true", help="끝나고 세션 삭제 안 함")
     args = ap.parse_args()
 
@@ -263,8 +305,8 @@ async def main():
     print(f"대상: {API_URL}  users={args.users} rounds={args.rounds} "
           f"ramp={args.ramp}s\n질문: {args.question!r}\n")
 
-    sampler = RamSampler(args.match.split(","), interval=args.interval,
-                         csv_path=(args.out or None))
+    sampler = ResourceSampler(args.match.split(","), interval=args.interval,
+                              csv_path=(args.out or None))
     sampler.start()
     time.sleep(2.0)          # baseline 스캔 시간
     sampler.mark_baseline()
@@ -334,6 +376,29 @@ async def main():
         print(f"  {'합계':<20} base={_mb(base_sum):>9}  peak={_mb(peak_sum):>9}  "
               f"Δ={_mb(peak_sum - base_sum):>8}")
 
+    print(f"\n[CPU] 프로세스별 사용률 — 논리코어 {sampler.cpu_count_logical}개"
+          f"(물리 {sampler.cpu_count_physical}) 기준. peak 은 각 프로세스 독립 최댓값"
+          f"(baseline 없음 — CPU 는 순간 버스트라 상주 개념이 없음)")
+    if psutil is None or not sampler.procs:
+        print("  (psutil 없음 또는 매칭 프로세스 없음 — --match 패턴 확인)")
+    else:
+        by_label_cpu: dict[str, dict] = {}
+        for rec in sampler.procs.values():
+            L = by_label_cpu.setdefault(rec["label"], {"peak": 0.0, "n": 0})
+            L["peak"] += rec["cpu_peak"]  # 같은 라벨 여러 pid 는 peak 합산(보수적 추정)
+            L["n"] += 1
+        for label, L in sorted(by_label_cpu.items()):
+            cores = L["peak"] / 100
+            print(f"  {label:<20} peak={L['peak']:>7.1f}%  (≈{cores:.2f} 코어)  (pid×{L['n']})")
+
+        # 동일 시점 동기화 합계(가장 신뢰도 높은 '진짜 동시 피크') — samples 타임라인에서 산출.
+        if sampler.samples:
+            t_peak, _, _, cpu_at_peak, syscpu_at_peak = max(sampler.samples, key=lambda s: s[3])
+            print(f"  {'─'*20}")
+            print(f"  동기화 최대 순간(t={t_peak}s): 매칭프로세스 합계={cpu_at_peak:.1f}% "
+                  f"(≈{cpu_at_peak/100:.2f} 코어)  시스템 전체={syscpu_at_peak:.1f}%")
+        print(f"  시스템 전체 CPU% 피크(부하 중 최대) = {sampler.sys_cpu_peak:.1f}%")
+
     if psutil is not None:
         vm = psutil.virtual_memory()
         print(f"\n[시스템] 총 {_gb(sampler.sys_total)}  "
@@ -351,7 +416,9 @@ async def main():
         print(f"\n타임라인 CSV → {args.out}")
     print("=" * 64)
     print("팁: --question 에 '행 많이 나오는 SQL 질문'을 넣고 users 를 늘리며 "
-          "peak/가용최저 변화를 보면 10만 줄급 스파이크를 실측할 수 있음.")
+          "peak/가용최저 변화를 보면 10만 줄급 RAM 스파이크를 실측할 수 있음.")
+    print("팁: CPU 는 SQL 결과 pandas 가공 구간에서만 잠깐 튄다(대기 시간엔 0에 가까움). "
+          "동기화 최대 순간의 코어 환산치가 '진짜 필요한 최소 코어 수'에 제일 가까운 값.")
 
 
 if __name__ == "__main__":
