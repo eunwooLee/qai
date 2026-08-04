@@ -205,8 +205,16 @@ _MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true",
 _mcp_server = None
 if _MCP_ENABLED:
     try:
-        from mcp_server import build_server as _build_mcp
-        _mcp_server = _build_mcp()
+        import mcp_server as _mcp_pkg
+        if not hasattr(_mcp_pkg, "build_server"):
+            # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
+            # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
+            print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
+                  flush=True)
+            print(f"[MCP] 그 모듈이 가진 이름: "
+                  f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
+            raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
+        _mcp_server = _mcp_pkg.build_server()
         if _mcp_server is None:
             print("[MCP] mcp SDK 미설치 — MCP 비활성 (pip install mcp)", flush=True)
     except Exception as _e:
