@@ -43,8 +43,8 @@ def build_server():
     if not MCP_AVAILABLE:
         return None
     server = _Server(name="qai")
-    from . import tools as _tools
-    _tools.register(server)
+    from .tools import register_all
+    register_all(server)
     return server
 
 
