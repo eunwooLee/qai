@@ -79,25 +79,23 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
 # 적용했다. 세션 경로(A1)엔 이게 빠져 있어 "스노우 제품" 같은 사내 용어를 못 알아듣거나
 # 코드값을 지어내는 문제가 있었다. 여기서 동일하게 주입한다.
 #
-# capabilities()(사용법·데이터 안내, guide.md+data.md ≈ 4KB)는 원 코드에서도
-# "normal(대화/안내) 경로에만 주입 권장"이라 했다. 세션 경로는 라우팅이 없어 매 턴
-# 붙으면 SQL 질문에도 토큰을 낭비하므로 기본 off, QAI_INJECT_CAPABILITIES=1 로 켠다.
-_INJECT_CAPABILITIES = os.getenv("QAI_INJECT_CAPABILITIES", "").strip().lower() in ("1", "true", "yes")
+# 여기 넣는 것은 **매 질문에 필요한 것만**이다. 사용법·데이터 안내(capabilities,
+# guide.md+data.md ≈4KB)는 "뭘 할 수 있어?" 류 메타 질문에만 필요하므로 매 턴 붙이지
+# 않고 qai-capabilities 스킬로 뺐다(Hermes progressive disclosure — 필요할 때만 로드).
+# 반면 도메인 용어·개념은 질문 해석의 전제라 스킬로 빼면 순환 문제가 생겨(도메인을
+# 몰라야 도메인이 필요한지 판단) 여기서 매 턴 준다. ≈800토큰.
 
 
 def _domain_system_prompt() -> str:
-    """한국어 지침 + 값 해석 규칙 + 도메인 배경지식(+선택적 기능안내)을 합쳐 반환.
+    """한국어 지침 + 값 해석 규칙 + 도메인 배경지식을 합쳐 반환.
 
     도메인 파일이 없거나 import 가 실패해도 한국어 지침만으로 안전하게 동작한다
     (그라운딩은 '있으면 더 좋은' 부가 정보이지 필수 의존성이 아니다).
     """
     parts = [_KOREAN_RESPONSE_INSTRUCTION]
     try:
-        from qai_utils.domain_context import common_context, domain_overview, capabilities
-        for fn, enabled in ((common_context, True), (domain_overview, True),
-                            (capabilities, _INJECT_CAPABILITIES)):
-            if not enabled:
-                continue
+        from qai_utils.domain_context import common_context, domain_overview
+        for fn in (common_context, domain_overview):
             try:
                 text = (fn() or "").strip()
             except Exception:
