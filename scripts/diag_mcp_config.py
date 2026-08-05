@@ -66,6 +66,26 @@ def main() -> int:
     toolsets = ((cfg.get("platform_toolsets") or {}).get("api_server")) or []
     print(f"  platform_toolsets.api_server: {toolsets}")
 
+    # ── [4] 실제 연결 시도 ────────────────────────────────────────────────
+    # 게이트웨이는 기동 시 discover_mcp_tools() 를 부르는데, 실패해도 logger.debug 라
+    # 아무것도 안 보인다. 여기서 같은 함수를 직접 불러 결과/에러를 그대로 노출한다.
+    if mcp:
+        print("\n[4] MCP 서버에 실제로 연결해 본다 (게이트웨이가 하는 것과 동일)")
+        import logging
+        logging.basicConfig(level=logging.DEBUG,
+                            format="    | %(levelname)s %(name)s: %(message)s")
+        try:
+            from tools.mcp_tool import discover_mcp_tools
+            names = discover_mcp_tools()
+            if names:
+                print(f"\n  ✅ 발견된 MCP 툴 {len(names)}개: {names}")
+                print("     → 게이트웨이를 재시작하면 동일하게 등록된다.")
+            else:
+                print("\n  ❌ 툴을 하나도 못 찾음. 위 DEBUG 로그에서 원인을 확인하세요.")
+                print("     흔한 원인: app_server(:8001)가 안 떠 있음 / QAI_MCP_ENABLED 미설정")
+        except Exception as e:
+            print(f"\n  ❌ discover_mcp_tools 실패: {e!r}")
+
     print("\n" + "=" * 60)
     ok = True
     if not mcp:
