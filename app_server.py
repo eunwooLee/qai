@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib as _contextlib
 import math
 import os
 import traceback
@@ -37,23 +38,32 @@ from qai_store import (
 )
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
-from langgraph_agent import run_agent, stream_agent
 # ── Agent 백엔드 스왑(가역적) ────────────────────────────────────────────────
-# AGENT_BACKEND=hermes 이면 stream_agent 를 Hermes 게이트웨이 기반 드롭인으로 교체한다.
-# 계약(async generator: stage/done)이 동일하므로 producer/thread저장/reconnect/프론트는
-# 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
-# 아래 load_dotenv() 는 이 시점에 .env(AGENT_BACKEND/HERMES_*)가 확실히 로드되도록
-# 명시 호출한다(멱등). 하단 189줄의 load_dotenv() 보다 먼저 필요하기 때문.
+# AGENT_BACKEND=hermes/hermes_session 이면 stream_agent 를 Hermes 게이트웨이 기반
+# 드롭인으로 쓴다. 계약(async generator: stage/done)이 동일하므로 producer/thread저장/
+# reconnect/프론트는 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
+#
+# ⚠️ import 를 '조건부'로 하는 이유:
+#   langgraph_agent 는 모듈 로드 시점에 router_llm = _get_llm(DEFAULT_MODEL) 을 실행한다.
+#   그래서 Hermes 백엔드를 쓰는데 모델 env 가 하나라도 없으면, 정작 쓰지도 않는 모듈
+#   때문에 app_server 전체가 import 단계에서 죽는다(운영 크래시 실사례).
+#   → Hermes 경로에선 아예 import 하지 않는다. 파일은 그대로 두므로
+#     AGENT_BACKEND=langgraph 로 언제든 되돌릴 수 있다.
+# load_dotenv() 는 이 판정 전에 .env 가 확실히 로드되도록 명시 호출한다(멱등).
 load_dotenv()
 _AGENT_BACKEND = os.getenv("AGENT_BACKEND", "langgraph").lower()
+run_agent = None  # langgraph 백엔드에서만 채워진다(아래 post_message 에서 가드)
 if _AGENT_BACKEND == "hermes":
     # /v1/runs (stateless) — 대화이력을 매 요청 주입.
-    from hermes_bridge.hermes_agent import stream_agent  # noqa: F811
+    from hermes_bridge.hermes_agent import stream_agent
     print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes /v1/runs")
 elif _AGENT_BACKEND == "hermes_session":
     # 세션-네이티브(A1) — Hermes SessionDB 가 대화이력을 관리(멀티턴 native).
-    from hermes_bridge.hermes_session_agent import stream_agent  # noqa: F811
+    from hermes_bridge.hermes_session_agent import stream_agent
     print("[AGENT_BACKEND] hermes_session — stream_agent routed to Hermes 세션 엔드포인트")
+else:
+    from langgraph_agent import run_agent, stream_agent
+    print("[AGENT_BACKEND] langgraph — 기존 LangGraph 경로")
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
@@ -185,7 +195,58 @@ async def _diag_monitor() -> None:
             count = 0
 
 
-app = FastAPI(title="Q:AI")
+# ── MCP 서버 (표준 툴 프로토콜) — 옵트인 ──────────────────────────────────────
+# 기존 Hermes 네이티브 플러그인(.hermes/plugins/quality_plugin)을 업계 표준인 MCP 로
+# 옮기는 중간 단계. QAI_MCP_ENABLED=1 일 때만 켜지므로 기본 배포에는 영향이 없다.
+# 여기(app_server) 안에 마운트하는 이유: 프로세스를 늘리지 않고 qai 모듈을 그대로
+# import 할 수 있고(게이트웨이 쪽 sys.path 해킹 불필요), 대형 SQL 결과의 RAM 도
+# 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
+_MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
+_mcp_server = None
+if _MCP_ENABLED:
+    try:
+        import mcp_server as _mcp_pkg
+        if not hasattr(_mcp_pkg, "build_server"):
+            # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
+            # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
+            print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
+                  flush=True)
+            print(f"[MCP] 그 모듈이 가진 이름: "
+                  f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
+            raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
+        _mcp_server = _mcp_pkg.build_server()
+        if _mcp_server is None:
+            print("[MCP] fastmcp 미설치 — 비활성 (pip install fastmcp)", flush=True)
+    except Exception as _e:
+        print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
+
+
+@_contextlib.asynccontextmanager
+async def _lifespan(_app):
+    """앱 수명주기. 기존 startup 로직 + (활성 시) MCP 세션매니저를 함께 연다.
+
+    ⚠️ FastAPI 는 lifespan 을 주면 @app.on_event("startup") 을 실행하지 않는다
+    (Starlette 동작, 실측 확인). 그래서 기존 startup 내용을 여기로 합쳤다 —
+    on_event 를 그대로 두면 init_db 가 조용히 안 돌아 DB 가 없는 채로 뜬다.
+    """
+    init_db()
+    # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
+    print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
+          f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
+    asyncio.create_task(_diag_monitor())
+
+    if _mcp_server is not None:
+        # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야
+        # 동작한다 — 없으면 요청이 500.
+        from mcp_server import lifespan as _mcp_lifespan
+        async with _mcp_lifespan(_mcp_server, _app):
+            print("[MCP] 활성 — POST /mcp", flush=True)
+            yield
+    else:
+        yield
+
+
+app = FastAPI(title="Q:AI", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -201,6 +262,13 @@ if FRONTEND_ASSETS_DIR.exists():
 if _AGENT_BACKEND in ("hermes", "hermes_session"):
     from hermes_bridge.fine_progress import router as _fine_progress_router
     app.include_router(_fine_progress_router)
+
+# MCP 엔드포인트: 서브앱 내부 경로를 "/" 로 두고 /mcp 에 마운트한다
+# → 최종 URL 은 http://127.0.0.1:8001/mcp (게이트웨이 config 의 mcp_servers.qai.url).
+# "/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 /mcp 로.
+if _mcp_server is not None:
+    from mcp_server import build_app as _build_mcp_app
+    app.mount("/mcp", _build_mcp_app(_mcp_server))
 
 load_dotenv()
 
@@ -275,13 +343,8 @@ def _ui(user: dict) -> dict:
     return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
 
 
-@app.on_event("startup")
-async def on_startup() -> None:
-    init_db()
-    # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
-    print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
-          f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
-    asyncio.create_task(_diag_monitor())
+# (startup 로직은 위 _lifespan 으로 이동 — FastAPI 는 lifespan 이 있으면
+#  on_event("startup") 을 실행하지 않기 때문. 중복 정의하면 조용히 안 돈다.)
 
 
 @app.get("/")
@@ -688,6 +751,15 @@ async def post_message(
     content = payload.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Message content is required.")
+
+    # 비스트리밍 경로는 langgraph 백엔드 전용이다(프론트는 /messages/stream 만 사용).
+    # Hermes 백엔드에선 langgraph_agent 를 import 하지 않으므로 run_agent 가 없다.
+    if run_agent is None:
+        raise HTTPException(
+            status_code=501,
+            detail=f"비스트리밍 경로는 AGENT_BACKEND=langgraph 에서만 지원합니다 "
+                   f"(현재: {_AGENT_BACKEND}). 스트리밍 경로(/messages/stream)를 사용하세요.",
+        )
 
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)

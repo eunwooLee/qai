@@ -73,6 +73,50 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
     return _MODEL_ALIAS.get(key, key)
 
 
+# ── 도메인 그라운딩 (langgraph_agent 에 있던 것을 세션 경로로 이식) ────────────
+# 기존 LangGraph 경로는 앞단에서 도메인 용어·개념(domain_overview)과 값 해석 규칙
+# (common_context)을 프롬프트에 주입하고, 질문 자체에도 용어집 매핑(apply_grounding)을
+# 적용했다. 세션 경로(A1)엔 이게 빠져 있어 "스노우 제품" 같은 사내 용어를 못 알아듣거나
+# 코드값을 지어내는 문제가 있었다. 여기서 동일하게 주입한다.
+#
+# 여기 넣는 것은 **매 질문에 필요한 것만**이다. 사용법·데이터 안내(capabilities,
+# guide.md+data.md ≈4KB)는 "뭘 할 수 있어?" 류 메타 질문에만 필요하므로 매 턴 붙이지
+# 않고 qai-capabilities 스킬로 뺐다(Hermes progressive disclosure — 필요할 때만 로드).
+# 반면 도메인 용어·개념은 질문 해석의 전제라 스킬로 빼면 순환 문제가 생겨(도메인을
+# 몰라야 도메인이 필요한지 판단) 여기서 매 턴 준다. ≈800토큰.
+
+
+def _domain_system_prompt() -> str:
+    """한국어 지침 + 값 해석 규칙 + 도메인 배경지식을 합쳐 반환.
+
+    도메인 파일이 없거나 import 가 실패해도 한국어 지침만으로 안전하게 동작한다
+    (그라운딩은 '있으면 더 좋은' 부가 정보이지 필수 의존성이 아니다).
+    """
+    parts = [_KOREAN_RESPONSE_INSTRUCTION]
+    try:
+        from qai_utils.domain_context import common_context, domain_overview
+        for fn in (common_context, domain_overview):
+            try:
+                text = (fn() or "").strip()
+            except Exception:
+                text = ""
+            if text:
+                parts.append(text)
+    except Exception:
+        pass  # 도메인 컨텍스트 없이도 동작
+    return "\n\n".join(parts)
+
+
+def _ground_question(text: str) -> str:
+    """질문에 용어집 매핑을 적용한다(예: "스노우 제품" → "SNOW(스노우) 제품").
+    LLM 없이 코드로 확정 처리하므로 정확·무비용. 실패 시 원문 그대로."""
+    try:
+        from qai_utils.domain_context import apply_grounding
+        return apply_grounding(text) or text
+    except Exception:
+        return text
+
+
 def _parse_sse_block(block: str) -> Optional[dict]:
     """SSE 블록에서 data: JSON 파싱. event: 라인이 따로 있으면 data 에 병합.
 
@@ -135,9 +179,12 @@ async def stream_agent(
     # 세션 id = thread_id (상관키). fine_progress(quality_plugin) 도 이 값으로 되쏜다.
     session_id = thread_id or f"qai_{int(time.time())}_{uuid.uuid4().hex[:8]}"
 
-    # 답변 언어 고정은 ephemeral system_message 로(대화이력 DB 를 오염시키지 않음).
+    # 답변 언어 고정 + 도메인 그라운딩은 ephemeral system_message 로 준다
+    # (대화이력 DB 를 오염시키지 않으면서 매 턴 확실히 적용된다).
     # history 는 세션이 native 로 관리하므로 여기서 주입하지 않는다(A1 의 핵심).
-    body: dict = {"message": content, "system_message": _KOREAN_RESPONSE_INSTRUCTION}
+    # 질문 자체에도 용어집 매핑을 적용해 사내 용어를 코드와 함께 전달한다.
+    body: dict = {"message": _ground_question(content),
+                  "system_message": _domain_system_prompt()}
     # 멀티모델(A2): 선택 모델을 model_routes alias 로 실어보낸다. model_route_patch 가
     # 세션 경로에서 이 값을 route 로 주입한다(미설정이면 게이트웨이가 무시 → 기본 모델).
     alias = _model_alias(model)
