@@ -216,9 +216,7 @@ if _MCP_ENABLED:
             raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
         _mcp_server = _mcp_pkg.build_server()
         if _mcp_server is None:
-            print("[MCP] MCP 라이브러리 미설치 — 비활성 (pip install fastmcp)", flush=True)
-        else:
-            print(f"[MCP] 라이브러리: {_mcp_pkg.MCP_FLAVOR}", flush=True)
+            print("[MCP] fastmcp 미설치 — 비활성 (pip install fastmcp)", flush=True)
     except Exception as _e:
         print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
 
@@ -238,8 +236,8 @@ async def _lifespan(_app):
     asyncio.create_task(_diag_monitor())
 
     if _mcp_server is not None:
-        # MCP 를 살아있게 한다(라이브러리별 차이는 mcp_server.lifespan 이 흡수).
-        # streamable HTTP 는 세션이 떠 있어야 동작한다 — 없으면 요청이 500.
+        # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야
+        # 동작한다 — 없으면 요청이 500.
         from mcp_server import lifespan as _mcp_lifespan
         async with _mcp_lifespan(_mcp_server, _app):
             print("[MCP] 활성 — POST /mcp", flush=True)
