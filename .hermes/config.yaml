@@ -97,6 +97,23 @@ platform_toolsets:
     - skills          # 품질 플레이북(lot-analysis/cpk-review/ocap-response) — 읽기 전용으로 씀
     - clarify         # 되묻기(게이트웨이 blocking clarify)
     - context_engine  # 멀티턴 문맥 (격리 테스트 결과 누수와 무관 → 복구)
+    - mcp-qai         # 우리 MCP 서버(app_server:8001/mcp)의 툴. 아래 mcp_servers.qai 참조.
+                      # 툴셋 이름은 Hermes 가 mcp-<서버명> 으로 자동 생성한다.
+                      # ⚠️ 이 목록은 allowlist 라 여기 없으면 MCP 툴이 안 켜진다.
+
+# ── MCP 서버 ────────────────────────────────────────────────────────────────
+# Hermes 전용 플러그인(.hermes/plugins/quality_plugin) 대신 업계 표준 MCP 로 툴을 옮기는 중.
+# 서버는 app_server(FastAPI, :8001) 안에 마운트돼 있다 → 툴이 qai 프로세스에서 실행되므로
+# 게이트웨이의 sys.path 해킹이 필요없고, 대형 SQL 결과의 RAM 도 그쪽에서 잡힌다.
+#
+# 켜는 법: app_server 를 QAI_MCP_ENABLED=1 로 기동 (기동 로그에 "[MCP] 활성" 확인)
+# 툴 이름: Hermes 가 mcp__<서버명>__<툴명> 으로 등록 → 예) mcp__qai__qai_calculator
+#         (플러그인의 qai_calculator 와 이름이 달라 충돌하지 않는다)
+mcp_servers:
+  qai:
+    url: "http://127.0.0.1:8001/mcp"
+    timeout: 600          # SQL 파이프라인이 수 분 걸릴 수 있어 넉넉히
+    connect_timeout: 30
 
 # ── 스킬 ────────────────────────────────────────────────────────────────────
 # ⚠️ 자가학습(스킬 자동생성)은 OFF(write_approval:true 로 게이트). 멀티유저 격리 때문이다.
