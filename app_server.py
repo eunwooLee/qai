@@ -216,7 +216,9 @@ if _MCP_ENABLED:
             raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
         _mcp_server = _mcp_pkg.build_server()
         if _mcp_server is None:
-            print("[MCP] mcp SDK 미설치 — MCP 비활성 (pip install mcp)", flush=True)
+            print("[MCP] MCP 라이브러리 미설치 — 비활성 (pip install fastmcp)", flush=True)
+        else:
+            print(f"[MCP] 라이브러리: {_mcp_pkg.MCP_FLAVOR}", flush=True)
     except Exception as _e:
         print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
 
@@ -236,9 +238,11 @@ async def _lifespan(_app):
     asyncio.create_task(_diag_monitor())
 
     if _mcp_server is not None:
-        # streamable HTTP 는 세션매니저가 살아있어야 동작한다(없으면 500).
-        async with _mcp_server.session_manager.run():
-            print("[MCP] 활성 — POST /mcp (streamable http)", flush=True)
+        # MCP 를 살아있게 한다(라이브러리별 차이는 mcp_server.lifespan 이 흡수).
+        # streamable HTTP 는 세션이 떠 있어야 동작한다 — 없으면 요청이 500.
+        from mcp_server import lifespan as _mcp_lifespan
+        async with _mcp_lifespan(_mcp_server, _app):
+            print("[MCP] 활성 — POST /mcp", flush=True)
             yield
     else:
         yield
@@ -265,7 +269,8 @@ if _AGENT_BACKEND in ("hermes", "hermes_session"):
 # → 최종 URL 은 http://127.0.0.1:8001/mcp (게이트웨이 config 의 mcp_servers.qai.url).
 # "/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 /mcp 로.
 if _mcp_server is not None:
-    app.mount("/mcp", _mcp_server.streamable_http_app(streamable_http_path="/"))
+    from mcp_server import build_app as _build_mcp_app
+    app.mount("/mcp", _build_mcp_app(_mcp_server))
 
 load_dotenv()
 

@@ -34,7 +34,11 @@ if str(_QAI_ROOT) not in sys.path:
 
 
 def register(server) -> None:
-    """MCP 서버에 툴을 등록한다."""
+    """MCP 서버에 툴을 등록한다.
+
+    데코레이터 표기: fastmcp 는 `@server.tool`(괄호 없이)도 되고 `@server.tool()` 도 된다.
+    mcp SDK 는 `@server.tool()` 형태다 → 양쪽 다 되는 `@server.tool()` 로 통일한다.
+    """
 
     @server.tool()
     def qai_calculator(

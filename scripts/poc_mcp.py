@@ -2,7 +2,7 @@
 
 전제
 ────────────────────────────────────────────────────────────────────────────
-1) mcp SDK 설치:            pip install mcp
+1) MCP 라이브러리 설치:      pip install fastmcp   (팀 표준. mcp SDK 도 지원)
 2) app_server 를 MCP 켜서 기동:
      (linux)   QAI_MCP_ENABLED=1 python -m uvicorn app_server:app --port 8001
      (windows) $env:QAI_MCP_ENABLED="1"; python -m uvicorn app_server:app --port 8001
@@ -35,11 +35,15 @@ async def main() -> int:
                     help="MCP 엔드포인트 (기본: app_server 마운트 경로)")
     args = ap.parse_args()
 
+    # 클라이언트도 라이브러리에 따라 위치가 다르다 — 팀 표준(fastmcp) 우선.
     try:
-        from mcp import Client
-    except Exception as e:
-        print(f"❌ mcp SDK 가 없습니다: {e!r}\n   pip install mcp")
-        return 2
+        from fastmcp import Client
+    except Exception:
+        try:
+            from mcp import Client
+        except Exception as e:
+            print(f"❌ MCP 클라이언트 라이브러리가 없습니다: {e!r}\n   pip install fastmcp")
+            return 2
 
     print(f"대상: {args.url}\n")
     try:
