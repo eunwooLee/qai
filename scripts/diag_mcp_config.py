@@ -21,12 +21,19 @@ from pathlib import Path
 
 
 def main() -> int:
+    proj_home = Path(__file__).resolve().parents[1] / ".hermes"
+
     print("=" * 60)
     print("[1] 환경변수")
+    _had_home = os.getenv("HERMES_HOME")
     for k in ("HERMES_HOME", "HERMES_PROFILE", "HERMES_CONFIG"):
         print(f"  {k:<16} = {os.getenv(k) or '(미설정)'}")
-    if not os.getenv("HERMES_HOME"):
-        print(f"  → 미설정이면 기본값은 ~/.hermes = {Path.home() / '.hermes'}")
+    if not _had_home:
+        # 이 셸에 HERMES_HOME 이 없다고 게이트웨이도 없는 건 아니다(보통 기동 셸에서 설정).
+        # 진단 목적상 '프로젝트 .hermes' 를 가정하고 읽어야 게이트웨이가 보는 값과 같아진다.
+        os.environ["HERMES_HOME"] = str(proj_home)
+        print(f"  → 미설정이라 이 진단에서는 프로젝트 경로로 가정: {proj_home}")
+        print("     (게이트웨이를 다른 HERMES_HOME 으로 띄웠다면 그 값으로 맞춰 다시 실행)")
 
     print("\n[2] 프로젝트 폴더의 config (우리가 수정한 파일)")
     proj = Path(__file__).resolve().parents[1] / ".hermes" / "config.yaml"
@@ -37,7 +44,7 @@ def main() -> int:
         print(f"  mcp_servers 포함: {'mcp_servers:' in text}")
         print(f"  mcp-qai 포함    : {'mcp-qai' in text}")
 
-    print("\n[3] Hermes 로더가 실제로 읽는 config")
+    print(f"\n[3] Hermes 로더가 읽는 config (HERMES_HOME={os.environ.get('HERMES_HOME')})")
     try:
         from hermes_cli.config import load_config
         cfg = load_config()
@@ -45,6 +52,13 @@ def main() -> int:
         print(f"  ❌ load_config 실패: {e!r}")
         print("     (게이트웨이와 같은 python 환경에서 실행했는지 확인)")
         return 1
+
+    # 툴셋이 통째로 비면 이 config 는 게이트웨이가 쓰는 그것이 아닐 가능성이 크다
+    # (skills/clarify 도 없다는 뜻인데 실제로는 동작하고 있으므로).
+    _ts = ((cfg.get("platform_toolsets") or {}).get("api_server")) or []
+    if not _ts:
+        print("  ⚠️ platform_toolsets.api_server 가 비어 있습니다 — 엉뚱한 config 를")
+        print("     읽고 있을 수 있습니다(스킬/클래리파이도 없다는 뜻이므로).")
 
     mcp = cfg.get("mcp_servers") or {}
     print(f"  mcp_servers: {json.dumps(mcp, ensure_ascii=False) if mcp else '(없음)'}")
