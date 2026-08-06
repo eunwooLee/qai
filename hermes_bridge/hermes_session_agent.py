@@ -86,8 +86,30 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
 # 몰라야 도메인이 필요한지 판단) 여기서 매 턴 준다. ≈800토큰.
 
 
-def _domain_system_prompt() -> str:
-    """한국어 지침 + 값 해석 규칙 + 도메인 배경지식을 합쳐 반환.
+def _thread_id_instruction(thread_id: str) -> str:
+    """MCP 툴에 상관키(thread_id)를 넘기게 하는 지시문.
+
+    왜 프롬프트로 주는가
+    ───────────────────────────────────────────────────────────────────────────
+    MCP 툴은 **선언한 파라미터만** 받고, Hermes 는 MCP 서버로 세션 정보를 보내지 않는다
+    (tools/mcp_tool.py 확인 — config 의 정적 headers + protocol version 만 전송).
+    반면 게이트웨이 내장 플러그인은 kwargs['session_id'] 로 이 값을 공짜로 받았다.
+    → MCP 경로에서는 에이전트가 파라미터로 채워주는 수밖에 없어, 여기서 값을 알려준다.
+
+    이 값이 없으면 조회 자체는 되지만 **진행 표시와 결과 표/SQL 카드가 화면에 안 뜬다**
+    (app_server 가 thread_id 로 아티팩트를 해당 대화에 매칭하기 때문).
+    """
+    return (
+        "[대화 ID — 도구 호출 시 필수]\n"
+        f"현재 대화 ID: {thread_id}\n"
+        "데이터 조회 도구에 thread_id 파라미터가 있으면 **반드시 위 값을 그대로** 전달한다.\n"
+        "이 값이 있어야 조회 진행 상황과 결과 표가 사용자 화면에 표시된다.\n"
+        "값을 지어내거나 바꾸지 않는다. 사용자에게 이 ID 를 언급하지도 않는다."
+    )
+
+
+def _domain_system_prompt(thread_id: Optional[str] = None) -> str:
+    """한국어 지침 + 값 해석 규칙 + 도메인 배경지식(+대화 ID)을 합쳐 반환.
 
     도메인 파일이 없거나 import 가 실패해도 한국어 지침만으로 안전하게 동작한다
     (그라운딩은 '있으면 더 좋은' 부가 정보이지 필수 의존성이 아니다).
@@ -104,6 +126,8 @@ def _domain_system_prompt() -> str:
                 parts.append(text)
     except Exception:
         pass  # 도메인 컨텍스트 없이도 동작
+    if thread_id:
+        parts.append(_thread_id_instruction(thread_id))
     return "\n\n".join(parts)
 
 
@@ -184,7 +208,7 @@ async def stream_agent(
     # history 는 세션이 native 로 관리하므로 여기서 주입하지 않는다(A1 의 핵심).
     # 질문 자체에도 용어집 매핑을 적용해 사내 용어를 코드와 함께 전달한다.
     body: dict = {"message": _ground_question(content),
-                  "system_message": _domain_system_prompt()}
+                  "system_message": _domain_system_prompt(session_id)}
     # 멀티모델(A2): 선택 모델을 model_routes alias 로 실어보낸다. model_route_patch 가
     # 세션 경로에서 이 값을 route 로 주입한다(미설정이면 게이트웨이가 무시 → 기본 모델).
     alias = _model_alias(model)
