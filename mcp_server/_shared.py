@@ -8,10 +8,12 @@ SQL 툴은 답변 텍스트 말고도 프론트가 렌더할 재료를 만들어
 이건 LLM 에게 줄 값이 아니라 **UI 로 가야 하는 값**이라 툴 반환값으로는 못 보낸다
 (반환값은 에이전트가 읽는 것). 그래서 app_server 의 수신 엔드포인트로 직접 보낸다.
 
-지금은 HTTP POST(QAI_PROGRESS_URL)로 보낸다 — 기존 플러그인이 쓰던 그 경로 그대로다.
-MCP 서버가 app_server **안에** 마운트돼 있으므로 원리상 인메모리 큐에 직접 넣을 수도
-있는데, 그건 SQL 툴 이관이 안정화된 뒤에 바꾼다(한 번에 두 가지를 바꾸면 문제 원인을
-가리기 어렵다). 인메모리로 바꿀 때 이 파일만 고치면 되도록 호출부와 분리해 뒀다.
+**인메모리로 직접 전달한다** — HTTP 를 쓰지 않는다.
+기존 플러그인은 게이트웨이(다른 프로세스)에서 돌아 QAI_PROGRESS_URL 로 HTTP POST 를
+해야 했지만, MCP 서버는 app_server **안에** 마운트돼 있어 수신부(fine_progress)의
+프로세스-로컬 큐에 그냥 넣으면 된다. HTTP 왕복·토큰·URL 설정이 모두 사라지고
+실패 지점도 줄어든다.
+(주의: 플러그인 경로는 여전히 HTTP 를 쓴다 — 그건 프로세스가 다르므로 정상이다.)
 
 실패는 전부 조용히 무시한다 — 진행표시/카드는 부가 기능이고, 여기서 예외가 나서
 본 SQL 작업이 죽으면 안 된다.
@@ -19,67 +21,69 @@ MCP 서버가 app_server **안에** 마운트돼 있으므로 원리상 인메�
 
 from __future__ import annotations
 
-import os
 
-
-def _progress_url() -> str:
-    return os.getenv("QAI_PROGRESS_URL", "").strip()
-
-
-def _headers() -> dict:
-    headers = {}
-    token = os.getenv("QAI_PROGRESS_TOKEN", "")
-    if token:
-        headers["X-Progress-Token"] = token
-    return headers
+def _sink():
+    """수신부(fine_progress) 모듈. app_server 와 같은 프로세스이므로 직접 import 한다."""
+    from hermes_bridge import fine_progress
+    return fine_progress
 
 
 async def post_artifact(thread_id: str, artifact: dict) -> None:
-    """답변 카드 재료(result_id/sql/tabs 등)를 app_server 로 보낸다."""
-    url = _progress_url()
-    if not url or not thread_id or not artifact:
+    """답변 카드 재료(result_id/sql/tabs 등)를 스트림에 실어 보낸다.
+
+    HTTP 수신 핸들러(fine_progress.fine_progress)와 **동일한 동작**을 인메모리로 한다:
+    누적 보관(done payload 병합용) + fine 큐에 라이브 전달(해석보다 먼저 카드 렌더).
+    """
+    if not thread_id or not artifact:
         return
     try:
-        import httpx
-        async with httpx.AsyncClient(timeout=3) as client:
-            await client.post(url, json={"thread_id": thread_id, "artifact": artifact},
-                              headers=_headers())
+        fp = _sink()
+        clean = {k: v for k, v in artifact.items() if v not in (None, "", [], {})}
+        if not clean:
+            return
+        cur = fp._artifacts.setdefault(thread_id, {})
+        cur.update(clean)
+        fp.get_fine_queue(thread_id).put_nowait(
+            {"event": "artifact", "artifact": dict(cur)}
+        )
     except Exception:
         pass
 
 
 async def relay_progress(thread_id: str, queue, stop_event) -> None:
-    """sql_agent_graph 의 진행 큐를 draining 해 app_server 로 중계한다.
+    """sql_agent_graph 의 진행 큐를 draining 해 fine 큐로 옮긴다.
 
     큐에 None(센티넬)이 오거나 stop_event 가 서면 종료한다.
+    노드명 → (아이콘, 라벨) 매핑은 수신부의 표를 그대로 쓴다(화면 표기 일관성).
     """
-    url = _progress_url()
-    if not url:
-        return
     import asyncio
-    try:
-        import httpx
-    except ImportError:
+    if not thread_id:
         return
     try:
-        async with httpx.AsyncClient(timeout=2) as client:
-            while True:
-                try:
-                    item = await asyncio.wait_for(queue.get(), timeout=0.4)
-                except asyncio.TimeoutError:
-                    if stop_event.is_set():
-                        break
-                    continue
-                if item is None:          # _close_progress_queue 센티넬
+        fp = _sink()
+    except Exception:
+        return
+    try:
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=0.4)
+            except asyncio.TimeoutError:
+                if stop_event.is_set():
                     break
-                node = item.get("node") if isinstance(item, dict) else None
-                if not node:
-                    continue
-                try:
-                    await client.post(url, json={"thread_id": thread_id, "node": node},
-                                      headers=_headers())
-                except Exception:
-                    pass
+                continue
+            if item is None:          # _close_progress_queue 센티넬
+                break
+            node = item.get("node") if isinstance(item, dict) else None
+            if not node:
+                continue
+            try:
+                icon, label = fp.SQL_NODE_LABELS.get(node, fp._DEFAULT_STAGE)
+                fp.get_fine_queue(thread_id).put_nowait({
+                    "event": "stage", "node": node,
+                    "icon": icon, "label": label, "fine": True,
+                })
+            except Exception:
+                pass
     except Exception:
         pass
 
