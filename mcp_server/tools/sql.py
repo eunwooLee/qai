@@ -36,6 +36,7 @@ from .._shared import post_artifact, relay_progress
 
 def register(server) -> None:
     @server.tool(tags={"sql", "quality"})
+    @_cancel.cancellable          # 정지 지원(@server.tool 안쪽에 둔다)
     async def query_quality_data(
         question: Annotated[
             str, Field(description="품질 데이터에 대한 자연어 질문 "
@@ -66,20 +67,12 @@ def register(server) -> None:
                 drainer = None  # 진행표시 없이도 조회는 계속한다
 
         try:
-            # 정지 감시는 헬퍼가 담당한다(툴마다 감시 코드를 쓰지 않는다).
-            result = await _cancel.run_cancellable(
-                thread_id, run_sql_agent_graph(question, thread_id=thread_id)
-            )
-        except _cancel.ToolCancelled:
-            return json.dumps(
-                {"cancelled": True, "thread_id": thread_id,
-                 "answer": "사용자가 요청을 중지했습니다.",
-                 "termination_reason": "cancelled_by_user"},
-                ensure_ascii=False,
-            )
+            # 정지 감시·중지됨 응답·신호 정리는 @cancellable 이 담당한다.
+            result = await run_sql_agent_graph(question, thread_id=thread_id)
         except Exception as e:
             return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
         finally:
+            # 정지로 취소돼도 이 정리는 돌아야 진행표시 중계가 안 샌다.
             if stop_event is not None:
                 stop_event.set()
             if drainer is not None:
@@ -87,8 +80,6 @@ def register(server) -> None:
                     await asyncio.wait_for(drainer, timeout=2)
                 except Exception:
                     drainer.cancel()
-            if thread_id:
-                _cancel.drop(thread_id)
 
         # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
         if thread_id:

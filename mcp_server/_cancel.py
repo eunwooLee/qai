@@ -27,6 +27,8 @@ SQL 대기)에 닿아야 끊긴다. 이미 실행 중인 DB 쿼리 자체는 스
 from __future__ import annotations
 
 import asyncio
+import functools
+import json
 import threading
 
 _lock = threading.Lock()
@@ -115,3 +117,51 @@ async def run_cancellable(thread_id: str, coro, poll: float = 0.2):
         raise
     finally:
         watcher.cancel()
+
+
+CANCELLED_MESSAGE = "사용자가 요청을 중지했습니다."
+
+
+def cancelled_result(thread_id: str | None = None, **extra) -> str:
+    """정지 시 에이전트에게 돌려줄 표준 결과(JSON 문자열).
+
+    'cancelled' 를 명시해 에이전트가 재시도하지 않고 곧바로 마무리하게 한다.
+    """
+    payload = {
+        "cancelled": True,
+        "thread_id": thread_id,
+        "answer": CANCELLED_MESSAGE,
+        "termination_reason": "cancelled_by_user",
+    }
+    payload.update(extra)
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def cancellable(fn):
+    """정지 지원을 자동으로 입히는 데코레이터 — 오래 걸리는 툴에 한 줄로 붙인다.
+
+        @server.tool
+        @cancellable
+        async def get_lot_info(root_lot_id: str, thread_id: str | None = None) -> str:
+            ...
+
+    thread_id 키워드를 읽어 그 대화의 정지 신호를 감시하고, 정지되면 표준 '중지됨'
+    결과를 돌려준다. thread_id 가 없으면 감시 없이 그대로 실행한다.
+    실행이 끝나면 신호를 정리한다.
+
+    ⚠️ 반드시 @server.tool **안쪽**에 둔다(먼저 감싼 뒤 등록되도록).
+       functools.wraps 가 __wrapped__ 를 남기므로 inspect.signature 가 원본
+       시그니처를 따라가 **JSON Schema 자동 생성이 그대로 동작**한다(실측 확인).
+    """
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        thread_id = kwargs.get("thread_id")
+        try:
+            return await run_cancellable(thread_id, fn(*args, **kwargs))
+        except ToolCancelled:
+            return cancelled_result(thread_id)
+        finally:
+            if thread_id:
+                drop(thread_id)
+
+    return wrapper
