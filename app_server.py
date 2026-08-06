@@ -87,6 +87,8 @@ class _StreamSession:
         self.task: asyncio.Task | None = None
         self._stage_events: list[dict] = []  # stage events buffered for replay on reconnect
         self.done = False
+        # 정지된 실행은 Hermes 가 뒤늦게 done 을 보내도 답변을 DB 에 저장하지 않는다.
+        self.cancelled = False
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
@@ -608,6 +610,12 @@ async def post_message_stream(
     if not content:
         raise HTTPException(status_code=400, detail="Message content is required.")
 
+    # thread_id 기반 Hermes 세션/MCP 취소·진행 큐는 동시에 한 실행만 안전하게 소유한다.
+    # 이전 실행이 stopping 중이면 새 실행으로 덮어쓰지 말고 프론트가 종료를 기다리게 한다.
+    existing_session = _active_sessions.get(thread_id)
+    if existing_session is not None and not existing_session.done:
+        raise HTTPException(status_code=409, detail="Previous response is still stopping.")
+
     history = thread.get("messages", [])
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
@@ -623,6 +631,9 @@ async def post_message_stream(
     async def producer():
         try:
             async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
+                # 정지 이후 게이트웨이에서 늦게 도착한 stage/token/done 은 모두 폐기한다.
+                if stream_session.cancelled:
+                    break
                 if event["event"] == "stage":
                     stream_session.put(event)
                 elif event["event"] == "reasoning":
@@ -649,6 +660,9 @@ async def post_message_stream(
         except asyncio.CancelledError:
             pass
         except Exception as exc:
+            # 정지 과정에서 연결 종료 예외가 늦게 올라와도 오류 답변으로 저장하지 않는다.
+            if stream_session.cancelled:
+                return
             # 전체 트레이스백을 로그로 남겨 어느 await/노드에서 터졌는지 정확히 특정한다.
             print(f"[ERROR][producer] stream_agent 실패: {exc!r}")
             traceback.print_exc()
@@ -657,7 +671,9 @@ async def post_message_stream(
             append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
             stream_session.put({"event": "done"})
         finally:
-            _active_sessions.pop(thread_id, None)
+            # 이전 producer 가 늦게 끝나더라도 같은 thread_id 의 새 세션을 지우지 않는다.
+            if _active_sessions.get(thread_id) is stream_session:
+                _active_sessions.pop(thread_id, None)
             stream_session.close()
 
     task = asyncio.create_task(producer())
@@ -702,6 +718,11 @@ async def cancel_thread_stream(
     x_session_token: Optional[str] = Header(default=None),
 ):
     current_user(x_session_token)
+    session_obj = _active_sessions.get(thread_id)
+    if session_obj is not None:
+        # producer 가 자연 종료되더라도 늦은 답변을 DB 에 저장하지 않게 먼저 표시한다.
+        session_obj.cancelled = True
+
     # (MCP 경로) 이 프로세스 안에서 도는 MCP 툴에 취소를 알린다. 정지 요청과 툴이 같은
     # 프로세스라 이벤트 하나면 끝난다 — 게이트웨이 몽키패치·HTTP 왕복이 필요 없다.
     # MCP 를 안 쓰는 구성이면 아무 효과 없이 지나간다(설정 분기 불필요).
@@ -736,7 +757,7 @@ async def cancel_thread_stream(
         # ClientConnectionResetError 트레이스백이 뜬다. 대신 interrupt 후 게이트웨이가 done 을
         # 보내 스트림이 '자연 종료'되도록 두면 연결이 정상적으로 닫혀 트레이스백이 없다.
         # 다만 interrupt 가 끝내 안 먹혀 오래 끌 경우를 대비해 백그라운드 상한(60s)만 둔다.
-        session_obj = _active_sessions.pop(thread_id, None)
+        stopped = True
         if session_obj and session_obj.task and not session_obj.task.done():
             _t = session_obj.task
 
@@ -749,13 +770,26 @@ async def cancel_thread_stream(
                     pass
 
             asyncio.create_task(_safety_cancel(_t))
-        return {"ok": True}
+            try:
+                # 보통 interrupt + Tool cancel 로 수 초 안에 자연 종료된다.
+                # 바로 pop 하지 않아 새 실행이 이전 실행을 덮어쓰는 경쟁 조건을 막는다.
+                await asyncio.wait_for(asyncio.shield(_t), timeout=10.0)
+            except asyncio.TimeoutError:
+                stopped = False
+            except asyncio.CancelledError:
+                stopped = True
+            except Exception:
+                stopped = True
+        return {"ok": True, "stopped": stopped}
 
-    # 그 외 백엔드: 기존 동작(즉시 취소).
-    session_obj = _active_sessions.pop(thread_id, None)
+    # 그 외 백엔드: 즉시 취소하되 producer 의 finally 가 자기 세션만 정리하게 한다.
     if session_obj and session_obj.task and not session_obj.task.done():
         session_obj.task.cancel()
-    return {"ok": True}
+        await asyncio.gather(session_obj.task, return_exceptions=True)
+    if session_obj is not None and _active_sessions.get(thread_id) is session_obj:
+        _active_sessions.pop(thread_id, None)
+        session_obj.close()
+    return {"ok": True, "stopped": True}
 
 
 @app.post("/api/threads/{thread_id}/messages")

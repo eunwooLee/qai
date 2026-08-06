@@ -2782,6 +2782,9 @@ export default function App() {
   const [initializing, setInitializing] = useState(() => !!localStorage.getItem("qai_token"));
   // 스레드별 스트리밍 상태: { [threadId]: { pendingUser, pendingStage } }
   const [streamingByThread, setStreamingByThread] = useState({});
+  // 정지 요청이 서버에서 완전히 끝날 때까지 같은 스레드의 재전송을 막는다.
+  // thread_id 기반 서버/MCP 상태는 한 번에 한 실행만 안전하게 소유할 수 있다.
+  const [stoppingByThread, setStoppingByThread] = useState({});
   const abortControllersRef = useRef({});
   const ssoLogoutUrlRef = useRef("");
   const didInitAuthRef = useRef(false);
@@ -2933,6 +2936,7 @@ export default function App() {
   const activeThreadId = session.activeThread?.id ?? null;
   const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
   const isStreaming = !!activeStreaming;
+  const isStopping = activeThreadId ? !!stoppingByThread[activeThreadId] : false;
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
@@ -3326,24 +3330,25 @@ const deleteThread = async (threadId) => {
     }
   };
 
-  const stopStreaming = () => {
+  const stopStreaming = async () => {
     if (!activeThreadId) return;
     const tid = activeThreadId;
     const questionText = streamingByThread[tid]?.pendingUser ?? null;
-    // 1) 진행 중 요청 중단(client) + 서버측 작업 취소
-    abortControllersRef.current[tid]?.abort();
-    delete abortControllersRef.current[tid];
-    api(session.token, `/api/threads/${tid}/cancel`, { method: "POST" }).catch(() => {});
-    // 2) 낙관적으로 "질문 + 중지 note" 를 스레드에 바로 붙이고 스트리밍 상태를 제거한다.
-    //    두 setState 는 한 이벤트 핸들러에서 동기 호출되어 한 번의 렌더로 배치된다 →
-    //    스트리밍 표시가 사라진 '빈 프레임' 없이 곧바로 최종 모양으로 바뀌어 깜빡임이 없다.
-    //    (서버는 질문을 스트림 시작 시 이미 저장하므로, 낙관적 질문은 note 응답으로 재조정된다.)
+    const runningCtrl = abortControllersRef.current[tid];
+
+    // 먼저 현재 요청의 UI 연결만 끊고, 서버 작업이 실제 종료될 때까지 stopping 상태를 유지한다.
+    setStoppingByThread((prev) => ({ ...prev, [tid]: true }));
+    runningCtrl?.abort();
+    if (abortControllersRef.current[tid] === runningCtrl) {
+      delete abortControllersRef.current[tid];
+    }
+
+    // 질문 + 중지 note 를 즉시 낙관적으로 표시한다.
     setSession((prev) => {
       if (!prev.activeThread || prev.activeThread.id !== tid) return prev;
       const msgs = prev.activeThread.messages || [];
       const last = msgs[msgs.length - 1];
       const optimistic = [...msgs];
-      // 질문이 아직 클라이언트 메시지에 없으면(대개 스트리밍 중엔 pendingUser 로만 존재) 추가
       if (questionText && !(last && last.role === "user" && last.content === questionText)) {
         optimistic.push({ id: `local-user-${tid}-${Date.now()}`, role: "user", content: questionText });
       }
@@ -3361,23 +3366,48 @@ const deleteThread = async (threadId) => {
       delete next[tid];
       return next;
     });
-    // 3) 서버에도 중지 note 를 저장하고, 권위 스레드(질문+note 포함)로 재조정한다.
-    api(session.token, `/api/threads/${tid}/messages/note`, {
-      method: "POST",
-      body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
-    }).then((data) => {
+
+    try {
+      const cancelled = await api(session.token, `/api/threads/${tid}/cancel`, { method: "POST" });
+
+      // 게이트웨이가 interrupt 를 받아도 현재 Tool 정리가 잠깐 남을 수 있다.
+      // 서버가 아직 실행 중이라고 응답하면 종료가 확인될 때까지 재질문을 열지 않는다.
+      if (!cancelled?.stopped) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const status = await api(session.token, `/api/threads/${tid}/messages/streaming`).catch(() => null);
+          if (!status?.streaming) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+
+      // 이전 producer 종료 후 note 를 저장해야 늦게 도착한 이전 답변과 순서가 뒤섞이지 않는다.
+      const data = await api(session.token, `/api/threads/${tid}/messages/note`, {
+        method: "POST",
+        body: JSON.stringify({
+          content: "",
+          payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } },
+        }),
+      });
       setSession((prev) => ({
         ...prev,
         threads: data.threads || prev.threads,
         activeThread: prev.activeThread?.id === tid ? (data.thread || prev.activeThread) : prev.activeThread,
       }));
-    }).catch(() => {});
+    } catch (error) {
+      console.error("응답 중지 처리 실패:", error);
+    } finally {
+      setStoppingByThread((prev) => {
+        const next = { ...prev };
+        delete next[tid];
+        return next;
+      });
+    }
   };
 
   const submitMessage = async (event) => {
     event.preventDefault();
     const content = composerValue.trim();
-    if (!content || isStreaming) return;
+    if (!content || isStreaming || isStopping) return;
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
 
@@ -3585,12 +3615,15 @@ const deleteThread = async (threadId) => {
       }
     } finally {
       const tid = activeThread.id;
-      setStreamingByThread(prev => {
-        const next = { ...prev };
-        delete next[tid];
-        return next;
-      });
-      delete abortControllersRef.current[tid];
+      // 중지 직후 같은 스레드에 새 요청이 생겼다면 이전 요청이 새 상태/controller를 지우면 안 된다.
+      if (abortControllersRef.current[tid] === ctrl) {
+        setStreamingByThread(prev => {
+          const next = { ...prev };
+          delete next[tid];
+          return next;
+        });
+        delete abortControllersRef.current[tid];
+      }
     }
   };
 
@@ -3623,7 +3656,7 @@ const deleteThread = async (threadId) => {
             <span className="material-symbols-outlined">stop</span>
           </button>
         ) : (
-          <button type="submit" className="send-action" aria-label="Search">
+          <button type="submit" className="send-action" aria-label="Search" disabled={isStopping}>
             <span className="material-symbols-outlined">send</span>
           </button>
         )}
@@ -3811,10 +3844,11 @@ const deleteThread = async (threadId) => {
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
-                  // Only hide user bubble if it's a duplicate of pendingUser
-                  // (when messages state and pendingUser haven't batched yet)
-                  const hideUser = !!pendingUser && isLastPair && pair.user.content === pendingUser;
-                  if (hideUser && !pair.assistant) return null;
+                  // 아직 답변이 없는 저장 메시지가 pendingUser 와 중복될 때만 하나를 숨긴다.
+                  // 이미 답변(중지됨 포함)이 붙은 과거 질문은 내용이 같아도 별도 턴이므로 유지한다.
+                  const hideUser = !!pendingUser && isLastPair && !pair.assistant
+                    && pair.user.content === pendingUser;
+                  if (hideUser) return null;
                   return (
                     <MessagePair
                       key={pair.user.id}
