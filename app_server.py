@@ -702,6 +702,16 @@ async def cancel_thread_stream(
     x_session_token: Optional[str] = Header(default=None),
 ):
     current_user(x_session_token)
+    # (MCP 경로) 이 프로세스 안에서 도는 MCP 툴에 취소를 알린다. 정지 요청과 툴이 같은
+    # 프로세스라 이벤트 하나면 끝난다 — 게이트웨이 몽키패치·HTTP 왕복이 필요 없다.
+    # MCP 를 안 쓰는 구성이면 아무 효과 없이 지나간다(설정 분기 불필요).
+    if _mcp_server is not None:
+        try:
+            from mcp_server import _cancel as _mcp_cancel
+            _mcp_cancel.signal(thread_id)
+        except Exception as _e:
+            print(f"[cancel] MCP 취소 신호 실패(무시): {_e!r}", flush=True)
+
     # 세션 백엔드(hermes_session): 프론트 정지 시 SSE 만 끊지 말고 게이트웨이 실행도
     # 실제로 멈춘다. thread_id == Hermes session_id 이므로 표준 정지 API 를 그 값으로 부른다.
     #   POST /v1/runs/{session_id}/stop → _handle_stop_run 이 agent.interrupt().

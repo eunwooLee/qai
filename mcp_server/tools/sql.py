@@ -12,12 +12,14 @@ MCP 툴은 **선언한 파라미터만** 받고, Hermes 는 MCP 서버로 세션
    (hermes_session_agent 가 매 턴 현재 thread_id 를 알려준다).
    못 받으면 진행표시·카드만 빠지고 **조회 자체는 정상 동작**하도록 했다(치명적이지 않게).
 
-② 취소(정지)는 아직 이 경로에 없다
+② 취소(정지)는 같은 프로세스라 훨씬 단순하다
 ───────────────────────────────────────────────────────────────────────────────
-플러그인 쪽 취소는 cancel_registry(게이트웨이 프로세스 내부 threading.Event)로 동작한다.
-MCP 는 **다른 프로세스**라 그 신호가 닿지 않는다. 정지 UX 를 MCP 경로에서도 살리려면
-별도 배선이 필요하다(예: app_server 가 thread_id 로 취소 신호를 세우고 여기서 감시).
-지금은 플러그인 경로가 그대로 살아있으므로, MCP 이관을 완료하기 전에 반드시 해결한다.
+정지 요청을 받는 app_server(/api/threads/{id}/cancel)와 이 툴이 **같은 프로세스**이므로,
+_cancel 모듈의 이벤트 하나로 끝난다(게이트웨이 몽키패치·정지 API·HTTP 왕복 불필요).
+그래프를 task 로 돌리고 워처가 신호를 감시하다 cancel() 한다.
+
+취소는 협조적이다 — 그래프가 다음 await(노드 사이/LLM/SQL 대기)에 닿아야 끊긴다.
+이미 실행 중인 DB 쿼리 자체는 스레드라 즉시 못 죽이지만, 다음 노드로는 안 넘어간다.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from typing import Annotated, Optional
 
 from pydantic import Field
 
+from .. import _cancel
 from .._shared import post_artifact, relay_progress
 
 
@@ -53,7 +56,14 @@ def register(server) -> None:
 
         stop_event = None
         drainer = None
+        watcher = None
+        graph_task = None
+        cancel_ev = None
+
         if thread_id:
+            # 정지 신호 감시 준비. 이전 실행의 잔여 신호가 남아 즉시 취소되는 일이 없게 초기화.
+            cancel_ev = _cancel.get_event(thread_id)
+            _cancel.reset(thread_id)
             try:
                 from sql_agent_graph import get_progress_queue
                 queue = get_progress_queue(thread_id)   # 그래프와 공유(idempotent)
@@ -63,10 +73,39 @@ def register(server) -> None:
                 drainer = None  # 진행표시 없이도 조회는 계속한다
 
         try:
-            result = await run_sql_agent_graph(question, thread_id=thread_id)
+            # 그래프를 task 로 돌려야 정지 시 취소할 수 있다(그냥 await 하면 못 끊는다).
+            graph_task = asyncio.ensure_future(run_sql_agent_graph(question, thread_id=thread_id))
+
+            if cancel_ev is not None:
+                async def _watch_cancel():
+                    try:
+                        while not graph_task.done():
+                            if cancel_ev.is_set():
+                                graph_task.cancel()
+                                return
+                            await asyncio.sleep(0.2)
+                    except asyncio.CancelledError:
+                        pass
+                watcher = asyncio.ensure_future(_watch_cancel())
+
+            try:
+                result = await graph_task
+            except asyncio.CancelledError:
+                # 사용자 정지로 끊긴 경우만 '중지됨'으로 처리한다. 그래야 에이전트가
+                # 상황을 알고 곧바로 마무리한다(다른 취소는 그대로 전파).
+                if cancel_ev is not None and cancel_ev.is_set():
+                    return json.dumps(
+                        {"cancelled": True, "thread_id": thread_id,
+                         "answer": "사용자가 요청을 중지했습니다.",
+                         "termination_reason": "cancelled_by_user"},
+                        ensure_ascii=False,
+                    )
+                raise
         except Exception as e:
             return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
         finally:
+            if watcher is not None:
+                watcher.cancel()
             if stop_event is not None:
                 stop_event.set()
             if drainer is not None:
@@ -74,6 +113,8 @@ def register(server) -> None:
                     await asyncio.wait_for(drainer, timeout=2)
                 except Exception:
                     drainer.cancel()
+            if thread_id:
+                _cancel.drop(thread_id)
 
         # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
         if thread_id:
