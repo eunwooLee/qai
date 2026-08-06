@@ -11,6 +11,7 @@ Hermes는 플러그인 로드 시 이 모듈의 register(ctx) 를 호출한다.
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from . import schemas as S
@@ -64,23 +65,32 @@ def register(ctx: Any) -> None:
         # 조용히 삼키면 "왜 스킬이 안 생기지?"를 진단할 수 없다 → 이유는 남긴다.
         print(f"[quality_plugin] qai-capabilities 생성 건너뜀: {e!r}", flush=True)
 
-    # (sync) PoC-0 스모크테스트
-    ctx.register_tool(
-        name="qai_calculator",
-        toolset="quality",
-        schema=S.QAI_CALCULATOR_SCHEMA,
-        handler=T.qai_calculator_handler,
-    )
+    # ── MCP 로 이관된 툴의 중복 등록 ────────────────────────────────────────
+    # 아래 두 툴은 MCP 서버(mcp_server/tools/)에도 있다. 둘 다 등록되면 LLM 이
+    # 매번 아무거나 골라 **결과가 들쭉날쭉**해진다(플러그인 쪽을 고르면 MCP 검증이 안 됨).
+    # QAI_PLUGIN_SKIP_MIGRATED=1 로 두면 플러그인 쪽을 건너뛰어 MCP 만 남는다.
+    # 기본값은 등록(=기존 동작 유지)이라, MCP 에 문제가 생기면 env 만 지우면 원복된다.
+    _skip_migrated = os.getenv("QAI_PLUGIN_SKIP_MIGRATED", "").strip().lower() in ("1", "true", "yes")
+    if _skip_migrated:
+        print("[quality_plugin] MCP 이관 툴 등록 생략 "
+              "(qai_calculator, query_quality_data) — MCP 서버 것만 사용", flush=True)
+    else:
+        # (sync) PoC-0 스모크테스트
+        ctx.register_tool(
+            name="qai_calculator",
+            toolset="quality",
+            schema=S.QAI_CALCULATOR_SCHEMA,
+            handler=T.qai_calculator_handler,
+        )
 
-    # (async) PoC-1 핵심: 내부에서 run_sql_agent_graph 실행
-    # ⚠️ async Tool 의 정확한 등록 방식(is_async 키 이름/필요 여부)은 설치된 Hermes 로 검증.
-    ctx.register_tool(
-        name="query_quality_data",
-        toolset="quality",
-        schema=S.QUERY_QUALITY_DATA_SCHEMA,
-        handler=T.query_quality_data_handler,
-        is_async=True,
-    )
+        # (async) PoC-1 핵심: 내부에서 run_sql_agent_graph 실행
+        ctx.register_tool(
+            name="query_quality_data",
+            toolset="quality",
+            schema=S.QUERY_QUALITY_DATA_SCHEMA,
+            handler=T.query_quality_data_handler,
+            is_async=True,
+        )
 
     # (sync) RAG — 실제 동작(mock)
     ctx.register_tool(
