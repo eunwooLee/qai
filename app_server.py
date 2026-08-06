@@ -263,12 +263,12 @@ if _AGENT_BACKEND in ("hermes", "hermes_session"):
     from hermes_bridge.fine_progress import router as _fine_progress_router
     app.include_router(_fine_progress_router)
 
-# MCP 엔드포인트: 서브앱 내부 경로를 "/" 로 두고 /mcp 에 마운트한다
-# → 최종 URL 은 http://127.0.0.1:8001/mcp (게이트웨이 config 의 mcp_servers.qai.url).
-# "/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 /mcp 로.
+# MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
+# mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
+# Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 if _mcp_server is not None:
-    from mcp_server import build_app as _build_mcp_app
-    app.mount("/mcp", _build_mcp_app(_mcp_server))
+    from mcp_server import attach_routes as _attach_mcp
+    _attach_mcp(app, _mcp_server)
 
 load_dotenv()
 
