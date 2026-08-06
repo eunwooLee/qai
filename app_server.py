@@ -203,6 +203,10 @@ async def _diag_monitor() -> None:
 # 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
 _MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
 _mcp_server = None
+if not _MCP_ENABLED:
+    # 이 줄이 안 보이면 로그를 놓친 것이고, 보이면 env 가 안 들어온 것 → /mcp 는 404 가 된다.
+    print(f"[MCP] 비활성 (QAI_MCP_ENABLED={os.getenv('QAI_MCP_ENABLED')!r}) — "
+          f"/mcp 라우트 없음. 켜려면 QAI_MCP_ENABLED=1 로 재기동.", flush=True)
 if _MCP_ENABLED:
     try:
         import mcp_server as _mcp_pkg
@@ -267,8 +271,15 @@ if _AGENT_BACKEND in ("hermes", "hermes_session"):
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 if _mcp_server is not None:
-    from mcp_server import attach_routes as _attach_mcp
-    _attach_mcp(app, _mcp_server)
+    from mcp_server import attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH
+    if _attach_mcp(app, _mcp_server):
+        # 실제로 등록된 경로를 그대로 찍는다 — 404 가 날 때 경로/등록 여부를 바로 판별.
+        _paths = sorted({getattr(r, "path", "?") for r in app.router.routes
+                         if str(getattr(r, "path", "")).startswith(_MCP_PATH)})
+        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
+              flush=True)
+    else:
+        print("[MCP] 라우트 등록 실패 — /mcp 는 404 가 된다.", flush=True)
 
 load_dotenv()
 
