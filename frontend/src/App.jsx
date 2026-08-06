@@ -3844,10 +3844,11 @@ const deleteThread = async (threadId) => {
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
-                  // Only hide user bubble if it's a duplicate of pendingUser
-                  // (when messages state and pendingUser haven't batched yet)
-                  const hideUser = !!pendingUser && isLastPair && pair.user.content === pendingUser;
-                  if (hideUser && !pair.assistant) return null;
+                  // 아직 답변이 없는 저장 메시지가 pendingUser 와 중복될 때만 하나를 숨긴다.
+                  // 이미 답변(중지됨 포함)이 붙은 과거 질문은 내용이 같아도 별도 턴이므로 유지한다.
+                  const hideUser = !!pendingUser && isLastPair && !pair.assistant
+                    && pair.user.content === pendingUser;
+                  if (hideUser) return null;
                   return (
                     <MessagePair
                       key={pair.user.id}
