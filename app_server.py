@@ -203,6 +203,10 @@ async def _diag_monitor() -> None:
 # 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
 _MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
 _mcp_server = None
+if not _MCP_ENABLED:
+    # 이 줄이 안 보이면 로그를 놓친 것이고, 보이면 env 가 안 들어온 것 → /mcp 는 404 가 된다.
+    print(f"[MCP] 비활성 (QAI_MCP_ENABLED={os.getenv('QAI_MCP_ENABLED')!r}) — "
+          f"/mcp 라우트 없음. 켜려면 QAI_MCP_ENABLED=1 로 재기동.", flush=True)
 if _MCP_ENABLED:
     try:
         import mcp_server as _mcp_pkg
@@ -263,12 +267,19 @@ if _AGENT_BACKEND in ("hermes", "hermes_session"):
     from hermes_bridge.fine_progress import router as _fine_progress_router
     app.include_router(_fine_progress_router)
 
-# MCP 엔드포인트: 서브앱 내부 경로를 "/" 로 두고 /mcp 에 마운트한다
-# → 최종 URL 은 http://127.0.0.1:8001/mcp (게이트웨이 config 의 mcp_servers.qai.url).
-# "/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 /mcp 로.
+# MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
+# mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
+# Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 if _mcp_server is not None:
-    from mcp_server import build_app as _build_mcp_app
-    app.mount("/mcp", _build_mcp_app(_mcp_server))
+    from mcp_server import attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH
+    if _attach_mcp(app, _mcp_server):
+        # 실제로 등록된 경로를 그대로 찍는다 — 404 가 날 때 경로/등록 여부를 바로 판별.
+        _paths = sorted({getattr(r, "path", "?") for r in app.router.routes
+                         if str(getattr(r, "path", "")).startswith(_MCP_PATH)})
+        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
+              flush=True)
+    else:
+        print("[MCP] 라우트 등록 실패 — /mcp 는 404 가 된다.", flush=True)
 
 load_dotenv()
 
@@ -691,6 +702,16 @@ async def cancel_thread_stream(
     x_session_token: Optional[str] = Header(default=None),
 ):
     current_user(x_session_token)
+    # (MCP 경로) 이 프로세스 안에서 도는 MCP 툴에 취소를 알린다. 정지 요청과 툴이 같은
+    # 프로세스라 이벤트 하나면 끝난다 — 게이트웨이 몽키패치·HTTP 왕복이 필요 없다.
+    # MCP 를 안 쓰는 구성이면 아무 효과 없이 지나간다(설정 분기 불필요).
+    if _mcp_server is not None:
+        try:
+            from mcp_server import _cancel as _mcp_cancel
+            _mcp_cancel.signal(thread_id)
+        except Exception as _e:
+            print(f"[cancel] MCP 취소 신호 실패(무시): {_e!r}", flush=True)
+
     # 세션 백엔드(hermes_session): 프론트 정지 시 SSE 만 끊지 말고 게이트웨이 실행도
     # 실제로 멈춘다. thread_id == Hermes session_id 이므로 표준 정지 API 를 그 값으로 부른다.
     #   POST /v1/runs/{session_id}/stop → _handle_stop_run 이 agent.interrupt().

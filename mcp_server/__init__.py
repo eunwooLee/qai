@@ -28,7 +28,10 @@ from __future__ import annotations
 
 import contextlib
 
-__all__ = ["build_server", "build_app", "lifespan", "MCP_AVAILABLE"]
+__all__ = ["build_server", "build_app", "attach_routes", "lifespan", "MCP_AVAILABLE"]
+
+# 엔드포인트 경로. 게이트웨이 config 의 mcp_servers.qai.url 과 반드시 일치해야 한다.
+MCP_PATH = "/mcp"
 
 try:
     from fastmcp import FastMCP as _Server
@@ -43,30 +46,52 @@ def build_server():
     if not MCP_AVAILABLE:
         return None
     server = _Server(name="qai")
-    from . import tools as _tools
-    _tools.register(server)
+    from .tools import register_all
+    register_all(server)
     return server
 
 
 def build_app(server):
-    """마운트할 ASGI 앱을 만든다. 내부 경로를 "/" 로 두므로 app_server 는 /mcp 에 마운트한다.
-
-    ("/" 에 마운트하면 서브앱이 모든 경로를 가로채 기존 API 가 죽으므로 반드시 하위 경로에.)
+    """MCP ASGI 앱을 만든다(경로는 MCP_PATH 로 고정).
 
     ⚠️ 결과를 server 에 캐시해 **항상 같은 인스턴스**를 돌려준다. 이 앱이 lifespan 을
-    들고 있어서, 마운트한 앱과 lifespan 을 돌리는 앱이 다르면 MCP 세션이 안 산다.
+    들고 있어서, 라우트를 가져간 앱과 lifespan 을 돌리는 앱이 다르면 MCP 세션이 안 산다.
     """
     if server is None:
         return None
     cached = getattr(server, "_qai_app", None)
     if cached is not None:
         return cached
-    app = server.http_app(path="/")
+    app = server.http_app(path=MCP_PATH)
     try:
         server._qai_app = app
     except Exception:
         pass  # 속성 설정이 막힌 구현이면 캐시만 포기(동작에는 지장 없음)
     return app
+
+
+def attach_routes(parent_app, server) -> bool:
+    """MCP 라우트를 부모(FastAPI) 앱에 직접 붙인다. 성공 True.
+
+    왜 mount 가 아니라 라우트 병합인가
+    ───────────────────────────────────────────────────────────────────────────
+    `parent.mount("/mcp", sub)` 로 붙이면 Starlette 가 서브앱 내부 경로를 "" 로 넘겨
+    내부 라우트 "/" 와 어긋나고, **`POST /mcp` 가 307 리다이렉트**(→ `/mcp/`)로 응답한다.
+    Hermes 의 MCP 클라이언트는 이 리다이렉트를 따라가지 않아 연결이 실패한다
+    (증상: 게이트웨이 로그 "initial connection failed", app_server 로그 POST /mcp 404/307).
+
+    서브앱을 MCP_PATH 로 만들고 그 라우트만 부모에 넘기면 `POST /mcp` 가 곧바로 매칭돼
+    리다이렉트가 없다. 기존 라우트(/, /api/*)에는 영향이 없다(실측 확인).
+    """
+    app = build_app(server)
+    if app is None:
+        return False
+    try:
+        parent_app.router.routes.extend(app.routes)
+        return True
+    except Exception as e:
+        print(f"[MCP] 라우트 연결 실패: {e!r}", flush=True)
+        return False
 
 
 @contextlib.asynccontextmanager
