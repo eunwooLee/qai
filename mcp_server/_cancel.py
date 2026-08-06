@@ -26,10 +26,15 @@ SQL 대기)에 닿아야 끊긴다. 이미 실행 중인 DB 쿼리 자체는 스
 
 from __future__ import annotations
 
+import asyncio
 import threading
 
 _lock = threading.Lock()
 _events: "dict[str, threading.Event]" = {}
+
+
+class ToolCancelled(Exception):
+    """사용자 정지로 툴 실행이 중단됨. run_cancellable() 이 던진다."""
 
 
 def get_event(thread_id: str) -> threading.Event:
@@ -66,3 +71,47 @@ def drop(thread_id: str) -> None:
         return
     with _lock:
         _events.pop(thread_id, None)
+
+
+async def run_cancellable(thread_id: str, coro, poll: float = 0.2):
+    """coro 를 정지 신호에 반응하도록 실행한다. 툴마다 감시 코드를 쓰지 않게 하는 헬퍼.
+
+        result = await run_cancellable(thread_id, run_sql_agent_graph(q, thread_id=tid))
+
+    · 정지되면 ToolCancelled 를 던진다(호출부가 '중지됨' 결과를 돌려주면 된다).
+    · thread_id 가 없으면 취소 감시 없이 그냥 await 한다(상관키를 못 받은 경우).
+    · 시작 시 이전 신호를 지워, 직전 실행의 잔여 신호로 즉시 취소되는 일이 없게 한다.
+    · 정리(drop)는 호출부의 finally 에서 한다 — 한 턴에 여러 툴이 같은 thread_id 를
+      쓸 수 있어 여기서 지우면 다른 툴의 감시가 끊길 수 있다.
+
+    ⚠️ 취소는 협조적이다. coro 가 다음 await 지점에 닿아야 끊긴다. 이미 실행 중인
+    블로킹 작업(예: to_thread 로 도는 DB 쿼리)은 즉시 죽지 않고, 그 다음 단계로
+    넘어가지 않는 식으로 멈춘다.
+    """
+    if not thread_id:
+        return await coro
+
+    ev = get_event(thread_id)
+    reset(thread_id)
+    task = asyncio.ensure_future(coro)
+
+    async def _watch():
+        try:
+            while not task.done():
+                if ev.is_set():
+                    task.cancel()
+                    return
+                await asyncio.sleep(poll)
+        except asyncio.CancelledError:
+            pass
+
+    watcher = asyncio.ensure_future(_watch())
+    try:
+        return await task
+    except asyncio.CancelledError:
+        # 사용자 정지로 끊긴 것만 ToolCancelled 로 바꾼다(그 외 취소는 그대로 전파).
+        if ev.is_set():
+            raise ToolCancelled()
+        raise
+    finally:
+        watcher.cancel()

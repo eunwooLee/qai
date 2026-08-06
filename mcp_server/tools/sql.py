@@ -56,14 +56,7 @@ def register(server) -> None:
 
         stop_event = None
         drainer = None
-        watcher = None
-        graph_task = None
-        cancel_ev = None
-
         if thread_id:
-            # 정지 신호 감시 준비. 이전 실행의 잔여 신호가 남아 즉시 취소되는 일이 없게 초기화.
-            cancel_ev = _cancel.get_event(thread_id)
-            _cancel.reset(thread_id)
             try:
                 from sql_agent_graph import get_progress_queue
                 queue = get_progress_queue(thread_id)   # 그래프와 공유(idempotent)
@@ -73,39 +66,20 @@ def register(server) -> None:
                 drainer = None  # 진행표시 없이도 조회는 계속한다
 
         try:
-            # 그래프를 task 로 돌려야 정지 시 취소할 수 있다(그냥 await 하면 못 끊는다).
-            graph_task = asyncio.ensure_future(run_sql_agent_graph(question, thread_id=thread_id))
-
-            if cancel_ev is not None:
-                async def _watch_cancel():
-                    try:
-                        while not graph_task.done():
-                            if cancel_ev.is_set():
-                                graph_task.cancel()
-                                return
-                            await asyncio.sleep(0.2)
-                    except asyncio.CancelledError:
-                        pass
-                watcher = asyncio.ensure_future(_watch_cancel())
-
-            try:
-                result = await graph_task
-            except asyncio.CancelledError:
-                # 사용자 정지로 끊긴 경우만 '중지됨'으로 처리한다. 그래야 에이전트가
-                # 상황을 알고 곧바로 마무리한다(다른 취소는 그대로 전파).
-                if cancel_ev is not None and cancel_ev.is_set():
-                    return json.dumps(
-                        {"cancelled": True, "thread_id": thread_id,
-                         "answer": "사용자가 요청을 중지했습니다.",
-                         "termination_reason": "cancelled_by_user"},
-                        ensure_ascii=False,
-                    )
-                raise
+            # 정지 감시는 헬퍼가 담당한다(툴마다 감시 코드를 쓰지 않는다).
+            result = await _cancel.run_cancellable(
+                thread_id, run_sql_agent_graph(question, thread_id=thread_id)
+            )
+        except _cancel.ToolCancelled:
+            return json.dumps(
+                {"cancelled": True, "thread_id": thread_id,
+                 "answer": "사용자가 요청을 중지했습니다.",
+                 "termination_reason": "cancelled_by_user"},
+                ensure_ascii=False,
+            )
         except Exception as e:
             return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
         finally:
-            if watcher is not None:
-                watcher.cancel()
             if stop_event is not None:
                 stop_event.set()
             if drainer is not None:
