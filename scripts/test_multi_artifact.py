@@ -154,18 +154,27 @@ async def test_discard_superseded() -> None:
     from qai_utils.common import RESULT_DIR, save_result
 
     # (a) 실패 판정 — 카드를 만들면 안 되는 경우들
-    ok = {"result_id": "sql_1_aaaaaaaa-0-0-0-0", "termination_reason": "",
-          "data_profile": {"exists": True, "row_count": 12}}
+    # 판정은 **저장된 파일의 tabs** 로 한다(화면 렌더를 결정하는 바로 그 값).
+    # 그래서 실제 파일을 만들어 검증한다 — 가짜 dict 로는 의미가 없다.
+    full_rid = save_result([{"title": "정상", "columns": [{"field": "a", "label": "a"}],
+                             "rows": [{"a": 1}]}], node="sql")
+    empty_rid = save_result([], node="sql")        # 0행 조회 → _to_tabs 가 빈 df 를 걸러 tabs=[]
+
+    ok = {"result_id": full_rid, "termination_reason": ""}
     check("정상 조회는 실패 아님", not _is_failed(ok))
     check("error 있으면 실패", _is_failed({**ok, "error": "boom"}))
     check("timeout 이면 실패", _is_failed({**ok, "termination_reason": "timeout"}))
     check("max_trial 이면 실패", _is_failed({**ok, "termination_reason": "max_trial_limit_reached"}))
     check("result_id 없으면 실패", _is_failed({"result_id": None}))
     # 실제로 제일 자주 보이는 케이스 — 그래프는 정상인데 0행이라 표가 없다.
-    check("0행이면 실패(표 없는 쿼리 카드 방지)",
-          _is_failed({**ok, "data_profile": {"exists": True, "row_count": 0}}))
-    check("exists=False 면 실패", _is_failed({**ok, "data_profile": {"exists": False}}))
-    check("row_count 키가 없으면 판단 유보", not _is_failed({**ok, "data_profile": {}}))
+    check("0행(tabs=[])이면 실패 — 표 없는 쿼리 카드 방지",
+          _is_failed({**ok, "result_id": empty_rid}))
+    check("파일이 없으면 실패", _is_failed({**ok, "result_id": "sql_x_deadbeef-0-0-0-0"}))
+    # 과거 회귀: data_profile 로 판정하다 정상 결과까지 전부 걸러진 적이 있다.
+    check("data_profile 이 exists=False 여도 파일에 표가 있으면 띄운다",
+          not _is_failed({**ok, "data_profile": {"exists": False}}))
+    for _rid in (full_rid, empty_rid):
+        (RESULT_DIR / f"{_rid}.json").unlink(missing_ok=True)
 
     # (b) 재조회 — 앞 카드와 그 결과 파일이 사라져야 한다
     tid = "t_sup"
