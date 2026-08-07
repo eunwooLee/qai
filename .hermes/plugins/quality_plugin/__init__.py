@@ -65,16 +65,24 @@ def register(ctx: Any) -> None:
         # 조용히 삼키면 "왜 스킬이 안 생기지?"를 진단할 수 없다 → 이유는 남긴다.
         print(f"[quality_plugin] qai-capabilities 생성 건너뜀: {e!r}", flush=True)
 
-    # ── MCP 로 이관된 툴의 중복 등록 ────────────────────────────────────────
+    # ── MCP 로 이관된 툴 — 기본적으로 등록하지 않는다 ──────────────────────
     # 아래 두 툴은 MCP 서버(mcp_server/tools/)에도 있다. 둘 다 등록되면 LLM 이
-    # 매번 아무거나 골라 **결과가 들쭉날쭉**해진다(플러그인 쪽을 고르면 MCP 검증이 안 됨).
-    # QAI_PLUGIN_SKIP_MIGRATED=1 로 두면 플러그인 쪽을 건너뛰어 MCP 만 남는다.
-    # 기본값은 등록(=기존 동작 유지)이라, MCP 에 문제가 생기면 env 만 지우면 원복된다.
-    _skip_migrated = os.getenv("QAI_PLUGIN_SKIP_MIGRATED", "").strip().lower() in ("1", "true", "yes")
-    if _skip_migrated:
+    # 호출할 때마다 아무거나 골라 **결과가 들쭉날쭉**해진다. 실제로 한 답변 안에서
+    # 1·3번째는 MCP, 2번째는 플러그인이 걸려 카드가 하나만 빠지는 사고가 났다
+    # (플러그인 경로는 QAI_PROGRESS_URL 이 없으면 아티팩트를 조용히 버린다).
+    #
+    # 이관이 끝나 MCP 쪽이 기능적으로 앞서므로(정지·실패 필터·재조회 회수·진단 로그)
+    # **기본값을 '등록 안 함'으로 뒤집었다.** MCP 에 문제가 생기면
+    # QAI_PLUGIN_KEEP_MIGRATED=1 로 예전 동작으로 되돌린다.
+    _keep_migrated = os.getenv("QAI_PLUGIN_KEEP_MIGRATED", "").strip().lower() in ("1", "true", "yes")
+    if not _keep_migrated:
         print("[quality_plugin] MCP 이관 툴 등록 생략 "
-              "(qai_calculator, query_quality_data) — MCP 서버 것만 사용", flush=True)
+              "(qai_calculator, query_quality_data) — MCP 서버 것만 사용. "
+              "되돌리려면 QAI_PLUGIN_KEEP_MIGRATED=1", flush=True)
     else:
+        print("[quality_plugin] ⚠️ MCP 이관 툴을 플러그인에도 등록한다 "
+              "(QAI_PLUGIN_KEEP_MIGRATED=1) — MCP 와 중복이라 호출마다 다른 쪽이 걸릴 수 있다.",
+              flush=True)
         # (sync) PoC-0 스모크테스트
         ctx.register_tool(
             name="qai_calculator",
