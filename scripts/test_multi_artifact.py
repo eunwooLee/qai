@@ -154,12 +154,18 @@ async def test_discard_superseded() -> None:
     from qai_utils.common import RESULT_DIR, save_result
 
     # (a) 실패 판정 — 카드를 만들면 안 되는 경우들
-    ok = {"result_id": "sql_1_aaaaaaaa-0-0-0-0", "termination_reason": ""}
+    ok = {"result_id": "sql_1_aaaaaaaa-0-0-0-0", "termination_reason": "",
+          "data_profile": {"exists": True, "row_count": 12}}
     check("정상 조회는 실패 아님", not _is_failed(ok))
     check("error 있으면 실패", _is_failed({**ok, "error": "boom"}))
     check("timeout 이면 실패", _is_failed({**ok, "termination_reason": "timeout"}))
     check("max_trial 이면 실패", _is_failed({**ok, "termination_reason": "max_trial_limit_reached"}))
     check("result_id 없으면 실패", _is_failed({"result_id": None}))
+    # 실제로 제일 자주 보이는 케이스 — 그래프는 정상인데 0행이라 표가 없다.
+    check("0행이면 실패(표 없는 쿼리 카드 방지)",
+          _is_failed({**ok, "data_profile": {"exists": True, "row_count": 0}}))
+    check("exists=False 면 실패", _is_failed({**ok, "data_profile": {"exists": False}}))
+    check("row_count 키가 없으면 판단 유보", not _is_failed({**ok, "data_profile": {}}))
 
     # (b) 재조회 — 앞 카드와 그 결과 파일이 사라져야 한다
     tid = "t_sup"

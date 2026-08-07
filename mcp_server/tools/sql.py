@@ -48,14 +48,27 @@ _FAILED_REASONS = {"timeout", "max_trial_limit_reached"}
 
 
 def _is_failed(result: dict) -> bool:
-    """조회가 실패했는가 — 실패면 카드를 띄우지 않는다.
+    """카드를 띄우면 안 되는 결과인가.
 
-    실패한 시도의 SQL/빈 표가 카드로 남으면 사용자가 그걸 답으로 오해한다.
-    (termination_reason "error brokes..." 도 error 가 함께 차 있어 걸러진다.)
+    두 갈래를 본다.
+
+    ① 하드 실패 — error / timeout / max_trial / result_id 없음.
+    ② **표가 없는 결과** — 그래프는 정상 종료했는데 조회 결과가 0행인 경우.
+       이게 실제로 제일 자주 보이는 케이스다. error 도 없고 termination_reason 도
+       실패 값이 아니라 ① 로는 안 걸린다. 그런데 save_result 가 빈 DataFrame 을
+       받으면 tabs 가 [] 라서 TablesCard 는 아무것도 안 그리고 **SqlCard 만 남는다**
+       → 화면에 '표 없는 쿼리 카드'가 덩그러니 뜨고, 에이전트가 이어서 다시 조회하면
+       그 껍데기가 성공한 표 옆에 나란히 남는다.
+       executor 노드가 실패 시 {"exists": False}, 성공 시 row_count 를 채우므로
+       그 둘로 판정한다(row_count 키가 아예 없으면 판단을 유보 — 정상 카드를
+       잘못 지우는 쪽이 더 나쁘다).
     """
-    return bool(result.get("error")) or \
-        (result.get("termination_reason") or "") in _FAILED_REASONS or \
-        not result.get("result_id")
+    if bool(result.get("error")) or not result.get("result_id"):
+        return True
+    if (result.get("termination_reason") or "") in _FAILED_REASONS:
+        return True
+    profile = result.get("data_profile") or {}
+    return profile.get("exists") is False or profile.get("row_count") == 0
 
 
 def _discard(thread_id: str, ref: str) -> None:
