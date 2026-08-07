@@ -2430,12 +2430,15 @@ function normalizeArtifacts(payload) {
 }
 
 /** 스트리밍 중 도착한 아티팩트를 id 슬롯에 병합한다(처음 보는 id 면 뒤에 붙인다).
- *  같은 툴이 여러 번 되쏴도(부분 갱신) 카드가 늘어나지 않고 제자리에서 채워진다. */
+ *  같은 툴이 여러 번 되쏴도(부분 갱신) 카드가 늘어나지 않고 제자리에서 채워진다.
+ *  removed 표식이 오면 그 슬롯을 걷어낸다 — 에이전트가 잘못된 조회를 다시 한 경우
+ *  (supersedes), 이미 그려진 틀린 표를 사용자가 답으로 읽지 않게 한다. */
 function mergeArtifact(list, incoming) {
   const cur = Array.isArray(list) ? list : [];
   if (!incoming) return cur;
   const key = (a) => a?.id || a?.result_id || "legacy";
   const id = key(incoming);
+  if (incoming.removed) return cur.filter((a) => key(a) !== id);
   const i = cur.findIndex((a) => key(a) === id);
   if (i < 0) return [...cur, { ...incoming, id }];
   const next = cur.slice();

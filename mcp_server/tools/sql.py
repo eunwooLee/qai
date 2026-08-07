@@ -41,7 +41,42 @@ from typing import Annotated, Optional
 from pydantic import Field
 
 from .. import _cancel
-from .._shared import make_ref, post_artifact, relay_progress
+from .._shared import make_ref, post_artifact, relay_progress, to_ref
+
+# 카드를 만들면 안 되는 종료 사유. 결과 파일은 있어도 내용이 쓸모없다.
+_FAILED_REASONS = {"timeout", "max_trial_limit_reached"}
+
+
+def _is_failed(result: dict) -> bool:
+    """조회가 실패했는가 — 실패면 카드를 띄우지 않는다.
+
+    실패한 시도의 SQL/빈 표가 카드로 남으면 사용자가 그걸 답으로 오해한다.
+    (termination_reason "error brokes..." 도 error 가 함께 차 있어 걸러진다.)
+    """
+    return bool(result.get("error")) or \
+        (result.get("termination_reason") or "") in _FAILED_REASONS or \
+        not result.get("result_id")
+
+
+def _discard(thread_id: str, ref: str) -> None:
+    """버려진 시도의 카드와 결과 파일을 치운다(현재 턴의 것만)."""
+    try:
+        from hermes_bridge.fine_progress import drop_artifact
+        removed = drop_artifact(thread_id, ref)
+    except Exception:
+        return
+    if not removed:
+        return          # 현재 턴에 없던 슬롯 — 저장된 답변의 것일 수 있어 건드리지 않는다
+    rid = removed.get("result_id")
+    if not rid:
+        return
+    try:
+        from qai_utils.common import RESULT_DIR
+        # rid 는 우리가 만든 값이지만, 경로 조작 여지를 남기지 않는다.
+        if "/" not in rid and "\\" not in rid and ".." not in rid:
+            (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 def register(server) -> None:
@@ -56,6 +91,12 @@ def register(server) -> None:
             Optional[str],
             Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다. "
                               "이 값이 있어야 진행상황과 결과 표가 화면에 표시된다."),
+        ] = None,
+        supersedes: Annotated[
+            Optional[str],
+            Field(description="**직전 조회가 잘못돼 다시 조회하는 경우에만** 그 조회의 ref 를 "
+                              "넣는다. 잘못된 결과 표가 화면에서 사라진다. "
+                              "서로 다른 것을 조회하는 경우에는 넣지 않는다(둘 다 보여야 한다)."),
         ] = None,
     ) -> str:
         """품질 데이터를 자연어 질문으로 조회한다(SQL 생성·검증·실행·해석까지 수행).
@@ -105,10 +146,18 @@ def register(server) -> None:
         title = (result.get("title") or "").strip() or question[:60]
         profile = result.get("data_profile") or {}
         rows = profile.get("row_count")
+        failed = _is_failed(result)
+
+        # 다시 조회한 것이면 잘못된 시도의 카드를 먼저 걷어낸다.
+        # (이번 조회의 성공 여부와 무관하게 — 앞의 결과는 어차피 버려진 것이다.)
+        superseded = to_ref(supersedes)
+        if thread_id and superseded and superseded != ref:
+            _discard(thread_id, superseded)
 
         # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
         # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
-        if thread_id:
+        # 실패한 조회는 카드를 만들지 않는다 — 사용자가 답으로 오해한다.
+        if thread_id and not failed:
             await post_artifact(thread_id, ref, {
                 "sql": result.get("final_sql"),
                 "result_id": result_id,
@@ -118,20 +167,17 @@ def register(server) -> None:
                 "rows": rows,
             })
 
-        return json.dumps(
-            {
-                "thread_id": thread_id,
-                # ref/title/rows: 결과가 여러 개일 때 에이전트가 **어느 것인지** 고르는 근거.
-                # result_id 원본은 60자라 옮겨 적기 어려워 ref 를 앞세운다(둘 다 준다).
-                "ref": ref,
-                "title": title,
-                "rows": rows,
-                "answer": result.get("final_answer"),
-                "result_id": result_id,
-                "final_sql": result.get("final_sql"),
-                "termination_reason": result.get("termination_reason"),
-                "error": result.get("error"),
-            },
-            ensure_ascii=False,
-            default=str,
-        )
+        out = {
+            "thread_id": thread_id,
+            "answer": result.get("final_answer"),
+            "final_sql": result.get("final_sql"),
+            "termination_reason": result.get("termination_reason"),
+            "error": result.get("error"),
+        }
+        if not failed:
+            # ref/title/rows 는 **카드가 뜬 결과에만** 붙인다.
+            # 실패한 조회의 ref 를 주면 에이전트가 analyze_result 나 supersedes 에
+            # 그 값을 넣게 되는데, 가리킬 카드도 쓸 만한 표도 없다.
+            # 결과가 여러 개일 때 어느 것인지 고르는 근거이기도 하다(title/rows).
+            out.update({"ref": ref, "title": title, "rows": rows, "result_id": result_id})
+        return json.dumps(out, ensure_ascii=False, default=str)

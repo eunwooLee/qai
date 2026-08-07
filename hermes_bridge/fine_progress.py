@@ -53,6 +53,28 @@ def upsert_artifact(thread_id: str, artifact_id: str, patch: dict) -> dict:
     return dict(slot)
 
 
+def drop_artifact(thread_id: str, artifact_id: str) -> dict | None:
+    """아티팩트 슬롯 하나를 없앤다. 지워진 내용을 돌려준다(없었으면 None).
+
+    쓰임 — 에이전트가 "직전 조회가 잘못됐다"며 다시 조회한 경우(supersedes).
+    버려진 시도의 카드가 남아 있으면 사용자가 **틀린 표를 읽을** 수 있어서,
+    이미 화면에 그려진 것도 라이브로 걷어낸다(fine 큐에 removed 표식).
+
+    현재 턴의 슬롯만 대상이다 — 지난 턴 것은 이미 메시지로 저장돼 있어 여기 없다.
+    덕분에 "저장된 답변의 카드를 지워버리는" 사고가 구조적으로 안 난다.
+    """
+    slot = _artifacts.get(thread_id) or {}
+    removed = slot.pop(artifact_id, None)
+    if removed is not None:
+        try:
+            get_fine_queue(thread_id).put_nowait(
+                {"event": "artifact", "artifact": {"id": artifact_id, "removed": True}}
+            )
+        except Exception:
+            pass
+    return removed
+
+
 def list_artifacts(thread_id: str) -> list[dict]:
     """현재 턴의 아티팩트 목록(호출 순서). 비파괴 — 조회용."""
     return [dict(v) for v in _artifacts.get(thread_id, {}).values()]

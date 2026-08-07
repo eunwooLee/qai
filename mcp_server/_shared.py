@@ -50,6 +50,22 @@ def make_ref(result_id: str | None = None) -> str:
     return uuid.uuid4().hex[:8]
 
 
+def to_ref(value: str | None) -> str | None:
+    """받은 값을 슬롯 키(8자리 hex)로 정규화한다. 못 하면 None.
+
+    make_ref 와 달리 **새로 만들지 않는다** — "이미 있는 것을 가리키는" 용도라
+    유도 실패 시 난수를 돌려주면 엉뚱한 슬롯을 건드리게 된다.
+    ref 와 전체 result_id 를 모두 받는다.
+    """
+    if not value:
+        return None
+    v = str(value).strip().lower()
+    if _REF_RE.fullmatch(v):
+        return v
+    head = v.rsplit("_", 1)[-1].split("-", 1)[0]
+    return head if _REF_RE.fullmatch(head) else None
+
+
 def resolve_ref(ref: str) -> str | None:
     """에이전트가 준 핸들을 실제 result_id(=파일명)로 되돌린다. 못 찾으면 None.
 
@@ -66,14 +82,11 @@ def resolve_ref(ref: str) -> str | None:
     if "_" in ref and ".." not in ref and "/" not in ref and "\\" not in ref:
         if (RESULT_DIR / f"{ref}.json").exists():
             return ref
-        # 파일이 없으면(오타·다른 경로) 핸들만 떼어 ② 로 넘긴다.
-        # make_ref 는 유도 실패 시 **새 난수**를 만드니 여기선 쓰지 않는다.
-        ref = ref.rsplit("_", 1)[-1].split("-", 1)[0]
-
-    ref = ref.lower()
-    if not _REF_RE.fullmatch(ref):
+    # ② 8자리 핸들로 정규화(전체 result_id 도 여기서 핸들만 떼어낸다).
+    ref = to_ref(ref)
+    if not ref:
         return None
-    # ② 8자리 핸들 → `..._{ref}-....json`. ref 뒤의 '-' 로 타임스탬프 자리와 구분된다.
+    # `..._{ref}-....json` 로 되짚는다. ref 뒤의 '-' 가 타임스탬프 자리와 구분해 준다.
     hits = sorted(RESULT_DIR.glob(f"*_{ref}-*.json"),
                   key=lambda p: p.stat().st_mtime, reverse=True)
     return hits[0].stem if hits else None

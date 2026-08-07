@@ -8,6 +8,7 @@
   2. ref(8자리 핸들) 생성·역추적 — result_id ↔ ref 왕복
   3. 아티팩트 슬롯 — 한 턴에 결과 2개가 서로 덮어쓰지 않는가
   4. analyze_result — 저장된 결과를 열어 프로파일을 돌려주는가 / 오타 시 목록 안내
+  5. 버려진 조회 정리 — 실패한 조회는 카드를 안 만들고, 재조회(supersedes)는 앞 카드를 걷는가
 """
 
 from __future__ import annotations
@@ -143,11 +144,62 @@ async def test_analyze_result(rid: str, ref: str) -> None:
     check("max_rows 상한 적용", len(capped.get("sample_rows") or []) <= 100)
 
 
+# ── 5. 버려진 조회 정리 ─────────────────────────────────────────────────────
+async def test_discard_superseded() -> None:
+    print("\n[5] 버려진 조회가 카드로 남지 않는가")
+    from hermes_bridge.fine_progress import (drop_fine_queue, get_fine_queue,
+                                             list_artifacts, pop_artifacts)
+    from mcp_server._shared import post_artifact, to_ref
+    from mcp_server.tools.sql import _discard, _is_failed
+    from qai_utils.common import RESULT_DIR, save_result
+
+    # (a) 실패 판정 — 카드를 만들면 안 되는 경우들
+    ok = {"result_id": "sql_1_aaaaaaaa-0-0-0-0", "termination_reason": ""}
+    check("정상 조회는 실패 아님", not _is_failed(ok))
+    check("error 있으면 실패", _is_failed({**ok, "error": "boom"}))
+    check("timeout 이면 실패", _is_failed({**ok, "termination_reason": "timeout"}))
+    check("max_trial 이면 실패", _is_failed({**ok, "termination_reason": "max_trial_limit_reached"}))
+    check("result_id 없으면 실패", _is_failed({"result_id": None}))
+
+    # (b) 재조회 — 앞 카드와 그 결과 파일이 사라져야 한다
+    tid = "t_sup"
+    get_fine_queue(tid)
+    bad_rid = save_result([{"title": "잘못된 조회", "columns": [{"field": "a", "label": "a"}],
+                            "rows": [{"a": 1}]}], node="sql")
+    bad_ref = to_ref(bad_rid)
+    await post_artifact(tid, bad_ref, {"sql": "SELECT 잘못", "result_id": bad_rid})
+    await post_artifact(tid, "cafe0001", {"sql": "SELECT 맞음", "result_id": "sql_2_cafe0001-0-0-0-0"})
+    check("재조회 전 카드 2장", len(list_artifacts(tid)) == 2)
+
+    _discard(tid, bad_ref)
+    left = list_artifacts(tid)
+    check("잘못된 카드가 사라짐", [a["id"] for a in left] == ["cafe0001"], str([a["id"] for a in left]))
+    check("버려진 결과 파일도 삭제됨", not (RESULT_DIR / f"{bad_rid}.json").exists())
+
+    # 프론트가 카드를 걷을 수 있게 removed 표식이 스트림에 실렸는가
+    q = get_fine_queue(tid)
+    events = []
+    while not q.empty():
+        events.append(q.get_nowait())
+    check("removed 이벤트 전송", any(e.get("artifact", {}).get("removed") for e in events))
+
+    # 현재 턴에 없는 슬롯은 건드리지 않는다(저장된 답변의 카드 보호)
+    keep_rid = save_result([{"title": "지난 턴", "columns": [{"field": "a", "label": "a"}],
+                             "rows": [{"a": 1}]}], node="sql")
+    _discard(tid, to_ref(keep_rid))
+    check("현재 턴에 없는 결과 파일은 보존", (RESULT_DIR / f"{keep_rid}.json").exists())
+    (RESULT_DIR / f"{keep_rid}.json").unlink(missing_ok=True)
+
+    pop_artifacts(tid)
+    drop_fine_queue(tid)
+
+
 async def main() -> int:
     await test_cancel_turn_scope()
     rid, ref, result_dir = test_ref_roundtrip()
     await test_artifact_slots()
     await test_analyze_result(rid, ref)
+    await test_discard_superseded()
 
     (result_dir / f"{rid}.json").unlink(missing_ok=True)   # 테스트 산출물 정리
 
