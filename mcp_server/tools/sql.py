@@ -20,18 +20,28 @@ _cancel 모듈의 이벤트 하나로 끝난다(게이트웨이 몽키패치·�
 
 취소는 협조적이다 — 그래프가 다음 await(노드 사이/LLM/SQL 대기)에 닿아야 끊긴다.
 이미 실행 중인 DB 쿼리 자체는 스레드라 즉시 못 죽이지만, 다음 노드로는 안 넘어간다.
+
+③ 한 턴에 여러 번 불릴 수 있다
+───────────────────────────────────────────────────────────────────────────────
+에이전트가 질문 하나에 이 툴을 두세 번 부르는 게 정상이다(서로 다른 조회).
+그래서 실행마다 두 개의 키를 쓴다:
+
+  execution_key  내부용. 진행상황 큐를 실행별로 갈라 서로 안 섞이게 한다(화면 표시용).
+  ref            에이전트/화면용 8자리 핸들. result_id 에서 유도한다.
+                 결과 카드의 슬롯 키이자, analyze_result 에 넘기는 인자다.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import uuid
 from typing import Annotated, Optional
 
 from pydantic import Field
 
 from .. import _cancel
-from .._shared import post_artifact, relay_progress
+from .._shared import make_ref, post_artifact, relay_progress
 
 
 def register(server) -> None:
@@ -51,24 +61,33 @@ def register(server) -> None:
         """품질 데이터를 자연어 질문으로 조회한다(SQL 생성·검증·실행·해석까지 수행).
 
         표/SQL 은 화면에 별도로 렌더되므로, 반환값에는 요약과 상관 id 만 담는다.
+        반환값의 `ref`(8자리) 는 이 조회 결과의 손잡이다 — 결과를 더 파고들 때
+        analyze_result(ref=...) 로 **그대로** 넘긴다.
         """
         # 무거운 모듈이라 호출 시점에 import 한다(서버 기동을 느리게 하지 않는다).
         from sql_agent_graph import run_sql_agent_graph
+
+        # 실행별 진행상황 큐 키. 같은 대화에서 이 툴이 병렬로 두 번 돌아도
+        # 진행 표시가 섞이거나 서로의 큐를 닫지 않게 한다.
+        execution_key = f"{thread_id or 'anon'}__{uuid.uuid4().hex[:8]}"
 
         stop_event = None
         drainer = None
         if thread_id:
             try:
                 from sql_agent_graph import get_progress_queue
-                queue = get_progress_queue(thread_id)   # 그래프와 공유(idempotent)
+                queue = get_progress_queue(execution_key)   # 그래프와 공유(idempotent)
                 stop_event = asyncio.Event()
+                # 큐는 실행별(execution_key), 화면 전달은 대화별(thread_id).
                 drainer = asyncio.create_task(relay_progress(thread_id, queue, stop_event))
             except Exception:
                 drainer = None  # 진행표시 없이도 조회는 계속한다
 
         try:
-            # 정지 감시·중지됨 응답·신호 정리는 @cancellable 이 담당한다.
-            result = await run_sql_agent_graph(question, thread_id=thread_id)
+            # 정지 감시·중지됨 응답은 @cancellable 이 담당한다.
+            result = await run_sql_agent_graph(
+                question, thread_id=thread_id, progress_key=execution_key
+            )
         except Exception as e:
             return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
         finally:
@@ -81,20 +100,34 @@ def register(server) -> None:
                 except Exception:
                     drainer.cancel()
 
+        result_id = result.get("result_id")
+        ref = make_ref(result_id)
+        title = (result.get("title") or "").strip() or question[:60]
+        profile = result.get("data_profile") or {}
+        rows = profile.get("row_count")
+
         # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
+        # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
         if thread_id:
-            await post_artifact(thread_id, {
+            await post_artifact(thread_id, ref, {
                 "sql": result.get("final_sql"),
-                "result_id": result.get("result_id"),
+                "result_id": result_id,
                 "keywords": result.get("keywords"),
                 "log_file_path": str(result.get("log_file_path") or ""),
+                "title": title,
+                "rows": rows,
             })
 
         return json.dumps(
             {
                 "thread_id": thread_id,
+                # ref/title/rows: 결과가 여러 개일 때 에이전트가 **어느 것인지** 고르는 근거.
+                # result_id 원본은 60자라 옮겨 적기 어려워 ref 를 앞세운다(둘 다 준다).
+                "ref": ref,
+                "title": title,
+                "rows": rows,
                 "answer": result.get("final_answer"),
-                "result_id": result.get("result_id"),
+                "result_id": result_id,
                 "final_sql": result.get("final_sql"),
                 "termination_reason": result.get("termination_reason"),
                 "error": result.get("error"),

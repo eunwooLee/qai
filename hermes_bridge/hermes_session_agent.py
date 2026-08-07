@@ -108,6 +108,18 @@ def _thread_id_instruction(thread_id: str) -> str:
     )
 
 
+# 결과 손잡이(ref) 사용법. 조회 툴이 표를 파일로 저장하고 요약만 돌려주므로,
+# 표 자체를 더 봐야 하는 후속 질문은 analyze_result 로 다시 열어야 답할 수 있다.
+# 매 턴 들어가는 문구라 짧게 유지한다.
+_RESULT_REF_INSTRUCTION = (
+    "[결과 손잡이(ref)]\n"
+    "조회 도구는 결과를 파일로 저장하고 8자리 ref 를 돌려준다(표 전체는 반환하지 않는다).\n"
+    "저장된 표를 더 들여다봐야 하면 analyze_result 에 그 ref 를 **글자 그대로** 전달한다.\n"
+    "결과가 여러 개면 각 결과의 title 을 보고 알맞은 ref 를 고른다. ref 를 지어내지 않는다.\n"
+    "사용자에게 ref 값을 노출하지 않는다."
+)
+
+
 def _domain_system_prompt(thread_id: Optional[str] = None) -> str:
     """한국어 지침 + 값 해석 규칙 + 도메인 배경지식(+대화 ID)을 합쳐 반환.
 
@@ -128,6 +140,7 @@ def _domain_system_prompt(thread_id: Optional[str] = None) -> str:
         pass  # 도메인 컨텍스트 없이도 동작
     if thread_id:
         parts.append(_thread_id_instruction(thread_id))
+    parts.append(_RESULT_REF_INSTRUCTION)
     return "\n\n".join(parts)
 
 
@@ -217,7 +230,7 @@ async def stream_agent(
 
     state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
     reasoning_parts: list = []          # tool.progress 완결본 폴백용
-    artifacts: dict = {}
+    artifacts: list = []                # 툴이 되쏜 답변 카드 재료(툴 호출당 1개)
     last_node_box = {"v": None}
     _SENTINEL = object()
 
@@ -350,7 +363,9 @@ async def stream_agent(
         reasoning_final = cleaned or None
     elif reasoning_parts:
         reasoning_final = _dedup_reasoning(reasoning_parts, answer) or None
-    status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"
+    # 카드가 여러 장이면 개수를 붙인다("데이터 응답 · 2건").
+    status_detail = f"데이터 응답 · {len(artifacts)}건" if len(artifacts) > 1 else (
+        "데이터 응답" if artifacts else "일반 응답")
     yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
                 reasoning=reasoning_final, artifacts=artifacts)

@@ -100,7 +100,7 @@ def _parse_sse_data(block: str) -> Optional[dict]:
 
 def _done(answer: str, *, label: str, detail: str, model: Optional[str],
           last_node: Optional[str], usage: Optional[dict] = None,
-          reasoning: Optional[list] = None, artifacts: Optional[dict] = None) -> dict:
+          reasoning: Optional[list] = None, artifacts: Optional[list] = None) -> dict:
     # detail 은 상태줄(AssistantStatus)에 그대로 뜨는 **짧은 문구**다. 답변 본문을 넣으면
     # 안 된다(답변은 message.content / insights 로 렌더된다). 안전하게 한 줄·길이 제한.
     detail_line = (detail or "").splitlines()[0][:80] if detail else ""
@@ -116,12 +116,14 @@ def _done(answer: str, *, label: str, detail: str, model: Optional[str],
     # (insights 가 있으면 프론트가 answer-group 카드를 렌더 → 인사말/일반답변도 카드로 뜸)
     if answer:
         payload["insights"] = [answer]
-    # 툴이 되쏜 카드 재료가 있으면 SqlCard/TablesCard 재료도 함께
-    # (result_id: get_lot_info/cpk/spc/SQL 공통 → TablesCard 풀스크린 렌더).
+    # 툴이 되쏜 카드 재료 — **배열**로 싣는다(질문 1개 → 툴 여러 개 → 카드 여러 장).
+    # 각 원소: {"id"(8자리 핸들), "sql", "result_id", "tabs", "keywords", "title", "rows"}
+    # 순서 = 툴 호출 순서 = 화면 카드 순서.
+    # (예전엔 payload 최상위에 sql/result_id 를 하나씩 얹어 두 번째 툴 결과가 첫 번째를
+    #  덮어썼다. 프론트는 옛 메시지도 읽어야 하므로 그 형태를 계속 이해한다 —
+    #  App.jsx 의 normalizeArtifacts 참고.)
     if artifacts:
-        for k in ("sql", "result_id", "tabs", "keywords", "log_file_path"):
-            if artifacts.get(k):
-                payload[k] = artifacts[k]
+        payload["artifacts"] = artifacts
     return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
 
 
@@ -167,7 +169,7 @@ async def stream_agent(
     # 코루틴 간 공유 상태(제너레이터 본체 ↔ coarse 태스크).
     state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
     reasoning_parts: List[str] = []
-    artifacts: dict = {}              # 툴이 되쏜 답변 카드 재료(sql/result_id 등)
+    artifacts: List[dict] = []        # 툴이 되쏜 답변 카드 재료(툴 호출당 1개)
     last_node_box = {"v": None}
     _SENTINEL = object()
 
@@ -299,7 +301,9 @@ async def stream_agent(
     elif reasoning_parts:
         reasoning_final = _dedup_reasoning(reasoning_parts, answer) or None
     # 상태줄 문구(짧게) — 답변 본문 아님. 카드가 있으면 "데이터 응답", 아니면 "일반 응답".
-    status_detail = "데이터 응답" if (artifacts.get("sql") or artifacts.get("result_id")) else "일반 응답"
+    # 여러 개면 개수를 붙인다("데이터 응답 · 2건") — 카드가 몇 장인지 한눈에.
+    status_detail = f"데이터 응답 · {len(artifacts)}건" if len(artifacts) > 1 else (
+        "데이터 응답" if artifacts else "일반 응답")
     yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
                 reasoning=reasoning_final, artifacts=artifacts)

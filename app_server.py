@@ -549,8 +549,8 @@ async def remove_message_pair(
     if not info:
         raise HTTPException(status_code=404, detail="Message pair not found.")
 
-    result_id = info.get("result_id")
-    if result_id:
+    # 한 답변에 툴이 여러 번 불렸으면 결과 파일도 여러 개다 — 전부 지운다.
+    for result_id in info.get("result_ids") or []:
         # Delete result file
         if _RESULT_ID_RE.fullmatch(result_id) and ".." not in result_id:
             result_file = RESULT_DIR / f"{result_id}.json"
@@ -625,6 +625,15 @@ async def post_message_stream(
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session
 
+    # MCP 툴 취소 신호의 수명 = 이 턴. 여기서 만들고 producer 의 finally 에서 지운다.
+    # 툴이 직접 만들거나 지우면, 정지 뒤에 이어서 호출된 툴이 신호를 못 보고
+    # 끝까지 실행된다(mcp_server/_cancel.py 상단 설명).
+    try:
+        from mcp_server import _cancel as _mcp_cancel
+        _mcp_cancel.begin_turn(thread_id)
+    except Exception:
+        pass
+
     # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
     _t0 = _time.monotonic()
 
@@ -674,6 +683,11 @@ async def post_message_stream(
             # 이전 producer 가 늦게 끝나더라도 같은 thread_id 의 새 세션을 지우지 않는다.
             if _active_sessions.get(thread_id) is stream_session:
                 _active_sessions.pop(thread_id, None)
+                try:
+                    from mcp_server import _cancel as _mcp_cancel
+                    _mcp_cancel.end_turn(thread_id)   # 턴 종료 — 취소 신호 폐기
+                except Exception:
+                    pass
             stream_session.close()
 
     task = asyncio.create_task(producer())

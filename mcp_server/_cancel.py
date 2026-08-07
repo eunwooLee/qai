@@ -17,6 +17,24 @@ MCP 로 옮기면서 이 전체가 아래 한 줄로 줄었다:
 일부는 asyncio.to_thread 로 워커 스레드에서 돈다. threading.Event 는 스레드 경계를
 넘어도 안전하고 폴링 비용도 없다시피 하다.
 
+신호의 수명은 '턴' 이다 (중요)
+───────────────────────────────────────────────────────────────────────────────
+한 번의 질문(턴)에 툴이 **여러 개** 불릴 수 있다. 신호를 툴 단위로 만들고 지우면
+아래 버그가 난다(실측 확인):
+
+    툴A 실행 중 정지 → A 는 '중지됨' 반환하며 신호를 drop
+    에이전트가 이어서 툴B 호출 → 신호가 없으니 새로 만들어짐(clear 상태) → **B 가 끝까지 실행**
+
+즉 "정지했는데 뒤따르는 툴은 계속 도는" 상황. 그래서 신호의 주인을 툴이 아니라
+**턴**으로 바꿨다:
+
+    app_server 스트림 시작   → begin_turn(thread_id)   신호 생성·초기화
+    POST /api/threads/{}/cancel → signal(thread_id)    이 턴의 **모든** 툴이 취소
+    app_server 스트림 종료   → end_turn(thread_id)     신호 폐기
+
+툴(run_cancellable / @cancellable)은 신호를 **관찰만** 한다 — 만들지도, 지우지도 않는다.
+그 결과 정지 이후에 호출된 툴은 시작하자마자 '중지됨' 을 돌려준다.
+
 한계(중요)
 ───────────────────────────────────────────────────────────────────────────────
 취소는 **협조적(cooperative)** 이다. 그래프가 다음 await 지점(노드 사이 / LLM 호출 /
@@ -39,40 +57,56 @@ class ToolCancelled(Exception):
     """사용자 정지로 툴 실행이 중단됨. run_cancellable() 이 던진다."""
 
 
-def get_event(thread_id: str) -> threading.Event:
-    """thread_id 용 취소 이벤트를 가져온다(없으면 생성)."""
+def begin_turn(thread_id: str) -> None:
+    """턴 시작 — 취소 신호를 만들고 이전 잔여 신호를 지운다(app_server 가 호출)."""
+    if not thread_id:
+        return
     with _lock:
         ev = _events.get(thread_id)
         if ev is None:
             ev = threading.Event()
             _events[thread_id] = ev
-        return ev
+    ev.clear()
 
 
-def signal(thread_id: str) -> bool:
-    """취소를 알린다. 신호를 세웠으면 True."""
-    if not thread_id:
-        return False
-    get_event(thread_id).set()
-    return True
+def end_turn(thread_id: str) -> None:
+    """턴 종료 — 신호를 폐기한다(app_server 가 finally 에서 호출).
 
-
-def reset(thread_id: str) -> None:
-    """새 실행 시작 시 이전 신호가 남지 않도록 초기화."""
-    if not thread_id:
-        return
-    with _lock:
-        ev = _events.get(thread_id)
-    if ev is not None:
-        ev.clear()
-
-
-def drop(thread_id: str) -> None:
-    """실행 종료 시 정리(메모리 누수 방지)."""
+    여기서만 지운다. 툴이 지우면 뒤따르는 툴이 정지 신호를 못 본다(모듈 설명 참고).
+    """
     if not thread_id:
         return
     with _lock:
         _events.pop(thread_id, None)
+
+
+def peek_event(thread_id: str):
+    """관찰용 — 진행 중인 턴의 신호를 돌려준다. 없으면 None(**생성하지 않는다**).
+
+    생성까지 하면 begin_turn/end_turn 짝이 없는 경로(PoC 스크립트 등)에서
+    신호가 영원히 남는다.
+    """
+    if not thread_id:
+        return None
+    with _lock:
+        return _events.get(thread_id)
+
+
+def is_cancelled(thread_id: str) -> bool:
+    ev = peek_event(thread_id)
+    return bool(ev and ev.is_set())
+
+
+def signal(thread_id: str) -> bool:
+    """취소를 알린다 — 이 턴의 모든 툴이 대상. 신호를 세웠으면 True.
+
+    턴이 시작되지 않았으면(신호 없음) 취소할 대상도 없으므로 False.
+    """
+    ev = peek_event(thread_id)
+    if ev is None:
+        return False
+    ev.set()
+    return True
 
 
 async def run_cancellable(thread_id: str, coro, poll: float = 0.2):
@@ -81,20 +115,24 @@ async def run_cancellable(thread_id: str, coro, poll: float = 0.2):
         result = await run_cancellable(thread_id, run_sql_agent_graph(q, thread_id=tid))
 
     · 정지되면 ToolCancelled 를 던진다(호출부가 '중지됨' 결과를 돌려주면 된다).
-    · thread_id 가 없으면 취소 감시 없이 그냥 await 한다(상관키를 못 받은 경우).
-    · 시작 시 이전 신호를 지워, 직전 실행의 잔여 신호로 즉시 취소되는 일이 없게 한다.
-    · 정리(drop)는 호출부의 finally 에서 한다 — 한 턴에 여러 툴이 같은 thread_id 를
-      쓸 수 있어 여기서 지우면 다른 툴의 감시가 끊길 수 있다.
+    · thread_id 가 없거나 턴이 시작되지 않았으면 감시 없이 그냥 await 한다.
+    · **이미 정지된 턴이면 시작조차 하지 않는다** — coro 를 닫고 곧바로 ToolCancelled.
+      (정지 후 에이전트가 이어서 부른 툴이 끝까지 도는 버그를 여기서 막는다.)
+    · 신호의 생성·폐기는 begin_turn/end_turn 이 한다 — 여기서는 관찰만 한다.
 
     ⚠️ 취소는 협조적이다. coro 가 다음 await 지점에 닿아야 끊긴다. 이미 실행 중인
     블로킹 작업(예: to_thread 로 도는 DB 쿼리)은 즉시 죽지 않고, 그 다음 단계로
     넘어가지 않는 식으로 멈춘다.
     """
-    if not thread_id:
+    ev = peek_event(thread_id)
+    if ev is None:
         return await coro
 
-    ev = get_event(thread_id)
-    reset(thread_id)
+    if ev.is_set():
+        # 아직 안 돌린 코루틴은 닫아준다(안 그러면 "never awaited" 경고).
+        coro.close()
+        raise ToolCancelled()
+
     task = asyncio.ensure_future(coro)
 
     async def _watch():
@@ -147,7 +185,9 @@ def cancellable(fn):
 
     thread_id 키워드를 읽어 그 대화의 정지 신호를 감시하고, 정지되면 표준 '중지됨'
     결과를 돌려준다. thread_id 가 없으면 감시 없이 그대로 실행한다.
-    실행이 끝나면 신호를 정리한다.
+
+    ⚠️ 신호를 **지우지 않는다**. 한 턴에 툴이 여러 개 불리므로 정리는 턴 주인
+       (app_server 의 end_turn)이 한다 — 모듈 상단 설명 참고.
 
     ⚠️ 반드시 @server.tool **안쪽**에 둔다(먼저 감싼 뒤 등록되도록).
        functools.wraps 가 __wrapped__ 를 남기므로 inspect.signature 가 원본
@@ -160,8 +200,5 @@ def cancellable(fn):
             return await run_cancellable(thread_id, fn(*args, **kwargs))
         except ToolCancelled:
             return cancelled_result(thread_id)
-        finally:
-            if thread_id:
-                drop(thread_id)
 
     return wrapper

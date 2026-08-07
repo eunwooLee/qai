@@ -3671,7 +3671,8 @@ def get_or_initialize_graph():
 
 
 async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
-                       thread_id: str = None, selected_csv_paths: List[str] = None) -> Dict[str, Any]:
+                       thread_id: str = None, selected_csv_paths: List[str] = None,
+                       progress_key: str = None) -> Dict[str, Any]:
     """
     Run the SQL agent graph with a question.
 
@@ -3680,6 +3681,13 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
         model: LLM model to use
         thread_id: Thread ID for log directory organization
         selected_csv_paths: List of CSV file paths to extract column values from
+        progress_key: Progress-queue key. Defaults to thread_id.
+            한 질문(턴)에서 이 그래프가 **동시에 두 번 이상** 돌 수 있다(에이전트가
+            query_quality_data 를 병렬로 호출하는 경우). 큐 키가 thread_id 하나면
+            두 실행이 같은 큐를 공유해 진행상황이 섞이고, 먼저 끝난 쪽의
+            _close_progress_queue 가 나머지 쪽 큐까지 닫아버린다.
+            호출부가 실행마다 고유한 키를 주면 그 문제가 사라진다.
+            로그 디렉터리는 그대로 thread_id 로 묶인다(대화 단위 유지).
 
     Returns:
         Dict with final results including SQL, answer, and metadata
@@ -3689,7 +3697,7 @@ async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
     logger.log("graph", "start", {"question": question, "thread_id": thread_id})
 
     # Progress queue key shared with the outer agent's stream_agent()
-    progress_thread_id = thread_id or "default"
+    progress_thread_id = progress_key or thread_id or "default"
     progress_queue = get_progress_queue(progress_thread_id)
 
     # Extract CSV column values if CSV paths are provided

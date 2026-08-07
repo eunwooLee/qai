@@ -21,6 +21,63 @@ SQL 툴은 답변 텍스트 말고도 프론트가 렌더할 재료를 만들어
 
 from __future__ import annotations
 
+import re
+import uuid
+
+# 아티팩트 핸들(ref) = 소문자 hex 8자리.
+_REF_RE = re.compile(r"^[0-9a-f]{8}$")
+
+
+def make_ref(result_id: str | None = None) -> str:
+    """아티팩트 핸들(8자리 hex)을 만든다.
+
+    왜 8자리인가
+    ───────────────────────────────────────────────────────────────────────────
+    이 값은 에이전트(LLM)가 후속 툴(analyze_result 등)의 인자로 **그대로 옮겨 적는**
+    핸들이다. result_id 원본은 `sql_20260807_071530_<uuid4>` 형태로 60자쯤 되는데,
+    한 턴에 결과가 3~4개 뜨면 LLM 이 자릿수를 섞어 엉뚱한 결과를 분석하는 일이 생긴다.
+    8자리면 전사 오류가 사실상 사라지고, 한 대화 안에서 충돌은 무시할 수준이다.
+
+    result_id 가 있으면 **거기서 유도한다**(uuid4 의 첫 8자리). 별도 상태를 두지 않아
+    재시작·병렬 호출에 안전하고, ref → 파일 역추적이 파일명 매칭만으로 된다
+    (resolve_ref 참고). result_id 가 없으면(툴 실패/표 없는 결과) 새로 뽑는다.
+    """
+    if result_id:
+        # `{node}_{timestamp}_{uuid4}` → 마지막 '_' 뒤가 uuid, 그 첫 마디가 hex 8자리.
+        head = str(result_id).rsplit("_", 1)[-1].split("-", 1)[0].lower()
+        if _REF_RE.fullmatch(head):
+            return head
+    return uuid.uuid4().hex[:8]
+
+
+def resolve_ref(ref: str) -> str | None:
+    """에이전트가 준 핸들을 실제 result_id(=파일명)로 되돌린다. 못 찾으면 None.
+
+    ref(8자리 hex) / 전체 result_id 둘 다 받는다 — 에이전트가 어느 쪽을 넣어도 되게.
+    저장 디렉터리를 직접 뒤지므로 **턴이 끝나도, 서버를 재시작해도** 동작한다
+    (인메모리 레지스트리는 턴이 끝나면 비워지므로 여기에 의존하지 않는다).
+    """
+    if not ref:
+        return None
+    from qai_utils.common import RESULT_DIR
+
+    ref = str(ref).strip()
+    # ① 전체 result_id 를 그대로 준 경우.
+    if "_" in ref and ".." not in ref and "/" not in ref and "\\" not in ref:
+        if (RESULT_DIR / f"{ref}.json").exists():
+            return ref
+        # 파일이 없으면(오타·다른 경로) 핸들만 떼어 ② 로 넘긴다.
+        # make_ref 는 유도 실패 시 **새 난수**를 만드니 여기선 쓰지 않는다.
+        ref = ref.rsplit("_", 1)[-1].split("-", 1)[0]
+
+    ref = ref.lower()
+    if not _REF_RE.fullmatch(ref):
+        return None
+    # ② 8자리 핸들 → `..._{ref}-....json`. ref 뒤의 '-' 로 타임스탬프 자리와 구분된다.
+    hits = sorted(RESULT_DIR.glob(f"*_{ref}-*.json"),
+                  key=lambda p: p.stat().st_mtime, reverse=True)
+    return hits[0].stem if hits else None
+
 
 def _sink():
     """수신부(fine_progress) 모듈. app_server 와 같은 프로세스이므로 직접 import 한다."""
@@ -28,24 +85,23 @@ def _sink():
     return fine_progress
 
 
-async def post_artifact(thread_id: str, artifact: dict) -> None:
-    """답변 카드 재료(result_id/sql/tabs 등)를 스트림에 실어 보낸다.
+async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> None:
+    """답변 카드 재료(result_id/sql/tabs 등)를 **슬롯 단위로** 스트림에 실어 보낸다.
 
     HTTP 수신 핸들러(fine_progress.fine_progress)와 **동일한 동작**을 인메모리로 한다:
-    누적 보관(done payload 병합용) + fine 큐에 라이브 전달(해석보다 먼저 카드 렌더).
+    슬롯 보관(done payload 의 artifacts[] 병합용) + fine 큐에 라이브 전달
+    (해석 스트리밍보다 먼저 카드가 뜬다).
+
+    artifact_id 로 슬롯을 나누므로 한 턴에 툴이 여러 번 불려도 서로 안 덮어쓴다.
     """
-    if not thread_id or not artifact:
+    if not thread_id or not artifact_id or not artifact:
         return
     try:
         fp = _sink()
-        clean = {k: v for k, v in artifact.items() if v not in (None, "", [], {})}
-        if not clean:
+        merged = fp.upsert_artifact(thread_id, artifact_id, artifact)
+        if len(merged) <= 1:      # id 만 있고 실제 내용이 없으면 보내지 않는다
             return
-        cur = fp._artifacts.setdefault(thread_id, {})
-        cur.update(clean)
-        fp.get_fine_queue(thread_id).put_nowait(
-            {"event": "artifact", "artifact": dict(cur)}
-        )
+        fp.get_fine_queue(thread_id).put_nowait({"event": "artifact", "artifact": merged})
     except Exception:
         pass
 
@@ -86,22 +142,3 @@ async def relay_progress(thread_id: str, queue, stop_event) -> None:
                 pass
     except Exception:
         pass
-
-
-def extract_card_artifact(result) -> dict:
-    """툴 반환값에서 프론트 렌더용 재료(result_id/tabs)를 뽑는다."""
-    import json
-    data = result
-    if isinstance(data, str):
-        try:
-            data = json.loads(data)
-        except Exception:
-            return {}
-    if not isinstance(data, dict):
-        return {}
-    art = {}
-    if data.get("result_id"):
-        art["result_id"] = data["result_id"]
-    if data.get("tabs"):
-        art["tabs"] = data["tabs"]
-    return art

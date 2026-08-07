@@ -356,10 +356,28 @@ def delete_thread(user_id: str, thread_id: str) -> bool:
     return result.rowcount > 0
 
 
+def _payload_result_ids(payload: dict) -> list[str]:
+    """Collect every result file id referenced by an assistant payload.
+
+    한 답변에 툴이 여러 번 불릴 수 있어 결과 파일도 여러 개다(payload["artifacts"]).
+    예전 메시지는 최상위에 result_id 가 하나 있으므로 그 형태도 함께 읽는다.
+    """
+    ids: list[str] = []
+    for art in payload.get("artifacts") or []:
+        rid = isinstance(art, dict) and art.get("result_id")
+        if rid and rid not in ids:
+            ids.append(rid)
+    legacy = payload.get("result_id")
+    if legacy and legacy not in ids:
+        ids.append(legacy)
+    return ids
+
+
 def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> dict[str, Any]:
     """Delete a Q&A pair (user message + following assistant message) and its feedback.
 
-    Returns {"assistant_message_id": ..., "result_id": ...} so the caller can clean up files.
+    Returns {"assistant_message_id": ..., "result_ids": [...]} so the caller can clean up
+    files. 결과 파일이 여러 개일 수 있어 **목록**으로 돌려준다.
     """
     with get_conn() as conn:
         # Verify thread ownership
@@ -382,7 +400,7 @@ def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> d
         ).fetchall()
 
         ids_to_delete = []
-        result_id = None
+        result_ids: list[str] = []
         assistant_message_id = None
 
         for i, row in enumerate(rows):
@@ -394,7 +412,7 @@ def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> d
                     ids_to_delete.append(assistant_message_id)
                     try:
                         pj = json.loads(rows[i + 1].payload_json or "{}")
-                        result_id = pj.get("result_id")
+                        result_ids = _payload_result_ids(pj)
                     except Exception:
                         pass
                 break
@@ -416,7 +434,7 @@ def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> d
                 {"mid": mid},
             )
 
-    return {"assistant_message_id": assistant_message_id, "result_id": result_id}
+    return {"assistant_message_id": assistant_message_id, "result_ids": result_ids}
 
 
 def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:

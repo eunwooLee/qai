@@ -9,6 +9,7 @@
         __init__.py      ← 여기. register_all() 이 도메인 모듈들을 모아 등록
         common.py        범용(계산기 등)
         sql.py           SQL 파이프라인(query_quality_data)
+        result.py        저장된 결과 재조회(analyze_result) — 툴 연계의 뒷단
         quality.py       품질 도메인(CPK/SPC/LOT/알람) — 이관 예정
 
 툴 이름에 네임스페이스를 붙이지 않는 이유
@@ -34,9 +35,9 @@ def register_all(server) -> None:
     개별 모듈 import 실패가 전체를 깨뜨리지 않도록 각각 보호한다
     (예: 특정 체크아웃에 qai 함수가 없어도 나머지 툴은 살아있게).
     """
-    from . import common, sql
+    from . import common, result, sql
 
-    for mod in (common, sql):
+    for mod in (common, sql, result):
         try:
             mod.register(server)
         except Exception as e:  # 한 도메인이 실패해도 나머지는 등록
