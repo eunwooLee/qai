@@ -10,7 +10,10 @@ MCP 툴은 **선언한 파라미터만** 받고, Hermes 는 MCP 서버로 세션
 (tools/mcp_tool.py 확인 — config 의 정적 headers + protocol version 만 전송).
 → thread_id 를 명시적 파라미터로 두고, 에이전트가 채우도록 system_message 에서 안내한다
    (hermes_session_agent 가 매 턴 현재 thread_id 를 알려준다).
-   못 받으면 진행표시·카드만 빠지고 **조회 자체는 정상 동작**하도록 했다(치명적이지 않게).
+   못 받으면 **조회를 시작하지 않고 즉시 되돌린다.** 예전엔 "없어도 조회는 되게" 관대하게
+   넘겼는데, 에이전트가 여러 번 호출하다 한 번 빠뜨리면 수십 초짜리 조회가 정상 수행되고
+   파일까지 저장되는데 화면엔 **카드만 조용히 사라진다**(답변 본문엔 데이터가 있어 더
+   헷갈린다). 즉시 되돌리면 조회 비용 0 으로 에이전트가 값을 채워 다시 부른다.
 
 ② 취소(정지)는 같은 프로세스라 훨씬 단순하다
 ───────────────────────────────────────────────────────────────────────────────
@@ -94,10 +97,14 @@ def _discard(thread_id: str, ref: str) -> None:
     try:
         from hermes_bridge.fine_progress import drop_artifact
         removed = drop_artifact(thread_id, ref)
-    except Exception:
+    except Exception as e:
+        print(f"[MCP][sql] 카드 회수 실패(무시) ref={ref}: {e!r}", flush=True)
         return
     if not removed:
-        return          # 현재 턴에 없던 슬롯 — 저장된 답변의 것일 수 있어 건드리지 않는다
+        # 현재 턴에 없던 슬롯 — 저장된 답변의 것일 수 있어 건드리지 않는다.
+        print(f"[MCP][sql] supersedes={ref} — 현재 턴에 없는 슬롯이라 무시", flush=True)
+        return
+    print(f"[MCP][sql] 카드 회수 ref={ref} (재조회로 대체됨)", flush=True)
     rid = removed.get("result_id")
     if not rid:
         return
@@ -106,8 +113,10 @@ def _discard(thread_id: str, ref: str) -> None:
         # rid 는 우리가 만든 값이지만, 경로 조작 여지를 남기지 않는다.
         if "/" not in rid and "\\" not in rid and ".." not in rid:
             (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
-    except Exception:
-        pass
+    except Exception as e:
+        # 파일이 잠겨 있으면(Windows) 지워지지 않는다 — 카드는 이미 걷혔으니 치명적이진
+        # 않지만, "파일은 있는데 카드가 없다" 를 디버깅할 때 이 로그가 결정적이다.
+        print(f"[MCP][sql] 버려진 결과 파일 삭제 실패 {rid}: {e!r}", flush=True)
 
 
 def register(server) -> None:
@@ -136,24 +145,37 @@ def register(server) -> None:
         반환값의 `ref`(8자리) 는 이 조회 결과의 손잡이다 — 결과를 더 파고들 때
         analyze_result(ref=...) 로 **그대로** 넘긴다.
         """
+        # thread_id 없이는 조회해봐야 결과가 화면에 못 뜬다 — **돌리기 전에** 되돌린다.
+        #
+        # 예전엔 "없어도 조회는 되게" 관대하게 넘겼는데, 그게 실제로 사고를 냈다:
+        # 에이전트가 여러 번 호출하다 한 번 이 값을 빠뜨리면, 수십 초 걸린 조회가
+        # 정상 수행되고 파일까지 저장되지만 **카드만 조용히 사라진다**
+        # (답변 본문엔 데이터가 들어 있어 더 헷갈린다).
+        # 여기서 즉시 되돌리면 조회 비용 없이 에이전트가 값을 채워 다시 부른다.
+        if not thread_id:
+            return json.dumps({
+                "error": "thread_id 가 필요합니다.",
+                "retry": "시스템 프롬프트의 '현재 대화 ID' 값을 thread_id 에 그대로 "
+                         "넣어 이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
+            }, ensure_ascii=False)
+
         # 무거운 모듈이라 호출 시점에 import 한다(서버 기동을 느리게 하지 않는다).
         from sql_agent_graph import run_sql_agent_graph
 
         # 실행별 진행상황 큐 키. 같은 대화에서 이 툴이 병렬로 두 번 돌아도
         # 진행 표시가 섞이거나 서로의 큐를 닫지 않게 한다.
-        execution_key = f"{thread_id or 'anon'}__{uuid.uuid4().hex[:8]}"
+        execution_key = f"{thread_id}__{uuid.uuid4().hex[:8]}"
 
         stop_event = None
         drainer = None
-        if thread_id:
-            try:
-                from sql_agent_graph import get_progress_queue
-                queue = get_progress_queue(execution_key)   # 그래프와 공유(idempotent)
-                stop_event = asyncio.Event()
-                # 큐는 실행별(execution_key), 화면 전달은 대화별(thread_id).
-                drainer = asyncio.create_task(relay_progress(thread_id, queue, stop_event))
-            except Exception:
-                drainer = None  # 진행표시 없이도 조회는 계속한다
+        try:
+            from sql_agent_graph import get_progress_queue
+            queue = get_progress_queue(execution_key)   # 그래프와 공유(idempotent)
+            stop_event = asyncio.Event()
+            # 큐는 실행별(execution_key), 화면 전달은 대화별(thread_id).
+            drainer = asyncio.create_task(relay_progress(thread_id, queue, stop_event))
+        except Exception:
+            drainer = None  # 진행표시 없이도 조회는 계속한다
 
         try:
             # 정지 감시·중지됨 응답은 @cancellable 이 담당한다.
@@ -182,13 +204,13 @@ def register(server) -> None:
         # 다시 조회한 것이면 잘못된 시도의 카드를 먼저 걷어낸다.
         # (이번 조회의 성공 여부와 무관하게 — 앞의 결과는 어차피 버려진 것이다.)
         superseded = to_ref(supersedes)
-        if thread_id and superseded and superseded != ref:
+        if superseded and superseded != ref:
             _discard(thread_id, superseded)
 
         # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
         # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
         # 실패한 조회는 카드를 만들지 않는다 — 사용자가 답으로 오해한다.
-        if thread_id and not failed:
+        if not failed:
             await post_artifact(thread_id, ref, {
                 "sql": result.get("final_sql"),
                 "result_id": result_id,
@@ -197,6 +219,13 @@ def register(server) -> None:
                 "title": title,
                 "rows": rows,
             })
+            print(f"[MCP][sql] 카드 등록 ref={ref} rows={rows} title={title[:30]!r}", flush=True)
+        else:
+            # 카드가 안 뜨는 이유를 로그로 남긴다 — "파일은 있는데 화면엔 없다" 를
+            # 추측으로 쫓지 않게. (표 없음 / 하드 실패 중 어느 쪽인지 여기서 갈린다)
+            print(f"[MCP][sql] 카드 생략 result_id={result_id!r} "
+                  f"reason={result.get('termination_reason')!r} error={result.get('error')!r}",
+                  flush=True)
 
         out = {
             "thread_id": thread_id,
