@@ -5,7 +5,9 @@ app_server.py 의 producer 는 async 제너레이터가 다음 계약으로 이�
     {"event": "done",  "answer", "payload", "last_node"}  ← 최종(1회)
 
 이 파일은 **동일한 계약**을 그대로 지키되 내부를 Hermes 게이트웨이 Run API 로 구현한다.
-→ thread 저장 / reconnect / 프론트 전부 수정 없이 재사용. AGENT_BACKEND=hermes 로 스왑.
+지금 app_server 가 쓰는 엔진은 hermes_session_agent.py(세션 경로)이고, 이 파일은
+**공용 헬퍼**(_done/_headers/스테이지 표/_dedup_reasoning)를 그쪽에 제공한다 —
+아래 stream_agent(구 /v1/runs 경로) 자체는 현재 호출되지 않지만 참고용으로 남겨둔다.
 
 Hermes 게이트웨이(0.18.2) 이벤트 필드 — 실제 소스(gateway/platforms/api_server.py)로 검증:
     tool.started        {"event","run_id","tool","preview"}

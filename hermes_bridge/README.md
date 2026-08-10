@@ -1,23 +1,22 @@
 # hermes_bridge — Hermes 연동: 구조 · 실행 · 롤백 (정본 문서)
 
-이 폴더는 **React → FastAPI → Hermes gateway → Quality Plugin → 기존 qai 함수** 를 잇는
-브리지다. 기존 `langgraph_agent.py`/`sql_agent_graph.py`/프론트는 수정하지 않고, `app_server.py`
-에 한 줄 스왑만 추가해 엔진을 갈아끼운다(가역적).
+이 폴더는 **React → FastAPI → Hermes gateway → (MCP 서버 / Quality Plugin) → 기존 qai 함수**
+를 잇는 브리지다. `app_server.py` 의 유일한 에이전트 경로이며, 품질 툴은 MCP 서버
+(`mcp_server/`, app_server 안에 마운트)로 나간다.
 
 ## 1) 세 프로세스 + 파일이 하는 일
 
 | 프로세스 | 실행 | 이 폴더에서 담당 파일 |
 |---|---|---|
 | ① Hermes gateway | `hermes gateway run` | (해당 없음 — `.hermes/` 설정만 읽음) |
-| ② FastAPI | `uvicorn app_server:app` | `hermes_agent.py`(엔진 드롭인), `fine_progress.py`(세부진행 수신) |
+| ② FastAPI | `uvicorn app_server:app` | `hermes_session_agent.py`(엔진), `fine_progress.py`(세부진행·아티팩트) |
 | ③ React | `npm run dev` 또는 빌드 후 ②가 서빙 | (수정 없음) |
 
 ```
 React ──/api/threads/{id}/messages/stream──▶ FastAPI(app_server, :8001)
                                                  └ stream_agent(...)
-                                                     AGENT_BACKEND=hermes 면:
-                                                     hermes_bridge.hermes_agent.stream_agent
-                                                       ├─ POST /v1/runs, GET /v1/runs/{id}/events
+                                                     hermes_bridge.hermes_session_agent.stream_agent
+                                                       ├─ POST /api/sessions/{id}/chat/stream
                                                        │    (coarse: 툴 시작/종료, 추론, 최종답변)
                                                        └─ POST /internal/hermes/progress 수신
                                                             (fine: SQL 내부 세부단계, ← 게이트웨이가 보냄)
@@ -29,8 +28,9 @@ React ──/api/threads/{id}/messages/stream──▶ FastAPI(app_server, :8001
 
 | 파일 | 상태 | 역할 |
 |---|---|---|
-| `hermes_agent.py` | **라이브** | `langgraph_agent.stream_agent` 와 동일 계약의 Hermes 드롭인. coarse+fine 병합, 추론 패널 emit. |
-| `fine_progress.py` | **라이브** | SQL 세부진행 수신 엔드포인트(`/internal/hermes/progress`). `AGENT_BACKEND=hermes` 일 때만 마운트. |
+| `hermes_session_agent.py` | **라이브** | app_server 가 쓰는 엔진. 세션 엔드포인트 SSE 파싱, coarse+fine 병합, 도메인 프롬프트. |
+| `hermes_agent.py` | **라이브(공용)** | `_done`/`_headers`/스테이지 표 등 세션 쪽이 import 하는 공용 헬퍼. 구 `/v1/runs` 경로도 여기 있다. |
+| `fine_progress.py` | **라이브** | SQL 세부진행 수신 엔드포인트(`/internal/hermes/progress`) + 답변 카드 아티팩트 레지스트리. |
 | `gateway_proxy.py` | 디버그 전용 | 게이트웨이 단독 curl 점검용(`/hermes/ask` 등). **app_server 에 마운트 안 됨.** |
 | `README_gateway.md` | 참고 | Run API 원본 계약 실측 기록 + PowerShell 인코딩 트러블슈팅. |
 
@@ -55,14 +55,13 @@ QAI_PROGRESS_URL=http://127.0.0.1:8001/internal/hermes/progress
 
 **`qai/.env`** (FastAPI 프로세스가 읽음, 루트 — 기존 CREDENTIAL_KEY 등이 있던 그 파일)
 ```
-AGENT_BACKEND=hermes                     # 이 줄이 있어야 Hermes 경로로 스왑됨. 없으면 기존 LangGraph.
 HERMES_API_URL=http://127.0.0.1:8642
 HERMES_API_KEY=<위 .hermes/.env 의 API_SERVER_KEY 와 동일한 값>
 # QAI_PROGRESS_TOKEN=...                 # 선택. 쓰면 .hermes/.env 와 동일 값 필요
 ```
 
-> `app_server.py` 는 이 토글을 import 시점(45번 줄 근처)에 읽으므로, 그 앞에 `load_dotenv()`
-> 를 명시로 넣어뒀다 — `.env` 에 써두면 매번 `$env:...` 안 해도 자동 로드된다.
+> `app_server.py` 는 이 값들을 import 시점에 읽으므로 그 앞에 `load_dotenv()` 를 명시로
+> 넣어뒀다 — `.env` 에 써두면 매번 `$env:...` 안 해도 자동 로드된다.
 
 ## 3) 실행 순서 (Windows PowerShell, 창 3개)
 
@@ -88,8 +87,8 @@ conda activate hermes311
 conda activate hermes311
 .\scripts\start-api.ps1            # uvicorn app_server:app --port 8001
 ```
-로그에 `[AGENT_BACKEND] hermes — stream_agent routed to Hermes gateway` 가 뜨면
-`qai/.env` 의 `AGENT_BACKEND=hermes` 가 정상 적용된 것.
+로그에 `[MCP] 라우트 등록됨: ['/mcp']` + `[MCP] 활성 — POST /mcp` 가 뜨면 품질 툴이 준비된 것.
+(이게 안 뜬 상태로 게이트웨이를 띄우면 툴이 통째로 빠진다 — 게이트웨이는 기동 시 한 번만 접속한다.)
 
 **③ React** — 둘 중 하나만.
 - **개발(hot reload)**: 새 창에서
@@ -106,14 +105,10 @@ conda activate hermes311
   이후 `http://127.0.0.1:8001` 로 접속(②가 `frontend/dist` 를 서빙). App.jsx/styles.css 를
   바꿨으면 **다시 build 해야** 반영된다(dev 서버처럼 자동 반영 안 됨).
 
-### 되돌리기(롤백)
-`qai/.env` 에서 `AGENT_BACKEND` 줄을 지우거나 `langgraph` 로 바꾸고 uvicorn 재시작.
-Hermes gateway 는 안 꺼도 무관(FastAPI 가 안 부름).
-
 ## 4) 확인 체크리스트
 
 1. 게이트웨이 창에 리스닝 로그 ✅
-2. uvicorn 창에 `[AGENT_BACKEND] hermes …` 로그 ✅
+2. uvicorn 창에 `[MCP] 툴 N개 등록: …` / `[MCP] 활성 — POST /mcp` 로그 ✅
 3. 화면(5173 또는 8001)에서 질문 → 진행표시("질문 분석 중 → …") → 답변 ✅
 4. SQL 관련 질문("NXT12 수율 알려줘" 등)일 때 세부단계(키워드추출→SQL생성→…)까지 뜨는지
    — 안 뜨면 `.hermes/.env` 의 `QAI_PROGRESS_URL` 오타/누락 확인
@@ -135,13 +130,13 @@ Hermes gateway 는 안 꺼도 무관(FastAPI 가 안 부름).
 ```
 .hermes/plugins/quality_plugin/reasoning_stream_patch.py   ← 몽키패치 본체(게이트웨이 프로세스)
 .hermes/plugins/quality_plugin/__init__.py  register()     → reasoning_stream_patch.apply() 호출
-hermes_bridge/hermes_agent.py                              ← reasoning.delta 수신 → 패널 누적
+hermes_bridge/hermes_session_agent.py                      ← tool.progress(_cot) 수신 → 패널 누적
 frontend/src/App.jsx (ReasoningPanel)                      ← 실시간 렌더(이미 있음)
 ```
 데이터 흐름:
 ```
 모델 CoT 델타 → agent._fire_reasoning_delta → agent.reasoning_callback(패치가 주입)
-   → run SSE {"event":"reasoning.delta","text":...} → hermes_agent 가 {event:reasoning,delta}
+   → 세션 SSE {"event":"tool.progress","tool_name":"_cot",...} → {event:reasoning,delta}
    → React "추론 과정" 패널에 실시간 누적, done 시 payload.reasoning 로 영속
 ```
 

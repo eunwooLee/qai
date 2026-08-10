@@ -1,7 +1,7 @@
 """Hermes **세션-네이티브** stream_agent — langgraph_agent.stream_agent 의 드롭인 대체 (A1).
 
 hermes_agent.py(/v1/runs, stateless)와 **출력 계약은 100% 동일**하되, 백엔드를 Hermes 의
-세션 엔드포인트로 바꾼 버전이다. 프론트/producer 는 손대지 않는다(AGENT_BACKEND=hermes_session).
+세션 엔드포인트로 바꾼 버전이다. **app_server 가 쓰는 유일한 엔진**이다.
 
 왜 세션인가 (A1)
 ────────────────────────────────────────────────────────────────────────────
