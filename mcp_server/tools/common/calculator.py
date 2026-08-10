@@ -1,4 +1,8 @@
-"""범용 툴 — 특정 도메인에 속하지 않는 것들."""
+"""qai_calculator — 수식 계산.
+
+화면에 그릴 결과물이 없어(스칼라 한 줄) post_artifact 도 thread_id 도 쓰지 않는다.
+즉시 끝나므로 @_cancel.cancellable 도 필요 없다 — 툴의 최소 형태다.
+"""
 
 from __future__ import annotations
 

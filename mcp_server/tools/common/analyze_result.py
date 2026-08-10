@@ -32,8 +32,8 @@ from typing import Annotated, Optional
 
 from pydantic import Field
 
-from .. import _cancel
-from .._shared import resolve_ref
+from ... import _cancel
+from ..._shared import resolve_ref
 
 # 에이전트 컨텍스트를 지키기 위한 상한. 요청이 이보다 커도 여기서 잘린다.
 _MAX_SAMPLE_ROWS = 100

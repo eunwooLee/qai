@@ -124,7 +124,7 @@ async def test_analyze_result(rid: str, ref: str) -> None:
                 return fn
             return deco
 
-    from mcp_server.tools import result as result_mod
+    from mcp_server.tools.common import analyze_result as result_mod
     result_mod.register(_FakeServer())
     analyze = captured["analyze_result"]
 
@@ -150,7 +150,7 @@ async def test_discard_superseded() -> None:
     from hermes_bridge.fine_progress import (drop_fine_queue, get_fine_queue,
                                              list_artifacts, pop_artifacts)
     from mcp_server._shared import post_artifact, to_ref
-    from mcp_server.tools.sql import _discard, _is_failed
+    from mcp_server.tools.sql._helpers import _discard, _is_failed
     from qai_utils.common import RESULT_DIR, save_result
 
     # (a) 실패 판정 — 카드를 만들면 안 되는 경우들
