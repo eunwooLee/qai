@@ -92,6 +92,35 @@ def resolve_ref(ref: str) -> str | None:
     return hits[0].stem if hits else None
 
 
+def has_table(result_id: str | None) -> bool:
+    """저장된 결과에 실제로 표가 들어 있는가 — 카드를 띄울지 판정하는 기준.
+
+    화면 렌더를 결정하는 **바로 그 값**을 본다: save_result 가 남긴 tabs.
+    조회가 0행이면 _to_tabs_sync 가 빈 DataFrame 을 건너뛰어 tabs 가 [] 가 되고,
+    TablesCard 는 아무것도 안 그린다. 그때 카드를 만들면 표 없는 껍데기만 남는다.
+
+    그래프 상태(data_profile 등)로 판정하지 않는 이유: 최종 결과까지 제대로 실려
+    온다는 보장이 없다(실측에서 정상 결과도 exists=False 로 와서 카드가 전부 사라졌다).
+    파일은 우리가 방금 쓴 것이라 거짓말하지 않는다.
+
+    대형 결과는 수백 MB 라 여기서 파싱하면 그게 더 큰 문제다 → **작은 파일만 읽는다**.
+    빈 결과는 {"tabs": []} 수준이라 항상 이 안에 든다.
+    """
+    if not result_id:
+        return False
+    try:
+        import json
+        from qai_utils.common import RESULT_DIR
+        path = RESULT_DIR / f"{result_id}.json"
+        if not path.exists():
+            return False
+        if path.stat().st_size > 4096:
+            return True          # 이 크기면 표가 확실히 있다 — 열어볼 필요 없다
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("tabs"))
+    except Exception:
+        return True              # 판단 불가 → 카드를 띄운다(정상 결과를 잃는 쪽이 더 나쁘다)
+
+
 def _sink():
     """수신부(fine_progress) 모듈. app_server 와 같은 프로세스이므로 직접 import 한다."""
     from hermes_bridge import fine_progress

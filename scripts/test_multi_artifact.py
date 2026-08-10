@@ -9,6 +9,7 @@
   3. 아티팩트 슬롯 — 한 턴에 결과 2개가 서로 덮어쓰지 않는가
   4. analyze_result — 저장된 결과를 열어 프로파일을 돌려주는가 / 오타 시 목록 안내
   5. 버려진 조회 정리 — 실패한 조회는 카드를 안 만들고, 재조회(supersedes)는 앞 카드를 걷는가
+  6. get_lot_info(MCP 이관) — thread_id 가드 / 표 있을 때 카드+ref / 없을 때 생략
 """
 
 from __future__ import annotations
@@ -199,12 +200,62 @@ async def test_discard_superseded() -> None:
     drop_fine_queue(tid)
 
 
+# ── 6. get_lot_info (MCP 이관) ──────────────────────────────────────────────
+async def test_get_lot_info() -> None:
+    print("\n[6] get_lot_info (MCP 이관)")
+    import sys as _sys
+    import types
+
+    from hermes_bridge.fine_progress import drop_fine_queue, get_fine_queue, pop_artifacts
+    from mcp_server.tools.lot.get_lot_info import get_lot_info
+    from qai_utils.common import RESULT_DIR, save_result
+
+    # thread_id 가드 — 조회를 시작하기도 전에 되돌려야 한다.
+    out = json.loads(await get_lot_info(input_root_lot_id="LOT-001"))
+    check("thread_id 없으면 조회 전에 되돌림", bool(out.get("error")) and "retry" in out)
+
+    # qai_tools.get_lot_info 는 실제 DB 를 타므로 가짜 모듈로 대체해 계약만 검증한다.
+    rid = save_result([{"title": "LOT 이력", "columns": [{"field": "a", "label": "a"}],
+                        "rows": [{"a": 1}, {"a": 2}]}], node="tool")
+
+    def _make_fake(result_id):
+        def _func(input_root_lot_id, call_table_list):
+            return json.dumps({"content": f"ROOT {input_root_lot_id}", "result_id": result_id,
+                               "summary": [{"title": "LOT 이력", "row_count": 2}]},
+                              ensure_ascii=False)
+        mod = types.ModuleType("qai_tools.get_lot_info")
+        mod.get_lot_info = types.SimpleNamespace(func=_func)
+        return mod
+
+    tid = "t_lot"
+    get_fine_queue(tid)
+    _sys.modules["qai_tools.get_lot_info"] = _make_fake(rid)
+    try:
+        out = json.loads(await get_lot_info(input_root_lot_id="LOT-001", thread_id=tid))
+        check("ref 발급", len(out.get("ref") or "") == 8, str(out.get("ref")))
+        check("행 수 합산", out.get("rows") == 2, str(out.get("rows")))
+        check("title 에 LOT ID", out.get("title") == "LOT LOT-001", str(out.get("title")))
+        arts = pop_artifacts(tid)
+        check("카드 1장 등록", len(arts) == 1 and arts[0].get("result_id") == rid)
+
+        # 표가 없으면(파일 없음) 카드를 만들지 않는다
+        _sys.modules["qai_tools.get_lot_info"] = _make_fake(None)
+        out = json.loads(await get_lot_info(input_root_lot_id="LOT-002", thread_id=tid))
+        check("표 없으면 ref 없음", "ref" not in out, str(list(out)))
+        check("표 없으면 카드도 없음", pop_artifacts(tid) == [])
+    finally:
+        _sys.modules.pop("qai_tools.get_lot_info", None)
+        drop_fine_queue(tid)
+        (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
+
+
 async def main() -> int:
     await test_cancel_turn_scope()
     rid, ref, result_dir = test_ref_roundtrip()
     await test_artifact_slots()
     await test_analyze_result(rid, ref)
     await test_discard_superseded()
+    await test_get_lot_info()
 
     (result_dir / f"{rid}.json").unlink(missing_ok=True)   # 테스트 산출물 정리
 

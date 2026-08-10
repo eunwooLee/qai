@@ -10,8 +10,8 @@
         __init__.py      ← 여기. register_all() 이 도메인 패키지들을 모아 등록
         common/          범용(계산기, analyze_result)
         sql/             SQL 파이프라인(query_quality_data)
-        lot/             LOT 이력 — 이관 예정
-        eqp/             설비·SPC — 이관 예정
+        lot/             LOT 조회(get_lot_info)
+        eqp/             설비·SPC — 구현이 들어오면 이관
 
 도메인 하나 = 패키지 하나, 규약은 `register(server)` 하나뿐이다. 파일이든 폴더든
 그 함수만 있으면 되므로, 툴이 하나일 땐 모듈로 두다가 커지면 폴더로 승격하면 된다
@@ -72,9 +72,9 @@ def register_all(server) -> None:
     한 모듈에 문법 오류가 나도 나머지 툴은 살아 있어야 한다.
     실패는 로그로 남긴다(조용히 사라지면 "툴이 왜 없지"를 추적할 수 없다).
     """
-    from . import common, sql
+    from . import common, lot, sql
 
-    for mod in (common, sql):
+    for mod in (common, sql, lot):
         try:
             mod.register(server)
         except Exception as e:
