@@ -11,7 +11,7 @@ run SSE 로 중계하고, reasoning 콜백(_fire_reasoning_delta → agent.reaso
 
 이 패치는 그 reasoning_callback 을 run 스트림에 연결해, 추론 델타를
     {"event": "reasoning.delta", "run_id": ..., "text": "<delta>"}
-로 run SSE 에 흘려보낸다. FastAPI(hermes_bridge.hermes_agent)가 이걸 받아 추론 패널에
+로 run SSE 에 흘려보낸다. FastAPI(hermes_bridge.hermes_session_agent)가 이걸 받아 추론 패널에
 실시간 누적한다.
 
 ═══════════════════════════════════════════════════════════════════════════════

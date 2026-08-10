@@ -740,7 +740,7 @@ async def cancel_thread_stream(
     #    끝까지 돌고 '그 다음'에 에이전트가 멈춘다(추가 LLM 호출/재시도 없이 종료).
     try:
         import httpx
-        from hermes_bridge.hermes_agent import HERMES_API_URL, _headers
+        from hermes_bridge.hermes_session_agent import HERMES_API_URL, _headers
         async with httpx.AsyncClient(timeout=5.0) as _c:
             r = await _c.post(f"{HERMES_API_URL}/v1/runs/{thread_id}/stop", headers=_headers())
             print(f"[cancel] gateway stop {thread_id} -> {r.status_code}", flush=True)

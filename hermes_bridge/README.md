@@ -29,7 +29,6 @@ React ──/api/threads/{id}/messages/stream──▶ FastAPI(app_server, :8001
 | 파일 | 상태 | 역할 |
 |---|---|---|
 | `hermes_session_agent.py` | **라이브** | app_server 가 쓰는 엔진. 세션 엔드포인트 SSE 파싱, coarse+fine 병합, 도메인 프롬프트. |
-| `hermes_agent.py` | **라이브(공용)** | `_done`/`_headers`/스테이지 표 등 세션 쪽이 import 하는 공용 헬퍼. 구 `/v1/runs` 경로도 여기 있다. |
 | `fine_progress.py` | **라이브** | SQL 세부진행 수신 엔드포인트(`/internal/hermes/progress`) + 답변 카드 아티팩트 레지스트리. |
 | `gateway_proxy.py` | 디버그 전용 | 게이트웨이 단독 curl 점검용(`/hermes/ask` 등). **app_server 에 마운트 안 됨.** |
 | `README_gateway.md` | 참고 | Run API 원본 계약 실측 기록 + PowerShell 인코딩 트러블슈팅. |

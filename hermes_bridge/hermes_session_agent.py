@@ -42,19 +42,95 @@ from typing import AsyncGenerator, Optional
 
 import httpx
 
-# hermes_agent 의 검증된 헬퍼/상수 재사용(중복 정의 방지).
-from hermes_bridge.hermes_agent import (
-    HERMES_API_URL,
-    HERMES_API_KEY,
-    _TOOL_STAGE,
-    _DEFAULT_TOOL_STAGE,
-    _ANALYZE_STAGE,
-    _REASON_STAGE,
-    _KOREAN_RESPONSE_INSTRUCTION,
-    _headers,
-    _done,
-    _dedup_reasoning,
-)
+HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
+HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
+
+# 401 디버깅용 — 값은 절대 안 남기고 길이/앞자리만. uvicorn 이 실제로 이 프로세스에서
+# 어떤 키를 물고 있는지(파일 내용이 아니라 "지금 메모리에 로드된 값")를 기동 로그로 즉시 확인.
+if HERMES_API_KEY:
+    print(f"[hermes] HERMES_API_URL={HERMES_API_URL}  "
+          f"HERMES_API_KEY len={len(HERMES_API_KEY)} prefix={HERMES_API_KEY[:4]!r}", flush=True)
+else:
+    print("[hermes] WARNING: HERMES_API_KEY / API_SERVER_KEY 가 비어 있습니다 "
+          "(.env 를 못 찾았거나 로드 전에 import 된 상태일 수 있음)", flush=True)
+
+
+def _headers() -> dict:
+    return {"Authorization": f"Bearer {HERMES_API_KEY}", "Content-Type": "application/json"}
+
+
+# Hermes 툴 이름 → (material-symbol 아이콘, 한글 라벨).
+# MCP 툴은 게이트웨이가 mcp__qai__ 접두사를 붙여 보내므로 두 이름을 모두 매핑한다
+# (플러그인에 남아 있는 툴은 접두사 없이 온다).
+_TOOL_STAGE = {
+    "query_quality_data":       ("database",             "데이터 조회 중"),
+    "analyze_result":           ("query_stats",          "결과 분석 중"),
+    "get_lot_info":             ("inventory_2",          "LOT 이력 조회 중"),
+    "cpk_ppk_calculation":      ("rule",                 "공정능력(Cpk/Ppk) 계산 중"),
+    "spc_grade_item":           ("tune",                 "SPC 등급 조회 중"),
+    "spc_integrated_setting":   ("tune",                 "SPC 설정 조회 중"),
+    "audit_alarm":              ("notifications_active", "알람 이력 조회 중"),
+    "search_quality_documents": ("auto_stories",         "문서 검색 중"),
+    "qai_calculator":           ("calculate",            "계산 중"),
+}
+_TOOL_STAGE.update({f"mcp__qai__{k}": v for k, v in list(_TOOL_STAGE.items())})
+_DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
+_ANALYZE_STAGE = ("psychology", "질문 분석 중")
+
+# AGENTS.md 로드 여부나 Tool 결과 언어와 무관하게 최종 사용자 응답을 한국어로 고정한다.
+_KOREAN_RESPONSE_INSTRUCTION = """[필수 응답 언어 지침]
+최종 답변과 Tool 결과의 해석·요약은 반드시 자연스러운 한국어로 작성한다.
+Tool 결과, 문서 원문, 오류 메시지 또는 이전 답변이 영어여도 설명과 결론은 한국어로 작성한다.
+SQL, 코드, 컬럼명, LOT ID, 고유명사 등 원문 유지가 필요한 식별자만 그대로 둔다.
+영어로 사고 과정이나 답변을 이어 쓰지 않는다."""
+
+
+def _done(answer: str, *, label: str, detail: str, model: Optional[str],
+          last_node: Optional[str], usage: Optional[dict] = None,
+          reasoning: Optional[list] = None, artifacts: Optional[list] = None) -> dict:
+    """프론트가 받는 최종 이벤트를 만든다(턴당 1회)."""
+    # detail 은 상태줄(AssistantStatus)에 그대로 뜨는 **짧은 문구**다. 답변 본문을 넣으면
+    # 안 된다(답변은 message.content / insights 로 렌더된다). 안전하게 한 줄·길이 제한.
+    detail_line = (detail or "").splitlines()[0][:80] if detail else ""
+    payload = {"status": {"label": label, "detail": detail_line, "model": model or "gpt-oss"}}
+    if usage:
+        payload["usage"] = usage
+    # 추론 누적본을 payload 에 실으면 app_server 가 메시지에 그대로 저장한다
+    # → 새로고침/재접속 후에도 '추론 과정' 패널이 남는다(영속).
+    if reasoning:
+        payload["reasoning"] = reasoning
+    # 답변은 **항상** insights 로 싣는다 → 기존 InsightCard(마크다운 카드)에 담긴다.
+    # (insights 가 있으면 프론트가 answer-group 카드를 렌더 → 인사말/일반답변도 카드로 뜸)
+    if answer:
+        payload["insights"] = [answer]
+    # 툴이 되쏜 카드 재료 — **배열**로 싣는다(질문 1개 → 툴 여러 개 → 카드 여러 장).
+    # 각 원소: {"id"(8자리 핸들), "sql", "result_id", "tabs", "keywords", "title", "rows"}
+    # 순서 = 툴 호출 순서 = 화면 카드 순서.
+    # (예전엔 payload 최상위에 sql/result_id 를 하나씩 얹어 두 번째 툴 결과가 첫 번째를
+    #  덮어썼다. 프론트는 옛 메시지도 읽어야 하므로 그 형태를 계속 이해한다 —
+    #  App.jsx 의 normalizeArtifacts 참고.)
+    if artifacts:
+        payload["artifacts"] = artifacts
+    return {"event": "done", "answer": answer, "payload": payload, "last_node": last_node}
+
+
+def _dedup_reasoning(parts: list, answer: str) -> list:
+    """최종 답변과 중복인 '추론' 조각 제거.
+
+    Hermes(conversation_loop)는 reasoning 을 content 가 있는 **모든** assistant 메시지에
+    대해 발화한다 — 최종 답변 텍스트도 500자 컷으로 한 번 더 온다. 그대로 두면 추론
+    패널에 답변이 복제되어 보이므로, 답변의 앞부분과 일치하는 조각은 걷어낸다.
+    """
+    if not parts:
+        return parts
+    a = (answer or "").strip()
+    out = []
+    for p in parts:
+        ps = (p or "").strip()
+        if ps and a and (a.startswith(ps[:400]) or ps.startswith(a[:400])):
+            continue  # 답변 중복분
+        out.append(p)
+    return out
 
 
 # 프론트/앱이 보내는 모델 표기(대소문자·공백 제각각)를 config 의 model_routes alias 로

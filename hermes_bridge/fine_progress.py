@@ -9,7 +9,7 @@
 해법(2계층 진행 UI 중 fine):
     플러그인이 그 큐를 draining 해 이 엔드포인트로 HTTP POST 한다. 상관키는 thread_id
     (= Hermes run 의 session_id = FastAPI 의 thread_id). 여기서 node→(icon,label) 로
-    매핑해 **프로세스-로컬 큐**에 넣으면, hermes_agent.stream_agent 가 coarse(Hermes Run
+    매핑해 **프로세스-로컬 큐**에 넣으면, hermes_session_agent.stream_agent 가 coarse(세션
     SSE)와 병합해 프론트로 흘린다. (coarse=툴 경계, fine=이 채널)
 
 주의: sql_agent_graph 를 분해해 하위 툴로 만들면 각 단계가 Hermes tool.started 로 나와

@@ -111,7 +111,7 @@ async def ask_stream(req: AskRequest):
     """진행 UI 용 — Hermes run 을 만들고 /events SSE 를 프론트로 패스스루한다.
 
     프론트는 이 SSE 로 tool.started/completed·assistant.delta·run.completed 를 받는다.
-    (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_agent.stream_agent 가 담당한다)
+    (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_session_agent.stream_agent 가 담당한다)
     """
     async def gen() -> AsyncGenerator[str, None]:
         async with httpx.AsyncClient(timeout=None) as client:
