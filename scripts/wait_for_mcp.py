@@ -15,7 +15,7 @@ discover_mcp_tools). 그때 app_server(:8001/mcp)가 아직 안 떠 있으면 3�
 ───────────────────────────────────────────────────────────────────────────────
 빈 JSON 을 POST 해서 **404 가 아니면** 라우트가 살아있는 것으로 본다.
 (MCP 규격에 맞지 않는 본문이라 400/406 이 정상 응답이다. 200 을 기대하면 안 된다.)
-QAI_MCP_ENABLED 가 꺼져 있으면 계속 404 이므로 타임아웃 후 실패로 끝난다 —
+app_server 가 아예 못 뜨거나 fastmcp 가 없으면 계속 404 라 타임아웃으로 끝난다 —
 그 경우에도 게이트웨이는 띄워야 하므로 CMD 에서 `|| true` 로 감싸는 것을 권한다.
 """
 
@@ -57,7 +57,7 @@ def main() -> int:
             return 0
         time.sleep(INTERVAL)
     print(f"[wait_for_mcp] 타임아웃({TIMEOUT:.0f}s) — MCP 없이 진행합니다. "
-          f"(QAI_MCP_ENABLED 가 꺼져 있거나 app_server 기동 실패일 수 있음)", flush=True)
+          f"(app_server 기동 실패이거나 fastmcp 미설치일 수 있음)", flush=True)
     return 1
 
 

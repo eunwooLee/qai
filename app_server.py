@@ -197,34 +197,32 @@ async def _diag_monitor() -> None:
             count = 0
 
 
-# ── MCP 서버 (표준 툴 프로토콜) — 옵트인 ──────────────────────────────────────
-# 기존 Hermes 네이티브 플러그인(.hermes/plugins/quality_plugin)을 업계 표준인 MCP 로
-# 옮기는 중간 단계. QAI_MCP_ENABLED=1 일 때만 켜지므로 기본 배포에는 영향이 없다.
+# ── MCP 서버 (표준 툴 프로토콜) — 항상 켠다 ──────────────────────────────────
+# 품질 툴의 정식 경로다(예전 Hermes 네이티브 플러그인 경로를 대체). 이관이 끝나
+# 게이트웨이가 이 엔드포인트에 의존하므로 토글을 두지 않는다 — env 하나 빠뜨리면
+# 게이트웨이가 기동 시 접속에 실패하고 그대로 "parking" 되어 툴이 통째로 사라진다
+# (자동 재접속 없음). 켜고 끄는 실수를 만들 여지 자체를 없앤다.
+#
 # 여기(app_server) 안에 마운트하는 이유: 프로세스를 늘리지 않고 qai 모듈을 그대로
 # import 할 수 있고(게이트웨이 쪽 sys.path 해킹 불필요), 대형 SQL 결과의 RAM 도
 # 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
-_MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
 _mcp_server = None
-if not _MCP_ENABLED:
-    # 이 줄이 안 보이면 로그를 놓친 것이고, 보이면 env 가 안 들어온 것 → /mcp 는 404 가 된다.
-    print(f"[MCP] 비활성 (QAI_MCP_ENABLED={os.getenv('QAI_MCP_ENABLED')!r}) — "
-          f"/mcp 라우트 없음. 켜려면 QAI_MCP_ENABLED=1 로 재기동.", flush=True)
-if _MCP_ENABLED:
-    try:
-        import mcp_server as _mcp_pkg
-        if not hasattr(_mcp_pkg, "build_server"):
-            # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
-            # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
-            print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
-                  flush=True)
-            print(f"[MCP] 그 모듈이 가진 이름: "
-                  f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
-            raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
-        _mcp_server = _mcp_pkg.build_server()
-        if _mcp_server is None:
-            print("[MCP] fastmcp 미설치 — 비활성 (pip install fastmcp)", flush=True)
-    except Exception as _e:
-        print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
+try:
+    import mcp_server as _mcp_pkg
+    if not hasattr(_mcp_pkg, "build_server"):
+        # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
+        # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
+        print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
+              flush=True)
+        print(f"[MCP] 그 모듈이 가진 이름: "
+              f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
+        raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
+    _mcp_server = _mcp_pkg.build_server()
+    if _mcp_server is None:
+        print("[MCP] ⚠️ fastmcp 미설치 — 품질 툴이 전부 비활성된다 "
+              "(pip install fastmcp)", flush=True)
+except Exception as _e:
+    print(f"[MCP] ⚠️ 초기화 실패 — 품질 툴이 전부 비활성된다: {_e!r}", flush=True)
 
 
 @_contextlib.asynccontextmanager
@@ -281,7 +279,11 @@ if _mcp_server is not None:
         print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
               flush=True)
     else:
-        print("[MCP] 라우트 등록 실패 — /mcp 는 404 가 된다.", flush=True)
+        print("[MCP] ⚠️ 라우트 등록 실패 — /mcp 는 404, 게이트웨이가 툴을 못 찾는다.",
+              flush=True)
+else:
+    print("[MCP] ⚠️ 서버 없음 — /mcp 라우트 없음. 게이트웨이는 기동 시 한 번만 접속을 "
+          "시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.", flush=True)
 
 load_dotenv()
 

@@ -106,7 +106,7 @@ platform_toolsets:
 # 서버는 app_server(FastAPI, :8001) 안에 마운트돼 있다 → 툴이 qai 프로세스에서 실행되므로
 # 게이트웨이의 sys.path 해킹이 필요없고, 대형 SQL 결과의 RAM 도 그쪽에서 잡힌다.
 #
-# 켜는 법: app_server 를 QAI_MCP_ENABLED=1 로 기동 (기동 로그에 "[MCP] 활성" 확인)
+# MCP 는 app_server 에서 **항상** 켜진다(토글 없음). 기동 로그의 "[MCP] 라우트 등록됨" 확인.
 # 툴 이름: Hermes 가 mcp__<서버명>__<툴명> 으로 등록 → 예) mcp__qai__qai_calculator
 #         (플러그인의 qai_calculator 와 이름이 달라 충돌하지 않는다)
 mcp_servers:

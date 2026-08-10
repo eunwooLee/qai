@@ -7,7 +7,7 @@
 전제
 ────────────────────────────────────────────────────────────────────────────
 1) app_server 를 MCP 켜서 기동
-     (windows) $env:QAI_MCP_ENABLED="1"; python -m uvicorn app_server:app --port 8001
+     python -m uvicorn app_server:app --port 8001   (MCP 는 항상 켜진다)
    → 기동 로그에 "[MCP] 활성 — POST /mcp"
 2) .hermes/config.yaml 에 mcp_servers.qai + platform_toolsets.api_server 의 mcp-qai
    가 들어간 상태로 **게이트웨이 재시작**
