@@ -38,6 +38,14 @@ from ..._shared import resolve_ref
 # 에이전트 컨텍스트를 지키기 위한 상한. 요청이 이보다 커도 여기서 잘린다.
 _MAX_SAMPLE_ROWS = 100
 
+# LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다(아래 함수 docstring 은 개발자용).
+_DESCRIPTION = (
+    "이미 조회한 결과 표를 열어 컬럼·행수·기초통계·샘플 행을 돌려준다. "
+    '"방금 결과에서 상위 N개는?", "이 표 요약해줘" 같은 후속 질문에 쓴다. '
+    "이미 조회한 데이터를 다시 들여다보는 것이므로, 같은 데이터를 또 물으면 "
+    "query_quality_data 로 재조회하지 말고 이 툴을 쓴다(빠르고 DB 부하가 없다)."
+)
+
 
 def _available(thread_id: Optional[str]) -> list[dict]:
     """이번 턴에 만들어진 결과 목록(ref/title/rows). 실패해도 빈 목록."""
@@ -91,53 +99,60 @@ def _profile_tabs(result_id: str, tab: int, max_rows: int) -> dict:
     return out
 
 
+async def analyze_result(
+    ref: Annotated[
+        str, Field(description="분석할 결과의 손잡이. 앞선 조회 툴이 돌려준 "
+                               "`ref` 값(8자리)을 그대로 넣는다. "
+                               "전체 result_id 를 넣어도 된다."),
+    ],
+    thread_id: Annotated[
+        Optional[str],
+        Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다."),
+    ] = None,
+    tab: Annotated[
+        int, Field(description="여러 표가 있을 때 볼 표의 인덱스(0부터). 기본 0."),
+    ] = 0,
+    max_rows: Annotated[
+        int, Field(description=f"돌려받을 샘플 행 수(최대 {_MAX_SAMPLE_ROWS}). 기본 30."),
+    ] = 30,
+) -> str:
+    """resolve_ref 로 파일을 찾아 _profile_tabs 로 유한한 요약을 만든다.
+
+    모듈 레벨 함수라 다른 툴이 그대로 import 해 부를 수 있다(반환은 JSON 문자열이므로
+    받는 쪽에서 json.loads 한 번). 그때 _cancel.cancellable 로 다시 감싸지 말 것 —
+    바깥 툴이 이미 감싸져 있어 정지 신호가 안쪽 await 까지 전달된다.
+    """
+    import asyncio
+
+    result_id = resolve_ref(ref)
+    if not result_id:
+        return json.dumps({
+            "error": f"'{ref}' 에 해당하는 결과를 찾을 수 없습니다.",
+            "available": _available(thread_id),
+            "hint": "조회 툴이 돌려준 ref 값을 그대로 넣으세요.",
+        }, ensure_ascii=False)
+
+    max_rows = max(1, min(int(max_rows or 30), _MAX_SAMPLE_ROWS))
+    try:
+        # 결과 파일이 클 수 있다(대형 쿼리 실측 ≈0.57GB) — 이벤트 루프를 막지 않는다.
+        out = await asyncio.to_thread(_profile_tabs, result_id, int(tab or 0), max_rows)
+    except FileNotFoundError:
+        return json.dumps({
+            "error": f"결과 파일이 없습니다(삭제되었을 수 있음): {result_id}",
+            "available": _available(thread_id),
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"error": str(e), "result_id": result_id}, ensure_ascii=False)
+
+    out["ref"] = ref
+    out["thread_id"] = thread_id
+    return json.dumps(out, ensure_ascii=False, default=str)
+
+
 def register(server) -> None:
-    @server.tool(tags={"result", "quality"})
-    @_cancel.cancellable
-    async def analyze_result(
-        ref: Annotated[
-            str, Field(description="분석할 결과의 손잡이. 앞선 조회 툴이 돌려준 "
-                                   "`ref` 값(8자리)을 그대로 넣는다. "
-                                   "전체 result_id 를 넣어도 된다."),
-        ],
-        thread_id: Annotated[
-            Optional[str],
-            Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다."),
-        ] = None,
-        tab: Annotated[
-            int, Field(description="여러 표가 있을 때 볼 표의 인덱스(0부터). 기본 0."),
-        ] = 0,
-        max_rows: Annotated[
-            int, Field(description=f"돌려받을 샘플 행 수(최대 {_MAX_SAMPLE_ROWS}). 기본 30."),
-        ] = 30,
-    ) -> str:
-        """이미 조회한 결과 표를 열어 컬럼·행수·기초통계·샘플 행을 돌려준다.
-
-        "방금 결과에서 상위 N개는?", "이 표 요약해줘" 같은 후속 질문에 쓴다.
-        새로 조회하지 않으므로 빠르고, DB 부하도 없다.
-        """
-        import asyncio
-
-        result_id = resolve_ref(ref)
-        if not result_id:
-            return json.dumps({
-                "error": f"'{ref}' 에 해당하는 결과를 찾을 수 없습니다.",
-                "available": _available(thread_id),
-                "hint": "조회 툴이 돌려준 ref 값을 그대로 넣으세요.",
-            }, ensure_ascii=False)
-
-        max_rows = max(1, min(int(max_rows or 30), _MAX_SAMPLE_ROWS))
-        try:
-            # 결과 파일이 클 수 있다(대형 쿼리 실측 ≈0.57GB) — 이벤트 루프를 막지 않는다.
-            out = await asyncio.to_thread(_profile_tabs, result_id, int(tab or 0), max_rows)
-        except FileNotFoundError:
-            return json.dumps({
-                "error": f"결과 파일이 없습니다(삭제되었을 수 있음): {result_id}",
-                "available": _available(thread_id),
-            }, ensure_ascii=False)
-        except Exception as e:
-            return json.dumps({"error": str(e), "result_id": result_id}, ensure_ascii=False)
-
-        out["ref"] = ref
-        out["thread_id"] = thread_id
-        return json.dumps(out, ensure_ascii=False, default=str)
+    server.tool(
+        _cancel.cancellable(analyze_result),
+        name="analyze_result",
+        tags={"result", "quality"},
+        description=_DESCRIPTION,
+    )

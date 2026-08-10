@@ -17,6 +17,34 @@
 그 함수만 있으면 되므로, 툴이 하나일 땐 모듈로 두다가 커지면 폴더로 승격하면 된다
 (예: common.py → common/{calculator,analyze_result}.py).
 
+툴 작성 규약 — 함수는 **모듈 레벨**, 등록은 파일 맨 아래
+───────────────────────────────────────────────────────────────────────────────
+    _DESCRIPTION = "..."                      # LLM 이 읽는다(툴 선택 근거)
+
+    async def my_tool(arg: Annotated[...]) -> str:
+        \"\"\"개발자용 구현 메모.\"\"\"
+        ...
+
+    def register(server) -> None:
+        server.tool(_cancel.cancellable(my_tool), name="my_tool",
+                    tags={...}, description=_DESCRIPTION)
+
+`@server.tool` 데코레이터를 쓰지 않는 이유는 하나다 — 그 데코레이터는 server 인스턴스가
+필요하고, server 는 register() 안에만 있으므로 **툴 함수가 register() 안에 갇힌다.**
+그러면 모듈 밖에서 import 할 수 없어 두 가지가 막힌다:
+
+  · 툴 → 툴 호출. 예를 들어 lot 툴이 common 의 analyze_result 를 부르려면 함수 참조가
+    필요한데, 중첩돼 있으면 얻을 방법이 없다(로직을 밖으로 빼고 툴은 껍데기로 두는
+    우회책은 시그니처가 두 곳에 생겨 스키마가 어긋난다 — 옛 schemas.py 문제의 재발).
+  · 유닛테스트. 서버를 흉내 내 데코레이터를 가로채야 했다.
+
+부수적으로 description 이 docstring 에서 분리돼, docstring 을 개발자용으로 쓸 수 있다
+(같은 자리에 LLM 과 개발자 두 독자가 겹치지 않는다).
+
+⚠️ 툴 → 툴 호출 시 안쪽 함수를 _cancel.cancellable 로 다시 감싸지 말 것.
+   바깥 툴이 이미 감싸져 있어 정지 신호가 안쪽 await 까지 전달된다.
+   반환은 JSON 문자열이므로 받는 쪽에서 json.loads 한 번 하면 된다.
+
 툴 이름에 네임스페이스를 붙이지 않는 이유
 ───────────────────────────────────────────────────────────────────────────────
 fastmcp 의 `mount(sub, namespace="sql")` 를 쓰면 툴 이름이 `sql_query_quality_data`

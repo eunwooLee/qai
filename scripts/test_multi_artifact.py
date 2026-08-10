@@ -115,18 +115,8 @@ async def test_artifact_slots() -> None:
 async def test_analyze_result(rid: str, ref: str) -> None:
     print("\n[4] analyze_result")
 
-    captured = {}
-
-    class _FakeServer:
-        def tool(self, **kw):
-            def deco(fn):
-                captured[fn.__name__] = fn
-                return fn
-            return deco
-
-    from mcp_server.tools.common import analyze_result as result_mod
-    result_mod.register(_FakeServer())
-    analyze = captured["analyze_result"]
+    # 툴 함수가 모듈 레벨이라 그냥 import 해서 부른다(서버를 흉내 낼 필요가 없다).
+    from mcp_server.tools.common.analyze_result import analyze_result as analyze
 
     out = json.loads(await analyze(ref=ref, thread_id="t_an"))
     check("결과를 찾음", out.get("result_id") == rid, str(out.get("error")))
