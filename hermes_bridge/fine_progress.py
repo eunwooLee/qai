@@ -112,6 +112,11 @@ SQL_NODE_LABELS: Dict[str, tuple] = {
     "executor":           ("play_circle",  "빅데이터쿼리 실행 중"),
     "result_evaluator":   ("fact_check",   "결과 평가 중"),
     "concluder":          ("summarize",    "결과 정리 중"),
+    # E-SPEC 도메인. SQL 그래프의 노드는 아니지만 진행표시 채널이 같아 표를 공유한다
+    # (여기 없으면 _DEFAULT_STAGE 로 떨어져 단계가 전부 "데이터 조회 중" 으로 보인다).
+    "espec_login":        ("key",          "E-SPEC 로그인 중"),
+    "espec_line_scan":    ("search",       "라인 탐색 중"),
+    "espec_fetch":        ("database",     "공정흐름도 조회 중"),
 }
 _DEFAULT_STAGE = ("database", "데이터 조회 중")
 
