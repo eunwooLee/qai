@@ -148,18 +148,40 @@ async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> Non
         pass
 
 
-async def relay_progress(thread_id: str, queue, stop_event) -> None:
-    """sql_agent_graph 의 진행 큐를 draining 해 fine 큐로 옮긴다.
+async def post_stage(thread_id: str, node: str) -> None:
+    """진행 단계 하나를 화면에 띄운다 — 단계를 아는 쪽이 직접 부르는 경우.
 
-    큐에 None(센티넬)이 오거나 stop_event 가 서면 종료한다.
+    **툴 자신이 단계를 알고 있으면 이걸 쓴다**(예: espec 의 로그인→탐색→조회).
+    큐는 필요 없다 — 큐가 필요한 건 아래 relay_progress 의 경우처럼 진행상황을
+    만드는 쪽이 thread_id 를 모를 때뿐이다.
+
     노드명 → (아이콘, 라벨) 매핑은 수신부의 표를 그대로 쓴다(화면 표기 일관성).
+    post_artifact 와 마찬가지로 실제 await 는 없지만 async 로 둔다 — 호출부에서
+    같은 채널로 나가는 두 함수가 같은 모양이면 읽기 쉽다.
     """
-    import asyncio
-    if not thread_id:
+    if not thread_id or not node:
         return
     try:
         fp = _sink()
+        icon, label = fp.SQL_NODE_LABELS.get(node, fp._DEFAULT_STAGE)
+        fp.get_fine_queue(thread_id).put_nowait({
+            "event": "stage", "node": node, "icon": icon, "label": label, "fine": True,
+        })
     except Exception:
+        pass
+
+
+async def relay_progress(thread_id: str, queue, stop_event) -> None:
+    """sql_agent_graph 의 진행 큐를 draining 해 fine 큐로 옮긴다.
+
+    **큐를 거치는 이유** — 진행상황을 내는 곳(그래프 노드)은 thread_id 도 수신부도
+    모르고 progress_key 만 안다. 일부는 워커 스레드에서 돌기도 한다. 그 경계를 넘기는
+    이음매가 큐다. 툴이 스스로 단계를 아는 경우엔 이 우회로가 필요 없다 → post_stage.
+
+    큐에 None(센티넬)이 오거나 stop_event 가 서면 종료한다.
+    """
+    import asyncio
+    if not thread_id:
         return
     try:
         while True:
@@ -172,15 +194,7 @@ async def relay_progress(thread_id: str, queue, stop_event) -> None:
             if item is None:          # _close_progress_queue 센티넬
                 break
             node = item.get("node") if isinstance(item, dict) else None
-            if not node:
-                continue
-            try:
-                icon, label = fp.SQL_NODE_LABELS.get(node, fp._DEFAULT_STAGE)
-                fp.get_fine_queue(thread_id).put_nowait({
-                    "event": "stage", "node": node,
-                    "icon": icon, "label": label, "fine": True,
-                })
-            except Exception:
-                pass
+            if node:
+                await post_stage(thread_id, node)
     except Exception:
         pass

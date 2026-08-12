@@ -23,13 +23,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import uuid
 from typing import Annotated, Optional
 
 from pydantic import Field
 
 from ... import _cancel
-from ..._shared import has_table, make_ref, post_artifact, relay_progress
+from ..._shared import has_table, make_ref, post_artifact, post_stage
 from ._espec_utils import (
     convert_line_code_to_nm,
     get_process_flow_data,
@@ -100,8 +99,9 @@ async def espec_process_flow_pro_id(
 ) -> str:
     """E-SPEC 공정흐름도를 조회해 저장하고 카드 재료를 되쏜다.
 
-    실행마다 두 키를 쓴다 — execution_key(진행상황 큐 격리, 내부용)와
-    ref(화면 슬롯 키 겸 에이전트 손잡이, result_id 에서 유도).
+    진행 단계는 post_stage 로 직접 띄운다. SQL 툴처럼 진행 큐를 두지 않는 이유는
+    단계를 아는 쪽(이 함수)이 thread_id 도 쥐고 있어서다 — 큐는 그 둘이 떨어져
+    있을 때 필요한 이음매다(_shared.relay_progress 참고).
 
     모듈 레벨 함수라 다른 툴이 import 해 부를 수 있다(반환은 JSON 문자열).
     그때 _cancel.cancellable 로 다시 감싸지 말 것 — 바깥 툴이 이미 감싸져 있다.
@@ -116,33 +116,12 @@ async def espec_process_flow_pro_id(
                      "넣어 이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
         }, ensure_ascii=False)
 
-    # 진행상황 큐는 실행별(execution_key), 화면 전달은 대화별(thread_id).
-    # 같은 대화에서 이 툴이 두 번 병렬로 돌아도 진행 표시가 섞이지 않는다.
-    execution_key = f"{thread_id}__{uuid.uuid4().hex[:8]}"
-    queue = stop_event = drainer = None
     try:
-        from sql_agent_graph import get_progress_queue
-        queue = get_progress_queue(execution_key)
-        stop_event = asyncio.Event()
-        drainer = asyncio.create_task(relay_progress(thread_id, queue, stop_event))
-    except Exception:
-        queue = stop_event = drainer = None   # 진행표시 없이도 조회는 계속한다
-
-    def stage(node: str) -> None:
-        """단계 표시. 라벨은 fine_progress.SQL_NODE_LABELS 에서 찾는다."""
-        if queue is None:
-            return
-        try:
-            queue.put_nowait({"node": node})   # 이벤트루프 스레드에서만 호출할 것
-        except Exception:
-            pass
-
-    try:
-        stage("espec_login")
+        await post_stage(thread_id, "espec_login")
         token, domain_url = await asyncio.to_thread(get_token, "prod")
 
         if line_id:
-            stage("espec_fetch")
+            await post_stage(thread_id, "espec_fetch")
             df = await asyncio.to_thread(
                 get_process_flow_data, token, domain_url, line_id, prcgroup,
                 object="pro_id",
@@ -151,7 +130,7 @@ async def espec_process_flow_pro_id(
             # 자동 탐색 — 본 조회와 **같은 조건**으로 두드리고, 나온 결과를 그대로 쓴다
             # (원본은 object 없이 존재만 확인하고 다시 조회해서, 탐색은 성공했는데
             #  본 조회가 0행이 되는 경우가 있었고 API 도 두 번 맞았다).
-            stage("espec_line_scan")
+            await post_stage(thread_id, "espec_line_scan")
             df = None
             for candidate in _LINE_CANDIDATES:
                 probe = await asyncio.to_thread(
@@ -178,21 +157,6 @@ async def espec_process_flow_pro_id(
     except Exception as e:
         return json.dumps({"error": str(e), "prcgroup": prcgroup, "line_id": line_id},
                           ensure_ascii=False)
-    finally:
-        # 정지로 취소돼도 이 정리는 돌아야 진행표시 중계와 큐가 새지 않는다.
-        if stop_event is not None:
-            stop_event.set()
-        if drainer is not None:
-            try:
-                await asyncio.wait_for(drainer, timeout=2)
-            except Exception:
-                drainer.cancel()
-        if queue is not None:
-            try:
-                from sql_agent_graph import _close_progress_queue
-                _close_progress_queue(execution_key)   # 안 하면 큐가 레지스트리에 쌓인다
-            except Exception:
-                pass
 
     # ── 저장 · 카드 · 반환 ──────────────────────────────────────────────────
     title = f"{prcgroup} 공정흐름도"
