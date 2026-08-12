@@ -101,7 +101,7 @@ function Invoke-Probe($headers, $label) {
         $preview = $r.Content
         if ($preview.Length -gt 300) { $preview = $preview.Substring(0, 300) + "..." }
         Write-Host "       $preview" -ForegroundColor DarkGray
-        return [int]$r.StatusCode
+        return [pscustomobject]@{ Code = [int]$r.StatusCode; Body = $r.Content }
     } catch {
         # 401/403 은 예외로 던져진다. 본문(게이트웨이 메시지)이 진단의 핵심이라 꺼내 읽는다.
         # PS7 은 ErrorDetails.Message 에, PS5.1 은 응답 스트림에 들어 있다.
@@ -118,45 +118,62 @@ function Invoke-Probe($headers, $label) {
         }
         Write-Bad "HTTP $code"
         Write-Host "       $text" -ForegroundColor DarkGray
-        return $code
+        return [pscustomobject]@{ Code = $code; Body = $text }
     }
 }
 
 Write-Head "[4] $uri"
 
+# Accept 는 업스트림(모델 서버)이 필수로 요구한다 — 빼면 인증과 무관하게 HTTP 422
+# ("loc":["header","Accept"])가 떨어져 인증 판정이 흐려진다. OpenAI SDK 는 이 헤더를
+# 자동으로 붙이기 때문에 hermes 경로에서는 드러나지 않고, 손으로 부를 때만 걸린다.
+# 두 호출 모두에 넣어 **차이가 인증 헤더 하나뿐**이 되게 한다(대조군의 의미).
+$common = @{ "Accept" = "application/json" }
+
 # ④-A 대조군 — 인증 헤더를 **일부러 빼고** 보낸다.
 #     "헤더가 없을 때 이 게이트웨이가 정확히 뭐라고 하는지"를 눈으로 확인하기 위한 것.
 #     hermes 로그의 메시지가 이것과 똑같다면 = hermes 도 헤더를 안 보내고 있다는 뜻.
-$null = Invoke-Probe @{} "대조군: 인증 헤더 없이"
+#     (실측: 401 {"message":"No API key found in request"})
+$plain = Invoke-Probe $common "대조군: 인증 헤더 없이"
 
 # ④-B 본 검사 — .env 값으로 헤더를 실어 보낸다.
 # [string] 캐스팅은 필수 — 값이 $null 이면 헤더 추가 단계에서 예외가 나고,
 # "빈 값으로 보냈을 때 게이트웨이가 뭐라 하는지"를 못 보게 된다(그게 알고 싶은 것인데).
-$authed = @{
-    "x-dep-ticket"     = [string]$vals["CREDENTIAL_KEY"]
-    "Send-System-Name" = [string]$vals["SEND_SYSTEM_NAME"]
-    "User-Id"          = [string]$vals["USER_ID"]
-    "User-Type"        = [string]$vals["USER_ID"]
-}
-$code = Invoke-Probe $authed "본 검사: x-dep-ticket 실어서"
+$authed = $common.Clone()
+$authed["x-dep-ticket"]     = [string]$vals["CREDENTIAL_KEY"]
+$authed["Send-System-Name"] = [string]$vals["SEND_SYSTEM_NAME"]
+$authed["User-Id"]          = [string]$vals["USER_ID"]
+$authed["User-Type"]        = [string]$vals["USER_ID"]
+$probe = Invoke-Probe $authed "본 검사: x-dep-ticket 실어서"
+$code  = $probe.Code
 
 # ── 5) 판정 ─────────────────────────────────────────────────────────────────
 Write-Head "[5] 판정"
-if ($code -eq 200) {
-    Write-Ok "티켓은 정상이다. 직접 호출은 되는데 hermes 만 401 이라면,"
-    Write-Host "       hermes 가 config.yaml 의 extra_headers 를 안 싣고 있는 것이다." -ForegroundColor Gray
-    Write-Host "       → hermes 로그에 'unknown config keys ignored: extra_headers' 가 뜨는지 확인." -ForegroundColor Gray
-    Write-Host "       → 뜬다면 hermes 버전 문제다(우리 검증 기준은 0.18.2)." -ForegroundColor Gray
-} elseif ($code -eq 401 -or $code -eq 403) {
-    Write-Bad "헤더를 실어도 거부당했다 — 값 자체의 문제다."
-    Write-Host "       위 [4] 두 응답의 메시지를 비교할 것:" -ForegroundColor Gray
-    Write-Host "        · 대조군과 메시지가 같다  → 헤더가 비었다(= CREDENTIAL_KEY 미설정)" -ForegroundColor Gray
-    Write-Host "        · 메시지가 다르다         → 헤더는 갔는데 티켓이 무효/권한 없음" -ForegroundColor Gray
-} elseif ($code -eq -1) {
+if ($code -eq -1) {
     Write-Bad "응답 자체를 못 받았다 — 네트워크/프록시/VPN 을 볼 것."
     Write-Host "       사내망 직결이어야 한다. 프록시가 잡혀 있으면:" -ForegroundColor Gray
     Write-Host '        $env:NO_PROXY = "apigw.samsungds.net"' -ForegroundColor Gray
+} elseif ($code -eq 401 -or $code -eq 403) {
+    # 인증 계층에서 막혔다. 대조군과 **메시지가 같은지**가 갈림길이다 —
+    # 같으면 헤더가 아예 안 갔다는 뜻이고(값이 빈 것), 다르면 값이 거부된 것이다.
+    Write-Bad "헤더를 실어도 인증에서 막혔다."
+    if ($plain.Body -and $probe.Body -and ($plain.Body.Trim() -eq $probe.Body.Trim())) {
+        Write-Host "       대조군과 응답이 동일하다 → x-dep-ticket 이 빈 값으로 나갔다." -ForegroundColor Gray
+        Write-Host "       → .hermes\.env 의 CREDENTIAL_KEY 를 채울 것. 티켓 문제가 아니다." -ForegroundColor Gray
+    } else {
+        Write-Host "       대조군과 응답이 다르다 → 헤더는 갔는데 값이 거부됐다." -ForegroundColor Gray
+        Write-Host "       → 티켓이 만료/오타이거나 이 모델에 대한 권한이 없다." -ForegroundColor Gray
+    }
 } else {
-    Write-Warn "HTTP $code — 인증은 통과했을 수 있다. 위 본문을 읽어볼 것."
+    # 200 이든 422 든, 401/403 이 아니면 **인증 계층은 통과**한 것이다.
+    # (422 는 업스트림 모델 서버의 요청 검증 오류 — 인증과 무관하다.)
+    Write-Ok "인증 통과 (HTTP $code). 이 PC 의 티켓은 유효하다."
+    if ($code -ne 200) {
+        Write-Warn "다만 200 은 아니다 — 요청 형식 문제다. 위 본문 참고(인증과 무관)."
+    }
+    Write-Host "       그런데도 hermes 가 401 'No API key found in request' 를 낸다면," -ForegroundColor Gray
+    Write-Host "       hermes 가 config.yaml 의 extra_headers 를 안 싣고 있는 것이다." -ForegroundColor Gray
+    Write-Host "       → hermes 로그에 'unknown config keys ignored: extra_headers' 가 뜨는지 확인." -ForegroundColor Gray
+    Write-Host "       → 뜬다면 hermes 버전 문제다(우리 검증 기준은 0.18.2)." -ForegroundColor Gray
 }
 Write-Host ""
