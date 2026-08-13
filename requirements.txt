@@ -4,6 +4,11 @@
 #    (사내 미러엔 hermes-agent 가 없으므로). 예: pip install /project/hermes-agent
 #  - 설치 시 sudo 를 쓰면 pip 프록시/인덱스 설정이 안 넘어가 사내 미러 연결이 끊긴다
 #    (ConnectionResetError). sudo 없이 설치할 것.
+#  - MCP 는 두 패키지가 **모두** 필요하다(서로 딸려오지 않음):
+#      fastmcp = app_server 가 띄우는 MCP '서버'(우리 툴 노출)
+#      mcp     = Hermes 게이트웨이가 붙는 MCP '클라이언트' SDK.
+#                없으면 게이트웨이가 조용히 스킵한다
+#                ("MCP SDK not available -- skipping MCP tool discovery").
 aiohttp==3.13.3
 aiosqlite==0.22.1
 bcrypt==5.0.0
@@ -18,6 +23,7 @@ httpx==0.28.1
 langchain==1.2.15
 langchain-openai==1.1.10
 langgraph==1.1.6
+mcp==1.29.0
 numpy==2.2.6
 openai==2.24.0
 openpyxl==3.1.5

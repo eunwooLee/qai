@@ -101,11 +101,30 @@ async def _relay_fine_progress(thread_id: str, progress_url: str, queue, stop_ev
         pass
 
 
-async def _post_artifact(thread_id: str, artifact: dict) -> None:
+def _make_ref(result_id=None) -> str:
+    """아티팩트 슬롯 키(8자리 hex). mcp_server._shared.make_ref 와 같은 규칙.
+
+    여기서 4줄 복제하는 이유: 이 플러그인은 **게이트웨이 프로세스**에서 로드되고
+    qai 모듈이 없는 체크아웃에서도 죽지 않아야 한다(파일 상단 설계 원칙).
+    규칙이 바뀌면 _shared.make_ref 와 함께 고칠 것.
+    """
+    import re
+    import uuid
+    if result_id:
+        head = str(result_id).rsplit("_", 1)[-1].split("-", 1)[0].lower()
+        if re.fullmatch(r"[0-9a-f]{8}", head):
+            return head
+    return uuid.uuid4().hex[:8]
+
+
+async def _post_artifact(thread_id: str, artifact: dict, artifact_id: str = None) -> None:
     """답변 카드 재료(result_id/sql/tabs 등)를 FastAPI(fine_progress)로 되쏜다.
 
     게이트웨이 프로세스의 툴 결과를 프론트 payload 로 옮기는 유일한 통로.
     실패는 무시(카드가 안 떠도 본 답변에는 영향 없음). QAI_PROGRESS_URL 미설정이면 조용히 스킵.
+
+    artifact_id = 카드 슬롯 키. **툴 호출 1회 = 카드 1장**이므로 호출마다 하나씩 준다.
+    한 질문에 툴이 여러 번 불려도 뒤 결과가 앞 결과를 덮어쓰지 않는다.
     """
     progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
     if not progress_url or not thread_id or not artifact:
@@ -117,9 +136,12 @@ async def _post_artifact(thread_id: str, artifact: dict) -> None:
         if tok:
             headers["X-Progress-Token"] = tok
         async with httpx.AsyncClient(timeout=3) as client:
-            await client.post(progress_url,
-                              json={"thread_id": thread_id, "artifact": artifact},
-                              headers=headers)
+            await client.post(
+                progress_url,
+                json={"thread_id": thread_id, "artifact": artifact,
+                      "artifact_id": artifact_id or _make_ref(artifact.get("result_id"))},
+                headers=headers,
+            )
     except Exception:
         pass
 

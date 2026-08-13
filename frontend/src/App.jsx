@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -2407,12 +2407,60 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
   );
 }
 
+// ── 아티팩트(결과 카드 재료) ─────────────────────────────────────────────────
+// 질문 하나에 툴이 여러 번 불릴 수 있으므로 답변 1개가 카드 여러 장을 가진다.
+// 서버는 payload.artifacts = [{id, sql, result_id, tabs, title, rows}, ...] 로 보낸다.
+// (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
+
+function hasArtifactContent(a) {
+  return !!(a && (a.sql || a.result_id || a.tabs?.length));
+}
+
+/** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
+ *  DB 에 이미 저장된 답변들이 그 형식이라, 지우면 지난 대화의 카드가 사라진다. */
+function normalizeArtifacts(payload) {
+  if (Array.isArray(payload?.artifacts)) return payload.artifacts.filter(hasArtifactContent);
+  const legacy = {
+    id: "legacy",
+    sql: payload?.sql,
+    result_id: payload?.result_id,
+    tabs: payload?.tabs,
+  };
+  return hasArtifactContent(legacy) ? [legacy] : [];
+}
+
+/** 스트리밍 중 도착한 아티팩트를 id 슬롯에 병합한다(처음 보는 id 면 뒤에 붙인다).
+ *  같은 툴이 여러 번 되쏴도(부분 갱신) 카드가 늘어나지 않고 제자리에서 채워진다.
+ *  removed 표식이 오면 그 슬롯을 걷어낸다 — 에이전트가 잘못된 조회를 다시 한 경우
+ *  (supersedes), 이미 그려진 틀린 표를 사용자가 답으로 읽지 않게 한다. */
+function mergeArtifact(list, incoming) {
+  const cur = Array.isArray(list) ? list : [];
+  if (!incoming) return cur;
+  const key = (a) => a?.id || a?.result_id || "legacy";
+  const id = key(incoming);
+  if (incoming.removed) return cur.filter((a) => key(a) !== id);
+  const i = cur.findIndex((a) => key(a) === id);
+  if (i < 0) return [...cur, { ...incoming, id }];
+  const next = cur.slice();
+  next[i] = { ...next[i], ...incoming, id };
+  return next;
+}
+
+function ArtifactCards({ artifacts, token }) {
+  return (artifacts || []).map((a, i) => (
+    <Fragment key={a.id || a.result_id || i}>
+      <SqlCard sql={a.sql} />
+      <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
+    </Fragment>
+  ));
+}
+
 function AssistantMessage({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
-  const hasTabs = payload.result_id || payload.tabs?.length;
-  const hasGroupContent = payload.sql || hasTabs || payload.insights?.length;
+  const artifacts = normalizeArtifacts(payload);
+  const hasGroupContent = artifacts.length || payload.insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
@@ -2429,8 +2477,7 @@ function AssistantMessage({ message, token }) {
           ) : null}
           {hasGroupContent ? (
             <>
-              <SqlCard sql={payload.sql} />
-              <TablesCard tabs={payload.tabs} resultId={payload.result_id} token={token} />
+              <ArtifactCards artifacts={artifacts} token={token} />
               <InsightCard insights={payload.insights} />
             </>
           ) : null}
@@ -2874,9 +2921,10 @@ export default function App() {
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
           } else if (evt.event === "artifact") {
+            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
             });
           } else if (evt.event === "done") {
             setSession((prev) => ({
@@ -2941,12 +2989,9 @@ export default function App() {
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
   const pendingAnswer = activeStreaming?.answer ?? "";
-  const pendingArtifact = activeStreaming?.artifact ?? null;
-  const hasPendingResult = !!(
-    pendingArtifact?.sql ||
-    pendingArtifact?.result_id ||
-    pendingArtifact?.tabs?.length
-  );
+  // 스트리밍 중 도착한 결과 카드들(툴 호출 순서). 완료되면 done payload 의 artifacts[] 로 대체된다.
+  const pendingArtifacts = activeStreaming?.artifacts ?? null;
+  const hasPendingResult = !!pendingArtifacts?.length;
 
   const applyWorkspace = (data) => {
     setSession((prev) => ({
@@ -3101,9 +3146,10 @@ if (activeThread) {
                           return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
                         });
                       } else if (evt.event === "artifact") {
+                        // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
                         setStreamingByThread((prev) => {
                           const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+                          return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
                         });
                       } else if (evt.event === "done") {
                         // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
@@ -3485,9 +3531,10 @@ const deleteThread = async (threadId) => {
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
           } else if (evt.event === "artifact") {
+            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifact: { ...(cur.artifact || {}), ...(evt.artifact || {}) } } };
+              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
             });
           } else if (evt.event === "done") {
             sawDone = true;
@@ -3870,8 +3917,8 @@ const deleteThread = async (threadId) => {
                 </div>
               ) : null}
               {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}
-              {!pendingReasoning?.length && !pendingAnswer && !pendingArtifact && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
-              {pendingReasoning?.length || pendingAnswer || pendingArtifact ? (
+              {!pendingReasoning?.length && !pendingAnswer && !hasPendingResult && pendingStage ? <PendingMessage stage={pendingStage} /> : null}
+              {pendingReasoning?.length || pendingAnswer || hasPendingResult ? (
                 <article className="assistant-message">
                   {pendingStage ? <PendingMessage stage={pendingStage} /> : null}
                   <div className="answer-group">
@@ -3882,11 +3929,8 @@ const deleteThread = async (threadId) => {
                       <ReasoningPanel parts={pendingReasoning} live />
                     ) : null}
                     {hasPendingResult ? (
-                      // 결과(코드/테이블)를 해석보다 먼저 — SQL 툴 완료 시 이미 준비됨.
-                      <>
-                        <SqlCard sql={pendingArtifact.sql} />
-                        <TablesCard tabs={pendingArtifact.tabs} resultId={pendingArtifact.result_id} token={session.token} />
-                      </>
+                      // 결과(코드/테이블)를 해석보다 먼저 — 툴이 끝나는 순서대로 카드가 쌓인다.
+                      <ArtifactCards artifacts={pendingArtifacts} token={session.token} />
                     ) : null}
                     {pendingAnswer ? (
                       // 해석 스트리밍 중에도 Markdown을 실시간 렌더링한다.

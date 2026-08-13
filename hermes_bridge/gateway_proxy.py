@@ -1,7 +1,7 @@
 """[디버그 전용, app_server 에 미마운트] Hermes gateway 단독 점검용 프록시 라우터.
 
-⚠️ 실제 서비스 경로가 아니다. React 채팅은 hermes_bridge/hermes_agent.py (stream_agent
-드롭인, AGENT_BACKEND=hermes) 를 탄다 — 진행 UI(stage/reasoning)까지 포함하는 정식 경로.
+⚠️ 실제 서비스 경로가 아니다. React 채팅은 hermes_bridge/hermes_session_agent.py (stream_agent
+드롭인) 를 탄다 — 진행 UI(stage/reasoning)까지 포함하는 정식 경로.
 
 이 파일은 그 앞 단계에서 "게이트웨이가 살아있고 인증이 맞는지"만 curl/Postman 등으로
 빠르게 찔러보기 위한 것이다(README_gateway.md 의 "② gateway 단독 테스트" 참고).
@@ -111,7 +111,7 @@ async def ask_stream(req: AskRequest):
     """진행 UI 용 — Hermes run 을 만들고 /events SSE 를 프론트로 패스스루한다.
 
     프론트는 이 SSE 로 tool.started/completed·assistant.delta·run.completed 를 받는다.
-    (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_agent.stream_agent 가 담당한다)
+    (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_session_agent.stream_agent 가 담당한다)
     """
     async def gen() -> AsyncGenerator[str, None]:
         async with httpx.AsyncClient(timeout=None) as client:

@@ -4,8 +4,7 @@
 ────────────────────────────────────────────────────────────────────────────
 1) fastmcp 설치:            pip install fastmcp
 2) app_server 를 MCP 켜서 기동:
-     (linux)   QAI_MCP_ENABLED=1 python -m uvicorn app_server:app --port 8001
-     (windows) $env:QAI_MCP_ENABLED="1"; python -m uvicorn app_server:app --port 8001
+     python -m uvicorn app_server:app --port 8001   (MCP 는 항상 켜진다)
    기동 로그에 "[MCP] 활성 — POST /mcp (streamable http)" 가 떠야 한다.
 
 실행
@@ -81,7 +80,7 @@ async def main() -> int:
     except Exception as e:
         print(f"❌ 실패: {type(e).__name__}: {e}")
         print("\n확인할 것:")
-        print("  · app_server 가 QAI_MCP_ENABLED=1 로 떠 있는가")
+        print("  · app_server(:8001)가 떠 있는가 / 기동 로그에 '[MCP] 라우트 등록됨'")
         print("  · 기동 로그에 '[MCP] 활성' 이 찍혔는가")
         print("  · URL/포트가 맞는가")
         return 1

@@ -38,32 +38,13 @@ from qai_store import (
 )
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
-# ── Agent 백엔드 스왑(가역적) ────────────────────────────────────────────────
-# AGENT_BACKEND=hermes/hermes_session 이면 stream_agent 를 Hermes 게이트웨이 기반
-# 드롭인으로 쓴다. 계약(async generator: stage/done)이 동일하므로 producer/thread저장/
-# reconnect/프론트는 전혀 바뀌지 않는다. 미설정(기본) 시 기존 LangGraph 경로 그대로.
-#
-# ⚠️ import 를 '조건부'로 하는 이유:
-#   langgraph_agent 는 모듈 로드 시점에 router_llm = _get_llm(DEFAULT_MODEL) 을 실행한다.
-#   그래서 Hermes 백엔드를 쓰는데 모델 env 가 하나라도 없으면, 정작 쓰지도 않는 모듈
-#   때문에 app_server 전체가 import 단계에서 죽는다(운영 크래시 실사례).
-#   → Hermes 경로에선 아예 import 하지 않는다. 파일은 그대로 두므로
-#     AGENT_BACKEND=langgraph 로 언제든 되돌릴 수 있다.
-# load_dotenv() 는 이 판정 전에 .env 가 확실히 로드되도록 명시 호출한다(멱등).
+# ── Agent ────────────────────────────────────────────────────────────────────
+# Hermes 세션 엔드포인트가 유일한 경로다. 대화이력은 Hermes SessionDB 가 관리하고
+# (멀티턴 native), 품질 툴은 MCP 서버(아래)로 나간다.
+# stream_agent 는 async generator 로 stage/token/reasoning/artifact/done 을 낸다.
+# load_dotenv() 는 아래 import 들이 env 를 읽기 전에 .env 를 확실히 로드한다(멱등).
 load_dotenv()
-_AGENT_BACKEND = os.getenv("AGENT_BACKEND", "langgraph").lower()
-run_agent = None  # langgraph 백엔드에서만 채워진다(아래 post_message 에서 가드)
-if _AGENT_BACKEND == "hermes":
-    # /v1/runs (stateless) — 대화이력을 매 요청 주입.
-    from hermes_bridge.hermes_agent import stream_agent
-    print("[AGENT_BACKEND] hermes — stream_agent routed to Hermes /v1/runs")
-elif _AGENT_BACKEND == "hermes_session":
-    # 세션-네이티브(A1) — Hermes SessionDB 가 대화이력을 관리(멀티턴 native).
-    from hermes_bridge.hermes_session_agent import stream_agent
-    print("[AGENT_BACKEND] hermes_session — stream_agent routed to Hermes 세션 엔드포인트")
-else:
-    from langgraph_agent import run_agent, stream_agent
-    print("[AGENT_BACKEND] langgraph — 기존 LangGraph 경로")
+from hermes_bridge.hermes_session_agent import stream_agent
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
@@ -197,34 +178,32 @@ async def _diag_monitor() -> None:
             count = 0
 
 
-# ── MCP 서버 (표준 툴 프로토콜) — 옵트인 ──────────────────────────────────────
-# 기존 Hermes 네이티브 플러그인(.hermes/plugins/quality_plugin)을 업계 표준인 MCP 로
-# 옮기는 중간 단계. QAI_MCP_ENABLED=1 일 때만 켜지므로 기본 배포에는 영향이 없다.
+# ── MCP 서버 (표준 툴 프로토콜) — 항상 켠다 ──────────────────────────────────
+# 품질 툴의 정식 경로다(예전 Hermes 네이티브 플러그인 경로를 대체). 이관이 끝나
+# 게이트웨이가 이 엔드포인트에 의존하므로 토글을 두지 않는다 — env 하나 빠뜨리면
+# 게이트웨이가 기동 시 접속에 실패하고 그대로 "parking" 되어 툴이 통째로 사라진다
+# (자동 재접속 없음). 켜고 끄는 실수를 만들 여지 자체를 없앤다.
+#
 # 여기(app_server) 안에 마운트하는 이유: 프로세스를 늘리지 않고 qai 모듈을 그대로
 # import 할 수 있고(게이트웨이 쪽 sys.path 해킹 불필요), 대형 SQL 결과의 RAM 도
 # 게이트웨이가 아니라 이 프로세스에서 잡혀 자원 관리가 명확해진다.
-_MCP_ENABLED = os.getenv("QAI_MCP_ENABLED", "").strip().lower() in ("1", "true", "yes")
 _mcp_server = None
-if not _MCP_ENABLED:
-    # 이 줄이 안 보이면 로그를 놓친 것이고, 보이면 env 가 안 들어온 것 → /mcp 는 404 가 된다.
-    print(f"[MCP] 비활성 (QAI_MCP_ENABLED={os.getenv('QAI_MCP_ENABLED')!r}) — "
-          f"/mcp 라우트 없음. 켜려면 QAI_MCP_ENABLED=1 로 재기동.", flush=True)
-if _MCP_ENABLED:
-    try:
-        import mcp_server as _mcp_pkg
-        if not hasattr(_mcp_pkg, "build_server"):
-            # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
-            # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
-            print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
-                  flush=True)
-            print(f"[MCP] 그 모듈이 가진 이름: "
-                  f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
-            raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
-        _mcp_server = _mcp_pkg.build_server()
-        if _mcp_server is None:
-            print("[MCP] fastmcp 미설치 — 비활성 (pip install fastmcp)", flush=True)
-    except Exception as _e:
-        print(f"[MCP] 초기화 실패(무시): {_e!r}", flush=True)
+try:
+    import mcp_server as _mcp_pkg
+    if not hasattr(_mcp_pkg, "build_server"):
+        # 보통 (1) 최신 코드를 pull 안 했거나 (2) 같은 이름의 다른 모듈이 잡힌 경우.
+        # 어느 파일이 잡혔고 뭐가 들어있는지 찍어야 진단이 된다.
+        print(f"[MCP] build_server 없음 — 잡힌 파일: {getattr(_mcp_pkg, '__file__', '?')}",
+              flush=True)
+        print(f"[MCP] 그 모듈이 가진 이름: "
+              f"{[n for n in dir(_mcp_pkg) if not n.startswith('_')]}", flush=True)
+        raise ImportError("mcp_server.build_server not found (코드 최신인지 확인)")
+    _mcp_server = _mcp_pkg.build_server()
+    if _mcp_server is None:
+        print("[MCP] ⚠️ fastmcp 미설치 — 품질 툴이 전부 비활성된다 "
+              "(pip install fastmcp)", flush=True)
+except Exception as _e:
+    print(f"[MCP] ⚠️ 초기화 실패 — 품질 툴이 전부 비활성된다: {_e!r}", flush=True)
 
 
 @_contextlib.asynccontextmanager
@@ -263,11 +242,10 @@ app.add_middleware(
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
-# Hermes 백엔드(runs/세션)일 때만: SQL 세부 진행(fine) 수신 라우터를 얹는다.
+# SQL 세부 진행(fine) 수신 라우터.
 # (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
-if _AGENT_BACKEND in ("hermes", "hermes_session"):
-    from hermes_bridge.fine_progress import router as _fine_progress_router
-    app.include_router(_fine_progress_router)
+from hermes_bridge.fine_progress import router as _fine_progress_router
+app.include_router(_fine_progress_router)
 
 # MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
@@ -281,7 +259,11 @@ if _mcp_server is not None:
         print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
               flush=True)
     else:
-        print("[MCP] 라우트 등록 실패 — /mcp 는 404 가 된다.", flush=True)
+        print("[MCP] ⚠️ 라우트 등록 실패 — /mcp 는 404, 게이트웨이가 툴을 못 찾는다.",
+              flush=True)
+else:
+    print("[MCP] ⚠️ 서버 없음 — /mcp 라우트 없음. 게이트웨이는 기동 시 한 번만 접속을 "
+          "시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.", flush=True)
 
 load_dotenv()
 
@@ -549,8 +531,8 @@ async def remove_message_pair(
     if not info:
         raise HTTPException(status_code=404, detail="Message pair not found.")
 
-    result_id = info.get("result_id")
-    if result_id:
+    # 한 답변에 툴이 여러 번 불렸으면 결과 파일도 여러 개다 — 전부 지운다.
+    for result_id in info.get("result_ids") or []:
         # Delete result file
         if _RESULT_ID_RE.fullmatch(result_id) and ".." not in result_id:
             result_file = RESULT_DIR / f"{result_id}.json"
@@ -625,6 +607,15 @@ async def post_message_stream(
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session
 
+    # MCP 툴 취소 신호의 수명 = 이 턴. 여기서 만들고 producer 의 finally 에서 지운다.
+    # 툴이 직접 만들거나 지우면, 정지 뒤에 이어서 호출된 툴이 신호를 못 보고
+    # 끝까지 실행된다(mcp_server/_cancel.py 상단 설명).
+    try:
+        from mcp_server import _cancel as _mcp_cancel
+        _mcp_cancel.begin_turn(thread_id)
+    except Exception:
+        pass
+
     # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
     _t0 = _time.monotonic()
 
@@ -674,6 +665,11 @@ async def post_message_stream(
             # 이전 producer 가 늦게 끝나더라도 같은 thread_id 의 새 세션을 지우지 않는다.
             if _active_sessions.get(thread_id) is stream_session:
                 _active_sessions.pop(thread_id, None)
+                try:
+                    from mcp_server import _cancel as _mcp_cancel
+                    _mcp_cancel.end_turn(thread_id)   # 턴 종료 — 취소 신호 폐기
+                except Exception:
+                    pass
             stream_session.close()
 
     task = asyncio.create_task(producer())
@@ -733,98 +729,53 @@ async def cancel_thread_stream(
         except Exception as _e:
             print(f"[cancel] MCP 취소 신호 실패(무시): {_e!r}", flush=True)
 
-    # 세션 백엔드(hermes_session): 프론트 정지 시 SSE 만 끊지 말고 게이트웨이 실행도
-    # 실제로 멈춘다. thread_id == Hermes session_id 이므로 표준 정지 API 를 그 값으로 부른다.
+    # 게이트웨이 실행도 실제로 멈춘다(SSE 만 끊으면 LLM 재시도가 계속 돈다).
+    # thread_id == Hermes session_id 이므로 표준 정지 API 를 그 값으로 부른다.
     #   POST /v1/runs/{session_id}/stop → _handle_stop_run 이 agent.interrupt().
     # (게이트웨이의 session_interrupt_patch 가 session_id 키로 에이전트를 등록해 둬야 동작.
-    #  미적용/이미 종료면 404 → 무시하고 아래 폴백.)
+    #  미적용/이미 종료면 404 → 무시.)
     #
     # ⚠️ 한계: interrupt 는 에이전트 대화 루프를 '스텝 사이'에서 멈춘다. 이미 실행 중인
     #    Tool(예: SQL sql_agent_graph, executor 스레드에서 동기 실행)은 못 죽이므로 그 Tool 은
     #    끝까지 돌고 '그 다음'에 에이전트가 멈춘다(추가 LLM 호출/재시도 없이 종료).
-    if _AGENT_BACKEND == "hermes_session":
-        try:
-            import httpx
-            from hermes_bridge.hermes_agent import HERMES_API_URL, _headers
-            async with httpx.AsyncClient(timeout=5.0) as _c:
-                r = await _c.post(f"{HERMES_API_URL}/v1/runs/{thread_id}/stop", headers=_headers())
-                print(f"[cancel] gateway stop {thread_id} -> {r.status_code}", flush=True)
-        except Exception as _e:
-            print(f"[cancel] 게이트웨이 stop 호출 실패(무시): {_e!r}", flush=True)
+    try:
+        import httpx
+        from hermes_bridge.hermes_session_agent import HERMES_API_URL, _headers
+        async with httpx.AsyncClient(timeout=5.0) as _c:
+            r = await _c.post(f"{HERMES_API_URL}/v1/runs/{thread_id}/stop", headers=_headers())
+            print(f"[cancel] gateway stop {thread_id} -> {r.status_code}", flush=True)
+    except Exception as _e:
+        print(f"[cancel] 게이트웨이 stop 호출 실패(무시): {_e!r}", flush=True)
 
-        # producer(브리지)를 '강제로' 취소하지 않는다. 강제 취소하면 app_server↔게이트웨이
-        # httpx 연결이 닫히고, 그 뒤 게이트웨이가 (실행 중이던 Tool 이 끝나) 이벤트를 쓸 때
-        # ClientConnectionResetError 트레이스백이 뜬다. 대신 interrupt 후 게이트웨이가 done 을
-        # 보내 스트림이 '자연 종료'되도록 두면 연결이 정상적으로 닫혀 트레이스백이 없다.
-        # 다만 interrupt 가 끝내 안 먹혀 오래 끌 경우를 대비해 백그라운드 상한(60s)만 둔다.
-        stopped = True
-        if session_obj and session_obj.task and not session_obj.task.done():
-            _t = session_obj.task
-
-            async def _safety_cancel(task):
-                try:
-                    await asyncio.wait_for(asyncio.shield(task), timeout=60.0)
-                except asyncio.TimeoutError:
-                    task.cancel()
-                except Exception:
-                    pass
-
-            asyncio.create_task(_safety_cancel(_t))
-            try:
-                # 보통 interrupt + Tool cancel 로 수 초 안에 자연 종료된다.
-                # 바로 pop 하지 않아 새 실행이 이전 실행을 덮어쓰는 경쟁 조건을 막는다.
-                await asyncio.wait_for(asyncio.shield(_t), timeout=10.0)
-            except asyncio.TimeoutError:
-                stopped = False
-            except asyncio.CancelledError:
-                stopped = True
-            except Exception:
-                stopped = True
-        return {"ok": True, "stopped": stopped}
-
-    # 그 외 백엔드: 즉시 취소하되 producer 의 finally 가 자기 세션만 정리하게 한다.
+    # producer(브리지)를 '강제로' 취소하지 않는다. 강제 취소하면 app_server↔게이트웨이
+    # httpx 연결이 닫히고, 그 뒤 게이트웨이가 (실행 중이던 Tool 이 끝나) 이벤트를 쓸 때
+    # ClientConnectionResetError 트레이스백이 뜬다. 대신 interrupt 후 게이트웨이가 done 을
+    # 보내 스트림이 '자연 종료'되도록 두면 연결이 정상적으로 닫혀 트레이스백이 없다.
+    # 다만 interrupt 가 끝내 안 먹혀 오래 끌 경우를 대비해 백그라운드 상한(60s)만 둔다.
+    stopped = True
     if session_obj and session_obj.task and not session_obj.task.done():
-        session_obj.task.cancel()
-        await asyncio.gather(session_obj.task, return_exceptions=True)
-    if session_obj is not None and _active_sessions.get(thread_id) is session_obj:
-        _active_sessions.pop(thread_id, None)
-        session_obj.close()
-    return {"ok": True, "stopped": True}
+        _t = session_obj.task
 
+        async def _safety_cancel(task):
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=60.0)
+            except asyncio.TimeoutError:
+                task.cancel()
+            except Exception:
+                pass
 
-@app.post("/api/threads/{thread_id}/messages")
-async def post_message(
-    thread_id: str,
-    payload: MessageRequest,
-    x_session_token: Optional[str] = Header(default=None),
-) -> dict:
-    user = current_user(x_session_token)
-    thread = get_thread(user["id"], thread_id)
-    if not thread:
-        raise HTTPException(status_code=404, detail="Thread not found.")
-
-    content = payload.content.strip()
-    if not content:
-        raise HTTPException(status_code=400, detail="Message content is required.")
-
-    # 비스트리밍 경로는 langgraph 백엔드 전용이다(프론트는 /messages/stream 만 사용).
-    # Hermes 백엔드에선 langgraph_agent 를 import 하지 않으므로 run_agent 가 없다.
-    if run_agent is None:
-        raise HTTPException(
-            status_code=501,
-            detail=f"비스트리밍 경로는 AGENT_BACKEND=langgraph 에서만 지원합니다 "
-                   f"(현재: {_AGENT_BACKEND}). 스트리밍 경로(/messages/stream)를 사용하세요.",
-        )
-
-    ui = _ui(user)
-    append_message(thread_id, "user", content, user_id=user["id"], **ui)
-    answer, agent_payload = await run_agent(content, model=payload.model or "GPT-OSS")
-    append_message(thread_id, "assistant", answer or "분석 완료", agent_payload, user_id=user["id"], **ui)
-
-    return {
-        "thread": get_thread(user["id"], thread_id),
-        "threads": list_threads(user["id"]),
-    }
+        asyncio.create_task(_safety_cancel(_t))
+        try:
+            # 보통 interrupt + Tool cancel 로 수 초 안에 자연 종료된다.
+            # 바로 pop 하지 않아 새 실행이 이전 실행을 덮어쓰는 경쟁 조건을 막는다.
+            await asyncio.wait_for(asyncio.shield(_t), timeout=10.0)
+        except asyncio.TimeoutError:
+            stopped = False
+        except asyncio.CancelledError:
+            stopped = True
+        except Exception:
+            stopped = True
+    return {"ok": True, "stopped": stopped}
 
 
 @app.post("/api/threads/{thread_id}/messages/note")

@@ -48,7 +48,32 @@ def build_server():
     server = _Server(name="qai")
     from .tools import register_all
     register_all(server)
+    _log_registered(server)
     return server
+
+
+def _log_registered(server) -> None:
+    """등록된 툴 이름을 기동 로그에 찍는다.
+
+    왜 필요한가 — "코드를 고쳤는데 동작이 그대로"의 원인이 늘 셋 중 하나였다:
+    (1) 파일은 바꿨는데 app_server 재기동을 안 함(파이썬은 기동 때 한 번만 읽는다)
+    (2) 파일이 실제로 안 옮겨짐  (3) 게이트웨이가 MCP 대신 플러그인 툴을 부름.
+    기동 때 이 줄이 보이면 (1)(2)가 한 번에 배제되고, 게이트웨이 로그의
+    tool.started 이름과 대조하면 (3)도 갈린다.
+    """
+    try:
+        import asyncio
+        import inspect
+        tools = server.list_tools()
+        if inspect.isawaitable(tools):
+            # 이 함수는 모듈 import 시점(이벤트루프 없음)에 불리므로 asyncio.run 이 안전하다.
+            tools = asyncio.run(tools)
+        names = sorted(tools) if isinstance(tools, dict) else sorted(t.name for t in tools)
+        print(f"[MCP] 툴 {len(names)}개 등록: {', '.join(names)}", flush=True)
+        print("[MCP] 게이트웨이에서는 'mcp__qai__' 접두사가 붙는다 "
+              "— tool.started 이름이 접두사 없이 나오면 플러그인 툴이 불린 것.", flush=True)
+    except Exception as e:
+        print(f"[MCP] 등록 툴 조회 실패(무시): {e!r}", flush=True)
 
 
 def build_app(server):

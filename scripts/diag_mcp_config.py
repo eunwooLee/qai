@@ -82,7 +82,7 @@ def main() -> int:
                 print("     → 게이트웨이를 재시작하면 동일하게 등록된다.")
             else:
                 print("\n  ❌ 툴을 하나도 못 찾음. 위 DEBUG 로그에서 원인을 확인하세요.")
-                print("     흔한 원인: app_server(:8001)가 안 떠 있음 / QAI_MCP_ENABLED 미설정")
+                print("     흔한 원인: app_server(:8001)가 안 떠 있음 / fastmcp 미설치")
         except Exception as e:
             print(f"\n  ❌ discover_mcp_tools 실패: {e!r}")
 
