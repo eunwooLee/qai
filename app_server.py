@@ -264,6 +264,10 @@ app.include_router(_fine_progress_router)
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
                         MCP_SQL_PATH as _MCP_SQL_PATH)
+if _mcp_server is None and _mcp_sql_server is None:
+    print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql 라우트 없음. 게이트웨이는 기동 시 한 번만 "
+          "접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
+          flush=True)
 for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH)):
     if _srv is None:
         continue
@@ -276,9 +280,6 @@ for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH)):
     else:
         print(f"[MCP] ⚠️ 라우트 등록 실패 — {_path} 는 404, 게이트웨이가 툴을 못 찾는다.",
               flush=True)
-else:
-    print("[MCP] ⚠️ 서버 없음 — /mcp 라우트 없음. 게이트웨이는 기동 시 한 번만 접속을 "
-          "시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.", flush=True)
 
 load_dotenv()
 
