@@ -205,6 +205,17 @@ try:
 except Exception as _e:
     print(f"[MCP] ⚠️ 초기화 실패 — 품질 툴이 전부 비활성된다: {_e!r}", flush=True)
 
+# SQL 전용 MCP 서버 (/mcp-sql). 별도 서버로 띄우는 이유는 동시성 예산 분리다 —
+# Hermes 는 MCP 서버당 락/세마포어를 하나 두므로, 수 분짜리 SQL 을 같은 서버에 두면
+# 짧은 조회(espec/lot)가 그 뒤에서 대기한다(mcp_server/__init__.py 상단 설명).
+# 여기가 실패해도 /mcp 는 그대로 뜬다 — SQL 툴만 빠진다.
+_mcp_sql_server = None
+try:
+    _mcp_sql_server = _mcp_pkg.build_sql_server()
+except Exception as _e:
+    print(f"[MCP] ⚠️ SQL 서버 초기화 실패 — query_quality_data 가 비활성된다: {_e!r}",
+          flush=True)
+
 
 @_contextlib.asynccontextmanager
 async def _lifespan(_app):
@@ -220,14 +231,15 @@ async def _lifespan(_app):
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
     asyncio.create_task(_diag_monitor())
 
-    if _mcp_server is not None:
-        # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야
-        # 동작한다 — 없으면 요청이 500.
-        from mcp_server import lifespan as _mcp_lifespan
-        async with _mcp_lifespan(_mcp_server, _app):
-            print("[MCP] 활성 — POST /mcp", flush=True)
-            yield
-    else:
+    # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야 동작한다
+    # — 없으면 요청이 500. 서버가 둘이라 AsyncExitStack 으로 겹쳐 연다
+    # (None 인 서버는 mcp_server.lifespan 이 알아서 no-op 이라 분기가 필요 없다).
+    from mcp_server import lifespan as _mcp_lifespan
+    async with _contextlib.AsyncExitStack() as _stack:
+        for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
+            await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
+            if _srv is not None:
+                print(f"[MCP] 활성 — POST {_label}", flush=True)
         yield
 
 
@@ -250,16 +262,19 @@ app.include_router(_fine_progress_router)
 # MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
-if _mcp_server is not None:
-    from mcp_server import attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH
-    if _attach_mcp(app, _mcp_server):
+from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
+                        MCP_SQL_PATH as _MCP_SQL_PATH)
+for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH)):
+    if _srv is None:
+        continue
+    if _attach_mcp(app, _srv):
         # 실제로 등록된 경로를 그대로 찍는다 — 404 가 날 때 경로/등록 여부를 바로 판별.
         _paths = sorted({getattr(r, "path", "?") for r in app.router.routes
-                         if str(getattr(r, "path", "")).startswith(_MCP_PATH)})
-        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
+                         if str(getattr(r, "path", "")).startswith(_path)})
+        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_path} 이어야 함)",
               flush=True)
     else:
-        print("[MCP] ⚠️ 라우트 등록 실패 — /mcp 는 404, 게이트웨이가 툴을 못 찾는다.",
+        print(f"[MCP] ⚠️ 라우트 등록 실패 — {_path} 는 404, 게이트웨이가 툴을 못 찾는다.",
               flush=True)
 else:
     print("[MCP] ⚠️ 서버 없음 — /mcp 라우트 없음. 게이트웨이는 기동 시 한 번만 접속을 "

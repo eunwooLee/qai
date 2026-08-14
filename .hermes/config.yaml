@@ -105,6 +105,8 @@ platform_toolsets:
     - mcp-qai         # 우리 MCP 서버(app_server:8001/mcp)의 툴. 아래 mcp_servers.qai 참조.
                       # 툴셋 이름은 Hermes 가 mcp-<서버명> 으로 자동 생성한다.
                       # ⚠️ 이 목록은 allowlist 라 여기 없으면 MCP 툴이 안 켜진다.
+    - mcp-qaisql      # SQL 전용 서버(app_server:8001/mcp-sql). 빠뜨리면 query_quality_data
+                      # 가 통째로 사라진다 — 서버를 나눈 뒤 제일 흔한 실수다.
 
 # ── MCP 서버 ────────────────────────────────────────────────────────────────
 # Hermes 전용 플러그인(.hermes/plugins/quality_plugin) 대신 업계 표준 MCP 로 툴을 옮기는 중.
@@ -114,11 +116,36 @@ platform_toolsets:
 # MCP 는 app_server 에서 **항상** 켜진다(토글 없음). 기동 로그의 "[MCP] 라우트 등록됨" 확인.
 # 툴 이름: Hermes 가 mcp__<서버명>__<툴명> 으로 등록 → 예) mcp__qai__qai_calculator
 #         (플러그인의 qai_calculator 와 이름이 달라 충돌하지 않는다)
+# ⚠️ 서버를 둘로 나눈 이유 = 동시성 예산 분리.
+#   Hermes 는 MCP **서버당** 락/세마포어를 하나 둔다(MCPServerTask._rpc_lock).
+#   한 서버에 다 몰면 수 분짜리 SQL 이 슬롯을 물고 있는 동안 2초짜리 espec 조회가
+#   뒤에서 기다린다 — 대화(세션)가 서로 달라도 그렇다. 서버를 나누면 예산도 갈린다.
+#
+# ⚠️ supports_parallel_tool_calls 는 **상위 스케줄러(run_agent)만** 읽는다.
+#   전송 계층(_call, mcp_tool.py:4176)은 이 플래그를 안 보고 무조건 직렬화하므로
+#   patches/apply_mcp_parallel.py 를 적용해야 max_parallel_tool_calls 가 실제로 먹는다.
+#   패치 없이 이 설정만 넣으면 서버당 1개씩(합계 2개)만 동시 실행된다.
+#
+# ⚠️ sampling / elicitation 은 **반드시 명시적으로 끈다.**
+#   mcp_tool.py:2822 가 `.get("enabled", True)` 라서 블록을 생략하면 기본 True 로
+#   핸들러가 만들어지고, 그러면 패치의 병렬 게이트가 막힌다(=직렬로 되돌아간다).
 mcp_servers:
-  qai:
+  qai:                                        # 가볍고 짧은 툴 — espec/lot/analyze/calculator
     url: "http://127.0.0.1:8001/mcp"
+    timeout: 600
+    connect_timeout: 30
+    supports_parallel_tool_calls: true
+    max_parallel_tool_calls: 8
+    sampling:    {enabled: false}
+    elicitation: {enabled: false}
+  qaisql:                                     # 무겁고 긴 SQL 파이프라인 전용
+    url: "http://127.0.0.1:8001/mcp-sql"
     timeout: 600          # SQL 파이프라인이 수 분 걸릴 수 있어 넉넉히
     connect_timeout: 30
+    supports_parallel_tool_calls: true
+    max_parallel_tool_calls: 5   # 대형쿼리 1건 ≈0.57GB — 메모리 여유를 보고 조정할 것
+    sampling:    {enabled: false}
+    elicitation: {enabled: false}
 
 # ── 스킬 ────────────────────────────────────────────────────────────────────
 # ⚠️ 자가학습(스킬 자동생성)은 OFF(write_approval:true 로 게이트). 멀티유저 격리 때문이다.

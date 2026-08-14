@@ -72,8 +72,13 @@ _TOOL_STAGE = {
     "audit_alarm":              ("notifications_active", "알람 이력 조회 중"),
     "search_quality_documents": ("auto_stories",         "문서 검색 중"),
     "qai_calculator":           ("calculate",            "계산 중"),
+    "espec_process_flow_pro_id": ("account_tree",        "공정흐름도 조회 중"),
 }
-_TOOL_STAGE.update({f"mcp__qai__{k}": v for k, v in list(_TOOL_STAGE.items())})
+# MCP 서버가 둘이라 접두사도 둘이다(qai=가벼운 툴 /mcp, qaisql=SQL /mcp-sql).
+# 서버를 나눈 이유는 동시성 예산 분리다 — mcp_server/__init__.py 상단 참고.
+for _p in ("mcp__qai__", "mcp__qaisql__"):
+    _TOOL_STAGE.update({f"{_p}{k}": v for k, v in list(_TOOL_STAGE.items())
+                        if not k.startswith("mcp__")})
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
 
