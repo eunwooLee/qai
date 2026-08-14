@@ -1,169 +1,79 @@
-# Hermes 설정 — HERMES_HOME=<repo>/.hermes 로 로드된다.
-# 선언적(파일 기반)이라 인터랙티브 `hermes model` 없이 Docker/운영에서 그대로 재현된다.
-# 비밀(크레덴셜)은 config 에 직접 쓰지 않고 ${VAR} 로 참조 → 실제 값은 .hermes/.env(gitignore)에 둔다.
-
 plugins:
   enabled:
+    - qai-data-reference
     - quality_plugin
-
-# 사내 OpenAI-호환 게이트웨이.
-# - 이 게이트웨이는 표준 Authorization 이 아니라 커스텀 헤더(x-dep-ticket)로 인증한다
-#   (qai 의 ChatOpenAI default_headers 와 동일).
-# - key_env(OPENAI_API_KEY): OpenAI SDK 가 요구하는 표준 키 자리(게이트웨이 미검증이면 더미면 됨).
-# - extra_headers: 게이트웨이 실제 인증/식별 헤더. 값은 ${VAR} 로 .env 에서 주입한다.
 custom_providers:
   - name: gpt-oss
     base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
-    key_env: OPENAI_API_KEY
-    extra_headers:
-      x-dep-ticket: ${CREDENTIAL_KEY}        # 실제 인증 크레덴셜(비밀) — .env
-      Send-System-Name: ${SEND_SYSTEM_NAME}
-      User-Id: ${USER_ID}
-      User-Type: ${USER_ID}
-  # GaussO4.1 — 멀티모델(A2)용 두 번째 provider. model_routes 의 gausso4 alias 가 이걸 가리킨다.
-  # (provider name 은 model_routes.gausso4.provider 의 custom:<name> 과 일치해야 resolve 됨)
-  - name: GaussO4.1
-    base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1   # URL 그대로(검증됨)
     key_env: OPENAI_API_KEY
     extra_headers:
       x-dep-ticket: ${CREDENTIAL_KEY}
       Send-System-Name: ${SEND_SYSTEM_NAME}
       User-Id: ${USER_ID}
       User-Type: ${USER_ID}
-
+  - name: GaussO4.1
+    base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+    key_env: OPENAI_API_KEY
+    extra_headers:
+      x-dep-ticket: ${CREDENTIAL_KEY}
+      Send-System-Name: ${SEND_SYSTEM_NAME}
+      User-Id: ${USER_ID}
+      User-Type: ${USER_ID}
 model:
-  default: GaussO4.1               # custom_providers 의 name: GaussO4.1 (base_url 로 라우팅)
-  provider: custom:GaussO4.1       # ⚠️ provider 는 custom_providers 의 name 과 **철자까지** 일치해야 한다
-                                   #    (custom:gausso4 는 model_routes 의 alias 지 provider 이름이 아니다)
-  # gpt-oss 로 되돌릴 때: default: openai/gpt-oss / provider: custom:gpt-oss
-  # model.extra_headers: auxiliary(title 생성 등) 클라이언트는 custom_providers 의
-  #   extra_headers 를 안 읽고 model.extra_headers/default_headers 만 읽는다
-  #   (_apply_user_default_headers). 사내 게이트웨이 인증(x-dep-ticket)을 aux 호출에도
-  #   실어보내려면 여기에도 같은 헤더를 둔다.
+  default: GaussO4.1
+  provider: custom:GaussO4.1
   extra_headers:
     x-dep-ticket: ${CREDENTIAL_KEY}
     Send-System-Name: ${SEND_SYSTEM_NAME}
     User-Id: ${USER_ID}
     User-Type: ${USER_ID}
-
-# ── Auxiliary(보조) 모델 — 세션 제목생성/컨텍스트압축 등 뒷일 ─────────────────
-# 미설정 시 기본값이 외부 HTTPS(OpenRouter 등)로 나가려다 폐쇄망에서
-# "CERTIFICATE_VERIFY_FAILED" 로 실패한다(본 기능엔 무해하나, 외부 호출 시도 자체를
-# 없애기 위해 메인과 동일한 사내 provider 로 고정한다).
-# provider 를 custom_providers 항목과 같은 base_url 로 resolve 시키면
-# extra_headers(x-dep-ticket 등) 인증도 base_url 매칭으로 자동 적용된다(검증 완료).
 auxiliary:
   title_generation:
     provider: custom:gpt-oss
     model: openai/gpt-oss
-    language: ko            # 세션 제목도 한국어로
-
-# ── 멀티모델 라우팅(A2) ──────────────────────────────────────────────────
-# 한 게이트웨이가 여러 모델을 서빙한다. 클라이언트(FastAPI→세션 chat 바디)가 보내는
-# "model" 필드(alias)를 아래 route 와 매칭해 해당 provider/model 로 그 요청만 라우팅한다.
-#  - 세션 엔드포인트에는 게이트웨이가 기본적으로 이 라우팅을 안 걸어줘서(0.18.2 소스 확인),
-#    quality_plugin/model_route_patch.py 가 세션 경로에도 주입한다.
-#  - 검증: 게이트웨이 기동 후 GET /v1/models 가 아래 alias(gpt-oss/gausso4)를 나열하면 OK.
-#  - alias 는 hermes_session_agent._MODEL_ALIAS 정규화 결과와 일치해야 한다.
+    language: ko
 platforms:
   api_server:
     extra:
       model_routes:
         gpt-oss:
-          model: openai/gpt-oss       # 프론트에서 GPT-OSS 를 고르면 이 route 로
+          model: openai/gpt-oss
           provider: custom:gpt-oss
-        gausso4:                        # alias(클라이언트가 보내는 값) — 그대로 유지
-          model: GaussO4.1              # 라우팅은 base_url 기준이라 라벨. 검증 완료.
-          provider: custom:GaussO4.1    # custom_providers 의 name: GaussO4.1 을 가리킴
-
-# ── 툴 잠금(폐쇄망/표면 최소화) ──────────────────────────────────────────
-# platform_toolsets 는 '내장(built-in) 툴셋'의 allowlist. 여기 있는 것만 활성.
-# 외부로 나가는/불필요한 내장 툴은 목록에서 빼서 전부 비활성화한다.
-# quality 플러그인 툴은 plugins.enabled 로 자동 활성되어 이 목록과 무관하게 항상 동작한다.
+        gausso4:
+          model: GaussO4.1
+          provider: custom:GaussO4.1
 platform_toolsets:
-  # cli: 는 **일부러 비워 뒀다** — 키가 없으면 Hermes 기본 툴셋으로 폴백해
-  #   terminal/read_file/write_file/search_files/web_search/browser_* 등이 전부 열린다.
-  #   로컬 `hermes chat` 은 개발자가 직접 쓰는 자리라 제한할 이유가 없다.
-  #   ⚠️ 다시 잠그려면 아래를 주석 해제(그때는 여기 있는 것만 활성 = allowlist).
-  # cli:
-  #   - skills          # SKILL.md 절차 플레이북(lot-analysis 등)
-  #   - clarify         # 정보 부족 시 되묻기
-  #   - context_engine  # 대화 문맥 처리(여러 대화 이어가기)
-  #   - todo
-  #   - delegation
-  #   - session_search
-  #
-  # ⚠️ 웹(React→FastAPI→Hermes API Server) 경로. 이걸 설정하지 않으면 기본
-  #    'hermes-api-server' 툴셋으로 폴백되어 terminal/process/read_file/write_file/
-  #    search_files/web_search/browser_* 등 **파일·셸·인터넷 접근이 전부 열린다**.
-  #    폐쇄망 품질 챗봇에는 위험하므로 CLI 와 동일한 최소 집합으로 잠근다.
-  #    (quality 플러그인 툴은 plugins.enabled 로 별도 활성 → 이 목록과 무관하게 동작)
   api_server:
-    - skills          # 품질 플레이북(lot-analysis/cpk-review/ocap-response) — 읽기 전용으로 씀
-    - clarify         # 되묻기(게이트웨이 blocking clarify)
-    - context_engine  # 멀티턴 문맥 (격리 테스트 결과 누수와 무관 → 복구)
-    - mcp-qai         # 우리 MCP 서버(app_server:8001/mcp)의 툴. 아래 mcp_servers.qai 참조.
-                      # 툴셋 이름은 Hermes 가 mcp-<서버명> 으로 자동 생성한다.
-                      # ⚠️ 이 목록은 allowlist 라 여기 없으면 MCP 툴이 안 켜진다.
-    - mcp-qaisql      # SQL 전용 서버(app_server:8001/mcp-sql). 빠뜨리면 query_quality_data
-                      # 가 통째로 사라진다 — 서버를 나눈 뒤 제일 흔한 실수다.
-
-# ── MCP 서버 ────────────────────────────────────────────────────────────────
-# Hermes 전용 플러그인(.hermes/plugins/quality_plugin) 대신 업계 표준 MCP 로 툴을 옮기는 중.
-# 서버는 app_server(FastAPI, :8001) 안에 마운트돼 있다 → 툴이 qai 프로세스에서 실행되므로
-# 게이트웨이의 sys.path 해킹이 필요없고, 대형 SQL 결과의 RAM 도 그쪽에서 잡힌다.
-#
-# MCP 는 app_server 에서 **항상** 켜진다(토글 없음). 기동 로그의 "[MCP] 라우트 등록됨" 확인.
-# 툴 이름: Hermes 가 mcp__<서버명>__<툴명> 으로 등록 → 예) mcp__qai__qai_calculator
-#         (플러그인의 qai_calculator 와 이름이 달라 충돌하지 않는다)
-# ⚠️ 서버를 둘로 나눈 이유 = 동시성 예산 분리.
-#   Hermes 는 MCP **서버당** 락/세마포어를 하나 둔다(MCPServerTask._rpc_lock).
-#   한 서버에 다 몰면 수 분짜리 SQL 이 슬롯을 물고 있는 동안 2초짜리 espec 조회가
-#   뒤에서 기다린다 — 대화(세션)가 서로 달라도 그렇다. 서버를 나누면 예산도 갈린다.
-#
-# ⚠️ supports_parallel_tool_calls 는 **상위 스케줄러(run_agent)만** 읽는다.
-#   전송 계층(_call, mcp_tool.py:4176)은 이 플래그를 안 보고 무조건 직렬화하므로
-#   patches/apply_mcp_parallel.py 를 적용해야 max_parallel_tool_calls 가 실제로 먹는다.
-#   패치 없이 이 설정만 넣으면 서버당 1개씩(합계 2개)만 동시 실행된다.
-#
-# ⚠️ sampling / elicitation 은 **반드시 명시적으로 끈다.**
-#   mcp_tool.py:2822 가 `.get("enabled", True)` 라서 블록을 생략하면 기본 True 로
-#   핸들러가 만들어지고, 그러면 패치의 병렬 게이트가 막힌다(=직렬로 되돌아간다).
+    - skills
+    - clarify
+    - context_engine
+    - code_execution
+    - mcp-qai
+    - mcp-qaisql
 mcp_servers:
   qai:                                        # 가볍고 짧은 툴 — espec/lot/analyze/calculator
     url: "http://127.0.0.1:8001/mcp"
     timeout: 600
     connect_timeout: 30
     supports_parallel_tool_calls: true
-    max_parallel_tool_calls: 8
+    max_parallel_tool_calls: 10
     sampling:    {enabled: false}
     elicitation: {enabled: false}
   qaisql:                                     # 무겁고 긴 SQL 파이프라인 전용
     url: "http://127.0.0.1:8001/mcp-sql"
-    timeout: 600          # SQL 파이프라인이 수 분 걸릴 수 있어 넉넉히
+    timeout: 1000          # SQL 파이프라인이 수 분 걸릴 수 있어 넉넉히
     connect_timeout: 30
     supports_parallel_tool_calls: true
     max_parallel_tool_calls: 5   # 대형쿼리 1건 ≈0.57GB — 메모리 여유를 보고 조정할 것
     sampling:    {enabled: false}
     elicitation: {enabled: false}
-
-# ── 스킬 ────────────────────────────────────────────────────────────────────
-# ⚠️ 자가학습(스킬 자동생성)은 OFF(write_approval:true 로 게이트). 멀티유저 격리 때문이다.
-#   [근거·격리 테스트로 확정] 자가학습이 켜져 있으면 에이전트가 매 턴 대화 내용으로 스킬을
-#   자동생성(skill_manage)해서 **공유 폴더(HERMES_HOME/skills)**에 쓴다. 동시 사용자 환경에선
-#   세션 A 가 만든 스킬(그 대화 맥락 포함)을 세션 B 가 skill_view 로 읽어 → **교차오염**이
-#   난다(#46303 "공유 worktree"). poc_session_isolation 로 재현·확정됨.
-#   write_approval:true 는 skill_manage 쓰기를 커밋하지 않고 스테이징만 한다(활성 폴더에 안
-#   들어감) → 자동생성 스킬이 세션 간에 공유되지 않는다. 플레이북 읽기(skill_view)는 그대로.
-#   ※ 자가학습을 다시 켜려면(단일 사용자 전용일 때만) write_approval 을 false 로.
 skills:
   write_approval: true
-  # 우리 품질 플레이북(lot-analysis/cpk-review/ocap-response)은 플러그인 폴더에 있어
-  # 기본 탐색 경로(HERMES_HOME/skills) 밖이다 → 그대로면 LLM 의 <available_skills>
-  # 인덱스에 안 떠서 "스킬 못 찾음"이 된다. external_dirs 에 추가해 발견·인덱싱시킨다.
-  # (external_dirs 는 읽기 전용이라 에이전트가 우리 플레이북을 수정하지 못한다 → 안전)
   external_dirs:
     - ${HERMES_HOME}/plugins/quality_plugin/skills
 memory:
-  # 장기기억 자동저장 OFF. 대화이력은 FastAPI(conversation_history)가 관리하므로 불필요.
   memory_enabled: false
+onboarding:
+  seen:
+    busy_input_prompt: true
+    tool_progress_prompt: true
