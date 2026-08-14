@@ -201,6 +201,14 @@ def main() -> int:
         if not backup.is_file():
             print("❌ 백업(.orig)이 없습니다 — 되돌릴 수 없습니다.")
             return 1
+        # 현재 파일이 '우리가 패치한 그 파일' 인지 확인한다.
+        # Hermes 를 업그레이드하면 mcp_tool.py 가 새 버전으로 덮어써져 패치가 사라지는데,
+        # 그때 .orig(옛 버전)로 되돌리면 조용히 다운그레이드가 된다.
+        if MARKER not in path.read_text(encoding="utf-8"):
+            print("❌ 현재 파일에 패치 흔적이 없습니다 — 되돌릴 게 없습니다.")
+            print("   (Hermes 를 재설치/업그레이드했다면 .orig 는 옛 버전이라 위험합니다.")
+            print("    그 백업은 지우고, 새 버전에 다시 적용하세요.)")
+            return 1
         shutil.copy2(backup, path)
         print(f"✅ 원본 복구: {backup} → {path}")
         return 0
@@ -223,9 +231,12 @@ def main() -> int:
             print("   Hermes 버전이 다를 수 있습니다. 원본을 확인하고 이 스크립트를 갱신하세요.")
             return 2
 
-    if not backup.is_file():
-        shutil.copy2(path, backup)
-        print(f"   백업 생성: {backup}")
+    # 백업은 **매번 갱신**한다. 여기 도달했다는 건 현재 파일에 패치가 없다는 뜻
+    # (위에서 MARKER 로 걸렀다) → 지금 파일이 그 버전의 정당한 원본이다.
+    # 갱신하지 않으면 Hermes 업그레이드 후 재적용 시 .orig 가 옛 버전인 채로 남아
+    # --revert 가 새 설치본을 옛 파일로 덮어쓴다.
+    shutil.copy2(path, backup)
+    print(f"   백업 갱신: {backup}")
 
     for label, old, new in _RULES:
         src = src.replace(old, new, 1)
