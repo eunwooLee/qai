@@ -297,12 +297,15 @@ async def get_lot_info_service(
     if not input_root_lot_id:
         return {"content": "LOT ID가 입력되지 않았습니다.", **empty}
 
-    await post_stage(thread_id, "lot_resolve")
+    # 진행표시는 한 번만 띄운다. ROOT LOT ID 확정(extract)은 1초도 안 걸려 화면에
+    # 스치기만 하고, 사용자가 실제로 기다리는 건 뒤의 이력 조회다 — 단계를 쪼개면
+    # 라벨이 깜빡이기만 하고 정보량은 늘지 않는다.
+    await post_stage(thread_id, "lot_fetch")
+
     root_lot_id_str, status, tmp_message = await extract_root_lot_id(input_root_lot_id)
     if status != "yes":
         return {"content": f"Lot 조회에 실패했습니다. {tmp_message}", **empty}
 
-    await post_stage(thread_id, "lot_fetch")
     if inspect.iscoroutinefunction(get_lot_info_from_DB):
         # 누가 async 를 다시 붙였을 때 **여기서** 명확히 죽게 한다.
         # asyncio.to_thread 에 코루틴 함수를 넘기면 본문이 한 줄도 안 돌고 코루틴

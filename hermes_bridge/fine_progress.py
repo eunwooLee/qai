@@ -117,9 +117,9 @@ SQL_NODE_LABELS: Dict[str, tuple] = {
     "espec_login":        ("key",          "E-SPEC 로그인 중"),
     "espec_line_scan":    ("search",       "라인 탐색 중"),
     "espec_fetch":        ("database",     "공정흐름도 조회 중"),
-    # LOT 도메인(quality/lot).
-    "lot_resolve":        ("search",       "LOT ID 확인 중"),
-    "lot_fetch":          ("database",     "LOT 정보 조회 중"),
+    # LOT 도메인(quality/lot). ROOT LOT ID 확정과 이력 조회를 한 단계로 묶는다 —
+    # 앞 단계가 1초도 안 걸려 화면에 스치기만 하고, 사용자가 기다리는 건 뒤쪽이다.
+    "lot_fetch":          ("manage_search", "LOT 품질이력 조회 중"),
 }
 _DEFAULT_STAGE = ("database", "데이터 조회 중")
 
