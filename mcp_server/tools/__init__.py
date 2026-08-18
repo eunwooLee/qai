@@ -9,10 +9,10 @@
       tools/
         __init__.py      ← 여기. register_all()/register_sql() 이 도메인을 모아 등록
         common/          범용(계산기, analyze_result)     → /mcp
-        lot/             LOT 조회(get_lot_info)            → /mcp
+        quality/         품질 업무(lot/ … 하위 도메인)      → /mcp
         espec/           E-SPEC 공정흐름도                  → /mcp
         sql/             SQL 파이프라인(query_quality_data) → /mcp-sql (별도 서버)
-        eqp/             설비·SPC — 구현이 들어오면 이관
+        artifact/        reference/data_ref 저장소(툴 아님)
 
 등록 대상이 서버 두 개로 갈린 이유는 mcp_server/__init__.py 상단 참고
 (요약: Hermes 는 MCP 서버당 동시성 예산이 하나라, 느린 SQL 과 빠른 조회를
@@ -91,9 +91,9 @@ def register_all(server) -> None:
        Hermes 는 MCP 서버당 동시성 예산을 하나 두므로, 수 분짜리 SQL 을 같은 서버에
        두면 짧은 조회들이 그 뒤에서 기다린다(mcp_server/__init__.py 상단 설명).
     """
-    from . import common, espec, lot
+    from . import common, espec, quality
 
-    _register(server, (common, lot, espec))
+    _register(server, (common, quality, espec))
 
 
 def register_sql(server) -> None:

@@ -117,6 +117,9 @@ SQL_NODE_LABELS: Dict[str, tuple] = {
     "espec_login":        ("key",          "E-SPEC 로그인 중"),
     "espec_line_scan":    ("search",       "라인 탐색 중"),
     "espec_fetch":        ("database",     "공정흐름도 조회 중"),
+    # LOT 도메인(quality/lot).
+    "lot_resolve":        ("search",       "LOT ID 확인 중"),
+    "lot_fetch":          ("database",     "LOT 정보 조회 중"),
 }
 _DEFAULT_STAGE = ("database", "데이터 조회 중")
 

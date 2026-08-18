@@ -59,3 +59,25 @@ async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:
     # pandas 변환은 순수 동기 CPU 작업이라 결과가 크면 이벤트 루프를 오래 막는다.
     # 스레드로 offload해 동시 요청(SSE 스트림)이 멈추지 않게 한다.
     return await asyncio.to_thread(_to_tabs_sync, summary)
+
+
+def _tabs_sample(tabs: list[dict], n: int = 15) -> list[dict]:
+    """tabs(전체) → LLM에 넣어도 되는 크기. 표당 앞 n행만 남긴다.
+
+    툴 반환값에 tabs를 통째로 실으면 수천 행이 컨텍스트를 다 먹어 답변이 밀려난다.
+    전체 데이터는 save_result가 파일(result_id)에 남기므로, 에이전트에는 해석에
+    필요한 만큼(앞 n행)과 전체 행수(row_count)만 준다 — 더 필요하면 analyze_result.
+
+    columns는 field 이름만 남긴다(label은 field와 같은 값이라 두 벌 보낼 이유가 없다).
+    """
+    limit = max(0, int(n))
+    out: list[dict] = []
+    for tab in tabs or []:
+        rows = tab.get("rows") or []
+        out.append({
+            "title":     tab.get("title"),
+            "columns":   [str(c.get("field")) for c in (tab.get("columns") or [])],
+            "row_count": len(rows),
+            "rows":      rows[:limit],
+        })
+    return out
