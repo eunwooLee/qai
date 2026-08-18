@@ -28,8 +28,10 @@ _SAMPLE_N 행 샘플과 손잡이(data_ref/ref)만 준다. 더 파고들 때는 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sys
+import traceback
 from typing import Annotated, Any
 
 import pandas as pd
@@ -301,6 +303,17 @@ async def get_lot_info_service(
         return {"content": f"Lot 조회에 실패했습니다. {tmp_message}", **empty}
 
     await post_stage(thread_id, "lot_fetch")
+    if inspect.iscoroutinefunction(get_lot_info_from_DB):
+        # 누가 async 를 다시 붙였을 때 **여기서** 명확히 죽게 한다.
+        # asyncio.to_thread 에 코루틴 함수를 넘기면 본문이 한 줄도 안 돌고 코루틴
+        # 객체가 그대로 돌아와, 아래 언패킹이 "cannot unpack non-sequence coroutine"
+        # 으로 터진다 — 원인과 한참 떨어진 자리라 추적이 어렵고, DB 는 조회조차
+        # 안 된 상태라 에이전트가 "LOT ID 가 이상한가" 로 헤맨다(실제 사고).
+        raise TypeError(
+            "get_lot_info_from_DB 는 동기 함수여야 합니다 — `async def` 를 `def` 로 "
+            "되돌리세요. 내부가 전부 블로킹 read_table 이라 이 자리에서 "
+            "asyncio.to_thread 로 넘깁니다."
+        )
     all_data, count_data = await asyncio.to_thread(
         get_lot_info_from_DB, root_lot_id_str, call_table_list
     )
@@ -376,7 +389,23 @@ async def get_lot_info_mcp(
     #     reference_id=reference_id, source_refs=source_refs)
 
     thread_id = reference_id.split("+")[0]
-    result = await get_lot_info_service(args, thread_id=thread_id)
+    # 예외를 그냥 올려보내면 fastmcp 가 만든 에러 문자열만 LLM 에 닿는다. 그러면
+    # 에이전트가 원인을 **지어낸다** — 실제로 to_thread 언패킹 오류 하나에 "LOT ID
+    # 형식이 규칙에 안 맞는 것 같다" 는 그럴듯한 오답이 나갔다. 구조화해서 넘기고,
+    # 원문 traceback 은 서버 로그에만 남긴다.
+    try:
+        result = await get_lot_info_service(args, thread_id=thread_id)
+    except _cancel.ToolCancelled:
+        raise                      # 정지는 정상 흐름이다 — 삼키지 않는다
+    except Exception as e:
+        traceback.print_exc()
+        return json.dumps({
+            "error": f"{type(e).__name__}: {e}",
+            "reference_id": reference_id,
+            "input_root_lot_id": args.input_root_lot_id,
+            "hint": "조회 중 서버 오류입니다. LOT ID 형식 문제가 아닙니다 — "
+                    "입력값을 바꿔 재시도하지 말고 오류를 그대로 사용자에게 알리세요.",
+        }, ensure_ascii=False)
 
     result_id = result.get("result_id")
     tabs = result.get("tabs") or []
