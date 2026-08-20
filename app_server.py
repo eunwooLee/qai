@@ -388,6 +388,19 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+# ── 임시 진단 엔드포인트 스위치 ──────────────────────────────────────────────
+# /api/diag/* 는 execute_code 격리 도입을 판단하기 위한 **한시적** 경로다.
+# 커널·securityContext·플러그인 상태를 노출하므로 판단이 끝나면 코드를 지운다.
+# 그 전에라도 QAI_DIAG=0 으로 즉시 닫을 수 있게 해 둔다 — 보안 검토에서 지적이
+# 나와도 재배포 없이(환경변수만으로) 대응하기 위함이다.
+_DIAG_ENABLED = os.getenv("QAI_DIAG", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _diag_guard() -> None:
+    if not _DIAG_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 @app.get("/api/diag/sandbox")
 def diag_sandbox(qai_root: Optional[str] = None) -> dict:
     """이 컨테이너에서 코드 격리(bubblewrap)가 가능한지 — execute_code 0단계 게이트.
@@ -403,6 +416,7 @@ def diag_sandbox(qai_root: Optional[str] = None) -> dict:
     읽기 전용이고 부작용이 없지만 커널·securityContext 정보를 노출하므로,
     격리 도입 여부가 결정되면 이 엔드포인트는 지우는 게 좋다.
     """
+    _diag_guard()
     return _diag_safe("sandbox", lambda: _sandbox_collect()(qai_root))
 
 
@@ -455,6 +469,7 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
     수 초가 걸리고 하위 프로세스를 띄우므로 기동 경로에서는 절대 부르지 않는다.
     **격리 도입 여부가 결정되면 이 엔드포인트는 지운다.**
     """
+    _diag_guard()
     def _run():
         from qai_utils.sandbox_check import run_full
         return run_full(qai_root, include_scenarios=scenarios, drop_privs=drop_privs)
@@ -470,6 +485,7 @@ _PLUGIN_PINGS: "list[dict]" = []
 @app.post("/api/diag/plugin-ping")
 async def diag_plugin_ping(request: Request) -> dict:
     """qai-data-reference 플러그인 생존 신호 수신(진단 전용)."""
+    _diag_guard()
     try:
         body = await request.json()
     except Exception:
@@ -495,6 +511,7 @@ def diag_reference(limit: int = 200) -> dict:
     ⚠️ 사용자 질문(user_message)과 툴 인자 값은 **싣지 않는다**. 여기서 알아야
        하는 건 "session_id 가 넘어오는가" 라는 구조이지 내용이 아니다.
     """
+    _diag_guard()
     def _run():
         from qai_utils.reference_diag import collect
         report = collect(limit)
