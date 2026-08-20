@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import json
 import logging
+import os
 import threading
 from typing import Any
-import sys
-import json
-import os
 from datetime import datetime
 from pathlib import Path
-import string
-import secrets
+import sys
 
+PROJECT_ROOT = (
+    Path(__file__)
+    .resolve()
+    .parents[3]
+)
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from mcp_server.tools.artifact.reference_store import (
+    create_reference_id,
+    find_source_refs_sync,
+    register_reference_context_sync,
+)
 
 logger = logging.getLogger(__name__)
 _active_reference_by_session: dict[str, str] = {}
@@ -34,65 +46,167 @@ def _debug_log(event: str, **data: Any) -> None:
         f.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
 
 
-def create_reference_id(random_length: int = 10) -> str:
-    issued_at = datetime.now().strftime("%Y%m%d_%H%M%S%f")
-    alphabet = string.ascii_letters + string.digits
-    random_text = "".join(secrets.choice(alphabet) for _ in range(random_length))
-    return f"REF_{issued_at}_{random_text}"
+def _tool_prefixes() -> tuple[str, ...]:
+    # Hermes MCP 노출명은 환경/서버명에 따라 mcp_qai_xxx 형태가 될 수 있습니다.
+    raw = os.getenv("QAI_HERMES_TOOL_PREFIXES", "qai_,mcp_qai_,mcp__qai__")
+    return tuple(x.strip() for x in raw.split(",") if x.strip())
 
 
-def on_pre_llm_call(
-    session_id: str,
-    user_message: str,
-    conversation_history: list,
-    is_first_turn: bool,
-    model: str,
-    platform: str,
-    **kwargs,
-) -> None:
+def _is_qai_tool(tool_name: str) -> bool:
+    name = str(tool_name or "")
+    return any(name.startswith(prefix) for prefix in _tool_prefixes())
 
+
+def _extract_reference_id(tool_args: dict[str, Any] | None) -> str:
+    return str((tool_args or {}).get("reference_id") or "").strip()
+
+
+def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
+    """
+    매 사용자 turn마다 새 reference_id만 발급/등록합니다.
+
+    중요:
+    - 같은 session의 과거 QAI reference/meta 목록을 여기서 미리 읽거나 주입하지 않습니다.
+    - 일반적인 과거 대화 회상은 Hermes의 현재 conversation history / built-in memory /
+      session_search에 맡깁니다.
+    - 과거 QAI raw dataset이 실제로 필요한 경우에만 모델이 qai_find_sources(scope=session)를
+      명시적으로 호출하도록 정책만 알려줍니다.
+    """
+    del kwargs
     reference_id = create_reference_id()
-    reference_id = session_id + '+' + reference_id
+    reference_id = str(session_id) +"+"+ reference_id
+    with _lock:
+        _active_reference_by_session[str(session_id)] = reference_id
 
     _debug_log(
         "PRE_LLM_ENTER",
         session_id=session_id,
         reference_id=reference_id,
         user_message=user_message,
-        is_first_turn=is_first_turn,
-        platform=platform,
-        kwargs=kwargs,
     )
 
-    print(reference_id)
-    print(reference_id,file=sys.stderr)
-    with _lock:
-        _active_reference_by_session[session_id] = reference_id
-
-    print('::==::==:: pre llm session_id', session_id, reference_id)
-    print('first set session id, reference id:', session_id, reference_id)
-    print('::==::==:: pre llm session_id', session_id, reference_id,file=sys.stderr)
-    print('first set session id, reference id:', session_id, reference_id,file=sys.stderr)
-
-    context = (
-            "\n[QAI_REFERENCE_CONTEXT]\n"
-            f"reference_id=`{reference_id}`\n"
-            "현재 질문에서 호출하는 모든 qai_ Tool에 같은 reference_id를 전달하세요.\n"
-            "이전 QAI Tool 결과가 필요하면 필요한 outputs[].data_ref를 "
-            "source_refs에 0개 이상 전달하세요.\n"
-            "선행 Tool 종류와 개수는 고정되어 있지 않습니다.\n"
-            "[/QAI_REFERENCE_CONTEXT]\n"
+    # 향후 실제 data 재사용이 필요할 때만 찾아볼 수 있도록 mapping만 저장합니다.
+    # 이 함수는 과거 meta/rawdata를 읽지 않습니다.
+    register_reference_context_sync(
+        reference_id=reference_id,
+        session_id=str(session_id),
+        user_message=user_message,
     )
 
+    today = datetime.now().strftime('%Y-%m-%d')
+    print('PRE LLM CALL', str(session_id), reference_id, today)
+
+    context =  (
+        "\n[QAI_REFERENCE_CONTEXT]\n"
+        f"reference_id=`{reference_id}`\n"
+        "현재 사용자 질문에서 호출하는 모든 QAI Tool에 위 reference_id를 동일하게 전달하세요.\n"
+        "QAI Tool 결과의 outputs[].data_ref는 후속 QAI Tool의 실제 데이터 입력 포인터입니다.\n"
+        "같은 질문 안에서 후속 QAI Tool이 앞선 QAI 결과 데이터를 사용해야 하면 "
+        "[QAI_AVAILABLE_SOURCES]의 현재 질문 후보 전체에서 필요한 data_ref를 source_refs에 전달하세요.\n"
+        "\n[QAI_CROSS_TURN_REUSE_POLICY]\n"
+        "새 질문이라고 해서 같은 session의 과거 QAI metadata를 자동 조회하지 마세요.\n"
+        "이전 대화의 설명, 결론, 조건, 사용자가 말한 사실만으로 답할 수 있으면 "
+        "현재 conversation history와 Hermes의 내장 기억/회상 기능을 우선 사용하세요.\n"
+        "필요한 과거 대화 내용이 현재 context에 없으면 Hermes의 session_search 같은 내장 회상 기능을 먼저 사용하세요.\n"
+        "qai_find_sources(scope=session)는 과거 QAI 결과의 실제 원본 데이터 행을 다시 읽어서 "
+        "계산, 비교, 재분석, 재집계, 검증하거나 후속 QAI Tool의 입력으로 써야 할 때만 호출하세요.\n"
+        "단순한 회상, 설명, 요약, 이전 결론 확인만을 위해 qai_find_sources(scope=session)를 호출하지 마세요.\n"
+        "과거 raw QAI data가 필요하다고 판단한 경우에만 metadata 후보를 찾고, "
+        "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
+        "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
+        "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
+        f"오늘 날짜(최근 날짜 조회시 활용) = `{today}`\n"
+        "[/QAI_REFERENCE_CONTEXT]\n"
+    )
 
     _debug_log(
-        "PRE_LLM_CONTEXT_RETURN",
-        session_id=session_id,
-        reference_id=reference_id,
-        context=context,
+            "PRE_LLM_CONTEXT_RETURN",
+            session_id=session_id,
+            reference_id=reference_id,
+            context=context,
     )
 
-    return {"context": context}
+    return {
+        "context": context
+    }
+
+
+def on_transform_tool_result(
+    tool_name: str,
+    result: str,
+    arguments: dict[str, Any] | None = None,
+    task_id: str | None = None,
+    **kwargs: Any,
+) -> str | None:
+    """
+    현재 질문(reference_id) 안의 QAI 결과만 누적 후보로 붙입니다.
+
+    여기서는 scope='current'만 사용하므로 과거 질문/session metadata는 자동 주입하지 않습니다.
+    cross-turn 데이터 재사용은 모델이 실제 raw data 필요성을 판단한 뒤
+    qai_find_sources(scope='session')를 명시적으로 호출했을 때만 시작됩니다.
+    """
+    del task_id, kwargs
+    if not _is_qai_tool(tool_name):
+        return None
+
+    tool_args = arguments or {}
+    reference_id = _extract_reference_id(tool_args)
+
+    # 일부 Hermes 버전/adapter에서 arguments 전달 방식이 다를 수 있어
+    # raw result의 reference_id를 fallback으로 사용합니다.
+    if not reference_id:
+        try:
+            parsed = json.loads(result)
+            if isinstance(parsed, dict):
+                reference_id = str(parsed.get("reference_id") or "").strip()
+        except Exception:
+            pass
+
+    if not reference_id:
+        return None
+
+    try:
+        candidates = find_source_refs_sync(
+            reference_id=reference_id,
+            scope="current",
+            limit=int(os.getenv("QAI_TRANSFORM_SOURCE_LIMIT", "30")),
+        )
+    except Exception:
+        logger.exception("failed to collect current QAI source candidates")
+        return None
+
+    if not candidates:
+        return None
+
+    lines = [
+        str(result),
+        "",
+        "[QAI_AVAILABLE_SOURCES]",
+        f"reference_id={reference_id}",
+        "현재 사용자 질문에서 지금까지 생성된 사용 가능한 QAI 데이터 후보 전체:",
+    ]
+
+    for item in candidates:
+        lines.append(
+            "- "
+            f"data_ref={item['data_ref']} | "
+            f"tool={item['tool_name']} | "
+            f"title={item['title']} | "
+            f"meaning={item['meaning']} | "
+            f"input={item['input_summary']}"
+        )
+
+    lines += [
+        "",
+        "다음 QAI Tool이 현재 질문에서 생성된 이전 결과를 실제 데이터 입력으로 사용하는 경우에만 "
+        "위 후보 중 필요한 data_ref를 source_refs에 전달하세요.",
+        "직전 Tool 결과만 선택할 필요는 없고, 서로 다른 Tool/실행의 여러 data_ref를 동시에 사용할 수 있습니다.",
+        "현재 질문과 무관한 독립 Tool이면 source_refs를 생략하세요.",
+        "이 목록은 현재 질문(scope=current)만 포함하며 과거 질문의 후보를 자동 노출하지 않습니다.",
+        "result_id를 source_refs에 넣지 마세요.",
+        "[/QAI_AVAILABLE_SOURCES]",
+    ]
+    return "\n".join(lines)
 
 
 def on_pre_tool_call(
@@ -101,18 +215,22 @@ def on_pre_tool_call(
     task_id: str = "",
     **kwargs: Any,
 ):
-    #del kwargs
-    if not str(tool_name).startswith("qai_"):
+    del task_id
+    if not _is_qai_tool(tool_name):
         return None
 
-    supplied = str(args.get("reference_id") or "").strip()
-    with _lock:
-        expected = _active_reference_by_session.get(str(task_id), "")
+    supplied = _extract_reference_id(args)
+    hook_session_id = str(kwargs.get("session_id") or "").strip()
+
+    expected = ""
+    if hook_session_id:
+        with _lock:
+            expected = _active_reference_by_session.get(hook_session_id, "")
 
     _debug_log(
         "PRE_TOOL",
         tool_name=tool_name,
-        task_id=task_id,
+        session_id=hook_session_id,
         supplied_reference_id=supplied,
         args=args,
         kwargs_keys=list(kwargs.keys()),
@@ -140,12 +258,7 @@ def on_pre_tool_call(
 
 
 def register(ctx) -> None:
-    _debug_log("PLUGIN_REGISTER")
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
     ctx.register_hook("pre_tool_call", on_pre_tool_call)
-    logger.info("qai-reference plugin registered")
-
-    _debug_log(
-        "HOOKS_REGISTERED",
-        hooks=["pre_llm_call", "pre_tool_call", "post_tool_call"],
-    )
+    ctx.register_hook("transform_tool_result", on_transform_tool_result)
+    logger.info("qai-data-reference plugin registered with selective cross-turn data reuse")
