@@ -63,23 +63,34 @@ def try_unshare_userns() -> tuple[bool, str]:
     """비특권 user namespace 를 실제로 만들어 본다 — **설치 없이** 가능한 검사.
 
     성공하면 호출한 프로세스의 네임스페이스가 바뀌므로 **자식에서** 시도하고
-    결과만 파이프로 받는다(app_server 기동 중에 불려도 안전해야 한다).
+    결과만 파이프로 받는다(app_server 기동 중에도, 요청 처리 중에도 안전해야 한다).
+
+    ⚠️ libc 는 **fork 전에** 부모에서 연다. uvicorn 은 멀티스레드이고, 스레드가
+       있는 프로세스에서 fork 하면 자식은 호출 스레드 하나만 물려받는다 — 다른
+       스레드가 쥐고 있던 락(import 락, ctypes 캐시 락)이 영원히 잠긴 채로 넘어와
+       자식이 CDLL 을 열다 멈출 수 있다. 부모에서 미리 열어두면 자식은 이미
+       로드된 핸들로 syscall 만 부르면 된다.
     """
     import ctypes
     import errno as _errno
 
+    libc = ctypes.CDLL("libc.so.6", use_errno=True)   # fork 전에 로드
+    libc.unshare.argtypes = [ctypes.c_int]
+
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:                                    # ── 자식
-        os.close(r)
         try:
-            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            os.close(r)
             rc = libc.unshare(CLONE_NEWUSER)
             os.write(w, str(0 if rc == 0 else ctypes.get_errno()).encode())
-        except Exception:
-            os.write(w, b"-1")
+        except BaseException:
+            try:
+                os.write(w, b"-1")
+            except BaseException:
+                pass
         finally:
-            os._exit(0)
+            os._exit(0)                             # 반드시 즉시 종료(atexit 금지)
 
     os.close(w)                                     # ── 부모
     with os.fdopen(r) as f:
@@ -88,9 +99,9 @@ def try_unshare_userns() -> tuple[bool, str]:
 
     if raw == "0":
         return True, "성공"
-    if raw == "-1":
+    if raw in ("", "-1"):
         return False, "libc 호출 실패"
-    code = int(raw or -1)
+    code = int(raw)
     return False, f"{_errno.errorcode.get(code, code)}({code}) — {os.strerror(code)}"
 
 

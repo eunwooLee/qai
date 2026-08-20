@@ -403,8 +403,34 @@ def diag_sandbox(qai_root: Optional[str] = None) -> dict:
     읽기 전용이고 부작용이 없지만 커널·securityContext 정보를 노출하므로,
     격리 도입 여부가 결정되면 이 엔드포인트는 지우는 게 좋다.
     """
+    return _diag_safe("sandbox", lambda: _sandbox_collect()(qai_root))
+
+
+def _sandbox_collect():
     from qai_utils.sandbox_probe import collect
-    return collect(qai_root)
+    return collect
+
+
+def _diag_safe(name: str, fn) -> dict:
+    """진단 엔드포인트가 500 을 내지 않게 한다.
+
+    500 은 브라우저에 "Internal Server Error" 일곱 글자만 남기고 끝난다 — 셸이
+    없어서 로그도 못 보는 환경에서는 아무것도 알 수 없다는 뜻이다. 진단이
+    실패하는 것 자체가 진단 결과이므로, 예외를 잡아 traceback 을 그대로 돌려준다.
+    (일반 API 였다면 traceback 노출은 하지 않는다. 이건 임시 진단 경로다.)
+    """
+    import sys as _sys          # 모듈 상단에 sys 가 없다(traceback 은 있다)
+    try:
+        return fn()
+    except Exception as e:
+        traceback.print_exc()
+        return {
+            "ok": False,
+            "error": f"{type(e).__name__}: {e}",
+            "traceback": traceback.format_exc().splitlines()[-25:],
+            "where": f"/api/diag/{name}",
+            "python": _sys.version,
+        }
 
 
 @app.get("/api/diag/sandbox/full")
@@ -423,8 +449,10 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False) -
     수 초가 걸리고 하위 프로세스를 띄우므로 기동 경로에서는 절대 부르지 않는다.
     **격리 도입 여부가 결정되면 이 엔드포인트는 지운다.**
     """
-    from qai_utils.sandbox_check import run_full
-    return run_full(qai_root, include_scenarios=scenarios)
+    def _run():
+        from qai_utils.sandbox_check import run_full
+        return run_full(qai_root, include_scenarios=scenarios)
+    return _diag_safe("sandbox/full", _run)
 
 
 @app.post("/api/login")
