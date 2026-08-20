@@ -461,6 +461,24 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
     return _diag_safe("sandbox/full", _run)
 
 
+@app.get("/api/diag/reference")
+def diag_reference(limit: int = 200) -> dict:
+    """qai-data-reference 플러그인이 실제로 검증을 걸고 있는지 확인한다.
+
+    reference_id 소유권 검증 전체가 pre_tool_call 훅이 session_id 를 받는지에
+    달려 있다 — 안 받으면 expected 가 항상 '' 이 되어, LLM 이 다른 세션의
+    reference_id 를 넣어도 통과한다. 그 사실은 플러그인 로그에만 남는데 Pod 에
+    셸이 없어 볼 수 없으므로(sandbox 진단과 같은 사정) 앱이 읽어서 요약한다.
+
+    ⚠️ 사용자 질문(user_message)과 툴 인자 값은 **싣지 않는다**. 여기서 알아야
+       하는 건 "session_id 가 넘어오는가" 라는 구조이지 내용이 아니다.
+    """
+    def _run():
+        from qai_utils.reference_diag import collect
+        return collect(limit)
+    return _diag_safe("reference", _run)
+
+
 @app.post("/api/login")
 def login(payload: LoginRequest) -> dict:
     # admin id/pw 로그인은 SSO 권한체크를 우회하므로 기본 차단.
