@@ -14,7 +14,7 @@ import re as _re
 import json
 import pandas as pd
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -461,6 +461,28 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
     return _diag_safe("sandbox/full", _run)
 
 
+# 플러그인(게이트웨이 프로세스)이 보내는 생존 신호. 파일시스템이 갈려도 닿는
+# 유일한 경로라, "플러그인이 안 떴다" 와 "떴는데 파일이 안 보인다" 를 가른다.
+# 프로세스 메모리에만 둔다 — 재시작하면 비는 게 맞다(지금 살아 있는지가 궁금한 것).
+_PLUGIN_PINGS: "list[dict]" = []
+
+
+@app.post("/api/diag/plugin-ping")
+async def diag_plugin_ping(request: Request) -> dict:
+    """qai-data-reference 플러그인 생존 신호 수신(진단 전용)."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {"raw": str(body)[:200]}
+    from datetime import datetime as _dt
+    body["received_at"] = _dt.now().isoformat(timespec="seconds")
+    _PLUGIN_PINGS.append(body)
+    del _PLUGIN_PINGS[:-50]          # 최근 50개만
+    return {"ok": True}
+
+
 @app.get("/api/diag/reference")
 def diag_reference(limit: int = 200) -> dict:
     """qai-data-reference 플러그인이 실제로 검증을 걸고 있는지 확인한다.
@@ -475,7 +497,17 @@ def diag_reference(limit: int = 200) -> dict:
     """
     def _run():
         from qai_utils.reference_diag import collect
-        return collect(limit)
+        report = collect(limit)
+        # 파일시스템이 갈려도 닿는 신호 — 플러그인이 **로드는 됐는지** 를 가른다.
+        report["plugin_pings"] = {
+            "count": len(_PLUGIN_PINGS),
+            "recent": _PLUGIN_PINGS[-10:],
+            "verdict": ("플러그인이 살아 있고 app_server 까지 닿습니다."
+                        if _PLUGIN_PINGS else
+                        "⚠️ 신호가 하나도 없습니다 — 플러그인이 로드되지 않았거나, "
+                        "게이트웨이에서 app_server(QAI_APP_URL)로 못 닿습니다."),
+        }
+        return report
     return _diag_safe("reference", _run)
 
 
