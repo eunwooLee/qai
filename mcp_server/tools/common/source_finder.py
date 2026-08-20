@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
@@ -48,7 +48,19 @@ class FindSourceArgs(BaseModel):
     limit: int = Field(default=20, ge=1, le=50)
 
 
-async def source_finder_mcp(args: FindSourceArgs, reference_id: str) -> str:
+async def source_finder_mcp(
+    args: FindSourceArgs,
+    reference_id: Annotated[
+        str,
+        Field(
+            description=(
+                "현재 사용자 질문 단위의 QAI reference_id입니다. "
+                "QAI_REFERENCE_CONTEXT에서 제공된 값을 그대로 사용하고, "
+                "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."
+            )
+        ),
+    ],
+) -> str:
     candidates = await find_source_refs(
         reference_id=reference_id,
         scope=args.scope,
