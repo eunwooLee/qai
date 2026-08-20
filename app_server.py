@@ -259,6 +259,16 @@ if FRONTEND_ASSETS_DIR.exists():
 from hermes_bridge.fine_progress import router as _fine_progress_router
 app.include_router(_fine_progress_router)
 
+# 코드 격리(bubblewrap) 가능 여부를 기동 시 한 줄 남긴다.
+# 운영 반영이 git → CI/CD 뿐이라 Pod 에서 스크립트를 못 돌리므로, 로그와
+# GET /api/diag/sandbox 두 경로로 결과를 볼 수 있게 한다. 실패해도 기동을
+# 막지 않는다 — 지금은 execute_code 를 켜지 않은 상태라 진단 정보일 뿐이다.
+try:
+    from qai_utils.sandbox_probe import one_line as _sandbox_one_line
+    print(_sandbox_one_line(), flush=True)
+except Exception as _e:
+    print(f"[sandbox] 진단 실패(무시): {_e!r}", flush=True)
+
 # MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
@@ -376,6 +386,25 @@ def serve_index():
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/diag/sandbox")
+def diag_sandbox(qai_root: str = "/config/work/qai") -> dict:
+    """이 컨테이너에서 코드 격리(bubblewrap)가 가능한지 — execute_code 0단계 게이트.
+
+    운영 반영 경로가 git → CI/CD 뿐이라 Pod 안에서 스크립트를 손으로 못 돌린다
+    (kubectl exec/cp 불가). 그래서 같은 검사를 앱이 스스로 하고 결과를 여기로 낸다.
+    셸이 있는 환경에서는 scripts/poc_bwrap_isolation.py --precheck 와 같은 결과다.
+
+    핵심은 userns_ok 하나다 — bubblewrap 의 --unshare-user 가 부르는 시스템콜을
+    직접 시도한 결과라, false 면 bubblewrap 을 설치해도 소용없다(이미지를
+    건드리기 전에 알 수 있다). 나머지 필드는 막혔을 때 운영팀에 전달할 근거다.
+
+    읽기 전용이고 부작용이 없지만 커널·securityContext 정보를 노출하므로,
+    격리 도입 여부가 결정되면 이 엔드포인트는 지우는 게 좋다.
+    """
+    from qai_utils.sandbox_probe import collect
+    return collect(qai_root)
 
 
 @app.post("/api/login")
