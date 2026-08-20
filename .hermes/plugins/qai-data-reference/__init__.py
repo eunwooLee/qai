@@ -19,11 +19,47 @@ PROJECT_ROOT = (
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from mcp_server.tools.artifact.reference_store import (
-    create_reference_id,
-    find_source_refs_sync,
-    register_reference_context_sync,
-)
+# ── QAI 저장소 연동은 **선택**이다 ────────────────────────────────────────────
+# 예전엔 이 import 가 최상단 필수라, 실패하면 플러그인이 통째로 로드 실패했다.
+# 그런데 이 플러그인에서 제일 중요한 일(QAI_REFERENCE_CONTEXT 주입, reference_id
+# 검증)은 reference_store 가 **전혀 없어도** 할 수 있다. 저장소가 필요한 건
+# 세션 인덱스 기록과 후보 검색뿐이다.
+#
+# 게이트웨이가 app_server 와 다른 컨테이너면 /project 가 없거나 구버전일 수 있고,
+# 그때 import 하나 때문에 컨텍스트 주입까지 사라지면 LLM 이 reference_id 를
+# 지어내고 연결이 전부 끊긴다(운영에서 실제로 이 상태였다 — 36자 UUID 유입).
+# 그래서 없으면 없는 대로 돌게 한다.
+_STORE_IMPORT_ERROR: str = ""
+try:
+    from mcp_server.tools.artifact.reference_store import (  # type: ignore
+        create_reference_id as _store_create_reference_id,
+        find_source_refs_sync as _store_find_source_refs_sync,
+        register_reference_context_sync as _store_register_context,
+    )
+except Exception as _e:                                      # noqa: BLE001
+    _STORE_IMPORT_ERROR = f"{type(_e).__name__}: {_e}"
+    _store_create_reference_id = None                        # type: ignore[assignment]
+    _store_find_source_refs_sync = None                      # type: ignore[assignment]
+    _store_register_context = None                           # type: ignore[assignment]
+    print(f"[qai-data-reference] reference_store 를 못 불러왔습니다 — 컨텍스트 주입과 "
+          f"검증만 동작합니다(세션 인덱스·후보검색 비활성): {_STORE_IMPORT_ERROR}",
+          file=sys.stderr, flush=True)
+
+
+def create_reference_id(random_length: int = 10) -> str:
+    """저장소 것을 쓰되, 없으면 같은 규칙으로 직접 만든다(형식이 계약이다).
+
+    형식이 `REF_{timestamp}_{random}` 이어야 reference_store 쪽 파일명 규칙과
+    맞으므로, 폴백도 같은 모양으로 만든다.
+    """
+    if _store_create_reference_id is not None:
+        return _store_create_reference_id(random_length)
+    import secrets
+    import string
+    issued_at = datetime.now().strftime("%Y%m%d_%H%M%S%f")
+    alphabet = string.ascii_letters + string.digits
+    return f"REF_{issued_at}_" + "".join(secrets.choice(alphabet) for _ in range(random_length))
+
 
 logger = logging.getLogger(__name__)
 _active_reference_by_session: dict[str, str] = {}
@@ -146,20 +182,22 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     # 이 함수는 과거 meta/rawdata를 읽지 않습니다.
     # 저장소 쓰기가 실패해도 컨텍스트 주입은 반드시 해야 한다 — 주입이 빠지면
     # LLM 이 reference_id 를 지어내고 그때부터 모든 연결이 끊긴다.
-    try:
-        register_reference_context_sync(
-            reference_id=reference_id,
-            session_id=str(session_id),
-            user_message=user_message,
-        )
-        registered = True
-    except Exception as e:
-        registered = False
-        print(f"[qai-data-reference] session index 기록 실패(계속 진행): {e!r}",
-              file=sys.stderr, flush=True)
+    registered = False
+    if _store_register_context is not None:
+        try:
+            _store_register_context(
+                reference_id=reference_id,
+                session_id=str(session_id),
+                user_message=user_message,
+            )
+            registered = True
+        except Exception as e:
+            print(f"[qai-data-reference] session index 기록 실패(계속 진행): {e!r}",
+                  file=sys.stderr, flush=True)
 
     _ping("PRE_LLM", session_id=str(session_id)[:24],
-          reference_id=reference_id[:24], registered=registered)
+          reference_id=reference_id[:24], registered=registered,
+          store=not _STORE_IMPORT_ERROR)
 
     today = datetime.now().strftime('%Y-%m-%d')
 
@@ -232,8 +270,11 @@ def on_transform_tool_result(
     if not reference_id:
         return None
 
+    if _store_find_source_refs_sync is None:
+        return None                      # 저장소 없이는 후보를 못 찾는다(주입은 계속 동작)
+
     try:
-        candidates = find_source_refs_sync(
+        candidates = _store_find_source_refs_sync(
             reference_id=reference_id,
             scope="current",
             limit=int(os.getenv("QAI_TRANSFORM_SOURCE_LIMIT", "30")),
@@ -326,7 +367,8 @@ def on_pre_tool_call(
 
 def register(ctx) -> None:
     # 플러그인이 **로드는 됐는지** 를 파일시스템 없이 확인하는 유일한 신호.
-    _ping("REGISTER", prefixes=list(_tool_prefixes()))
+    _ping("REGISTER", prefixes=list(_tool_prefixes()),
+          store=not _STORE_IMPORT_ERROR, store_error=_STORE_IMPORT_ERROR[:200])
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
     ctx.register_hook("pre_tool_call", on_pre_tool_call)
     ctx.register_hook("transform_tool_result", on_transform_tool_result)
