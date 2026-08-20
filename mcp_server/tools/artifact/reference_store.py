@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import secrets
@@ -16,16 +17,15 @@ from .service_result_adapter import load_service_tabs
 
 
 def get_reference_root() -> Path:
-    """reference 저장 루트. qai_result/qai_csv_history 와 같은 규칙 — __file__ 기준으로
-    레포 루트를 잡는다(env var 불필요, 실행 방식과 무관하게 항상 같은 경로).
-
-    mcp_server/tools/artifact/reference_store.py → parents[3] = 레포 루트.
-    (예전엔 HERMES_HOME 환경변수에서 .parent 로 레포 루트를 역산했는데, 이 파일이
-    도는 app_server 프로세스에는 그 값이 없을 수 있고 — MCP 툴은 게이트웨이 설정을
-    몰라도 되게 설계돼 있다 — 있어도 HERMES_HOME 이 전역 ~/.hermes 를 가리키면
-    엉뚱한 위치가 조용히 골라졌다.)
-    """
+    # mcp_server/tools/artifact/reference_store.py → parents[3] = 레포 루트
+    # qai_result/qai_csv_history 와 같은 규칙(__file__ 기준, env var 불필요)
     root = Path(__file__).resolve().parents[3] / "qai_reference"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def get_session_root() -> Path:
+    root = get_reference_root() / "sessions"
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -49,6 +49,10 @@ def get_reference_meta_path(reference_id: str) -> Path:
     return get_reference_root() / f"{reference_id}_meta.json"
 
 
+def get_reference_context_path(reference_id: str) -> Path:
+    return get_reference_root() / f"{reference_id}_context.json"
+
+
 def _data_lock_path(reference_id: str) -> Path:
     return get_reference_root() / f"{reference_id}_data.lock"
 
@@ -57,9 +61,32 @@ def _meta_lock_path(reference_id: str) -> Path:
     return get_reference_root() / f"{reference_id}_meta.lock"
 
 
-def _append_json_items_sync(*, path: Path, lock_path: Path, root_key: str, items: Sequence[Mapping[str, Any]]) -> Path:
+def _context_lock_path(reference_id: str) -> Path:
+    return get_reference_root() / f"{reference_id}_context.lock"
+
+
+def _session_key(session_id: str) -> str:
+    return hashlib.sha256(str(session_id).encode("utf-8")).hexdigest()[:24]
+
+
+def get_session_index_path(session_id: str) -> Path:
+    return get_session_root() / f"{session_id}.json"
+    #return get_session_root() / f"{_session_key(session_id)}.json"
+
+
+def _session_lock_path(session_id: str) -> Path:
+    return get_session_root() / f"{session_id}.lock"
+    #return get_session_root() / f"{_session_key(session_id)}.lock"
+
+
+def _append_json_items_sync(
+    *,
+    path: Path,
+    lock_path: Path,
+    root_key: str,
+    items: Sequence[Mapping[str, Any]],
+) -> Path:
     if not items:
-        print('error - no item')
         return path
     encoded = ",".join(
         json.dumps(dict(item), ensure_ascii=False, separators=(",", ":"), default=str)
@@ -81,7 +108,7 @@ def _append_json_items_sync(*, path: Path, lock_path: Path, root_key: str, items
                 raise RuntimeError(f"JSON 종료 구조 오류: {path}")
             file.seek(-3, os.SEEK_END)
             previous = file.read(1)
-            separator = b"" if previous == b"[" else b","
+            separator = b"" if previous == b"[" else b"," 
             file.seek(-2, os.SEEK_END)
             file.write(separator)
             file.write(encoded)
@@ -102,6 +129,142 @@ def _read_json_list_sync(*, path: Path, lock_path: Path, root_key: str) -> list[
     return items
 
 
+def _write_json_sync(*, path: Path, lock_path: Path, payload: Mapping[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(lock_path)):
+        temp = path.with_suffix(path.suffix + ".tmp")
+        with temp.open("w", encoding="utf-8") as file:
+            json.dump(dict(payload), file, ensure_ascii=False, separators=(",", ":"), default=str)
+        os.replace(temp, path)
+    return path
+
+
+def _read_json_sync(*, path: Path, lock_path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    with FileLock(str(lock_path)):
+        with path.open("r", encoding="utf-8") as file:
+            payload = json.load(file)
+    if not isinstance(payload, dict):
+        raise ValueError(f"JSON object 형식 오류: {path}")
+    return payload
+
+
+def register_reference_context_sync(
+    *,
+    reference_id: str,
+    session_id: str,
+    user_message: str = "",
+) -> None:
+    """
+    새 사용자 turn 시작 시 plugin(pre_llm_call)이 호출합니다.
+    rawdata가 아니라 reference_id와 질문 preview만 session index에 저장합니다.
+    """
+    now = datetime.now().isoformat(timespec="milliseconds")
+    message_preview = " ".join(str(user_message).split())[:500]
+
+    context = {
+        "reference_id": str(reference_id),
+        "session_id": str(session_id),
+        "created_at": now,
+        "user_message": message_preview,
+    }
+    _write_json_sync(
+        path=get_reference_context_path(reference_id),
+        lock_path=_context_lock_path(reference_id),
+        payload=context,
+    )
+
+    session_path = get_session_index_path(session_id)
+    session_lock = _session_lock_path(session_id)
+    with FileLock(str(session_lock)):
+        if session_path.exists():
+            with session_path.open("r", encoding="utf-8") as file:
+                payload = json.load(file)
+        else:
+            payload = {"session_id": str(session_id), "references": []}
+
+        refs = payload.setdefault("references", [])
+        if not any(str(item.get("reference_id")) == str(reference_id) for item in refs):
+            refs.append({
+                "reference_id": str(reference_id),
+                "created_at": now,
+                "user_message": message_preview,
+            })
+
+        temp = session_path.with_suffix(session_path.suffix + ".tmp")
+        with temp.open("w", encoding="utf-8") as file:
+            json.dump(payload, file, ensure_ascii=False, separators=(",", ":"), default=str)
+        os.replace(temp, session_path)
+
+
+def read_reference_context_sync(reference_id: str) -> dict[str, Any]:
+    return _read_json_sync(
+        path=get_reference_context_path(reference_id),
+        lock_path=_context_lock_path(reference_id),
+    )
+
+
+def list_session_references_sync(
+    *,
+    session_id: str,
+    exclude_reference_id: str | None = None,
+    limit: int | None = None,
+) -> list[dict[str, str]]:
+    payload = _read_json_sync(
+        path=get_session_index_path(session_id),
+        lock_path=_session_lock_path(session_id),
+    )
+    refs = [
+        {
+            "reference_id": str(item.get("reference_id", "")),
+            "created_at": str(item.get("created_at", "")),
+            "user_message": str(item.get("user_message", "")),
+        }
+        for item in payload.get("references", [])
+        if item.get("reference_id")
+        and str(item.get("reference_id")) != str(exclude_reference_id or "")
+    ]
+    if limit is not None:
+        refs = refs[-limit:]
+    return refs
+
+
+def list_reference_scope_sync(
+    *,
+    reference_id: str,
+    scope: str = "current",
+    reference_ids: Sequence[str] | None = None,
+) -> list[str]:
+    """current 또는 같은 Hermes session 안에서 검색할 reference_id 목록을 반환합니다."""
+    scope = str(scope or "current").lower()
+    explicit = [str(x) for x in (reference_ids or []) if str(x).strip()]
+
+    if scope not in {"current", "session"}:
+        raise ValueError("scope는 'current' 또는 'session'이어야 합니다.")
+
+    if scope == "current":
+        allowed = [str(reference_id)]
+    else:
+        context = read_reference_context_sync(reference_id)
+        session_id = str(context.get("session_id", "")).strip()
+        if not session_id:
+            # 구버전 reference처럼 context 파일이 없는 경우 현재 질문만 허용합니다.
+            allowed = [str(reference_id)]
+        else:
+            prior = list_session_references_sync(session_id=session_id)
+            allowed = [str(item["reference_id"]) for item in prior]
+            if str(reference_id) not in allowed:
+                allowed.append(str(reference_id))
+
+    if explicit:
+        allowed_set = set(allowed)
+        # 다른 session reference_id를 임의로 지정해도 검색되지 않도록 교집합만 허용합니다.
+        allowed = [ref for ref in explicit if ref in allowed_set]
+
+    return list(dict.fromkeys(allowed))
+
+
 async def read_reference_meta(reference_id: str) -> list[dict[str, Any]]:
     return await asyncio.to_thread(
         _read_json_list_sync,
@@ -120,7 +283,12 @@ async def read_reference_data(reference_id: str) -> list[dict[str, Any]]:
     )
 
 
-def _build_outputs(*, result_id: str, tabs: Sequence[Mapping[str, Any]], output_meanings: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+def _build_outputs(
+    *,
+    result_id: str,
+    tabs: Sequence[Mapping[str, Any]],
+    output_meanings: Mapping[str, str] | None = None,
+) -> list[dict[str, Any]]:
     meanings = output_meanings or {}
     outputs: list[dict[str, Any]] = []
     for index, tab in enumerate(tabs):
@@ -147,18 +315,19 @@ async def append_tool_execution(
 ) -> dict[str, Any]:
     outputs = _build_outputs(result_id=result_id, tabs=tabs, output_meanings=output_meanings)
 
-    data_items = [
-        {
-            "tool_name": tool_name,
-            "result_id": result_id,
-            "data_ref": output["data_ref"],
-            "title": output["title"],
-            "columns": tab.get("columns", []),
-            "rows": tab.get("rows", []),
-        }
-        for output, tab in zip(outputs, tabs, strict=True)
-    ]
-
+    # 기존 v2와의 호환성을 위해 reference_id_data.json 저장은 유지합니다.
+    # 이미 원본 result_id 파일만 쓰기로 했다면 아래 data_items + 첫 번째 append를 제거해도 됩니다.
+    # data_items = [
+    #     {
+    #         "tool_name": tool_name,
+    #         "result_id": result_id,
+    #         "data_ref": output["data_ref"],
+    #         "title": output["title"],
+    #         "columns": tab.get("columns", []),
+    #         "rows": tab.get("rows", []),
+    #     }
+    #     for output, tab in zip(outputs, tabs, strict=True)
+    # ]
     meta_item = {
         "tool_name": tool_name,
         "result_id": result_id,
@@ -166,15 +335,16 @@ async def append_tool_execution(
         "input_summary": input_summary,
         "outputs": outputs,
     }
+    print(meta_item)
 
     await asyncio.gather(
-        asyncio.to_thread(
-            _append_json_items_sync,
-            path=get_reference_data_path(reference_id),
-            lock_path=_data_lock_path(reference_id),
-            root_key="datasets",
-            items=data_items,
-        ),
+        # asyncio.to_thread(
+        #     _append_json_items_sync,
+        #     path=get_reference_data_path(reference_id),
+        #     lock_path=_data_lock_path(reference_id),
+        #     root_key="datasets",
+        #     items=data_items,
+        # ),
         asyncio.to_thread(
             _append_json_items_sync,
             path=get_reference_meta_path(reference_id),
@@ -186,34 +356,144 @@ async def append_tool_execution(
     return meta_item
 
 
-async def load_data_refs(*, reference_id: str, data_refs: Sequence[str] | None) -> dict[str, pd.DataFrame]:
+def _find_source_refs_sync(
+    *,
+    reference_id: str,
+    scope: str = "current",
+    reference_ids: Sequence[str] | None = None,
+    tool_names: Sequence[str] | None = None,
+    title_contains: str | None = None,
+    input_contains: str | None = None,
+    meaning_contains: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, str]]:
+    """meta-only 검색. scope='session'이면 현재 Hermes session의 이전 질문까지 검색합니다."""
+    refs = list_reference_scope_sync(
+        reference_id=reference_id,
+        scope=scope,
+        reference_ids=reference_ids,
+    )
+    tool_name_set = set(str(x) for x in (tool_names or []))
+    candidates: list[dict[str, str]] = []
+
+    for origin_reference_id in refs:
+        executions = _read_json_list_sync(
+            path=get_reference_meta_path(origin_reference_id),
+            lock_path=_meta_lock_path(origin_reference_id),
+            root_key="executions",
+        )
+        origin_context = read_reference_context_sync(origin_reference_id)
+        question = str(origin_context.get("user_message", ""))
+
+        for execution in executions:
+            if tool_name_set and str(execution.get("tool_name")) not in tool_name_set:
+                continue
+            input_summary = str(execution.get("input_summary", ""))
+            if input_contains and input_contains.lower() not in input_summary.lower():
+                continue
+            for output in execution.get("outputs", []):
+                title = str(output.get("title", ""))
+                meaning = str(output.get("meaning", ""))
+                if title_contains and title_contains.lower() not in title.lower():
+                    continue
+                if meaning_contains and meaning_contains.lower() not in meaning.lower():
+                    continue
+                candidates.append({
+                    "data_ref": str(output["data_ref"]),
+                    "origin_reference_id": str(origin_reference_id),
+                    "tool_name": str(execution.get("tool_name", "")),
+                    "title": title,
+                    "meaning": meaning,
+                    "input_summary": input_summary,
+                    "question": question,
+                })
+
+    return candidates[-max(1, int(limit)):]
+
+
+async def find_source_refs(
+    *,
+    reference_id: str,
+    scope: str = "current",
+    reference_ids: Sequence[str] | None = None,
+    tool_names: Sequence[str] | None = None,
+    title_contains: str | None = None,
+    input_contains: str | None = None,
+    meaning_contains: str | None = None,
+    limit: int = 20,
+) -> list[dict[str, str]]:
+    return await asyncio.to_thread(
+        _find_source_refs_sync,
+        reference_id=reference_id,
+        scope=scope,
+        reference_ids=reference_ids,
+        tool_names=tool_names,
+        title_contains=title_contains,
+        input_contains=input_contains,
+        meaning_contains=meaning_contains,
+        limit=limit,
+    )
+
+
+def find_source_refs_sync(**kwargs: Any) -> list[dict[str, str]]:
+    """Hermes plugin의 sync hook(transform_tool_result)에서 사용하는 wrapper."""
+    return _find_source_refs_sync(**kwargs)
+
+
+async def load_data_refs(
+    *,
+    reference_id: str,
+    data_refs: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
     """
     모든 QAI Tool의 공통 선행 데이터 loader.
-    source_refs 0~N개를 정확한 result_id/tab_index로 해석하여 DataFrame으로 복원합니다.
-    큰 reference_id_data.json 전체는 읽지 않습니다.
+
+    1) 현재 reference_id meta에서 우선 찾고,
+    2) 없으면 같은 Hermes session의 이전 reference_id meta까지 찾습니다.
+    3) 실제 rawdata는 원본 result_id 파일에서 필요한 tab만 복원합니다.
+
+    따라서 새 질문에서도 source_refs만 전달하면 이전 질문의 data_ref를 그대로 재사용할 수 있습니다.
     """
     if not data_refs:
         return {}
 
     ordered_refs = list(dict.fromkeys(str(x) for x in data_refs))
-    executions = await read_reference_meta(reference_id)
-    locator: dict[str, tuple[str, int]] = {}
+    candidate_reference_ids = list_reference_scope_sync(
+        reference_id=reference_id,
+        scope="session",
+    )
 
-    for execution in executions:
-        for output in execution.get("outputs", []):
-            data_ref = str(output.get("data_ref", ""))
-            if data_ref in ordered_refs:
-                locator[data_ref] = (str(output["result_id"]), int(output["tab_index"]))
+    # 현재 질문을 가장 먼저 검색하고, 이후 최근 질문부터 역순으로 검색합니다.
+    search_order = [str(reference_id)] + [
+        ref for ref in reversed(candidate_reference_ids) if ref != str(reference_id)
+    ]
+
+    locator: dict[str, tuple[str, int, str]] = {}
+    for origin_reference_id in search_order:
+        executions = await read_reference_meta(origin_reference_id)
+        for execution in executions:
+            for output in execution.get("outputs", []):
+                data_ref = str(output.get("data_ref", ""))
+                if data_ref in ordered_refs and data_ref not in locator:
+                    locator[data_ref] = (
+                        str(output["result_id"]),
+                        int(output["tab_index"]),
+                        origin_reference_id,
+                    )
+        if len(locator) == len(ordered_refs):
+            break
 
     missing = [data_ref for data_ref in ordered_refs if data_ref not in locator]
     if missing:
-        raise ValueError(f"reference_id={reference_id}에서 찾지 못한 source_refs: {missing}")
+        raise ValueError(
+            f"reference_id={reference_id}와 같은 session에서 찾지 못한 source_refs: {missing}"
+        )
 
     result_cache: dict[str, list[dict[str, Any]]] = {}
     source_data: dict[str, pd.DataFrame] = {}
 
     for data_ref in ordered_refs:
-        result_id, tab_index = locator[data_ref]
+        result_id, tab_index, _origin_reference_id = locator[data_ref]
         if result_id not in result_cache:
             result_cache[result_id] = await load_service_tabs(result_id)
         tabs = result_cache[result_id]
@@ -224,41 +504,14 @@ async def load_data_refs(*, reference_id: str, data_refs: Sequence[str] | None) 
     return source_data
 
 
-async def find_source_refs(
+def compact_tool_response(
     *,
     reference_id: str,
-    tool_names: Sequence[str] | None = None,
-    title_contains: str | None = None,
-    input_contains: str | None = None,
-    limit: int = 20,
-) -> list[dict[str, str]]:
-    """선택이 애매할 때만 쓰는 meta 검색 helper. rawdata는 읽지 않습니다."""
-    executions = await read_reference_meta(reference_id)
-    tool_name_set = set(tool_names or [])
-    candidates: list[dict[str, str]] = []
-
-    for execution in executions:
-        if tool_name_set and execution.get("tool_name") not in tool_name_set:
-            continue
-        input_summary = str(execution.get("input_summary", ""))
-        if input_contains and input_contains.lower() not in input_summary.lower():
-            continue
-        for output in execution.get("outputs", []):
-            title = str(output.get("title", ""))
-            if title_contains and title_contains.lower() not in title.lower():
-                continue
-            candidates.append({
-                "data_ref": str(output["data_ref"]),
-                "tool_name": str(execution.get("tool_name", "")),
-                "title": title,
-                "meaning": str(output.get("meaning", "")),
-                "input_summary": input_summary,
-            })
-
-    return candidates[-limit:]
-
-
-def compact_tool_response(*, reference_id: str, result_id: str, outputs: Sequence[Mapping[str, Any]], content: str | None, summary: str | None) -> dict[str, Any]:
+    result_id: str,
+    outputs: Sequence[Mapping[str, Any]],
+    content: str | None,
+    summary: str | None,
+) -> dict[str, Any]:
     return {
         "reference_id": reference_id,
         "result_id": result_id,
@@ -271,5 +524,5 @@ def compact_tool_response(*, reference_id: str, result_id: str, outputs: Sequenc
             for output in outputs
         ],
         "content": content,
-        "summary": summary,
+        "summary": summary
     }
