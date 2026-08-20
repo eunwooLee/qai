@@ -101,29 +101,70 @@ def inspect_store() -> dict[str, Any]:
             "mtime": p.stat().st_mtime,
         })
 
-    if metas and not sessions:
-        verdict = ("⚠️ 툴 결과(meta)는 쌓이는데 세션 인덱스가 없습니다 — "
-                   "플러그인이 로드되지 않았을 가능성이 큽니다"
-                   "(reference_store 새 함수 미배포 시 import 단계에서 실패).")
+    # qai_result 는 **모든** 툴이 쓴다 → 툴이 도는지 여부는 여기서 갈린다.
+    results = inspect_results()
+    tools_ran = bool(results.get("files"))
+    # meta 를 쓰는 건 지금 quality/lot 하나뿐이다(finish_tool_execution).
+    meta_capable_ran = bool(results.get("by_node", {}).get("lot"))
+
+    if sessions:
+        ok = True
+        verdict = ("플러그인과 MCP 툴이 모두 저장소에 쓰고 있습니다." if metas else
+                   "플러그인은 정상입니다(세션 인덱스 있음). QAI 툴 meta 는 아직 없습니다.")
+    elif meta_capable_ran and metas:
         ok = False
-    elif metas and sessions:
-        verdict = "플러그인과 MCP 툴이 모두 저장소에 쓰고 있습니다."
-        ok = True
-    elif sessions and not metas:
-        verdict = "플러그인은 도는데 QAI 툴 결과가 아직 없습니다(툴을 한 번 호출해 보세요)."
-        ok = True
+        verdict = ("⚠️ LOT 툴 결과(meta)는 쌓이는데 세션 인덱스가 없습니다 — "
+                   "플러그인이 안 돌았거나(로드 실패), 게이트웨이가 **다른 컨테이너**라 "
+                   "자기 쪽 qai_reference 에 쓰고 있습니다.")
+    elif tools_ran:
+        ok = False
+        verdict = ("⚠️ 툴은 돌았는데(qai_result 에 파일 있음) 세션 인덱스가 없습니다. "
+                   "플러그인은 매 LLM 호출마다 세션 인덱스를 쓰므로, 질문을 했는데도 "
+                   "0 이면 플러그인이 안 돌았거나 게이트웨이가 다른 컨테이너입니다. "
+                   + ("" if meta_capable_ran else
+                      "(meta_files 가 0인 건 정상일 수 있습니다 — 지금 meta 를 쓰는 "
+                       "툴은 LOT 하나뿐이라 SQL/espec 질문만 했다면 안 생깁니다.)"))
     else:
-        verdict = "저장소가 비어 있습니다 — 배포 후 QAI 툴을 호출한 적이 없습니다."
         ok = False
+        verdict = "저장소가 비어 있습니다 — 배포 후 QAI 툴을 호출한 적이 없습니다."
 
     return {
         "ok": ok,
         "verdict": verdict,
+        "results": results,
         "root": str(root),
         "session_index_files": len(sessions),
         "context_files": len(contexts),
         "meta_files": len(metas),
         "recent_meta": recent,
+    }
+
+
+def inspect_results() -> dict[str, Any]:
+    """qai_result/ 를 본다 — "툴이 아예 안 도는가" 와 "meta 만 없는가" 를 가른다.
+
+    save_result 는 **모든** MCP 툴이 쓰지만 finish_tool_execution(=meta 기록)은
+    지금 quality/lot 하나만 쓴다. 그래서 qai_reference 가 비었다는 것만으로는
+    "툴이 안 돌았다" 인지 "meta 를 안 쓰는 툴만 돌았다" 인지 알 수 없다.
+
+    파일명 접두가 곧 도메인이다 — save_result(tabs, node="lot") → `lot_...json`.
+    무엇이 돌았는지 이걸로 판별한다(파일 내용은 열지 않는다 — 조회 결과 실데이터다).
+    """
+    from qai_utils.common import RESULT_DIR
+
+    if not RESULT_DIR.is_dir():
+        return {"root": str(RESULT_DIR), "exists": False, "files": 0, "by_node": {}}
+
+    files = list(RESULT_DIR.glob("*.json"))
+    by_node = Counter(f.name.split("_", 1)[0] for f in files)
+    latest = max((f.stat().st_mtime for f in files), default=None)
+    return {
+        "root": str(RESULT_DIR),
+        "exists": True,
+        "files": len(files),
+        "by_node": dict(by_node),          # {"lot": 3, "sql": 12, "espec": 2}
+        "latest_mtime": latest,
+        "note": "파일명 접두 = 툴 도메인. meta 를 쓰는 툴은 현재 lot 뿐이다.",
     }
 
 
