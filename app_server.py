@@ -389,7 +389,7 @@ def health() -> dict[str, str]:
 
 
 @app.get("/api/diag/sandbox")
-def diag_sandbox(qai_root: str = "/config/work/qai") -> dict:
+def diag_sandbox(qai_root: Optional[str] = None) -> dict:
     """이 컨테이너에서 코드 격리(bubblewrap)가 가능한지 — execute_code 0단계 게이트.
 
     운영 반영 경로가 git → CI/CD 뿐이라 Pod 안에서 스크립트를 손으로 못 돌린다
@@ -405,6 +405,26 @@ def diag_sandbox(qai_root: str = "/config/work/qai") -> dict:
     """
     from qai_utils.sandbox_probe import collect
     return collect(qai_root)
+
+
+@app.get("/api/diag/sandbox/full")
+def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False) -> dict:
+    """실제로 bubblewrap 샌드박스를 띄워 격리를 검증한다 — 0단계 2차 검사.
+
+    위 /api/diag/sandbox 는 unshare 한 방(사전점검)이고, 이건 진짜 샌드박스를
+    띄워서 QAI 소스 차단·네트워크 차단·환경변수 제거·capability·쓰기 권한 등을
+    확인한다. Pod 에 셸이 없어(git → CI/CD 만 가능) 스크립트를 못 돌리므로,
+    검증 없이 execute_code 를 켜는 것보다 낫다는 판단으로 진단 경로를 연다.
+    scripts/poc_bwrap_isolation.py --full 과 **같은 코드**를 쓴다.
+
+    bwrap 이 없으면 무엇을 설치해야 하는지 알려주고 끝난다(에러가 아니라 결과).
+    scenarios=true 를 주면 timeout/프로세스 폭주/출력 상한까지 확인한다(더 느리다).
+
+    수 초가 걸리고 하위 프로세스를 띄우므로 기동 경로에서는 절대 부르지 않는다.
+    **격리 도입 여부가 결정되면 이 엔드포인트는 지운다.**
+    """
+    from qai_utils.sandbox_check import run_full
+    return run_full(qai_root, include_scenarios=scenarios)
 
 
 @app.post("/api/login")

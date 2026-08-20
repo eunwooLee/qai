@@ -32,6 +32,13 @@ from typing import Any
 
 CLONE_NEWUSER = 0x10000000
 
+# QAI 소스 루트 — 샌드박스에서 **안 보여야 하는** 경로.
+# qai_utils/sandbox_probe.py → parents[1] = 레포 루트. 하드코딩하지 않는 이유:
+# 실측에서 /config/work/qai 로 넣었다가 exists=false 가 나왔다(운영은 /project 였다).
+# 없는 경로를 "차단됨" 으로 확인해봐야 아무 의미가 없으므로, 실제 위치를 계산한다.
+# RESULT_DIR(qai_utils/common.py) 이 쓰는 것과 같은 규칙이다.
+REPO_ROOT = str(Path(__file__).resolve().parents[1])
+
 
 def _read(path: str) -> str:
     """sysctl/proc 파일 한 줄 읽기. 없으면 "" — 배포판마다 있는 파일이 다르다."""
@@ -87,8 +94,12 @@ def try_unshare_userns() -> tuple[bool, str]:
     return False, f"{_errno.errorcode.get(code, code)}({code}) — {os.strerror(code)}"
 
 
-def collect(qai_root: str = "/config/work/qai") -> dict[str, Any]:
-    """검사 결과를 구조화해 돌려준다. 예외를 던지지 않는다(기동 경로에서 불린다)."""
+def collect(qai_root: str | None = None) -> dict[str, Any]:
+    """검사 결과를 구조화해 돌려준다. 예외를 던지지 않는다(기동 경로에서 불린다).
+
+    qai_root 를 안 주면 이 파일 기준으로 계산한 레포 루트를 쓴다(REPO_ROOT).
+    """
+    qai_root = qai_root or REPO_ROOT
     try:
         userns_ok, userns_detail = try_unshare_userns()
     except Exception as e:                          # fork 조차 막힌 환경
