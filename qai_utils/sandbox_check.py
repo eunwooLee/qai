@@ -215,20 +215,39 @@ def _extra_binds() -> tuple[list[str], list[str]]:
 
 def build_argv(*, code_file: Path, input_dir: Path, output_dir: Path,
                qai_root: str, use_real_proc: bool, timeout_s: int,
-               max_procs: int, max_files: int, max_bytes: int) -> list[str]:
+               max_procs: int, max_files: int, max_bytes: int,
+               drop_privs: bool = True) -> list[str]:
     """실제 실행할 명령 전체. LocalBubblewrapExecutor 가 쓸 것과 같은 모양이다."""
-    argv = [
-        "timeout", "--kill-after=5", str(timeout_s),
+    # ── 왜 setpriv 로 uid 를 먼저 떨어뜨리는가 ────────────────────────────────
+    # RLIMIT_NPROC 은 **root 에게 적용되지 않는다**. 커널 copy_process 는
+    # `real_cred->user != INIT_USER` 일 때만 한도를 검사하므로, 컨테이너가 root 로
+    # 돌면 prlimit --nproc 을 걸어도 그냥 무시된다. 운영 실측이 정확히 그랬다:
+    #     root  + --nproc=50 → forked 200 of 200 errno 0   (제한 무시)
+    #     nobody+ --nproc=50 → forked  49 of 200 errno 11  (제한 동작)
+    # bwrap 의 --uid 는 **네임스페이스 안쪽** uid 만 바꾸고 커널이 보는 실제 uid
+    # (kuid)는 그대로 0 이라, 그것만으로는 이 면제를 못 벗어난다.
+    #
+    # 순서도 중요하다 — setpriv 를 prlimit **앞**에 둔다. 뒤에 두면 uid 전환 시점에
+    # 이미 한도가 걸려 있어 fork 가 0개부터 막힌다(실측: forked 0 of 200).
+    drop = drop_privs and os.geteuid() == 0      # 이미 비특권이면 setuid 자체가 불가
+    argv = ["timeout", "--kill-after=5", str(timeout_s)]
+    if drop:
+        argv += ["setpriv", f"--reuid={_SANDBOX_UID}", f"--regid={_SANDBOX_GID}",
+                 "--clear-groups", "--no-new-privs"]
+    argv += [
         "prlimit",
         # ⚠️ RLIMIT_NPROC 는 프로세스 트리가 아니라 **UID 단위**로 센다. 동시 run 이
         #    같은 UID 로 돌면 이 예산을 나눠 쓰므로 넉넉히 잡는다(32 로 두면 동시
-        #    실행에서 서로를 죽인다). 실질 방어는 timeout 과 Pod 메모리 한계다.
+        #    실행에서 서로를 죽인다).
         f"--nproc={max_procs}",
         f"--nofile={max_files}",
         f"--fsize={max_bytes}",
-        # setpriv 는 no_new_privs 만 담당한다. capability 조작까지 여기서 하면
-        # 빈 /proc 환경에서 실패한다 → cap 은 bwrap 의 --cap-drop 이 맡는다.
-        "setpriv", "--no-new-privs",
+    ]
+    if not drop:
+        # capability 조작까지 setpriv 에 맡기면 빈 /proc 환경에서 실패한다
+        # → cap 은 bwrap 의 --cap-drop 이 맡는다.
+        argv += ["setpriv", "--no-new-privs"]
+    argv += [
         "bwrap",
         "--unshare-user", "--unshare-pid", "--unshare-net",
         "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
@@ -295,6 +314,22 @@ def _stage(tmp: Path) -> tuple[Path, Path, Path]:
                           "title": title, "format": "json", "path": f"/input/{name}"})
     (input_dir / "manifest.json").write_text(
         json.dumps({"artifacts": artifacts}, ensure_ascii=False), encoding="utf-8")
+
+    # ── 샌드박스 uid 가 접근할 수 있게 권한을 맞춘다 ──────────────────────────
+    # tempfile.TemporaryDirectory 는 0700 으로 만든다. root 로 만든 뒤 nobody 로
+    # 떨어져 실행하면 **디렉터리 진입부터 막힌다**(EACCES). bwrap 이 bind 해줘도
+    # 커널의 권한 검사는 그대로다.
+    tmp.chmod(0o755)
+    for d in (code_dir, input_dir):
+        d.chmod(0o755)
+    code_file.chmod(0o444)
+    # /output 만 쓰기 가능해야 한다. root 면 chown 이 깔끔하고(다른 uid 는 여전히
+    # 못 쓴다), 아니면 0777 로 연다.
+    try:
+        os.chown(output_dir, _SANDBOX_UID, _SANDBOX_GID)
+        output_dir.chmod(0o755)
+    except (PermissionError, OSError):
+        output_dir.chmod(0o777)
 
     # 입력은 읽기전용으로 들어가야 하므로, 호스트 쪽 권한도 같이 좁혀 둔다.
     for p in input_dir.iterdir():
@@ -456,8 +491,8 @@ def _fork_verdict(rc, so: str, se: str, truncated: bool) -> tuple[bool, str]:
 
 def run_full(qai_root: str | None = None, *, include_scenarios: bool = False,
              timeout_s: int = 30, max_procs: int = 256, max_files: int = 128,
-             max_bytes: int = 52428800, max_output: int = MAX_OUTPUT_BYTES
-             ) -> dict[str, Any]:
+             max_bytes: int = 52428800, max_output: int = MAX_OUTPUT_BYTES,
+             drop_privs: bool = True) -> dict[str, Any]:
     """실제로 샌드박스를 띄워 검증하고 결과를 구조화해 돌려준다.
 
     예외를 던지지 않는다 — 진단 엔드포인트에서 불리므로 실패도 데이터여야 한다.
@@ -487,7 +522,8 @@ def run_full(qai_root: str | None = None, *, include_scenarios: bool = False,
             return build_argv(
                 code_file=code_file, input_dir=input_dir, output_dir=output_dir,
                 qai_root=qai_root, use_real_proc=real_proc, timeout_s=timeout_s,
-                max_procs=max_procs, max_files=max_files, max_bytes=max_bytes)
+                max_procs=max_procs, max_files=max_files, max_bytes=max_bytes,
+                drop_privs=drop_privs)
 
         cmd = build(code_file=code_file, timeout_s=timeout_s)
         # 본 실행도 상한을 건다 — 실행기가 쓸 것과 같은 경로여야 한다.
@@ -525,6 +561,9 @@ def run_full(qai_root: str | None = None, *, include_scenarios: bool = False,
             "proc_mount_allowed": real_proc,
             "python": sys.executable,
             "qai_root": qai_root,
+            "outer_uid": os.geteuid(),
+            "drop_privs": drop_privs and os.geteuid() == 0,
+            "max_output_bytes": max_output,
             "warnings": warnings,
         },
         "command": cmd,

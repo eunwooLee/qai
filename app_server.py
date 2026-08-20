@@ -434,7 +434,8 @@ def _diag_safe(name: str, fn) -> dict:
 
 
 @app.get("/api/diag/sandbox/full")
-def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False) -> dict:
+def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
+                      drop_privs: bool = True) -> dict:
     """실제로 bubblewrap 샌드박스를 띄워 격리를 검증한다 — 0단계 2차 검사.
 
     위 /api/diag/sandbox 는 unshare 한 방(사전점검)이고, 이건 진짜 샌드박스를
@@ -446,12 +447,17 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False) -
     bwrap 이 없으면 무엇을 설치해야 하는지 알려주고 끝난다(에러가 아니라 결과).
     scenarios=true 를 주면 timeout/프로세스 폭주/출력 상한까지 확인한다(더 느리다).
 
+    drop_privs=false 는 진단용 비교 스위치다. 기본값(true)은 setpriv 로 uid 를
+    먼저 떨어뜨리는데 — root 는 RLIMIT_NPROC 을 면제받으므로 그래야 프로세스
+    제한이 걸린다 — 그 과정에서 뭔가 깨지면 false 로 돌려 이전 동작과 비교할 수
+    있다(재배포 없이 원인을 좁히기 위한 것이다).
+
     수 초가 걸리고 하위 프로세스를 띄우므로 기동 경로에서는 절대 부르지 않는다.
     **격리 도입 여부가 결정되면 이 엔드포인트는 지운다.**
     """
     def _run():
         from qai_utils.sandbox_check import run_full
-        return run_full(qai_root, include_scenarios=scenarios)
+        return run_full(qai_root, include_scenarios=scenarios, drop_privs=drop_privs)
     return _diag_safe("sandbox/full", _run)
 
 
