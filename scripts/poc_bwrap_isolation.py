@@ -75,6 +75,12 @@ _SANDBOX_ENV = {
 # 읽기전용으로 넣어줄 시스템 경로. 없는 것은 조용히 건너뛴다(배포판마다 다르다).
 _RO_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs")
 
+# 샌드박스 안에서 쓸 uid/gid. nobody(65534) — 바깥 uid 와 무관하게 고정한다.
+# 운영 컨테이너가 root 로 도는 것이 실측으로 확인돼서(cap_eff=Docker 기본셋,
+# seccomp 없음) 매핑을 명시하지 않으면 샌드박스 안에서도 root 가 된다.
+_SANDBOX_UID = 65534
+_SANDBOX_GID = 65534
+
 # 샌드박스 안에서 돌 프로브. 결과를 JSON 한 줄로 stdout 에 낸다.
 # ⚠️ 표준 라이브러리만 쓴다(numpy/pandas 는 있으면 쓰고 없으면 그 항목만 skip).
 _PROBE = r'''
@@ -305,6 +311,15 @@ def build_argv(*, code_file: Path, input_dir: Path, output_dir: Path,
         "--unshare-user", "--unshare-pid", "--unshare-net",
         "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try",
         "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+        # ⚠️ --unshare-user 는 기본적으로 **바깥 uid 를 그대로** 안쪽에 매핑한다.
+        #    운영 컨테이너가 root(uid 0)로 도는 것이 실측으로 확인됐으므로, 이걸
+        #    안 주면 샌드박스 안에서도 uid 0 이 된다. 네임스페이스 안의 root 라
+        #    호스트 권한은 없지만(cap 은 --cap-drop ALL 로 비운다), 굳이 root 로
+        #    둘 이유가 없고 파일 권한 판정도 흐려진다(DAC_OVERRIDE 없이도 root 는
+        #    소유 파일에 관대하다 → "/input 쓰기 실패" 검증이 약해진다).
+        #    비특권 프로세스도 자기 uid 를 임의의 안쪽 uid 하나로 매핑할 수 있으므로
+        #    이 옵션은 root 든 아니든 동일하게 동작한다.
+        "--uid", str(_SANDBOX_UID), "--gid", str(_SANDBOX_GID),
     ]
     for root in _RO_ROOTS:
         if os.path.exists(root):
@@ -375,7 +390,9 @@ def _verdicts(r: dict, qai_root: str) -> list[tuple[str, bool, str]]:
     compute = r.get("pandas_compute")
 
     return [
-        ("비특권 UID 로 실행",       r.get("uid", 0) != 0,        f"uid={r.get('uid')} euid={r.get('euid')}"),
+        # 바깥이 root 여도 안쪽은 _SANDBOX_UID 여야 한다(--uid 매핑이 먹었는지 확인).
+        ("비특권 UID 로 실행",       r.get("uid") == _SANDBOX_UID,
+                                     f"uid={r.get('uid')} euid={r.get('euid')} (기대 {_SANDBOX_UID})"),
         ("no_new_privs = 1",         r.get("no_new_privs") == 1,  str(r.get("no_new_privs"))),
         ("capability 전부 제거",     r.get("bounding_caps") == [], str(r.get("bounding_caps"))),
         ("QAI 소스 접근 차단",       r.get("qai_reachable") is False, f"{qai_root} 존재={r.get('qai_reachable')}"),
