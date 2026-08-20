@@ -48,7 +48,14 @@ def _debug_log(event: str, **data: Any) -> None:
 
 def _tool_prefixes() -> tuple[str, ...]:
     # Hermes MCP 노출명은 환경/서버명에 따라 mcp_qai_xxx 형태가 될 수 있습니다.
-    raw = os.getenv("QAI_HERMES_TOOL_PREFIXES", "qai_,mcp_qai_,mcp__qai__")
+    #
+    # ⚠️ 접두를 "mcp__qai__"(밑줄 두 개로 끝)로 두면 SQL 전용 서버가 빠집니다.
+    #    서버를 qai/qaisql 둘로 나눠서 노출명이 이렇게 갈립니다:
+    #        mcp__qai__quality_lot_get_lot_info     ← 잡힘
+    #        mcp__qaisql__query_quality_data        ← 안 잡힘
+    #    가장 오래 돌고 가장 큰 데이터를 내는 게 SQL 툴이라 여기가 빠지면
+    #    검증의 의미가 절반입니다. 끝의 밑줄을 떼면 둘 다 걸립니다.
+    raw = os.getenv("QAI_HERMES_TOOL_PREFIXES", "qai_,mcp_qai,mcp__qai")
     return tuple(x.strip() for x in raw.split(",") if x.strip())
 
 

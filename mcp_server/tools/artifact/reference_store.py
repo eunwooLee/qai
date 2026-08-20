@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import secrets
 import string
@@ -14,6 +15,8 @@ import pandas as pd
 from filelock import FileLock
 
 from .service_result_adapter import load_service_tabs
+
+logger = logging.getLogger(__name__)
 
 
 def get_reference_root() -> Path:
@@ -335,7 +338,9 @@ async def append_tool_execution(
         "input_summary": input_summary,
         "outputs": outputs,
     }
-    print(meta_item)
+    # 툴 호출마다 stdout 으로 meta 전체를 뱉으면(특히 SQL 처럼 탭이 여러 개면)
+    # 게이트웨이 로그가 결과 메타로 덮인다. 필요할 때만 켠다.
+    logger.debug("append_tool_execution %s", meta_item)
 
     await asyncio.gather(
         # asyncio.to_thread(
