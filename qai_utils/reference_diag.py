@@ -60,18 +60,92 @@ def _short(value: Any, keep: int = 12) -> str:
     return f"{s[:keep]}…({len(s)})" if len(s) > keep else s
 
 
+def inspect_store() -> dict[str, Any]:
+    """qai_reference/ 저장소를 본다 — **게이트웨이 파일시스템이 필요 없다**.
+
+    로그는 게이트웨이 프로세스가 HERMES_HOME 아래에 쓰므로 컨테이너가 갈리면
+    app_server 가 못 본다. 반면 이 저장소는 두 주체가 **각자** 쓰는데 파일이
+    나뉜다 — 그래서 누가 살아 있는지 파일 종류만으로 판별된다:
+
+        sessions/{session_id}.json   플러그인(pre_llm_call)이 쓴다
+        {reference_id}_context.json  플러그인이 쓴다
+        {reference_id}_meta.json     MCP 툴(finish_tool_execution)이 쓴다
+
+    meta 는 있는데 sessions 가 없으면 **툴은 도는데 플러그인이 죽은 것**이다
+    (예: reference_store 의 새 함수가 없어 import 단계에서 실패).
+    """
+    from mcp_server.tools.artifact.reference_store import get_reference_root
+
+    root = get_reference_root()
+    sessions = sorted((root / "sessions").glob("*.json")) if (root / "sessions").is_dir() else []
+    contexts = sorted(root.glob("*_context.json"))
+    metas = sorted(root.glob("*_meta.json"))
+
+    recent = []
+    for p in metas[-5:]:
+        rid = p.name[: -len("_meta.json")]
+        try:
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            executions = payload.get("executions", [])
+        except Exception:
+            executions = []
+        recent.append({
+            "reference_id": _short(rid, 20),
+            # reference_id 는 "{session_id}+REF_..." 형태여야 한다. '+' 가 없으면
+            # 플러그인이 발급한 값이 아니라 LLM 이 지어낸 것이다.
+            "has_session_prefix": "+" in rid,
+            "executions": len(executions),
+            # 툴 이름은 식별자라 실어도 되지만 input_summary/title 은 조회 조건과
+            # 데이터라 싣지 않는다.
+            "tools": sorted({str(e.get("tool_name")) for e in executions}),
+            "mtime": p.stat().st_mtime,
+        })
+
+    if metas and not sessions:
+        verdict = ("⚠️ 툴 결과(meta)는 쌓이는데 세션 인덱스가 없습니다 — "
+                   "플러그인이 로드되지 않았을 가능성이 큽니다"
+                   "(reference_store 새 함수 미배포 시 import 단계에서 실패).")
+        ok = False
+    elif metas and sessions:
+        verdict = "플러그인과 MCP 툴이 모두 저장소에 쓰고 있습니다."
+        ok = True
+    elif sessions and not metas:
+        verdict = "플러그인은 도는데 QAI 툴 결과가 아직 없습니다(툴을 한 번 호출해 보세요)."
+        ok = True
+    else:
+        verdict = "저장소가 비어 있습니다 — 배포 후 QAI 툴을 호출한 적이 없습니다."
+        ok = False
+
+    return {
+        "ok": ok,
+        "verdict": verdict,
+        "root": str(root),
+        "session_index_files": len(sessions),
+        "context_files": len(contexts),
+        "meta_files": len(metas),
+        "recent_meta": recent,
+    }
+
+
 def collect(limit: int = 200) -> dict[str, Any]:
     """최근 로그를 구조만 요약한다. 값은 싣지 않는다(모듈 docstring 참고)."""
+    # 저장소 검사는 로그 유무와 무관하게 항상 한다 — 게이트웨이 컨테이너가
+    # 갈려서 로그를 못 볼 때 유일하게 남는 증거다.
+    try:
+        store = inspect_store()
+    except Exception as e:
+        store = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
     path = find_log()
     if path is None:
         return {
             "ok": False,
-            "error": "플러그인 로그를 찾지 못했습니다.",
+            "error": "플러그인 로그를 찾지 못했습니다(게이트웨이 컨테이너가 다를 수 있습니다).",
             "looked_at": [str(REPO_ROOT / ".hermes" / "logs" / _LOG_NAME),
                           f"$HERMES_HOME/logs/{_LOG_NAME} (HERMES_HOME="
                           f"{os.getenv('HERMES_HOME') or '미설정'})"],
-            "hint": ("게이트웨이와 app_server 가 다른 컨테이너면 이 경로로는 못 봅니다. "
-                     "그 경우 게이트웨이 쪽 로그를 직접 확인해야 합니다."),
+            "hint": "아래 store 로 판단하세요 — 로그 없이도 플러그인 생사를 알 수 있습니다.",
+            "store": store,
         }
 
     records = []
@@ -124,5 +198,6 @@ def collect(limit: int = 200) -> dict[str, Any]:
         "pre_tool_with_session_id": len(with_sid),
         "tools_seen": dict(Counter(str(r.get("tool_name")) for r in pre_tool)),
         "samples": samples,
+        "store": store,
         "note": "사용자 질문과 툴 인자 값은 의도적으로 제외했습니다(구조만 확인).",
     }
