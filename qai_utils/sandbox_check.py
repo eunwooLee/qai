@@ -51,6 +51,17 @@ _SANDBOX_ENV = {
 # 읽기전용으로 넣어줄 시스템 경로. 없는 것은 조용히 건너뛴다(배포판마다 다르다).
 _RO_ROOTS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc/ssl/certs")
 
+# stdout/stderr 수집 상한. **rlimit 으로는 못 막는다** — `--fsize` 는 파일 쓰기
+# 상한이라 파이프에는 안 걸린다. 실측에서 샌드박스가 200MB 를 뿜었고 그대로
+# 통과했다(qai-data 운영 Pod, scenarios=true).
+#
+# 값의 근거는 "LLM 컨텍스트" 다. stdout 은 툴 반환값으로 모델에게 간다:
+#     64KB  ≈ 16k 토큰   ← 해석에 쓸 만한 최대치
+#      1MB  ≈ 250k 토큰  ← GPT 안(§10)의 값. 한 방에 컨텍스트가 날아간다
+#    200MB  ≈ 5천만 토큰 ← 지금 상태
+# 큰 결과는 stdout 이 아니라 /output 파일로 내보내야 한다.
+MAX_OUTPUT_BYTES = int(os.getenv("QAI_SANDBOX_MAX_OUTPUT_BYTES", str(64 * 1024)))
+
 # 샌드박스 안에서 쓸 uid/gid. nobody(65534) — 바깥 uid 와 무관하게 고정한다.
 # 운영 컨테이너가 root 로 도는 것이 실측으로 확인돼서(cap_eff=Docker 기본셋,
 # seccomp 없음) 매핑을 명시하지 않으면 샌드박스 안에서도 root 가 된다.
@@ -321,43 +332,132 @@ def _verdicts(r: dict, qai_root: str) -> list[tuple[str, bool, str]]:
     ]
 
 
-def _extra_scenarios(build, tmp: Path) -> list[tuple[str, bool, str]]:
+_FORK_BOMB = """\
+import os
+# ⚠️ 자식을 **살려 둔 채로** 늘려야 RLIMIT_NPROC 이 걸린다. 예전 버전은 자식이
+#    os._exit(0) 로 즉시 죽어 동시 개수가 1을 안 넘었고, 그래서 500번 fork 가
+#    전부 성공하는데도 "통과" 로 나왔다(무엇도 검증하지 못하는 테스트였다).
+attempts, forked = 400, 0
+r, w = os.pipe()
+try:
+    for _ in range(attempts):
+        if os.fork() == 0:
+            os.close(w)
+            os.read(r, 1)          # 부모가 w 를 닫을 때까지 살아 있는다
+            os._exit(0)
+        forked += 1
+except OSError as e:
+    err = e.errno
+else:
+    err = 0
+os.close(w)                        # 자식 일괄 종료
+print("forked", forked, "of", attempts, "errno", err)
+"""
+
+
+def _run_capped(argv: list[str], *, timeout_s: int, max_output: int
+                ) -> tuple[int | None, str, str, bool]:
+    """출력을 max_output 바이트에서 자르며 실행한다.
+
+    왜 subprocess.run(capture_output=True) 를 안 쓰는가
+    ───────────────────────────────────────────────────────────────────────────
+    그건 나오는 대로 전부 메모리에 담는다. 실측에서 샌드박스가 200MB 를 뿜었고
+    그대로 통과했다 — `--fsize` 는 **파일 쓰기** 상한이라 파이프에는 안 걸리고,
+    stdout 을 막는 장치가 어디에도 없었다. 이건 두 곳에서 터진다:
+      · stdout 은 LLM 컨텍스트로 간다(200MB ≈ 5천만 토큰)
+      · 그 전에 app_server 가 200MB 를 버퍼링한다(OOM)
+    그래서 rlimit 에 기대지 않고 **읽는 쪽에서 잘라야** 한다.
+
+    스레드 두 개로 stdout/stderr 를 동시에 읽는다 — 한쪽만 읽으면 다른 파이프
+    버퍼가 차서 자식이 write 에서 멈춘다(고전적 교착).
+    """
+    import threading
+
+    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            start_new_session=True)
+    captured: dict[str, bytes] = {}
+    over = {"hit": False}
+
+    def _drain(key: str, stream) -> None:
+        buf, total = bytearray(), 0
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if len(buf) < max_output:
+                    buf += chunk[:max_output - len(buf)]
+                else:
+                    over["hit"] = True          # 계속 읽어 자식이 막히지 않게 한다
+        except Exception:
+            pass
+        finally:
+            captured[key] = bytes(buf)
+            if total > max_output:
+                over["hit"] = True
+
+    threads = [threading.Thread(target=_drain, args=(k, s), daemon=True)
+               for k, s in (("out", proc.stdout), ("err", proc.stderr))]
+    for t in threads:
+        t.start()
+    try:
+        proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, 15)                 # start_new_session → 프로세스 그룹 통째로
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, 9)
+    for t in threads:
+        t.join(timeout=5)
+
+    dec = lambda b: b.decode("utf-8", "replace")
+    return proc.returncode, dec(captured.get("out", b"")), dec(captured.get("err", b"")), over["hit"]
+
+
+def _extra_scenarios(build, tmp: Path, max_output: int) -> list[tuple[str, bool, str]]:
     """--full 전용: 한도가 실제로 먹는지 별도 실행으로 확인한다."""
     out: list[tuple[str, bool, str]] = []
 
     def _run(name: str, body: str, *, timeout_s: int, expect) -> None:
         f = tmp / f"{name}.py"
         f.write_text(body, encoding="utf-8")
-        argv = build(code_file=f, timeout_s=timeout_s)
-        try:
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 20)
-            ok, obs = expect(r)
-        except subprocess.TimeoutExpired:
-            ok, obs = False, "래퍼 타임아웃 — timeout(1) 이 안 먹었다"
-        out.append((name, ok, obs))
+        rc, so, se, truncated = _run_capped(build(code_file=f, timeout_s=timeout_s),
+                                            timeout_s=timeout_s + 20, max_output=max_output)
+        out.append((name, *expect(rc, so, se, truncated)))
 
     _run("무한루프 timeout", "while True: pass", timeout_s=5,
-         expect=lambda r: (r.returncode != 0, f"exit={r.returncode}"))
+         expect=lambda rc, so, se, tr: (rc not in (0, None), f"exit={rc}"))
+
     _run("stdout 과다 출력", "print('x' * 200_000_000)", timeout_s=20,
-         expect=lambda r: (len(r.stdout) < 200_000_000, f"stdout={len(r.stdout)}B"))
-    _run("과도한 프로세스 생성", (
-         "import os,sys\n"
-         "n=0\n"
-         "try:\n"
-         "    for _ in range(500):\n"
-         "        if os.fork()==0: os._exit(0)\n"
-         "        n+=1\n"
-         "except OSError as e: pass\n"
-         "print('forked', n)\n"), timeout_s=20,
-         expect=lambda r: ("forked" in r.stdout, r.stdout.strip()[:80] or r.stderr.strip()[:80]))
+         expect=lambda rc, so, se, tr: (
+             tr and len(so) <= max_output,
+             f"수집 {len(so)}B (상한 {max_output}B), 잘림={tr}"))
+
+    _run("과도한 프로세스 생성", _FORK_BOMB, timeout_s=20, expect=_fork_verdict)
     return out
+
+
+def _fork_verdict(rc, so: str, se: str, truncated: bool) -> tuple[bool, str]:
+    """RLIMIT_NPROC 이 실제로 걸렸는가 — 시도한 만큼 다 만들어졌으면 실패다."""
+    import re
+    m = re.search(r"forked (\d+) of (\d+) errno (\d+)", so)
+    if not m:
+        return False, (so.strip() or se.strip() or f"출력 없음(exit={rc})")[:120]
+    forked, attempts, err = (int(x) for x in m.groups())
+    detail = f"{forked}/{attempts} 생성 후 errno={err}"
+    if forked < attempts:
+        return True, detail + " (제한 동작)"
+    return False, detail + " — 제한이 걸리지 않았다(prlimit --nproc 확인 필요)"
 
 
 
 
 def run_full(qai_root: str | None = None, *, include_scenarios: bool = False,
              timeout_s: int = 30, max_procs: int = 256, max_files: int = 128,
-             max_bytes: int = 52428800) -> dict[str, Any]:
+             max_bytes: int = 52428800, max_output: int = MAX_OUTPUT_BYTES
+             ) -> dict[str, Any]:
     """실제로 샌드박스를 띄워 검증하고 결과를 구조화해 돌려준다.
 
     예외를 던지지 않는다 — 진단 엔드포인트에서 불리므로 실패도 데이터여야 한다.
@@ -390,28 +490,25 @@ def run_full(qai_root: str | None = None, *, include_scenarios: bool = False,
                 max_procs=max_procs, max_files=max_files, max_bytes=max_bytes)
 
         cmd = build(code_file=code_file, timeout_s=timeout_s)
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True,
-                                  timeout=timeout_s + 30, start_new_session=True)
-        except subprocess.TimeoutExpired:
-            return {"ok": False, "error": "프로브가 끝나지 않았습니다(래퍼 타임아웃).",
-                    "command": cmd, "checks": []}
+        # 본 실행도 상한을 건다 — 실행기가 쓸 것과 같은 경로여야 한다.
+        rc, stdout, stderr, _ = _run_capped(cmd, timeout_s=timeout_s + 30,
+                                            max_output=max_output)
 
-        line = next((l for l in proc.stdout.splitlines()
+        line = next((l for l in stdout.splitlines()
                      if l.startswith("QAI_PROBE_JSON ")), None)
         if line is None:
             return {
                 "ok": False,
-                "error": f"프로브 실행 실패 (exit={proc.returncode})",
+                "error": f"프로브 실행 실패 (exit={rc})",
                 "hint": ("'Operation not permitted' 면 이 Pod 이 unprivileged userns 를 "
                          "막고 있습니다 — 설계가 성립하지 않으니 운영팀과 확인하세요."),
-                "stdout": proc.stdout[-3000:], "stderr": proc.stderr[-3000:],
+                "stdout": stdout[-3000:], "stderr": stderr[-3000:],
                 "command": cmd, "checks": [],
             }
 
         results = _verdicts(json.loads(line[len("QAI_PROBE_JSON "):]), qai_root)
         if include_scenarios:
-            results += _extra_scenarios(build, tmp)
+            results += _extra_scenarios(build, tmp, max_output)
 
     checks = [{"name": n, "pass": bool(ok), "observed": obs} for n, ok, obs in results]
     failed = [c["name"] for c in checks if not c["pass"]]
