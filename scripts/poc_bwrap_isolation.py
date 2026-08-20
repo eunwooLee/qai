@@ -157,6 +157,120 @@ print("QAI_PROBE_JSON " + json.dumps(R, ensure_ascii=False))
 '''
 
 
+def _read(path: str) -> str:
+    """sysctl/proc 파일 한 줄 읽기. 없으면 "" — 배포판마다 있는 파일이 다르다."""
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return ""
+    except Exception as e:
+        return f"<{type(e).__name__}>"
+
+
+def _status_field(name: str) -> str:
+    for line in _read("/proc/self/status").splitlines():
+        if line.startswith(name + ":"):
+            return line.split(":", 1)[1].strip()
+    return "?"
+
+
+def _try_unshare_userns() -> tuple[bool, str]:
+    """unprivileged user namespace 를 실제로 만들어 본다 — **설치 없이** 가능한 검사.
+
+    bwrap 의 `--unshare-user` 가 하는 것과 같은 시스템콜(unshare(CLONE_NEWUSER))이다.
+    여기서 EPERM 이 나면 bubblewrap 을 깔아도 소용없다 → 설계 전체가 무효.
+    자식 프로세스에서 시도한다(성공하면 이 프로세스의 네임스페이스가 바뀌므로).
+    """
+    import ctypes
+
+    CLONE_NEWUSER = 0x10000000
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:                                    # ── 자식
+        os.close(r)
+        try:
+            libc = ctypes.CDLL("libc.so.6", use_errno=True)
+            rc = libc.unshare(CLONE_NEWUSER)
+            err = 0 if rc == 0 else ctypes.get_errno()
+            os.write(w, str(err).encode())
+        except Exception:
+            os.write(w, b"-1")
+        finally:
+            os._exit(0)
+    os.close(w)                                     # ── 부모
+    with os.fdopen(r) as f:
+        raw = f.read().strip()
+    os.waitpid(pid, 0)
+
+    if raw == "0":
+        return True, "성공"
+    if raw == "-1":
+        return False, "libc 호출 실패"
+    import errno as _errno
+    code = int(raw or -1)
+    return False, f"{_errno.errorcode.get(code, code)}({code}) — {os.strerror(code)}"
+
+
+def precheck(qai_root: str) -> int:
+    """**아무것도 설치하지 않고** 이 Pod 에서 격리가 가능한지 먼저 본다.
+
+    bwrap 을 깔려면 root·이미지 재빌드가 필요한데, 정작 알고 싶은 건 "이 Pod 의
+    securityContext 에서 unprivileged userns 가 열리는가" 하나다. 그건 stock
+    파이썬만으로 확인된다 — 여기서 막히면 이미지를 건드릴 이유가 없다.
+    """
+    print("=" * 78)
+    print("0단계 사전점검 — 설치 없이, 이 Pod 에서 격리가 가능한지만 본다")
+    print("=" * 78)
+    print()
+
+    userns_ok, userns_why = _try_unshare_userns()
+    unpriv_clone = _read("/proc/sys/kernel/unprivileged_userns_clone")   # Debian 계열
+    max_userns = _read("/proc/sys/user/max_user_namespaces")
+    seccomp = _status_field("Seccomp")                # 0=없음 1=strict 2=filter
+    apparmor = _read("/proc/self/attr/current")
+    has_bwrap = shutil.which("bwrap")
+
+    print(f"  커널·정책")
+    print(f"    unprivileged_userns_clone : {unpriv_clone or '(파일 없음 — 이 커널은 무관)'}")
+    print(f"    user.max_user_namespaces  : {max_userns}")
+    print(f"    Seccomp(0없음/2필터)      : {seccomp}")
+    print(f"    AppArmor                  : {apparmor or '(없음)'}")
+    print(f"  현재 프로세스")
+    print(f"    uid/euid                  : {os.getuid()}/{os.geteuid()}")
+    print(f"    NoNewPrivs                : {_status_field('NoNewPrivs')}")
+    print(f"    CapEff                    : {_status_field('CapEff')}")
+    print(f"  도구")
+    print(f"    bwrap                     : {has_bwrap or '없음 (아직 안 깔아도 된다)'}")
+    print(f"    timeout/prlimit/setpriv   : "
+          f"{[t for t in ('timeout','prlimit','setpriv') if shutil.which(t)]}")
+    print(f"  대상 경로")
+    print(f"    {qai_root} 존재            : {os.path.exists(qai_root)}")
+
+    print()
+    print("  ── 결정적 검사 ──────────────────────────────────────────────────")
+    print(f"  {'✅' if userns_ok else '❌'}  unshare(CLONE_NEWUSER) : {userns_why}")
+    print("      (bwrap --unshare-user 가 부르는 바로 그 시스템콜)")
+    print()
+    print("=" * 78)
+    if not userns_ok:
+        print("❌ 이 Pod 에서는 비특권 user namespace 를 만들 수 없습니다.")
+        print("   bubblewrap 을 설치해도 동작하지 않습니다 — 이미지를 건드리기 전에")
+        print("   운영팀과 아래를 확인하세요:")
+        print("     · PodSecurityStandard / PSP 가 userns 를 막고 있는지")
+        print("     · seccomp 프로파일이 unshare(2) 를 차단하는지 (위 Seccomp 값 참고)")
+        print("     · sysctl kernel.unprivileged_userns_clone / user.max_user_namespaces")
+        print("   막혀 있다면 execute_code 격리는 Runner Pod 분리(§14) 없이는 불가합니다.")
+        return 1
+    print("✅ 비특권 user namespace 생성 가능 — 설계가 성립할 수 있습니다.")
+    if not has_bwrap:
+        print("   다음: bubblewrap 을 설치한 뒤 전체 검사를 돌리세요.")
+        print("     apt-get install -y --no-install-recommends bubblewrap libcap2")
+        print(f"     python {Path(__file__).name} --qai-root {qai_root} --full")
+    else:
+        print(f"   다음: python {Path(__file__).name} --qai-root {qai_root} --full")
+    return 0
+
+
 def _bwrap_supports(flag: str) -> bool:
     """bwrap --help 에 그 옵션이 있는가(0.4.1 엔 --clearenv 가 없다)."""
     try:
@@ -360,7 +474,12 @@ def main(argv_in: list[str]) -> int:
     ap.add_argument("--max-file-bytes", type=int, default=int(os.getenv("QAI_SANDBOX_MAX_FILE_BYTES", "52428800")))
     ap.add_argument("--full", action="store_true", help="timeout/프로세스/출력 상한까지 확인")
     ap.add_argument("--print-cmd", action="store_true", help="실행할 명령만 출력하고 끝")
+    ap.add_argument("--precheck", action="store_true",
+                    help="설치 없이 userns 가능 여부만 확인(운영 Pod 에서 이것부터)")
     args = ap.parse_args(argv_in[1:])
+
+    if args.precheck:
+        return precheck(args.qai_root)
 
     print("=" * 78)
     print("Bubblewrap 격리 실측 — execute_code 0단계 게이트")
