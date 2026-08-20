@@ -496,6 +496,11 @@ async def diag_plugin_ping(request: Request) -> dict:
     body["received_at"] = _dt.now().isoformat(timespec="seconds")
     _PLUGIN_PINGS.append(body)
     del _PLUGIN_PINGS[:-50]          # 최근 50개만
+    # 게이트웨이 로그는 안 보이고 app_server 로그만 보이는 환경이 있다. 플러그인이
+    # 살아 있다는 사실이 **보이는 로그**에 남아야 진단이 된다.
+    print(f"[plugin-ping] {body.get('event')} pid={body.get('pid')} "
+          f"store={body.get('store')} registered={body.get('registered')} "
+          f"{body.get('store_error') or ''}".rstrip(), flush=True)
     return {"ok": True}
 
 
