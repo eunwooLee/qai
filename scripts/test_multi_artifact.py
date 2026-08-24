@@ -119,7 +119,10 @@ async def test_analyze_result(rid: str, ref: str) -> None:
     # 툴 함수가 모듈 레벨이라 그냥 import 해서 부른다(서버를 흉내 낼 필요가 없다).
     from mcp_server.tools.common.analyze_result import analyze_result as analyze
 
-    out = json.loads(await analyze(ref=ref, thread_id="t_an"))
+    # thread_id 는 이제 reference_id 앞부분에서 유도한다(`{session_id}+REF_...`).
+    ref_id = "t_an+REF_test"
+
+    out = json.loads(await analyze(ref=ref, reference_id=ref_id))
     check("결과를 찾음", out.get("result_id") == rid, str(out.get("error")))
     check("행 수", out.get("row_count") == 3, str(out.get("row_count")))
     check("컬럼", out.get("columns") == ["a"], str(out.get("columns")))
@@ -127,11 +130,15 @@ async def test_analyze_result(rid: str, ref: str) -> None:
     check("기초통계", (out.get("numeric_summary") or {}).get("a", {}).get("max") == 3.0,
           json.dumps(out.get("numeric_summary"), ensure_ascii=False)[:80])
 
-    bad = json.loads(await analyze(ref="0badbad0", thread_id="t_an"))
+    bad = json.loads(await analyze(ref="0badbad0", reference_id=ref_id))
     check("모르는 ref 는 에러 + 안내", bool(bad.get("error")) and "available" in bad)
 
+    # reference_id 가 없으면 조회 전에 안내부터 돌려준다(재시도 유도).
+    noref = json.loads(await analyze(ref=ref))
+    check("reference_id 누락은 안내", bool(noref.get("error")) and "retry" in noref)
+
     # 상한 — 요청이 커도 잘린다
-    capped = json.loads(await analyze(ref=ref, max_rows=99999))
+    capped = json.loads(await analyze(ref=ref, reference_id=ref_id, max_rows=99999))
     check("max_rows 상한 적용", len(capped.get("sample_rows") or []) <= 100)
 
 

@@ -23,6 +23,16 @@ query_quality_data 는 표를 파일로 저장하고(result_id) 에이전트에�
 다시 시도할 수 있어, 오타 한 번이 답변 실패로 이어지지 않는다.
 
 반환값은 항상 유한하다 — 표 전체가 아니라 프로파일(+ 샘플 몇 행)만 준다.
+
+남의 결과는 열지 않는다
+───────────────────────────────────────────────────────────────────────────────
+resolve_ref 는 qai_result **전체**를 glob 한다 — 세션 개념이 없어서, 8자리 핸들만
+알면(또는 찍으면) 남의 결과 파일이 열린다. 그래서 reference_id 를 받아
+check_result_ownership 으로 세션 소유를 확인한 뒤에만 연다.
+
+"모르면 막지 않는다"가 원칙이다 — meta 는 finish_tool_execution 을 쓰는 툴만
+남기므로(실측 결과파일 221개 중 20개), 근거 없이 막으면 마이그레이션 전 결과가
+전부 안 열린다. **남의 것이라는 적극적 증거가 있을 때만** 거절한다.
 """
 
 from __future__ import annotations
@@ -34,6 +44,7 @@ from pydantic import Field
 
 from ... import _cancel
 from ..._shared import resolve_ref
+from ..artifact.reference_store import check_result_ownership
 
 # 에이전트 컨텍스트를 지키기 위한 상한. 요청이 이보다 커도 여기서 잘린다.
 _MAX_SAMPLE_ROWS = 100
@@ -105,10 +116,13 @@ async def analyze_result(
                                "`ref` 값(8자리)을 그대로 넣는다. "
                                "전체 result_id 를 넣어도 된다."),
     ],
-    thread_id: Annotated[
-        Optional[str],
-        Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다."),
-    ] = None,
+    reference_id: Annotated[
+        str,
+        Field(description="현재 사용자 질문 단위의 QAI reference_id입니다. "
+                          "QAI_REFERENCE_CONTEXT에서 제공된 값을 그대로 사용하고, "
+                          "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."),
+    ] = "",   # ← 기본값이 있어야 아래 안내 메시지가 도달 가능하다. 필수 필드로 두면
+              #   fastmcp 스키마 검증이 먼저 막아 LLM 이 이유를 못 본다.
     tab: Annotated[
         int, Field(description="여러 표가 있을 때 볼 표의 인덱스(0부터). 기본 0."),
     ] = 0,
@@ -124,12 +138,39 @@ async def analyze_result(
     """
     import asyncio
 
+    if not reference_id:
+        return json.dumps({
+            "error": "reference_id 가 필요합니다.",
+            "retry": "QAI_REFERENCE_CONTEXT 의 reference_id 값을 그대로 넣어 "
+                     "이 도구를 다시 호출하세요. 분석은 아직 실행되지 않았습니다.",
+        }, ensure_ascii=False)
+    # thread_id 는 reference_id 에서 유도한다(`{session_id}+REF_...` 의 앞부분) —
+    # LLM 이 따로 옮겨 적을 값을 하나 줄인다(espec/SQL 툴과 같은 규약).
+    thread_id = reference_id.split("+")[0]
+
     result_id = resolve_ref(ref)
     if not result_id:
         return json.dumps({
             "error": f"'{ref}' 에 해당하는 결과를 찾을 수 없습니다.",
             "available": _available(thread_id),
             "hint": "조회 툴이 돌려준 ref 값을 그대로 넣으세요.",
+        }, ensure_ascii=False)
+
+    # 파일을 열기 **전에** 소유권을 본다. 남의 것이라는 증거가 있을 때만 거절한다
+    # (근거가 없으면 통과 — 모듈 docstring 의 "모르면 막지 않는다" 참고).
+    try:
+        ownership = await check_result_ownership(
+            reference_id=reference_id, result_id=result_id)
+    except Exception:
+        # 소유권 조회가 깨져도 본 기능을 막지 않는다(진단이 기능을 막으면 안 된다).
+        ownership = {"verdict": "unknown", "owners": []}
+
+    if ownership.get("verdict") == "foreign":
+        return json.dumps({
+            "error": f"'{ref}' 는 현재 세션에서 만든 결과가 아닙니다.",
+            "available": _available(thread_id),
+            "hint": "현재 대화에서 조회한 결과의 ref 만 열 수 있습니다. "
+                    "과거 질문의 데이터가 필요하면 qai_find_sources(scope='session') 로 찾으세요.",
         }, ensure_ascii=False)
 
     max_rows = max(1, min(int(max_rows or 30), _MAX_SAMPLE_ROWS))
@@ -145,7 +186,10 @@ async def analyze_result(
         return json.dumps({"error": str(e), "result_id": result_id}, ensure_ascii=False)
 
     out["ref"] = ref
-    out["thread_id"] = thread_id
+    out["reference_id"] = reference_id
+    # 소유권 근거가 없었다는 사실을 숨기지 않는다 — meta 를 쓰는 툴이 늘수록
+    # unknown 이 줄어드는데, 그 진행 상황이 응답에 그대로 드러나야 추적이 된다.
+    out["ownership"] = str(ownership.get("verdict", "unknown"))
     return json.dumps(out, ensure_ascii=False, default=str)
 
 

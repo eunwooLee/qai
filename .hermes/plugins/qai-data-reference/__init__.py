@@ -347,9 +347,10 @@ def on_pre_tool_call(
 
     # ⚠️ "누락이면 block" 을 여기서 하지 않는다 — mcp__qai__ 접두를 쓰는 모든 툴에
     # reference_id 가 있는 게 아니다. 실측(운영):
-    #     reference_id 있음: quality_lot_get_lot_info, qai_find_sources
-    #     reference_id 없음: analyze_result, espec_process_flow_pro_id,
-    #                       query_quality_data, qai_calculator (thread_id 를 쓰거나 아예 없음)
+    #     reference_id 있음: quality_lot_get_lot_info, qai_find_sources,
+    #                       espec_process_flow_pro_id, query_quality_data,
+    #                       analyze_result (넷은 이후 전환했다)
+    #     reference_id 없음: qai_calculator, list_resources 등 (파라미터 자체가 없다)
     # 예전엔 "not supplied: block" 이 무조건 걸려서, reference_id 를 쓰지 않는
     # 4개 툴이 **호출할 때마다 100% 차단**됐다(analyze_result 가 4번 연속 재시도
     # 되던 운영 로그가 이 증상이다).

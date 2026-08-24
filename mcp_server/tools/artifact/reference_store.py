@@ -416,6 +416,79 @@ def _find_source_refs_sync(
     return candidates[-max(1, int(limit)):]
 
 
+def _meta_has_result_sync(reference_id: str, result_id: str) -> bool:
+    """이 reference_id 의 meta 가 해당 result_id 를 담고 있는가."""
+    try:
+        executions = _read_json_list_sync(
+            path=get_reference_meta_path(reference_id),
+            lock_path=_meta_lock_path(reference_id),
+            root_key="executions",
+        )
+    except Exception:
+        return False
+    for execution in executions:
+        if str(execution.get("result_id", "")) == result_id:
+            return True
+        for output in execution.get("outputs", []):
+            if str(output.get("result_id", "")) == result_id:
+                return True
+    return False
+
+
+def check_result_ownership_sync(*, reference_id: str, result_id: str) -> dict[str, Any]:
+    """result_id 가 이 reference_id 의 **세션 소유**인지 판정한다.
+
+    왜 필요한가 — resolve_ref 는 qai_result **전체**를 glob 해서 8자리 핸들을
+    파일로 되짚는다. 세션 개념이 없으므로, 남의 ref 8자리를 알면(또는 찍으면)
+    그 파일이 열린다. 지금은 단일 사용자 데스크톱이라 실害가 없지만, execute_code
+    처럼 **신뢰할 수 없는 코드**가 이 경로에 닿는 순간 그대로 구멍이 된다.
+
+    판정은 셋이다. 핵심은 **"모르면 막지 않는다"** 는 것:
+
+        own      내 세션 범위의 meta 에 있다            → 허용
+        foreign  meta 에 있는데 **다른 세션 것뿐**이다  → 차단
+        unknown  어느 meta 에도 없다                    → 허용(단, 근거 없음)
+
+    unknown 을 허용하는 이유: meta 는 finish_tool_execution 을 쓰는 툴만 남긴다.
+    실측으로 결과 파일 221개 중 meta 가 있는 건 20개뿐이라(≈9%), unknown 을 막으면
+    마이그레이션 전에 쌓인 결과와 아직 전환 안 된 툴의 결과가 **전부** 열리지
+    않는다. 반대로 foreign 은 "남의 것"이라는 적극적 증거가 있는 경우라 막아도
+    오탐이 없다. 툴 전환이 진행될수록 unknown 이 줄고 검증 범위가 저절로 넓어진다.
+    """
+    result_id = str(result_id)
+
+    # ① 내 세션 범위부터 본다 — 보통 한 세션에 reference 가 한 자릿수라 싸다.
+    try:
+        mine = list_reference_scope_sync(reference_id=reference_id, scope="session")
+    except Exception:
+        mine = [str(reference_id)]
+    for rid in mine:
+        if _meta_has_result_sync(rid, result_id):
+            return {"verdict": "own", "owners": []}
+
+    # ② 여기 왔다는 건 내 것이 아니라는 뜻 — 그때만 전체를 훑는다(드문 경로).
+    mine_set = set(mine)
+    owners: list[str] = []
+    try:
+        meta_paths = sorted(get_reference_root().glob("*_meta.json"))
+    except Exception:
+        meta_paths = []
+    for path in meta_paths:
+        rid = path.name[: -len("_meta.json")]
+        if rid in mine_set:
+            continue
+        if _meta_has_result_sync(rid, result_id):
+            owners.append(rid)
+
+    return {"verdict": "foreign" if owners else "unknown", "owners": owners}
+
+
+async def check_result_ownership(*, reference_id: str, result_id: str) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        check_result_ownership_sync, reference_id=reference_id, result_id=result_id
+    )
+
+
 async def find_source_refs(
     *,
     reference_id: str,
