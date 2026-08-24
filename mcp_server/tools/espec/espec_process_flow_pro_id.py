@@ -1,8 +1,8 @@
 """espec_process_flow_pro_id — 제품(PRCGROUP)의 공정흐름도(PCS)를 표 카드로 띄운다.
 
 E-SPEC 호출·가공은 `_espec_utils` 가 하고, 이 파일은 **MCP 툴 계약**만 담당한다:
-thread_id 선검사 → 진행표시 중계 → 결과 저장(result_id) → 카드 되쏘기(ref) → 요약 반환.
-계약은 sql/query.py, lot/get_lot_info.py 와 동일하다.
+reference_id 선검사 → 진행표시 중계 → 결과 저장(result_id) → 카드 되쏘기(ref) →
+크로스턴 등록(append_tool_execution) → 요약 반환. 계약은 quality/lot/get_lot_info.py 와 동일하다.
 
 반환값에 표를 싣지 않는 이유
 ───────────────────────────────────────────────────────────────────────────────
@@ -29,6 +29,8 @@ from pydantic import Field
 
 from ... import _cancel
 from ..._shared import has_table, make_ref, post_artifact, post_stage
+from .._common import args_summary
+from ..artifact.reference_store import append_tool_execution
 from ._espec_utils import (
     convert_line_code_to_nm,
     get_process_flow_data,
@@ -36,6 +38,11 @@ from ._espec_utils import (
     merge_split_rows,
     split_line_plus_col,
 )
+
+# 기록명(reference_store meta)과 등록명(register 의 name=)이 반드시 같아야 한다 —
+# 갈리면 find_source_refs(tool_names=[...]) 가 아무것도 못 찾는다(LOT 툴에서 실제로
+# 겪은 버그). 이 툴은 등록명이 바뀐 적 없어 그대로 둔다.
+TOOL_NAME = "espec_process_flow_pro_id"
 
 # LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다(아래 함수 docstring 은 개발자용).
 _DESCRIPTION = (
@@ -91,11 +98,16 @@ async def espec_process_flow_pro_id(
         Optional[str],
         Field(description="라인 ID. 비우면 자동으로 라인을 탐색한다(시간이 더 걸린다)."),
     ] = None,
-    thread_id: Annotated[
-        Optional[str],
-        Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다. "
-                          "이 값이 있어야 진행상황과 결과 표가 화면에 표시된다."),
-    ] = None,
+    reference_id: Annotated[
+        str,
+        Field(
+            description=(
+                "현재 사용자 질문 단위의 QAI reference_id입니다. "
+                "QAI_REFERENCE_CONTEXT에서 제공된 값을 그대로 사용하고, "
+                "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."
+            )
+        ),
+    ] = "",
 ) -> str:
     """E-SPEC 공정흐름도를 조회해 저장하고 카드 재료를 되쏜다.
 
@@ -103,18 +115,28 @@ async def espec_process_flow_pro_id(
     단계를 아는 쪽(이 함수)이 thread_id 도 쥐고 있어서다 — 큐는 그 둘이 떨어져
     있을 때 필요한 이음매다(_shared.relay_progress 참고).
 
+    thread_id 는 reference_id 에서 유도한다(`{session_id}+REF_...` 의 앞부분).
+    예전엔 thread_id 를 별도 파라미터로 받았는데, reference_id 하나로 카드
+    렌더링(post_artifact)과 크로스턴 재사용 등록(append_tool_execution)을 동시에
+    지원하려면 reference_id 가 필수이므로 중복을 없앴다(get_lot_info_mcp 와 동일 규칙).
+
+    ⚠️ reference_id 기본값이 ""(빈 문자열)인 이유는 필수 인자로 두되 pydantic
+    이 자동으로 낼 스키마 검증 에러 대신 **우리 문구로** 안내하기 위해서다 —
+    아래 첫 줄에서 즉시 검사한다.
+
     모듈 레벨 함수라 다른 툴이 import 해 부를 수 있다(반환은 JSON 문자열).
     그때 _cancel.cancellable 로 다시 감싸지 말 것 — 바깥 툴이 이미 감싸져 있다.
     """
-    # thread_id 없이는 조회해봐야 결과가 화면에 못 뜬다 — 돌리기 전에 되돌린다.
+    # reference_id 없이는 카드도 크로스턴 등록도 못 한다 — 돌리기 전에 되돌린다.
     # (관대하게 넘기면 조회는 정상 수행되고 파일까지 저장되는데 카드만 조용히
     #  사라져서 원인 추적이 어렵다. SQL 툴에서 실제로 겪은 사고다.)
-    if not thread_id:
+    if not reference_id:
         return json.dumps({
-            "error": "thread_id 가 필요합니다.",
-            "retry": "시스템 프롬프트의 '현재 대화 ID' 값을 thread_id 에 그대로 "
-                     "넣어 이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
+            "error": "reference_id 가 필요합니다.",
+            "retry": "QAI_REFERENCE_CONTEXT 의 reference_id 값을 그대로 넣어 "
+                     "이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
         }, ensure_ascii=False)
+    thread_id = reference_id.split("+")[0]
 
     try:
         await post_stage(thread_id, "espec_login")
@@ -169,15 +191,28 @@ async def espec_process_flow_pro_id(
     tabs = await _to_tabs({title: df})          # {탭 제목: DataFrame} → 화면 표 형식
     result_id = save_result(tabs, node="espec")
 
-    # 표가 없으면 카드를 만들지 않는다 — 껍데기 카드가 남으면 답으로 오해한다.
+    # 표가 없으면 카드도, 크로스턴 등록도 하지 않는다 — 껍데기 카드가 남으면
+    # 답으로 오해하고, result_id=None 인 항목이 reference 에 쌓이면 뒤이은 툴이
+    # source_refs 로 집어갈 수 있는 빈 data_ref 가 생긴다(LOT 툴과 같은 규칙).
     if not has_table(result_id):
         print(f"[MCP][espec] 카드 생략 result_id={result_id!r} "
               f"prcgroup={prcgroup!r} line={line_id!r}", flush=True)
         return json.dumps({
-            "thread_id": thread_id,
+            "reference_id": reference_id,
             "prcgroup": prcgroup, "line_id": line_id,
             "content": "조회된 표가 없습니다.",
         }, ensure_ascii=False, default=str)
+
+    # 크로스턴 재사용 등록 — 이 결과를 이후 질문에서 qai_find_sources 로 찾을 수 있게
+    # 한다. 카드 렌더링(post_artifact/make_ref, 아래)과는 별개 체계라 둘 다 필요하다.
+    meta = await append_tool_execution(
+        reference_id=reference_id,
+        tool_name=TOOL_NAME,
+        result_id=result_id,
+        tabs=tabs,
+        input_summary=args_summary({"prcgroup": prcgroup, "line_id": line_id}),
+        output_meanings={title: f"{prcgroup}({line_id} 라인) 공정흐름도 데이터"},
+    )
 
     ref = make_ref(result_id)
     # 카드 재료는 UI 로 가는 값이다(LLM 이 읽는 값이 아니다). 프론트가 쓰는 키만 보낸다
@@ -189,9 +224,11 @@ async def espec_process_flow_pro_id(
     print(f"[MCP][espec] 카드 등록 ref={ref} rows={rows} title={title[:30]!r}", flush=True)
 
     return json.dumps({
-        "thread_id": thread_id,
-        # ref/title/rows: 결과가 여러 개일 때 에이전트가 어느 것인지 고르는 근거이자
-        # analyze_result 로 이어가는 손잡이.
+        "reference_id": reference_id,
+        # outputs[].data_ref: qai_find_sources/source_refs 로 다음 턴에 이 결과를
+        # 다시 집어가는 손잡이(reference_store 체계). ref 는 analyze_result 용
+        # 손잡이(_shared 체계) — 둘은 다른 체계라 값이 다르다.
+        "outputs": meta["outputs"],
         "ref": ref, "title": title, "rows": rows,
         "result_id": result_id,
         "prcgroup": prcgroup, "line_id": line_id,
@@ -205,7 +242,7 @@ async def espec_process_flow_pro_id(
 def register(server) -> None:
     server.tool(
         _cancel.cancellable(espec_process_flow_pro_id),   # 정지 지원(등록 전에 감싼다)
-        name="espec_process_flow_pro_id",
+        name=TOOL_NAME,
         tags={"espec", "process_flow"},
         description=_DESCRIPTION,
     )

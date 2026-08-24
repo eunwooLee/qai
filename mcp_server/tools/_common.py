@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from typing import Any, Mapping, Union
 
 from pydantic import BaseModel
 
@@ -14,13 +14,18 @@ from mcp_server.tools.artifact.reference_store import (
 )
 
 
-def args_summary(args: BaseModel) -> str:
-    return json.dumps(
-        args.model_dump(mode="json"),
-        ensure_ascii=False,
-        separators=(",", ":"),
-        default=str,
-    )[:500]
+def args_summary(args: Union[BaseModel, Mapping[str, Any]]) -> str:
+    """호출 인자를 요약 문자열로 — BaseModel 이든 평범한 dict 든 받는다.
+
+    LOT/find_sources 처럼 인자를 BaseModel(`args: LotInfoArgs`)로 감싼 툴도 있고,
+    espec/SQL 처럼 파라미터를 **평평하게** 둔 툴도 있다(중첩 스키마 `{"args":{...}}`
+    가 LLM 이 다루기 어렵다는 게 이전에 확인된 이유라 의도적으로 평평하다).
+    양쪽 다 이 함수 하나로 요약할 수 있어야 한다.
+    """
+    payload = (args.model_dump(mode="json") if isinstance(args, BaseModel)
+              else dict(args))
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"),
+                      default=str)[:500]
 
 
 async def prepare_source_data(*, reference_id: str, source_refs: list[str] | None):

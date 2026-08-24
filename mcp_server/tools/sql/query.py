@@ -3,17 +3,28 @@
 플러그인(.hermes/plugins/quality_plugin/tools.py)의 query_quality_data 를 MCP 로 옮긴 것.
 로직은 동일하고, 달라지는 건 아래 두 가지다.
 
-① 상관키(thread_id) 를 **파라미터로 받는다**
+① 상관키(reference_id) 를 **파라미터로 받는다**
 ───────────────────────────────────────────────────────────────────────────────
 플러그인은 게이트웨이 안에서 돌아 kwargs["session_id"] 로 세션ID를 받을 수 있었다.
 MCP 툴은 **선언한 파라미터만** 받고, Hermes 는 MCP 서버로 세션 정보를 보내지 않는다
 (tools/mcp_tool.py 확인 — config 의 정적 headers + protocol version 만 전송).
-→ thread_id 를 명시적 파라미터로 두고, 에이전트가 채우도록 system_message 에서 안내한다
-   (hermes_session_agent 가 매 턴 현재 thread_id 를 알려준다).
+→ reference_id 를 명시적 파라미터로 둔다. 값 자체는 hermes_session_agent 가 아니라
+   qai-data-reference 플러그인이 매 LLM 호출마다 QAI_REFERENCE_CONTEXT 로 알려준다
+   (get_lot_info_mcp/espec_process_flow_pro_id 와 같은 경로).
+   thread_id(카드 렌더링용)는 reference_id 에서 유도한다(`{session_id}+REF_...`).
    못 받으면 **조회를 시작하지 않고 즉시 되돌린다.** 예전엔 "없어도 조회는 되게" 관대하게
    넘겼는데, 에이전트가 여러 번 호출하다 한 번 빠뜨리면 수십 초짜리 조회가 정상 수행되고
    파일까지 저장되는데 화면엔 **카드만 조용히 사라진다**(답변 본문엔 데이터가 있어 더
    헷갈린다). 즉시 되돌리면 조회 비용 0 으로 에이전트가 값을 채워 다시 부른다.
+
+   ④ 크로스턴 재사용 등록
+   ───────────────────────────────────────────────────────────────────────────
+   예전엔 카드 렌더링(post_artifact/make_ref)만 했고, 이 조회 결과는 qai_find_sources
+   로 못 찾았다(reference_store 를 전혀 안 썼다) — LOT 만 되고 SQL 결과는 다음 턴에서
+   재사용할 방법이 없었다. append_tool_execution 을 추가해 다른 데이터 생산 툴과
+   같은 체계에 태운다. tabs 는 run_sql_agent_graph 가 돌려주지 않으므로
+   load_service_tabs(result_id) 로 방금 저장한 파일을 다시 읽어 제목만 취한다
+   (행 데이터는 필요 없다 — append_tool_execution 은 meta 만 기록한다).
 
 ② 취소(정지)는 같은 프로세스라 훨씬 단순하다
 ───────────────────────────────────────────────────────────────────────────────
@@ -45,7 +56,15 @@ from pydantic import Field
 
 from ... import _cancel
 from ..._shared import make_ref, post_artifact, relay_progress, to_ref
+from .._common import args_summary
+from ..artifact.reference_store import append_tool_execution
+from ..artifact.service_result_adapter import load_service_tabs
 from ._helpers import _discard, _is_failed
+
+# 기록명(reference_store meta)과 등록명(register 의 name=)이 반드시 같아야 한다 —
+# 갈리면 find_source_refs(tool_names=[...]) 가 아무것도 못 찾는다(LOT 툴에서 실제로
+# 겪은 버그). 이 툴은 등록명이 바뀐 적 없어 그대로 둔다.
+TOOL_NAME = "query_quality_data"
 
 # LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다(아래 함수 docstring 은 개발자용).
 _DESCRIPTION = (
@@ -61,11 +80,16 @@ async def query_quality_data(
         str, Field(description="품질 데이터에 대한 자연어 질문 "
                                "(예: '최근 3개월 SNOW 라인 불량률').")
     ],
-    thread_id: Annotated[
-        Optional[str],
-        Field(description="현재 대화 ID. 시스템 프롬프트에서 안내된 값을 그대로 넣는다. "
-                          "이 값이 있어야 진행상황과 결과 표가 화면에 표시된다."),
-    ] = None,
+    reference_id: Annotated[
+        str,
+        Field(
+            description=(
+                "현재 사용자 질문 단위의 QAI reference_id입니다. "
+                "QAI_REFERENCE_CONTEXT에서 제공된 값을 그대로 사용하고, "
+                "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."
+            )
+        ),
+    ] = "",
     supersedes: Annotated[
         Optional[str],
         Field(description="**직전 조회가 잘못돼 다시 조회하는 경우에만** 그 조회의 ref 를 "
@@ -82,19 +106,21 @@ async def query_quality_data(
     모듈 레벨 함수라 다른 툴이 import 해 부를 수 있다(반환은 JSON 문자열).
     그때 _cancel.cancellable 로 다시 감싸지 말 것 — 바깥 툴이 이미 감싸져 있다.
     """
-    # thread_id 없이는 조회해봐야 결과가 화면에 못 뜬다 — **돌리기 전에** 되돌린다.
+    # reference_id 없이는 조회해봐야 결과가 화면에 못 뜨고 크로스턴 등록도 못 한다
+    # — **돌리기 전에** 되돌린다.
     #
     # 예전엔 "없어도 조회는 되게" 관대하게 넘겼는데, 그게 실제로 사고를 냈다:
     # 에이전트가 여러 번 호출하다 한 번 이 값을 빠뜨리면, 수십 초 걸린 조회가
     # 정상 수행되고 파일까지 저장되지만 **카드만 조용히 사라진다**
     # (답변 본문엔 데이터가 들어 있어 더 헷갈린다).
     # 여기서 즉시 되돌리면 조회 비용 없이 에이전트가 값을 채워 다시 부른다.
-    if not thread_id:
+    if not reference_id:
         return json.dumps({
-            "error": "thread_id 가 필요합니다.",
-            "retry": "시스템 프롬프트의 '현재 대화 ID' 값을 thread_id 에 그대로 "
-                     "넣어 이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
+            "error": "reference_id 가 필요합니다.",
+            "retry": "QAI_REFERENCE_CONTEXT 의 reference_id 값을 그대로 넣어 "
+                     "이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
         }, ensure_ascii=False)
+    thread_id = reference_id.split("+")[0]
 
     # 무거운 모듈이라 호출 시점에 import 한다(서버 기동을 느리게 하지 않는다).
     from sql_agent_graph import run_sql_agent_graph
@@ -120,7 +146,7 @@ async def query_quality_data(
             question, thread_id=thread_id, progress_key=execution_key
         )
     except Exception as e:
-        return json.dumps({"error": str(e), "thread_id": thread_id}, ensure_ascii=False)
+        return json.dumps({"error": str(e), "reference_id": reference_id}, ensure_ascii=False)
     finally:
         # 정지로 취소돼도 이 정리는 돌아야 진행표시 중계가 안 샌다.
         if stop_event is not None:
@@ -147,6 +173,7 @@ async def query_quality_data(
     # 카드 재료를 UI 로 되쏜다(LLM 에게 줄 값이 아니라 화면용).
     # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
     # 실패한 조회는 카드를 만들지 않는다 — 사용자가 답으로 오해한다.
+    meta = None
     if not failed:
         await post_artifact(thread_id, ref, {
             "sql": result.get("final_sql"),
@@ -157,6 +184,24 @@ async def query_quality_data(
             "rows": rows,
         })
         print(f"[MCP][sql] 카드 등록 ref={ref} rows={rows} title={title[:30]!r}", flush=True)
+
+        # 크로스턴 재사용 등록 — 이 결과를 이후 질문에서 qai_find_sources 로 찾을 수
+        # 있게 한다. run_sql_agent_graph 는 tabs 를 돌려주지 않으므로 방금 저장한
+        # 파일을 다시 읽어 제목만 취한다(행 데이터는 meta 기록에 필요 없다).
+        try:
+            tabs = await load_service_tabs(result_id)
+            meta = await append_tool_execution(
+                reference_id=reference_id,
+                tool_name=TOOL_NAME,
+                result_id=result_id,
+                tabs=tabs,
+                input_summary=args_summary({"question": question}),
+                output_meanings={title: f"'{question}' 에 대한 조회 결과"},
+            )
+        except Exception as e:
+            # 카드는 이미 떴다 — 크로스턴 등록 실패로 답변 자체를 막을 이유는 없다.
+            print(f"[MCP][sql] 크로스턴 등록 실패(무시) result_id={result_id!r}: {e!r}",
+                  flush=True)
     else:
         # 카드가 안 뜨는 이유를 로그로 남긴다 — "파일은 있는데 화면엔 없다" 를
         # 추측으로 쫓지 않게. (표 없음 / 하드 실패 중 어느 쪽인지 여기서 갈린다)
@@ -165,12 +210,17 @@ async def query_quality_data(
               flush=True)
 
     out = {
-        "thread_id": thread_id,
+        "reference_id": reference_id,
         "answer": result.get("final_answer"),
         "final_sql": result.get("final_sql"),
         "termination_reason": result.get("termination_reason"),
         "error": result.get("error"),
     }
+    if meta is not None:
+        # outputs[].data_ref: qai_find_sources/source_refs 로 다음 턴에 이 결과를
+        # 다시 집어가는 손잡이(reference_store 체계). ref 는 analyze_result 용
+        # 손잡이(_shared 체계) — 둘은 다른 체계라 값이 다르다.
+        out["outputs"] = meta["outputs"]
     if not failed:
         # ref/title/rows 는 **카드가 뜬 결과에만** 붙인다.
         # 실패한 조회의 ref 를 주면 에이전트가 analyze_result 나 supersedes 에
@@ -183,7 +233,7 @@ async def query_quality_data(
 def register(server) -> None:
     server.tool(
         _cancel.cancellable(query_quality_data),   # 정지 지원(등록 전에 감싼다)
-        name="query_quality_data",
+        name=TOOL_NAME,
         tags={"sql", "quality"},
         description=_DESCRIPTION,
     )
