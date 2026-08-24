@@ -104,16 +104,18 @@ def inspect_store() -> dict[str, Any]:
     # qai_result 는 **모든** 툴이 쓴다 → 툴이 도는지 여부는 여기서 갈린다.
     results = inspect_results()
     tools_ran = bool(results.get("files"))
-    # meta 를 쓰는 건 지금 quality/lot 하나뿐이다(finish_tool_execution).
-    meta_capable_ran = bool(results.get("by_node", {}).get("lot"))
+    # meta 는 finish_tool_execution 을 쓰는 툴만 남긴다. 어느 도메인이 그걸 쓰는지는
+    # 체크아웃마다 다르므로(초기엔 lot 뿐이었지만 지금은 product 등도 쓴다) 도메인
+    # 이름으로 추정하지 않고, meta 가 실제로 있는지만 본다.
+    meta_capable_ran = bool(metas)
 
     if sessions:
         ok = True
         verdict = ("플러그인과 MCP 툴이 모두 저장소에 쓰고 있습니다." if metas else
                    "플러그인은 정상입니다(세션 인덱스 있음). QAI 툴 meta 는 아직 없습니다.")
-    elif meta_capable_ran and metas:
+    elif metas:
         ok = False
-        verdict = ("⚠️ LOT 툴 결과(meta)는 쌓이는데 세션 인덱스가 없습니다 — "
+        verdict = ("⚠️ 툴 결과(meta)는 쌓이는데 세션 인덱스가 없습니다 — "
                    "플러그인이 안 돌았거나(로드 실패), 게이트웨이가 **다른 컨테이너**라 "
                    "자기 쪽 qai_reference 에 쓰고 있습니다.")
     elif tools_ran:
@@ -122,8 +124,9 @@ def inspect_store() -> dict[str, Any]:
                    "플러그인은 매 LLM 호출마다 세션 인덱스를 쓰므로, 질문을 했는데도 "
                    "0 이면 플러그인이 안 돌았거나 게이트웨이가 다른 컨테이너입니다. "
                    + ("" if meta_capable_ran else
-                      "(meta_files 가 0인 건 정상일 수 있습니다 — 지금 meta 를 쓰는 "
-                       "툴은 LOT 하나뿐이라 SQL/espec 질문만 했다면 안 생깁니다.)"))
+                      "(meta_files 가 0인 건 정상일 수 있습니다 — meta 는 "
+                      "finish_tool_execution 을 쓰는 툴만 남기므로, 그렇지 않은 "
+                      "툴만 호출했다면 안 생깁니다.)"))
     else:
         ok = False
         verdict = "저장소가 비어 있습니다 — 배포 후 QAI 툴을 호출한 적이 없습니다."
@@ -144,8 +147,9 @@ def inspect_results() -> dict[str, Any]:
     """qai_result/ 를 본다 — "툴이 아예 안 도는가" 와 "meta 만 없는가" 를 가른다.
 
     save_result 는 **모든** MCP 툴이 쓰지만 finish_tool_execution(=meta 기록)은
-    지금 quality/lot 하나만 쓴다. 그래서 qai_reference 가 비었다는 것만으로는
-    "툴이 안 돌았다" 인지 "meta 를 안 쓰는 툴만 돌았다" 인지 알 수 없다.
+    일부 툴만 쓴다(quality/* 는 쓰고 sql·espec 은 안 쓴다). 그래서 qai_reference
+    가 비었다는 것만으로는 "툴이 안 돌았다" 인지 "meta 를 안 쓰는 툴만 돌았다"
+    인지 알 수 없다.
 
     파일명 접두가 곧 도메인이다 — save_result(tabs, node="lot") → `lot_...json`.
     무엇이 돌았는지 이걸로 판별한다(파일 내용은 열지 않는다 — 조회 결과 실데이터다).
@@ -164,7 +168,9 @@ def inspect_results() -> dict[str, Any]:
         "files": len(files),
         "by_node": dict(by_node),          # {"lot": 3, "sql": 12, "espec": 2}
         "latest_mtime": latest,
-        "note": "파일명 접두 = 툴 도메인. meta 를 쓰는 툴은 현재 lot 뿐이다.",
+        "note": ("파일명 접두 = 툴 도메인(save_result 의 node). meta 는 "
+                 "finish_tool_execution 을 쓰는 툴만 남기므로 여기 개수와 "
+                 "meta_files 는 일치하지 않는 게 정상이다."),
     }
 
 
