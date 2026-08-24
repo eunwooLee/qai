@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,16 @@ def _status_field(name: str) -> str:
     return "?"
 
 
+def _posix_ok() -> bool:
+    """이 검사가 의미 있는 플랫폼인가.
+
+    개발 PC 는 Windows 다. os.getuid/geteuid/fork 가 아예 없어서 그대로 부르면
+    AttributeError 가 난다(기동 로그에 실제로 찍혔다). 리눅스 컨테이너 격리를
+    보는 검사이므로 Windows 에서는 '해당 없음' 이 정답이지 오류가 아니다.
+    """
+    return hasattr(os, "getuid") and hasattr(os, "fork")
+
+
 def try_unshare_userns() -> tuple[bool, str]:
     """비특권 user namespace 를 실제로 만들어 본다 — **설치 없이** 가능한 검사.
 
@@ -71,6 +82,9 @@ def try_unshare_userns() -> tuple[bool, str]:
        자식이 CDLL 을 열다 멈출 수 있다. 부모에서 미리 열어두면 자식은 이미
        로드된 핸들로 syscall 만 부르면 된다.
     """
+    if not _posix_ok():
+        return False, f"{sys.platform} — 리눅스 전용 검사(해당 없음)"
+
     import ctypes
     import errno as _errno
 
@@ -111,6 +125,7 @@ def collect(qai_root: str | None = None) -> dict[str, Any]:
     qai_root 를 안 주면 이 파일 기준으로 계산한 레포 루트를 쓴다(REPO_ROOT).
     """
     qai_root = qai_root or REPO_ROOT
+    posix = _posix_ok()
     try:
         userns_ok, userns_detail = try_unshare_userns()
     except Exception as e:                          # fork 조차 막힌 환경
@@ -123,12 +138,18 @@ def collect(qai_root: str | None = None) -> dict[str, Any]:
         # ── 판정 ────────────────────────────────────────────────────────────
         "userns_ok": userns_ok,
         "userns_detail": userns_detail,
-        "verdict": "격리 가능" if userns_ok else "격리 불가 — bubblewrap 을 깔아도 안 됨",
+        "platform": sys.platform,
+        "applicable": posix,
+        "verdict": ("격리 가능" if userns_ok else
+                    (f"{sys.platform} 에서는 확인할 수 없음 — 운영(리눅스)에서 보세요"
+                     if not posix else "격리 불가 — bubblewrap 을 깔아도 안 됨")),
         "next_step": (
             ("이미지에 bubblewrap 추가 후 --full 검사"
              if not tools["bwrap"] else "--full 검사 실행")
             if userns_ok else
-            "운영팀 확인 필요 — PodSecurityStandard/seccomp/sysctl"
+            ("리눅스에서 실행하세요 — 개발 PC(Windows)에서는 판정할 수 없습니다"
+             if not posix else
+             "운영팀 확인 필요 — PodSecurityStandard/seccomp/sysctl")
         ),
         # ── 막혔을 때 원인 추적용 ────────────────────────────────────────────
         "kernel": {
@@ -138,8 +159,8 @@ def collect(qai_root: str | None = None) -> dict[str, Any]:
             "apparmor": _read("/proc/self/attr/current"),
         },
         "process": {
-            "uid": os.getuid(),
-            "euid": os.geteuid(),
+            "uid": os.getuid() if hasattr(os, "getuid") else None,
+            "euid": os.geteuid() if hasattr(os, "geteuid") else None,
             "no_new_privs": _status_field("NoNewPrivs"),
             "cap_eff": _status_field("CapEff"),
         },
@@ -149,8 +170,10 @@ def collect(qai_root: str | None = None) -> dict[str, Any]:
 
 
 def one_line(report: dict[str, Any] | None = None) -> str:
-    """기동 로그용 한 줄 요약."""
+    """기동 로그용 한 줄 요약. 개발 PC 에서는 짧게 — 볼 게 없다."""
     r = report or collect()
+    if not r.get("applicable", True):
+        return f"[sandbox] ➖ {r['platform']} — 리눅스 전용 검사(개발 PC 에서는 해당 없음)"
     icon = "✅" if r["userns_ok"] else "❌"
     return (f"[sandbox] {icon} userns={r['userns_detail']} "
             f"bwrap={'있음' if r['tools']['bwrap'] else '없음'} "
