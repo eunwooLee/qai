@@ -504,9 +504,37 @@ async def load_data_refs(
         tabs = result_cache[result_id]
         if tab_index >= len(tabs):
             raise IndexError(f"result_id={result_id}에 tab_index={tab_index}가 없습니다.")
-        source_data[data_ref] = pd.DataFrame(tabs[tab_index].get("rows", []))
+        source_data[data_ref] = _restore_numeric(
+            pd.DataFrame(tabs[tab_index].get("rows", [])))
 
     return source_data
+
+
+def _restore_numeric(df: pd.DataFrame) -> pd.DataFrame:
+    """옛 결과 파일의 측정값 컬럼을 숫자로 되돌린다(하위호환).
+
+    fmt_float 이 예전엔 `"9.500000"` 처럼 **문자열**을 만들어 저장했다. 그 파일을
+    그대로 DataFrame 으로 올리면 비교가 사전순이 되어 조용히 틀린 답이 나온다
+    ("9.5" > "100.0" 이 참 → UCL 초과 행을 엉뚱하게 지목한다). 저장은 이미
+    숫자로 고쳤지만 **이전에 쌓인 결과는 그대로 남아 있으므로**, 읽는 쪽에서도
+    한 번 걸러 준다.
+
+    전부 숫자로 변환될 때만 바꾼다 — 하나라도 실패하면 원래 값이 숫자가 아닌
+    컬럼이라는 뜻이므로 건드리지 않는다(예: SPEC_ID 같은 코드값).
+    """
+    from qai_utils.common import is_spec_column
+
+    for col in df.columns:
+        # ⚠️ `dtype != object` 로 거르면 안 된다 — pandas 2.x 는 문자열 컬럼을
+        #    object 가 아니라 str(StringDtype) 로 추론해서 전부 빠져나간다.
+        #    "이미 숫자인가" 로 판정해야 한다.
+        if not is_spec_column(col) or pd.api.types.is_numeric_dtype(df[col]):
+            continue
+        converted = pd.to_numeric(df[col], errors="coerce")
+        # 원래 값이 있던 자리가 전부 숫자로 바뀌었는가
+        if converted.notna().sum() == df[col].notna().sum():
+            df[col] = converted
+    return df
 
 
 def compact_tool_response(

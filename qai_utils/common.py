@@ -25,14 +25,41 @@ def save_result(tabs: list[dict], node: str = "tool") -> str:
     return filename
 
 
+# 측정값 계열 컬럼 — 소수 자릿수를 6자리로 맞춰 보여주는 대상.
+# ⚠️ 프론트(App.jsx 의 SPEC_FIELD_RE)와 **같은 규칙**이어야 화면 표기가 어긋나지 않는다.
+_SPEC_EXACT = ("ucl", "lcl", "usl", "lsl", "target")
+
+
+def is_spec_column(name) -> bool:
+    n = str(name).lower()
+    return ("spec" in n) or ("value" in n) or (n in _SPEC_EXACT)
+
+
 def fmt_float(x):
+    """측정값을 6자리로 **반올림한다. 문자열로 만들지 않는다.**
+
+    예전엔 `f"{round(f,6):.6f}"` 로 문자열을 만들었는데, 이 값이 그대로
+    qai_result 에 저장되고 load_data_refs 가 다시 DataFrame 으로 복원하면서
+    숫자 컬럼이 통째로 object dtype 이 됐다. 그러면 비교가 **사전순**이 된다:
+
+        [9.5, 10.2, 100.0] 을 저장 → "9.500000", "10.200000", "100.000000"
+        max()            → "9.500000"   (기대 100.0)
+        mean()           → TypeError
+        UCL(11.0) 초과행 → S01(9.5)     (실제는 S03=100.0)
+
+    마지막이 특히 위험하다 — **건수는 맞는데 지목하는 행이 틀린다**. 크로스턴
+    비교(load_data_refs)가 켜진 뒤로는 이 경로를 매번 밟는다.
+
+    자릿수 표기는 저장이 아니라 **표시**의 책임이다 → 프론트 valueForField 가
+    같은 컬럼 규칙으로 toFixed(6) 을 건다(화면 결과는 종전과 동일).
+    """
     try:
         if pd.isna(x):
             return None
         f = float(x)
         if math.isinf(f):
             return None
-        return f"{round(f, 6):.6f}"
+        return round(f, 6)
     except (TypeError, ValueError):
         return x
 
@@ -44,8 +71,7 @@ def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
             continue
         clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
         for c in clean.columns:
-            c_ = str(c).lower()
-            if ('spec' in c_) or ('value' in c_) or (c_ in ['ucl', 'lcl', 'usl', 'lsl', 'target']):
+            if is_spec_column(c):
                 clean[c] = clean[c].apply(fmt_float)
         tabs.append({
             "title":   title,
