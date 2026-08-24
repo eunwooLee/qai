@@ -1,7 +1,26 @@
+# Hermes 가 관리하는 값. 손으로 지우면 마이그레이션이 다시 돌 수 있다.
+_config_version: 33
+
 plugins:
+  # ⚠️ enabled 목록에 이름만 넣는 것으로는 **로드되지 않는다.**
+  #    아래 entries 에 항목이 있어야(= 툴 오버라이드 권한을 사람이 판단했어야)
+  #    Hermes 가 실제로 로드한다. 운영에서 qai-data-reference 가 enabled 에
+  #    적혀 있는데도 `hermes plugins list` 에 "not enabled" 로 나오고, 훅이
+  #    하나도 안 돌던 원인이 이것이었다(컨텍스트 주입·reference_id 검증이
+  #    통째로 죽어 LLM 이 36자 UUID 를 지어냈다).
+  #
+  #    로컬에서 아래 명령으로 만들어진 결과를 그대로 커밋한 것이다:
+  #        hermes plugins enable qai-data-reference
+  #    (운영은 CLI 를 못 쓰므로 파일로 반영해야 한다.)
   enabled:
     - qai-data-reference
     - quality_plugin
+  disabled: []
+  entries:
+    qai-data-reference:
+      # 이 플러그인은 훅(pre_llm_call/pre_tool_call/transform_tool_result)만
+      # 쓰고 built-in 툴을 대체하지 않는다 → 권한을 주지 않는다.
+      allow_tool_override: false
 custom_providers:
   - name: gpt-oss
     base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
@@ -29,8 +48,8 @@ model:
     User-Type: ${USER_ID}
 auxiliary:
   title_generation:
-    provider: custom:gpt-oss
-    model: openai/gpt-oss
+    provider: custom:GaussO4.1
+    model: GaussO4.1
     language: ko
 platforms:
   api_server:
