@@ -26,12 +26,18 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _LOG_NAME = "qai-data-reference.log"
+
+# Hermes 가 MCP 툴 이름 앞에 붙이는 접두(`mcp__qai__`, `mcp__qaisql__` …).
+# 훅 로그는 이 접두가 붙은 **등록명**을 남기고, meta 는 툴이 직접 넘긴
+# **TOOL_NAME** 을 남긴다 — 둘을 맞대보려면 접두를 떼야 한다.
+_MCP_PREFIX_RE = re.compile(r"^mcp__[a-z0-9]+__")
 
 
 def find_log() -> Path | None:
@@ -94,25 +100,36 @@ def inspect_store() -> dict[str, Any]:
     contexts = sorted(root.glob("*_context.json"))
     metas = sorted(root.glob("*_meta.json"))
 
+    # ⚠️ 정렬 기준은 **mtime** 이다. 예전엔 sorted(glob(...))[-5:] 였는데, glob 정렬은
+    # 파일명(=reference_id) 알파벳 순이고 reference_id 앞머리는 난수 UUID 라
+    # "recent_meta" 가 사실은 **무작위 5개**였다. 그러면 has_session_prefix 가
+    # true/false 섞여 나올 때 "최근 것도 false 네?"로 오독하게 된다(실제로 그랬다).
+    metas_by_time = sorted(metas, key=lambda p: p.stat().st_mtime, reverse=True)
+
     recent = []
-    for p in metas[-5:]:
+    meta_tool_names: Counter[str] = Counter()
+    for p in metas_by_time:
         rid = p.name[: -len("_meta.json")]
         try:
             payload = json.loads(p.read_text(encoding="utf-8"))
             executions = payload.get("executions", [])
         except Exception:
             executions = []
-        recent.append({
-            "reference_id": _short_ref(rid),
-            # reference_id 는 "{session_id}+REF_..." 형태여야 한다. '+' 가 없으면
-            # 플러그인이 발급한 값이 아니라 LLM 이 지어낸 것이다.
-            "has_session_prefix": "+" in rid,
-            "executions": len(executions),
-            # 툴 이름은 식별자라 실어도 되지만 input_summary/title 은 조회 조건과
-            # 데이터라 싣지 않는다.
-            "tools": sorted({str(e.get("tool_name")) for e in executions}),
-            "mtime": p.stat().st_mtime,
-        })
+        # 이름 대조(collect 의 tool_name_check)는 **전체** meta 를 봐야 한다 —
+        # 최근 5개만 보면 가끔 불리는 툴의 불일치를 놓친다.
+        meta_tool_names.update(str(e.get("tool_name")) for e in executions)
+        if len(recent) < 5:
+            recent.append({
+                "reference_id": _short_ref(rid),
+                # reference_id 는 "{session_id}+REF_..." 형태여야 한다. '+' 가 없으면
+                # 플러그인이 발급한 값이 아니라 LLM 이 지어낸 것이다.
+                "has_session_prefix": "+" in rid,
+                "executions": len(executions),
+                # 툴 이름은 식별자라 실어도 되지만 input_summary/title 은 조회 조건과
+                # 데이터라 싣지 않는다.
+                "tools": sorted({str(e.get("tool_name")) for e in executions}),
+                "mtime": p.stat().st_mtime,
+            })
 
     # qai_result 는 **모든** 툴이 쓴다 → 툴이 도는지 여부는 여기서 갈린다.
     results = inspect_results()
@@ -163,6 +180,8 @@ def inspect_store() -> dict[str, Any]:
         "context_files": len(contexts),
         "meta_files": len(metas),
         "recent_meta": recent,
+        # collect() 가 훅 로그의 등록명과 맞대본다(check_tool_names 참고).
+        "meta_tool_names": dict(meta_tool_names),
     }
 
 
@@ -197,6 +216,63 @@ def inspect_results() -> dict[str, Any]:
     }
 
 
+def check_tool_names(
+    *, tools_seen: dict[str, int], meta_tool_names: dict[str, int]
+) -> dict[str, Any]:
+    """등록명(register 의 name=)과 기록명(finish_tool_execution 의 tool_name=)을 맞대본다.
+
+    왜 이게 조용한 버그인가
+    ───────────────────────────────────────────────────────────────────────────
+    find_source_refs 는 tool_names 를 **정확히 문자열 비교**한다:
+
+        if tool_name_set and str(execution.get("tool_name")) not in tool_name_set:
+
+    LLM 이 아는 이름은 **등록명**(툴 목록에 그렇게 뜨니까)인데, meta 에 적히는 건
+    **TOOL_NAME 상수**다. 둘이 갈리면 qai_find_sources(tool_names=[등록명]) 이
+    데이터가 멀쩡히 있어도 **0건**을 돌려준다. 아무도 안 터지고 그냥 "이전 결과를
+    못 찾네" 로만 보여서 추적이 어렵다 — LOT 툴에서 실제로 겪었다.
+
+    판정
+    ───────────────────────────────────────────────────────────────────────────
+    · likely_mismatch — meta 이름이 등록명 목록에 없는데, 한쪽이 다른 쪽의 꼬리인
+      등록명이 있다(예: `quality_product_product_info` ↔ `product_product_info`).
+      접두만 다른 같은 툴이라는 뜻이라 신뢰도가 높다.
+    · unmatched — 등록명 목록에 아예 없다. 로그 tail 안에서 그 툴이 안 불렸을 뿐일
+      수 있어(과거 배포 포함) 참고용으로만 싣는다.
+
+    로그 tail 에 등록명이 하나도 없으면 대조 자체가 불가능하므로 건너뛴다.
+    """
+    registered = {_MCP_PREFIX_RE.sub("", str(name)) for name in tools_seen}
+    if not registered:
+        return {"ok": True, "skipped": "훅 로그에 툴 호출이 없어 대조하지 않았습니다."}
+
+    likely: list[dict[str, str]] = []
+    unmatched: list[str] = []
+    for meta_name in sorted(meta_tool_names):
+        if not meta_name or meta_name in registered:
+            continue
+        # 접두/접미만 다른 짝을 찾는다(`quality_` 가 붙고 안 붙고의 차이가 실제 사례).
+        near = [r for r in registered
+                if r and (meta_name.endswith(r) or r.endswith(meta_name))]
+        if near:
+            likely.append({"meta_tool_name": meta_name, "registered_name": sorted(near)[0]})
+        else:
+            unmatched.append(meta_name)
+
+    return {
+        "ok": not likely,
+        "verdict": (
+            "등록명과 기록명이 일치합니다."
+            if not likely else
+            "⚠️ 등록명과 기록명이 다른 툴이 있습니다 — qai_find_sources(tool_names=…) 가 "
+            "이 툴의 이전 결과를 찾지 못합니다. TOOL_NAME 과 register(name=) 를 맞추세요."
+        ),
+        "likely_mismatch": likely,
+        "unmatched_meta_names": unmatched,
+        "registered_names": sorted(registered),
+    }
+
+
 def collect(limit: int = 200) -> dict[str, Any]:
     """최근 로그를 구조만 요약한다. 값은 싣지 않는다(모듈 docstring 참고)."""
     # 저장소 검사는 로그 유무와 무관하게 항상 한다 — 게이트웨이 컨테이너가
@@ -228,6 +304,7 @@ def collect(limit: int = 200) -> dict[str, Any]:
 
     events = Counter(str(r.get("event")) for r in records)
     pre_tool = [r for r in records if r.get("event") == "PRE_TOOL"]
+    tools_seen = dict(Counter(str(r.get("tool_name")) for r in pre_tool))
 
     # ── 핵심 판정 ────────────────────────────────────────────────────────────
     with_sid = [r for r in pre_tool if str(r.get("session_id") or "").strip()]
@@ -266,8 +343,12 @@ def collect(limit: int = 200) -> dict[str, Any]:
         "events": dict(events),
         "pre_tool_total": len(pre_tool),
         "pre_tool_with_session_id": len(with_sid),
-        "tools_seen": dict(Counter(str(r.get("tool_name")) for r in pre_tool)),
+        "tools_seen": tools_seen,
         "samples": samples,
+        "tool_name_check": check_tool_names(
+            tools_seen=tools_seen,
+            meta_tool_names=dict(store.get("meta_tool_names") or {}),
+        ),
         "store": store,
         "note": "사용자 질문과 툴 인자 값은 의도적으로 제외했습니다(구조만 확인).",
     }
