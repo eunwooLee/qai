@@ -60,6 +60,19 @@ def _short(value: Any, keep: int = 12) -> str:
     return f"{s[:keep]}…({len(s)})" if len(s) > keep else s
 
 
+def _short_ref(value: Any, head: int = 10, tail: int = 12) -> str:
+    """reference_id 전용 — **앞뒤를 같이** 보여준다.
+
+    형식이 `{36자 session_id}+REF_{timestamp}_{random}` 이라 앞만 자르면 같은
+    세션의 서로 다른 턴이 전부 똑같아 보인다(실제로 "왜 같은 게 두 개지?" 하는
+    혼동이 있었다). 구분되는 정보는 뒤쪽 REF_ 부분에 있으므로 양쪽을 남긴다.
+    """
+    s = str(value or "")
+    if len(s) <= head + tail + 1:
+        return s
+    return f"{s[:head]}…{s[-tail:]}({len(s)})"
+
+
 def inspect_store() -> dict[str, Any]:
     """qai_reference/ 저장소를 본다 — **게이트웨이 파일시스템이 필요 없다**.
 
@@ -90,7 +103,7 @@ def inspect_store() -> dict[str, Any]:
         except Exception:
             executions = []
         recent.append({
-            "reference_id": _short(rid, 20),
+            "reference_id": _short_ref(rid),
             # reference_id 는 "{session_id}+REF_..." 형태여야 한다. '+' 가 없으면
             # 플러그인이 발급한 값이 아니라 LLM 이 지어낸 것이다.
             "has_session_prefix": "+" in rid,
@@ -131,11 +144,21 @@ def inspect_store() -> dict[str, Any]:
         ok = False
         verdict = "저장소가 비어 있습니다 — 배포 후 QAI 툴을 호출한 적이 없습니다."
 
+    # 세션별 턴 수 — scope=session 재사용은 한 세션에 2턴 이상 쌓여야 의미가 있다.
+    turns_per_session: dict[str, int] = {}
+    for sp in sessions:
+        try:
+            payload = json.loads(sp.read_text(encoding="utf-8"))
+            turns_per_session[_short(sp.stem, 12)] = len(payload.get("references", []))
+        except Exception:
+            turns_per_session[_short(sp.stem, 12)] = -1
+
     return {
         "ok": ok,
         "verdict": verdict,
         "results": results,
         "root": str(root),
+        "turns_per_session": turns_per_session,
         "session_index_files": len(sessions),
         "context_files": len(contexts),
         "meta_files": len(metas),
@@ -219,7 +242,7 @@ def collect(limit: int = 200) -> dict[str, Any]:
             "tool_name": r.get("tool_name"),          # 툴 이름은 값이 아니라 식별자
             "session_id": _short(sid),
             "session_id_present": bool(sid.strip()),
-            "reference_id": _short(supplied),
+            "reference_id": _short_ref(supplied),
             # supplied 의 접두(session_id)가 훅이 받은 session_id 와 맞는가 —
             # 값 비교 없이 소유권 일치 여부만 본다.
             "prefix_matches_session": bool(sid) and supplied.startswith(sid + "+"),
