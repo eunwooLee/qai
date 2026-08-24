@@ -345,16 +345,21 @@ def on_pre_tool_call(
         kwargs=kwargs,
     )
 
-    if not supplied:
-        message = (
-            "QAI Tool 호출에 reference_id가 없습니다. "
-            "현재 QAI_REFERENCE_CONTEXT의 reference_id로 같은 Tool을 다시 호출하세요."
-        )
-        if expected:
-            message += f" 현재 reference_id는 `{expected}`입니다."
-        return {"action": "block", "message": message}
-
-    if expected and supplied != expected:
+    # ⚠️ "누락이면 block" 을 여기서 하지 않는다 — mcp__qai__ 접두를 쓰는 모든 툴에
+    # reference_id 가 있는 게 아니다. 실측(운영):
+    #     reference_id 있음: quality_lot_get_lot_info, qai_find_sources
+    #     reference_id 없음: analyze_result, espec_process_flow_pro_id,
+    #                       query_quality_data, qai_calculator (thread_id 를 쓰거나 아예 없음)
+    # 예전엔 "not supplied: block" 이 무조건 걸려서, reference_id 를 쓰지 않는
+    # 4개 툴이 **호출할 때마다 100% 차단**됐다(analyze_result 가 4번 연속 재시도
+    # 되던 운영 로그가 이 증상이다).
+    #
+    # reference_id 가 실제로 필요한 툴(quality_lot_get_lot_info/qai_find_sources)은
+    # 이미 그 파라미터를 pydantic 필수 필드(Field(...), 기본값 없음)로 선언해
+    # 두었으므로, 값이 아예 없는 호출은 **fastmcp 스키마 검증**이 먼저 막는다 —
+    # 여기서 다시 막을 필요가 없다. 이 훅이 담당해야 하는 건 "값이 있는데 남의
+    # 것인가" 뿐이다.
+    if expected and supplied and supplied != expected:
         return {
             "action": "block",
             "message": (
