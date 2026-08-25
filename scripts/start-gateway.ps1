@@ -1,4 +1,9 @@
-# Hermes 게이트웨이 실행 — HERMES_HOME 자동 설정(이 스크립트 위치 기준).
+﻿# Hermes 게이트웨이 실행 — HERMES_HOME 자동 설정(이 스크립트 위치 기준).
+#
+# ⚠️ 이 파일은 **UTF-8 BOM** 으로 저장해야 한다. Windows PowerShell 5.1 은 BOM 이
+#    없는 .ps1 을 ANSI(한국어 로캘이면 cp949)로 읽어서 한글이 깨진다. 주석만
+#    깨질 땐 무해하지만, 문자열 안의 한글이 깨지면 닫는 따옴표를 먹어
+#    "문자열에 " 종결자가 없습니다" 로 파싱 자체가 무너진다(실제로 겪었다).
 # 사용: (hermes311 활성화된 PowerShell 에서)  .\scripts\start-gateway.ps1
 #   conda 환경 활성화가 필요하면 먼저:  conda activate hermes311
 

@@ -1,4 +1,4 @@
-# FastAPI(app_server) 실행 — HERMES_HOME 자동 설정(이 스크립트 위치 기준).
+﻿# FastAPI(app_server) 실행 — HERMES_HOME 자동 설정(이 스크립트 위치 기준).
 # 사용: (hermes311 활성화된 PowerShell 에서)  .\scripts\start-api.ps1
 #   AGENT_BACKEND / HERMES_API_* 는 qai\.env 에서 자동 로드된다(load_dotenv).
 

@@ -1,0 +1,159 @@
+"""기동 스크립트(.ps1)가 Windows PowerShell 에서 파싱되는가 — 인코딩·구조 검사.
+
+왜 필요한가
+───────────────────────────────────────────────────────────────────────────────
+Windows PowerShell 5.1 은 **BOM 이 없는 .ps1 을 ANSI(한국어 로캘이면 cp949)로**
+읽는다. 이 저장소의 스크립트는 주석과 메시지가 한글이라 BOM 이 없으면 전부 깨진다.
+
+주석만 깨질 땐 눈에 거슬릴 뿐 동작은 한다. 그런데 **문자열 안의 한글이 깨지면**
+닫는 따옴표까지 먹어서 파싱 자체가 무너진다 — 실제로 이렇게 터졌다:
+
+    Write-Host "     2) .hermes\\config.yaml ??platform_toolsets ?먯꽌 c ...
+                      ~
+    식 또는 문에서 예기치 않은 ')' 토큰입니다.
+    문자열에 " 종결자가 없습니다.
+
+게이트웨이가 아예 안 뜬다. 그런데 이 저장소의 개발/CI 환경에는 PowerShell 이 없어
+`.ps1` 을 실제로 파싱해 볼 수가 없다. 그래서 그 사고로 이어지는 조건만이라도
+여기서 막는다 — 완전한 파서는 아니지만, 실제로 겪은 실패 양상은 전부 잡는다.
+
+실행
+───────────────────────────────────────────────────────────────────────────────
+    python3 tests/test_powershell_scripts.py
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BOM = b"\xef\xbb\xbf"
+
+
+def _scripts() -> list[Path]:
+    return sorted(REPO_ROOT.glob("scripts/*.ps1"))
+
+
+def _body(path: Path) -> str:
+    raw = path.read_bytes()
+    return raw[len(BOM):].decode("utf-8") if raw.startswith(BOM) else raw.decode("utf-8")
+
+
+def _code_lines(text: str):
+    """주석과 빈 줄을 뺀 (줄번호, 내용). 따옴표 검사에서 주석을 제외하려고 쓴다."""
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            yield number, line
+
+
+def test_scripts_exist():
+    """검사가 조용히 0건이 되면 아래 테스트가 전부 무의미해진다."""
+    found = _scripts()
+    assert found, "scripts/*.ps1 을 하나도 못 찾았다 — 경로가 바뀌었나?"
+
+
+def test_utf8_bom_present():
+    """한글이 든 .ps1 은 BOM 이 있어야 PowerShell 5.1 이 UTF-8 로 읽는다."""
+    missing = []
+    for path in _scripts():
+        raw = path.read_bytes()
+        has_hangul = any("가" <= ch <= "힣" for ch in _body(path))
+        if has_hangul and not raw.startswith(BOM):
+            missing.append(path.name)
+    assert not missing, (
+        "한글이 있는데 UTF-8 BOM 이 없다 — PowerShell 5.1 이 cp949 로 읽어 깨진다:\n  "
+        + "\n  ".join(missing))
+
+
+def test_decodes_as_utf8():
+    for path in _scripts():
+        try:
+            _body(path)
+        except UnicodeDecodeError as e:
+            raise AssertionError(f"{path.name}: UTF-8 로 안 읽힌다 — {e}")
+
+
+def test_double_quotes_balance_on_each_line():
+    """줄마다 큰따옴표 개수가 짝수여야 한다.
+
+    문자열 안 한글이 깨져 종결자를 먹으면 여기서 걸린다. PowerShell 문자열은
+    보통 한 줄에 닫히므로(here-string 은 아래에서 따로 뺀다) 이 검사로 충분하다.
+    """
+    bad = []
+    for path in _scripts():
+        text = _body(path)
+        if '@"' in text or "@'" in text:
+            continue          # here-string 이 있으면 줄 단위 가정이 깨진다
+        for number, line in _code_lines(text):
+            # PowerShell 의 이스케이프는 백틱이다(`" 는 따옴표 리터럴).
+            if line.replace('`"', "").count('"') % 2:
+                bad.append(f"{path.name}:{number}: {line.strip()[:70]}")
+    assert not bad, "큰따옴표가 안 닫힌 줄:\n  " + "\n  ".join(bad)
+
+
+def test_braces_balance():
+    """중괄호 짝이 맞아야 한다 — if/else 블록이 깨지면 여기서 걸린다."""
+    bad = []
+    for path in _scripts():
+        text = _body(path)
+        if '@"' in text or "@'" in text:
+            continue
+        depth = 0
+        for number, line in _code_lines(text):
+            # 문자열 리터럴 안의 중괄호는 세지 않는다.
+            outside = []
+            in_string = False
+            previous = ""
+            for ch in line:
+                if ch == '"' and previous != "`":
+                    in_string = not in_string
+                elif not in_string:
+                    outside.append(ch)
+                previous = ch
+            depth += outside.count("{") - outside.count("}")
+            if depth < 0:
+                bad.append(f"{path.name}:{number}: 닫는 중괄호가 더 많다")
+                break
+        else:
+            if depth:
+                bad.append(f"{path.name}: 중괄호가 {depth}개 안 닫혔다")
+    assert not bad, "중괄호 불균형:\n  " + "\n  ".join(bad)
+
+
+def test_gateway_fails_closed_on_toolgate_failure():
+    """보안 패치가 실패하면 기동을 멈춰야 한다 — 병렬 패치와 정책이 다른 지점.
+
+    경고만 남기고 띄우면 격리가 0인 채로 뜬다. 그 정책이 실수로 뒤집히지 않게
+    스크립트에 `exit 1` 이 남아 있는지 지킨다.
+    """
+    path = REPO_ROOT / "scripts" / "start-gateway.ps1"
+    text = _body(path)
+    assert "apply_sandbox_toolgate.py" in text, "툴게이트 패처 호출이 없다"
+    assert "exit 1" in text, (
+        "패치 실패 시 exit 1 이 없다 — 격리 없이 기동될 수 있다")
+    assert "QAI_ALLOW_UNSANDBOXED_EXEC" in text, (
+        "강행 옵션이 없다 — 패턴이 깨졌을 때 우회 경로가 막힌다")
+
+
+def main() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:
+            failed += 1
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
