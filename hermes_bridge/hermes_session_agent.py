@@ -78,13 +78,11 @@ _TOOL_STAGE = {
     "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
     # metro/anomaly 등록명은 tests/test_tool_names.py 가 사내 모듈이 있는 환경에서
     # 실제로 긁어낸 값이다(이 저장소에는 그 모듈이 없어 여기서는 확인되지 않는다).
-    # anomaly 만 quality_ 접두가 없는데, 등록명과 기록명이 서로 맞으므로 문제는
-    # 아니다 — 바꾸면 오히려 기존 meta 기록이 죽는다.
     "quality_metro_extract_cpk_ppk":        ("rule",         "공정능력(Cpk/Ppk) 계산 중"),
     "quality_metro_get_spc_grade_item":     ("tune",         "SPC 등급 조회 중"),
     "quality_metro_spc_integrated_setting": ("tune",         "SPC 설정 조회 중"),
-    "anomaly_detect_iqr":                   ("troubleshoot", "이상치 탐지 중(IQR)"),
-    "anomaly_detect_zscore":                ("troubleshoot", "이상치 탐지 중(Z-score)"),
+    "quality_detect_iqr_anomalies":         ("troubleshoot", "이상치 탐지 중(IQR)"),
+    "quality_detect_zscore_anomalies":      ("troubleshoot", "이상치 탐지 중(Z-score)"),
     # 아직 등록된 툴이 없는 이름들 — quality/__init__ 의 _PENDING 도메인이
     # 들어오면 살아난다. 등록명을 확인할 방법이 없어 그대로 둔다.
     "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
