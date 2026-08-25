@@ -1,0 +1,275 @@
+"""execute_code 를 bubblewrap 으로 감싸기 — 갇히면서 계산은 되는가.
+
+두 가지를 동시에 만족해야 한다. 하나만 되면 쓸모가 없다:
+
+    격리   QAI 소스·네트워크·호스트 파일이 안 보인다
+    기능   pandas 로 전수 계산이 된다
+
+bwrap 이 없는 환경(로컬 Windows 등)에서는 실제 실행 검증을 건너뛰고 argv 조립과
+정책 분기만 본다 — 그건 어디서든 돌아야 한다.
+
+실행
+───────────────────────────────────────────────────────────────────────────────
+    python3 tests/test_sandbox_exec.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from qai_utils import exec_handoff, sandbox_exec as sx  # noqa: E402
+
+HAVE_BWRAP = sx.availability()[0]
+
+
+def _stage(rows: int = 115) -> tuple[Path, Path, dict]:
+    """Hermes 의 tmpdir 과 스테이징 디렉터리를 실제 모양대로 만든다."""
+    import pandas as pd
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="hermes_sandbox_"))
+    staging = Path(tempfile.mkdtemp(prefix="qai-stage-"))
+    frame = pd.DataFrame([
+        {"LOT_ID": f"{i:07d}", "itl_spec2": "UCL" if i % 4 == 0 else "LCL",
+         "MEASURE_VALUE": 9.5 + i * 0.37} for i in range(rows)])
+    (staging / "dataset_0.json").write_text(frame.to_json(orient="table"), encoding="utf-8")
+    (staging / "manifest.json").write_text(json.dumps(
+        {"artifacts": [{"path": "dataset_0.json", "rows": rows, "title": "SPC INTLK"}]}),
+        encoding="utf-8")
+    expected = {"rows": rows,
+                "ucl": int((frame.itl_spec2 == "UCL").sum()),
+                "mean": round(float(frame.MEASURE_VALUE.mean()), 3)}
+    return tmpdir, staging, expected
+
+
+def _run(tmpdir: Path, staging: Path, code: str) -> subprocess.CompletedProcess:
+    (tmpdir / "script.py").write_text(code, encoding="utf-8")
+    exec_handoff.clear()
+    exec_handoff.set_staging_dir("task-test", str(staging))
+    argv, cwd, env = sx.wrap([sys.executable, str(tmpdir / "script.py")], str(tmpdir), {},
+                             tmpdir=str(tmpdir), task_id="task-test", timeout_s=60)
+    return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
+
+
+def _cleanup(*paths: Path) -> None:
+    for path in paths:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+# ── argv·정책 (bwrap 없어도 돈다) ──────────────────────────────────────────────
+
+def test_policy_reads_the_env():
+    for value, expected in (("", "auto"), ("require", "require"), ("OFF", "off"),
+                            ("이상한값", "auto")):
+        with mock.patch.dict(os.environ, {sx.POLICY_ENV: value}):
+            assert sx.policy() == expected, value
+
+
+def test_off_returns_the_command_untouched():
+    with mock.patch.dict(os.environ, {sx.POLICY_ENV: "off"}):
+        argv, cwd, env = sx.wrap(["python", "/x/script.py"], "/x", {"A": "1"},
+                                 tmpdir="/x", task_id="t")
+    assert argv == ["python", "/x/script.py"] and cwd == "/x" and env == {"A": "1"}
+
+
+def test_require_raises_when_unavailable():
+    """개발·운영은 require 로 둔다 — 격리 없이 도는 것을 막는 마지막 방어선."""
+    with mock.patch.dict(os.environ, {sx.POLICY_ENV: "require"}), \
+         mock.patch.object(sx, "availability", lambda: (False, "없음")):
+        try:
+            sx.wrap(["python", "/x/s.py"], "/x", {}, tmpdir="/x", task_id="t")
+        except sx.SandboxUnavailable as e:
+            assert "require" in str(e), e
+        else:
+            raise AssertionError("require 인데 예외가 안 났다")
+
+
+def test_auto_falls_back_when_unavailable():
+    """로컬(Windows)에서 개발이 막히면 안 된다."""
+    with mock.patch.dict(os.environ, {sx.POLICY_ENV: "auto"}), \
+         mock.patch.object(sx, "availability", lambda: (False, "없음")):
+        argv, _, _ = sx.wrap(["python", "/x/s.py"], "/x", {}, tmpdir="/x", task_id="t")
+    assert argv == ["python", "/x/s.py"], argv
+
+
+def test_argv_never_mounts_the_qai_tree():
+    """QAI 레포가 마운트 목록에 있으면 격리의 의미가 없다."""
+    argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/script.py",
+                            runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
+    qai_root = str(REPO_ROOT.resolve())
+    mounted = [argv[i + 1] for i, a in enumerate(argv)
+               if a in ("--ro-bind", "--bind") and i + 1 < len(argv)]
+    leaked = [m for m in mounted if m == qai_root or m.startswith(qai_root + "/")]
+    assert not leaked, f"QAI 소스가 마운트된다: {leaked}"
+
+
+def test_argv_has_the_load_bearing_flags():
+    argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/script.py",
+                            runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
+    for flag in ("--unshare-net", "--cap-drop", "--die-with-parent", "--tmpfs"):
+        assert flag in argv, flag
+    # 0.4.1 에는 --clearenv 가 없어 env -i 로 비운다.
+    assert "-i" in argv and "/usr/bin/env" in argv, argv
+
+
+def test_setpriv_comes_before_prlimit():
+    """순서가 뒤집히면 fork 가 0개부터 막힌다(실측: forked 0 of 200)."""
+    with mock.patch.object(os, "geteuid", lambda: 0), \
+         mock.patch.object(sx, "_traversable_by_others", lambda p: True), \
+         mock.patch.dict(os.environ, {"QAI_SANDBOX_DROP_PRIVS": "1"}):
+        argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
+                                runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
+    assert "setpriv" in argv and "prlimit" in argv, argv
+    assert argv.index("setpriv") < argv.index("prlimit"), argv
+
+
+def test_unreachable_python_path_skips_privilege_drop():
+    """샌드박스 uid 가 지나갈 수 없는 경로가 있으면 강등을 포기하고 알린다.
+
+    실측: site-packages 가 /root/.local/... 이면 nobody 가 /root(0700)에서 막혀
+    bwrap 이 아예 못 뜬다. 그러면 코드 실행 자체가 불가능하므로, 나머지 격리를
+    살리는 쪽을 택하되 조용히 넘어가지는 않는다.
+    """
+    with mock.patch.object(os, "geteuid", lambda: 0), \
+         mock.patch.object(sx, "_traversable_by_others", lambda p: False), \
+         mock.patch.object(sx, "_python_binds", lambda p: (["/root/.local/x"], [])):
+        argv, warns = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
+                                    runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
+    assert "--reuid=65534" not in " ".join(argv), argv
+    assert any("uid 강등을 건너뜁니다" in w for w in warns), warns
+
+
+def test_bound_paths_are_on_pythonpath():
+    """HOME 을 /work 로 바꾸므로 site 모듈이 user site-packages 를 못 찾는다.
+
+    실측: pandas 는 떴는데 그 의존성 dateutil 이 user site 에 있어 ImportError.
+    bind 만으로는 부족하고 sys.path 에 들어가야 한다.
+    """
+    binds, _ = sx._python_binds(sys.executable)
+    argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
+                            runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
+    entry = next(a for a in argv if a.startswith("PYTHONPATH="))
+    listed = entry.split("=", 1)[1].split(os.pathsep)
+    assert listed[0] == sx.RUNNER_DIR, listed
+    for path in binds:
+        assert path in listed, f"{path} 가 PYTHONPATH 에 없다: {listed}"
+
+
+# ── 핸드오프 ────────────────────────────────────────────────────────────────────
+
+def test_handoff_round_trip():
+    exec_handoff.clear()
+    exec_handoff.set_staging_dir("t1", "/tmp/a")
+    assert exec_handoff.peek("t1") == "/tmp/a"
+    assert exec_handoff.pop_staging_dir("t1") == "/tmp/a"
+    assert exec_handoff.pop_staging_dir("t1") is None, "두 번 나오면 안 된다"
+
+
+def test_handoff_missing_is_not_an_error():
+    """스테이징이 없어도 실행은 되어야 한다(QAI 와 무관한 execute_code 호출)."""
+    exec_handoff.clear()
+    assert exec_handoff.pop_staging_dir("없는키") is None
+
+
+def test_handoff_does_not_grow_without_bound():
+    exec_handoff.clear()
+    for i in range(exec_handoff.MAX_ENTRIES * 3):
+        exec_handoff.set_staging_dir(f"t{i}", f"/tmp/{i}")
+    assert len(exec_handoff._PENDING) <= exec_handoff.MAX_ENTRIES
+
+
+# ── 실제 실행 (bwrap 있을 때만) ────────────────────────────────────────────────
+
+def test_isolated_run_blocks_and_computes():
+    """격리와 계산이 **동시에** 성립하는가 — 이 단계의 존재 이유다."""
+    if not HAVE_BWRAP:
+        print("       (bwrap 없음 — 실행 검증 건너뜀)")
+        return
+    tmpdir, staging, expected = _stage()
+    try:
+        result = _run(tmpdir, staging, f'''
+import json, os, socket, pandas as pd
+base = os.environ["QAI_INPUT_DIR"]
+mf = json.load(open(os.path.join(base, "manifest.json"), encoding="utf-8"))
+df = pd.read_json(os.path.join(base, mf["artifacts"][0]["path"]), orient="table")
+out = {{"rows": len(df), "ucl": int((df.itl_spec2 == "UCL").sum()),
+       "mean": round(float(df.MEASURE_VALUE.mean()), 3),
+       "lot_id": df.LOT_ID.iloc[1], "uid": os.getuid(),
+       "runner_writable": os.access("/runner", os.W_OK)}}
+try:
+    os.listdir({str(REPO_ROOT)!r}); out["qai"] = "VISIBLE"
+except Exception as e:
+    out["qai"] = type(e).__name__
+try:
+    socket.create_connection(("1.1.1.1", 53), timeout=2); out["net"] = "OPEN"
+except Exception as e:
+    out["net"] = type(e).__name__
+print(json.dumps(out))
+''')
+        assert result.returncode == 0, result.stderr[-800:]
+        got = json.loads(result.stdout.strip().splitlines()[-1])
+
+        # 계산 — 전수여야 한다
+        assert got["rows"] == expected["rows"], got
+        assert got["ucl"] == expected["ucl"], got
+        assert got["mean"] == expected["mean"], got
+        assert got["lot_id"] == "0000001", f"식별자의 앞 0 이 사라졌다: {got}"
+
+        # 격리
+        assert got["qai"] != "VISIBLE", f"QAI 소스가 보인다: {got}"
+        assert got["net"] != "OPEN", f"네트워크가 열려 있다: {got}"
+        assert got["runner_writable"] is False, got
+    finally:
+        _cleanup(tmpdir, staging)
+
+
+def test_isolated_run_without_staging_still_works():
+    """스테이징이 없어도 코드 자체는 돌아야 한다 — /input 만 없다."""
+    if not HAVE_BWRAP:
+        print("       (bwrap 없음 — 실행 검증 건너뜀)")
+        return
+    tmpdir = Path(tempfile.mkdtemp(prefix="hermes_sandbox_"))
+    try:
+        (tmpdir / "script.py").write_text("print('ok')", encoding="utf-8")
+        exec_handoff.clear()
+        argv, cwd, env = sx.wrap([sys.executable, str(tmpdir / "script.py")], str(tmpdir), {},
+                                 tmpdir=str(tmpdir), task_id="none", timeout_s=30)
+        result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True,
+                                text=True, timeout=90)
+        assert result.returncode == 0, result.stderr[-500:]
+        assert "ok" in result.stdout
+    finally:
+        _cleanup(tmpdir)
+
+
+def main() -> int:
+    print(f"  bwrap: {'있음' if HAVE_BWRAP else '없음 — 실행 검증은 건너뜁니다'}")
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:
+            failed += 1
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
