@@ -1,0 +1,7 @@
+name: qai-data-reference
+version: "3.0.0"
+description: QAI data reference/source chaining with current-turn candidates and selective same-session raw-data reuse
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call
+  - transform_tool_result

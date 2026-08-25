@@ -7,12 +7,16 @@
       _shared.py         공용 헬퍼(아티팩트 되쏘기, ref 생성·역추적)
       _cancel.py         정지 신호(턴 단위)
       tools/
-        __init__.py      ← 여기. register_all() 이 도메인 패키지들을 모아 등록
-        common/          범용(계산기, analyze_result)
-        sql/             SQL 파이프라인(query_quality_data)
-        lot/             LOT 조회(get_lot_info)
-        espec/           E-SPEC 제품 스펙·공정흐름도(espec_process_flow_pro_id)
-        eqp/             설비·SPC — 구현이 들어오면 이관
+        __init__.py      ← 여기. register_all()/register_sql() 이 도메인을 모아 등록
+        common/          범용(계산기, analyze_result)     → /mcp
+        quality/         품질 업무(lot/ … 하위 도메인)      → /mcp
+        espec/           E-SPEC 공정흐름도                  → /mcp
+        sql/             SQL 파이프라인(query_quality_data) → /mcp-sql (별도 서버)
+        artifact/        reference/data_ref 저장소(툴 아님)
+
+등록 대상이 서버 두 개로 갈린 이유는 mcp_server/__init__.py 상단 참고
+(요약: Hermes 는 MCP 서버당 동시성 예산이 하나라, 느린 SQL 과 빠른 조회를
+같은 서버에 두면 빠른 쪽이 느린 쪽 뒤에서 기다린다).
 
 도메인 하나 = 패키지 하나, 규약은 `register(server)` 하나뿐이다. 파일이든 폴더든
 그 함수만 있으면 되므로, 툴이 하나일 땐 모듈로 두다가 커지면 폴더로 승격하면 된다
@@ -62,21 +66,41 @@ fastmcp 의 `mount(sub, namespace="sql")` 를 쓰면 툴 이름이 `sql_query_qu
 from __future__ import annotations
 
 
+def _register(server, mods) -> None:
+    """도메인 하나가 실패해도 나머지는 등록한다.
+
+    특정 체크아웃에 qai 함수가 없거나 한 모듈에 문법 오류가 나도 나머지 툴은
+    살아 있어야 한다. 실패는 로그로 남긴다(조용히 사라지면 "툴이 왜 없지"를
+    추적할 수 없다).
+    """
+    for mod in mods:
+        try:
+            mod.register(server)
+        except Exception as e:
+            print(f"[MCP] 툴 등록 실패({mod.__name__}): {e!r}", flush=True)
+
+
 def register_all(server) -> None:
-    """모든 도메인의 툴을 서버에 등록한다.
+    """가볍고 짧은 툴을 등록한다(mcp_server.build_server 용).
 
     새 도메인을 추가할 때 아래 두 줄에만 이름을 넣으면 된다(자동 탐색을 쓰지 않는 이유:
     등록 순서가 툴 목록 순서라 예측 가능해야 하고, 실수로 만든 모듈이 조용히
     툴로 올라오는 일이 없어야 한다).
 
-    도메인 하나가 실패해도 나머지는 등록한다 — 특정 체크아웃에 qai 함수가 없거나
-    한 모듈에 문법 오류가 나도 나머지 툴은 살아 있어야 한다.
-    실패는 로그로 남긴다(조용히 사라지면 "툴이 왜 없지"를 추적할 수 없다).
+    ⚠️ SQL 은 여기 없다 — register_sql() 로 **별도 서버**에 등록한다.
+       Hermes 는 MCP 서버당 동시성 예산을 하나 두므로, 수 분짜리 SQL 을 같은 서버에
+       두면 짧은 조회들이 그 뒤에서 기다린다(mcp_server/__init__.py 상단 설명).
     """
-    from . import common, espec, lot, sql
+    from . import common, espec, quality
 
-    for mod in (common, sql, lot, espec):
-        try:
-            mod.register(server)
-        except Exception as e:
-            print(f"[MCP] 툴 등록 실패({mod.__name__}): {e!r}", flush=True)
+    _register(server, (common, quality, espec))
+
+
+def register_sql(server) -> None:
+    """SQL 파이프라인만 등록한다(mcp_server.build_sql_server 용).
+
+    실행시간·메모리가 나머지 툴과 자릿수가 달라 동시성 예산을 따로 받는다.
+    """
+    from . import sql
+
+    _register(server, (sql,))

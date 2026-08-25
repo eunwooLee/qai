@@ -14,7 +14,7 @@ import re as _re
 import json
 import pandas as pd
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -205,6 +205,17 @@ try:
 except Exception as _e:
     print(f"[MCP] ⚠️ 초기화 실패 — 품질 툴이 전부 비활성된다: {_e!r}", flush=True)
 
+# SQL 전용 MCP 서버 (/mcp-sql). 별도 서버로 띄우는 이유는 동시성 예산 분리다 —
+# Hermes 는 MCP 서버당 락/세마포어를 하나 두므로, 수 분짜리 SQL 을 같은 서버에 두면
+# 짧은 조회(espec/lot)가 그 뒤에서 대기한다(mcp_server/__init__.py 상단 설명).
+# 여기가 실패해도 /mcp 는 그대로 뜬다 — SQL 툴만 빠진다.
+_mcp_sql_server = None
+try:
+    _mcp_sql_server = _mcp_pkg.build_sql_server()
+except Exception as _e:
+    print(f"[MCP] ⚠️ SQL 서버 초기화 실패 — query_quality_data 가 비활성된다: {_e!r}",
+          flush=True)
+
 
 @_contextlib.asynccontextmanager
 async def _lifespan(_app):
@@ -220,14 +231,15 @@ async def _lifespan(_app):
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
     asyncio.create_task(_diag_monitor())
 
-    if _mcp_server is not None:
-        # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야
-        # 동작한다 — 없으면 요청이 500.
-        from mcp_server import lifespan as _mcp_lifespan
-        async with _mcp_lifespan(_mcp_server, _app):
-            print("[MCP] 활성 — POST /mcp", flush=True)
-            yield
-    else:
+    # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야 동작한다
+    # — 없으면 요청이 500. 서버가 둘이라 AsyncExitStack 으로 겹쳐 연다
+    # (None 인 서버는 mcp_server.lifespan 이 알아서 no-op 이라 분기가 필요 없다).
+    from mcp_server import lifespan as _mcp_lifespan
+    async with _contextlib.AsyncExitStack() as _stack:
+        for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
+            await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
+            if _srv is not None:
+                print(f"[MCP] 활성 — POST {_label}", flush=True)
         yield
 
 
@@ -247,23 +259,37 @@ if FRONTEND_ASSETS_DIR.exists():
 from hermes_bridge.fine_progress import router as _fine_progress_router
 app.include_router(_fine_progress_router)
 
+# 코드 격리(bubblewrap) 가능 여부를 기동 시 한 줄 남긴다.
+# 운영 반영이 git → CI/CD 뿐이라 Pod 에서 스크립트를 못 돌리므로, 로그와
+# GET /api/diag/sandbox 두 경로로 결과를 볼 수 있게 한다. 실패해도 기동을
+# 막지 않는다 — 지금은 execute_code 를 켜지 않은 상태라 진단 정보일 뿐이다.
+try:
+    from qai_utils.sandbox_probe import one_line as _sandbox_one_line
+    print(_sandbox_one_line(), flush=True)
+except Exception as _e:
+    print(f"[sandbox] 진단 실패(무시): {_e!r}", flush=True)
+
 # MCP 엔드포인트 → POST /mcp (게이트웨이 config 의 mcp_servers.qai.url 과 일치).
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
-if _mcp_server is not None:
-    from mcp_server import attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH
-    if _attach_mcp(app, _mcp_server):
+from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
+                        MCP_SQL_PATH as _MCP_SQL_PATH)
+if _mcp_server is None and _mcp_sql_server is None:
+    print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql 라우트 없음. 게이트웨이는 기동 시 한 번만 "
+          "접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
+          flush=True)
+for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH)):
+    if _srv is None:
+        continue
+    if _attach_mcp(app, _srv):
         # 실제로 등록된 경로를 그대로 찍는다 — 404 가 날 때 경로/등록 여부를 바로 판별.
         _paths = sorted({getattr(r, "path", "?") for r in app.router.routes
-                         if str(getattr(r, "path", "")).startswith(_MCP_PATH)})
-        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_MCP_PATH} 이어야 함)",
+                         if str(getattr(r, "path", "")).startswith(_path)})
+        print(f"[MCP] 라우트 등록됨: {_paths}  (게이트웨이 url 은 …{_path} 이어야 함)",
               flush=True)
     else:
-        print("[MCP] ⚠️ 라우트 등록 실패 — /mcp 는 404, 게이트웨이가 툴을 못 찾는다.",
+        print(f"[MCP] ⚠️ 라우트 등록 실패 — {_path} 는 404, 게이트웨이가 툴을 못 찾는다.",
               flush=True)
-else:
-    print("[MCP] ⚠️ 서버 없음 — /mcp 라우트 없음. 게이트웨이는 기동 시 한 번만 접속을 "
-          "시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.", flush=True)
 
 load_dotenv()
 
@@ -360,6 +386,151 @@ def serve_index():
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# ── 임시 진단 엔드포인트 스위치 ──────────────────────────────────────────────
+# /api/diag/* 는 execute_code 격리 도입을 판단하기 위한 **한시적** 경로다.
+# 커널·securityContext·플러그인 상태를 노출하므로 판단이 끝나면 코드를 지운다.
+# 그 전에라도 QAI_DIAG=0 으로 즉시 닫을 수 있게 해 둔다 — 보안 검토에서 지적이
+# 나와도 재배포 없이(환경변수만으로) 대응하기 위함이다.
+_DIAG_ENABLED = os.getenv("QAI_DIAG", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _diag_guard() -> None:
+    if not _DIAG_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
+@app.get("/api/diag/sandbox")
+def diag_sandbox(qai_root: Optional[str] = None) -> dict:
+    """이 컨테이너에서 코드 격리(bubblewrap)가 가능한지 — execute_code 0단계 게이트.
+
+    운영 반영 경로가 git → CI/CD 뿐이라 Pod 안에서 스크립트를 손으로 못 돌린다
+    (kubectl exec/cp 불가). 그래서 같은 검사를 앱이 스스로 하고 결과를 여기로 낸다.
+    셸이 있는 환경에서는 scripts/poc_bwrap_isolation.py --precheck 와 같은 결과다.
+
+    핵심은 userns_ok 하나다 — bubblewrap 의 --unshare-user 가 부르는 시스템콜을
+    직접 시도한 결과라, false 면 bubblewrap 을 설치해도 소용없다(이미지를
+    건드리기 전에 알 수 있다). 나머지 필드는 막혔을 때 운영팀에 전달할 근거다.
+
+    읽기 전용이고 부작용이 없지만 커널·securityContext 정보를 노출하므로,
+    격리 도입 여부가 결정되면 이 엔드포인트는 지우는 게 좋다.
+    """
+    _diag_guard()
+    return _diag_safe("sandbox", lambda: _sandbox_collect()(qai_root))
+
+
+def _sandbox_collect():
+    from qai_utils.sandbox_probe import collect
+    return collect
+
+
+def _diag_safe(name: str, fn) -> dict:
+    """진단 엔드포인트가 500 을 내지 않게 한다.
+
+    500 은 브라우저에 "Internal Server Error" 일곱 글자만 남기고 끝난다 — 셸이
+    없어서 로그도 못 보는 환경에서는 아무것도 알 수 없다는 뜻이다. 진단이
+    실패하는 것 자체가 진단 결과이므로, 예외를 잡아 traceback 을 그대로 돌려준다.
+    (일반 API 였다면 traceback 노출은 하지 않는다. 이건 임시 진단 경로다.)
+    """
+    import sys as _sys          # 모듈 상단에 sys 가 없다(traceback 은 있다)
+    try:
+        return fn()
+    except Exception as e:
+        traceback.print_exc()
+        return {
+            "ok": False,
+            "error": f"{type(e).__name__}: {e}",
+            "traceback": traceback.format_exc().splitlines()[-25:],
+            "where": f"/api/diag/{name}",
+            "python": _sys.version,
+        }
+
+
+@app.get("/api/diag/sandbox/full")
+def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
+                      drop_privs: bool = True) -> dict:
+    """실제로 bubblewrap 샌드박스를 띄워 격리를 검증한다 — 0단계 2차 검사.
+
+    위 /api/diag/sandbox 는 unshare 한 방(사전점검)이고, 이건 진짜 샌드박스를
+    띄워서 QAI 소스 차단·네트워크 차단·환경변수 제거·capability·쓰기 권한 등을
+    확인한다. Pod 에 셸이 없어(git → CI/CD 만 가능) 스크립트를 못 돌리므로,
+    검증 없이 execute_code 를 켜는 것보다 낫다는 판단으로 진단 경로를 연다.
+    scripts/poc_bwrap_isolation.py --full 과 **같은 코드**를 쓴다.
+
+    bwrap 이 없으면 무엇을 설치해야 하는지 알려주고 끝난다(에러가 아니라 결과).
+    scenarios=true 를 주면 timeout/프로세스 폭주/출력 상한까지 확인한다(더 느리다).
+
+    drop_privs=false 는 진단용 비교 스위치다. 기본값(true)은 setpriv 로 uid 를
+    먼저 떨어뜨리는데 — root 는 RLIMIT_NPROC 을 면제받으므로 그래야 프로세스
+    제한이 걸린다 — 그 과정에서 뭔가 깨지면 false 로 돌려 이전 동작과 비교할 수
+    있다(재배포 없이 원인을 좁히기 위한 것이다).
+
+    수 초가 걸리고 하위 프로세스를 띄우므로 기동 경로에서는 절대 부르지 않는다.
+    **격리 도입 여부가 결정되면 이 엔드포인트는 지운다.**
+    """
+    _diag_guard()
+    def _run():
+        from qai_utils.sandbox_check import run_full
+        return run_full(qai_root, include_scenarios=scenarios, drop_privs=drop_privs)
+    return _diag_safe("sandbox/full", _run)
+
+
+# 플러그인(게이트웨이 프로세스)이 보내는 생존 신호. 파일시스템이 갈려도 닿는
+# 유일한 경로라, "플러그인이 안 떴다" 와 "떴는데 파일이 안 보인다" 를 가른다.
+# 프로세스 메모리에만 둔다 — 재시작하면 비는 게 맞다(지금 살아 있는지가 궁금한 것).
+_PLUGIN_PINGS: "list[dict]" = []
+
+
+@app.post("/api/diag/plugin-ping")
+async def diag_plugin_ping(request: Request) -> dict:
+    """qai-data-reference 플러그인 생존 신호 수신(진단 전용)."""
+    _diag_guard()
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {"raw": str(body)[:200]}
+    from datetime import datetime as _dt
+    body["received_at"] = _dt.now().isoformat(timespec="seconds")
+    _PLUGIN_PINGS.append(body)
+    del _PLUGIN_PINGS[:-50]          # 최근 50개만
+    # 게이트웨이 로그는 안 보이고 app_server 로그만 보이는 환경이 있다. 플러그인이
+    # 살아 있다는 사실이 **보이는 로그**에 남아야 진단이 된다.
+    print(f"[plugin-ping] {body.get('event')} pid={body.get('pid')} "
+          f"store={body.get('store')} registered={body.get('registered')} "
+          f"{body.get('store_error') or ''}".rstrip(), flush=True)
+    return {"ok": True}
+
+
+@app.get("/api/diag/reference")
+def diag_reference(limit: int = 200) -> dict:
+    """qai-data-reference 플러그인이 실제로 검증을 걸고 있는지 확인한다.
+
+    reference_id 소유권 검증 전체가 pre_tool_call 훅이 session_id 를 받는지에
+    달려 있다 — 안 받으면 expected 가 항상 '' 이 되어, LLM 이 다른 세션의
+    reference_id 를 넣어도 통과한다. 그 사실은 플러그인 로그에만 남는데 Pod 에
+    셸이 없어 볼 수 없으므로(sandbox 진단과 같은 사정) 앱이 읽어서 요약한다.
+
+    ⚠️ 사용자 질문(user_message)과 툴 인자 값은 **싣지 않는다**. 여기서 알아야
+       하는 건 "session_id 가 넘어오는가" 라는 구조이지 내용이 아니다.
+    """
+    _diag_guard()
+    def _run():
+        from qai_utils.reference_diag import collect
+        report = collect(limit)
+        # 파일시스템이 갈려도 닿는 신호 — 플러그인이 **로드는 됐는지** 를 가른다.
+        report["plugin_pings"] = {
+            "count": len(_PLUGIN_PINGS),
+            "recent": _PLUGIN_PINGS[-10:],
+            "verdict": ("플러그인이 살아 있고 app_server 까지 닿습니다."
+                        if _PLUGIN_PINGS else
+                        "⚠️ 신호가 하나도 없습니다 — 플러그인이 로드되지 않았거나, "
+                        "게이트웨이에서 app_server(QAI_APP_URL)로 못 닿습니다."),
+        }
+        return report
+    return _diag_safe("reference", _run)
 
 
 @app.post("/api/login")

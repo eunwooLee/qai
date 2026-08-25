@@ -13,6 +13,11 @@ __pycache__/
 # 로그
 *.log
 
+# 런타임 산출물 (조회 결과 실데이터 — 커밋되면 안 된다)
+qai_result/
+qai_reference/
+qai_csv_history/
+
 # 백업
 *.bak
 

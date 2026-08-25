@@ -28,10 +28,26 @@ from __future__ import annotations
 
 import contextlib
 
-__all__ = ["build_server", "build_app", "attach_routes", "lifespan", "MCP_AVAILABLE"]
+__all__ = ["build_server", "build_sql_server", "build_app", "attach_routes",
+           "lifespan", "MCP_AVAILABLE", "MCP_PATH", "MCP_SQL_PATH"]
 
-# 엔드포인트 경로. 게이트웨이 config 의 mcp_servers.qai.url 과 반드시 일치해야 한다.
+# 엔드포인트 경로. 게이트웨이 config 의 mcp_servers.<name>.url 과 반드시 일치해야 한다.
+#
+# 왜 서버를 둘로 나누나 — 동시성 예산을 분리하기 위해서다.
+# ───────────────────────────────────────────────────────────────────────────────
+# Hermes 는 MCP 서버 **하나당** 락/세마포어를 하나 둔다(MCPServerTask._rpc_lock).
+# 그래서 한 서버에 다 몰아넣으면 수 분짜리 SQL 조회가 슬롯을 물고 있는 동안
+# 2초짜리 espec 조회가 뒤에서 기다린다 — 대화(세션)가 서로 달라도 그렇다.
+#
+# 서버를 나누면 MCPServerTask 가 둘이 되어 **예산도 둘로 갈린다**:
+#   /mcp      가볍고 짧은 툴(espec/lot/analyze/calculator) — 넉넉히
+#   /mcp-sql  무겁고 긴 SQL 파이프라인                      — 메모리 기준으로 조임
+# SQL 이 자기 예산을 다 써도 나머지 툴은 자기 예산으로 계속 돈다.
+#
+# ⚠️ 서버 이름에 '_' 를 쓰지 않는다. Hermes 툴 이름이 mcp_{서버}_{툴} 형식이라
+#    서버명에 '_' 가 있으면 경계가 모호해진다(mcp_tool.py 주석). 그래서 qaisql.
 MCP_PATH = "/mcp"
+MCP_SQL_PATH = "/mcp-sql"
 
 try:
     from fastmcp import FastMCP as _Server
@@ -41,18 +57,46 @@ except Exception:
 MCP_AVAILABLE = _Server is not None
 
 
-def build_server():
-    """툴이 등록된 MCP 서버 인스턴스를 만든다. fastmcp 가 없으면 None."""
-    if not MCP_AVAILABLE:
-        return None
-    server = _Server(name="qai")
-    from .tools import register_all
-    register_all(server)
-    _log_registered(server)
+def _new(name: str, path: str):
+    """이름/경로를 붙인 빈 서버. 경로는 build_app 이 읽는다."""
+    server = _Server(name=name)
+    try:
+        server._qai_path = path
+    except Exception:
+        pass  # 속성 설정이 막힌 구현이면 MCP_PATH 로 폴백된다
     return server
 
 
-def _log_registered(server) -> None:
+def build_server():
+    """가벼운 툴(espec/lot/common)이 등록된 MCP 서버. fastmcp 가 없으면 None.
+
+    SQL 은 여기 없다 — build_sql_server() 로 따로 뜬다(모듈 상단 설명 참고).
+    """
+    if not MCP_AVAILABLE:
+        return None
+    server = _new("qai", MCP_PATH)
+    from .tools import register_all
+    register_all(server)
+    _log_registered(server, "qai")
+    return server
+
+
+def build_sql_server():
+    """SQL 파이프라인 전용 MCP 서버. fastmcp 가 없으면 None.
+
+    툴은 query_quality_data 하나뿐이지만 실행시간·메모리가 나머지와 자릿수가 달라
+    (실측: 대형쿼리 1건 ≈0.57GB, 수 분) 동시성 예산을 따로 준다.
+    """
+    if not MCP_AVAILABLE:
+        return None
+    server = _new("qaisql", MCP_SQL_PATH)
+    from .tools import register_sql
+    register_sql(server)
+    _log_registered(server, "qaisql")
+    return server
+
+
+def _log_registered(server, name: str = "qai") -> None:
     """등록된 툴 이름을 기동 로그에 찍는다.
 
     왜 필요한가 — "코드를 고쳤는데 동작이 그대로"의 원인이 늘 셋 중 하나였다:
@@ -69,8 +113,8 @@ def _log_registered(server) -> None:
             # 이 함수는 모듈 import 시점(이벤트루프 없음)에 불리므로 asyncio.run 이 안전하다.
             tools = asyncio.run(tools)
         names = sorted(tools) if isinstance(tools, dict) else sorted(t.name for t in tools)
-        print(f"[MCP] 툴 {len(names)}개 등록: {', '.join(names)}", flush=True)
-        print("[MCP] 게이트웨이에서는 'mcp__qai__' 접두사가 붙는다 "
+        print(f"[MCP:{name}] 툴 {len(names)}개 등록: {', '.join(names)}", flush=True)
+        print(f"[MCP:{name}] 게이트웨이에서는 'mcp__{name}__' 접두사가 붙는다 "
               "— tool.started 이름이 접두사 없이 나오면 플러그인 툴이 불린 것.", flush=True)
     except Exception as e:
         print(f"[MCP] 등록 툴 조회 실패(무시): {e!r}", flush=True)
@@ -87,7 +131,8 @@ def build_app(server):
     cached = getattr(server, "_qai_app", None)
     if cached is not None:
         return cached
-    app = server.http_app(path=MCP_PATH)
+    # 서버마다 경로가 다르다(/mcp, /mcp-sql). 빌더가 _qai_path 에 심어 둔다.
+    app = server.http_app(path=getattr(server, "_qai_path", MCP_PATH))
     try:
         server._qai_app = app
     except Exception:

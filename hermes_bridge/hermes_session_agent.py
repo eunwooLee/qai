@@ -62,18 +62,37 @@ def _headers() -> dict:
 # Hermes 툴 이름 → (material-symbol 아이콘, 한글 라벨).
 # MCP 툴은 게이트웨이가 mcp__qai__ 접두사를 붙여 보내므로 두 이름을 모두 매핑한다
 # (플러그인에 남아 있는 툴은 접두사 없이 온다).
+#
+# ⚠️ 키는 **등록명**(register 의 name=)과 글자 그대로 같아야 한다. 조회는
+#    _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE) 라 안 맞아도 안 터지고 그냥
+#    "Tool 실행 중" 으로 조용히 떨어진다 — 그래서 오래 안 들킨다. 실제로
+#    "get_lot_info" 로 적혀 있었는데 등록명은 quality_lot_get_lot_info 라
+#    LOT 조회 내내 라벨이 안 떴다. tests/test_tool_names.py 가 이걸 지킨다.
 _TOOL_STAGE = {
-    "query_quality_data":       ("database",             "데이터 조회 중"),
-    "analyze_result":           ("query_stats",          "결과 분석 중"),
-    "get_lot_info":             ("inventory_2",          "LOT 이력 조회 중"),
-    "cpk_ppk_calculation":      ("rule",                 "공정능력(Cpk/Ppk) 계산 중"),
-    "spc_grade_item":           ("tune",                 "SPC 등급 조회 중"),
-    "spc_integrated_setting":   ("tune",                 "SPC 설정 조회 중"),
-    "audit_alarm":              ("notifications_active", "알람 이력 조회 중"),
-    "search_quality_documents": ("auto_stories",         "문서 검색 중"),
-    "qai_calculator":           ("calculate",            "계산 중"),
+    "query_quality_data":           ("database",             "데이터 조회 중"),
+    "analyze_result":               ("query_stats",          "결과 분석 중"),
+    "qai_find_sources":             ("search",               "이전 결과 찾는 중"),
+    "qai_calculator":               ("calculate",            "계산 중"),
+    "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
+    "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
+    "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
+    # metro/anomaly 등록명은 tests/test_tool_names.py 가 사내 모듈이 있는 환경에서
+    # 실제로 긁어낸 값이다(이 저장소에는 그 모듈이 없어 여기서는 확인되지 않는다).
+    "quality_metro_extract_cpk_ppk":        ("rule",         "공정능력(Cpk/Ppk) 계산 중"),
+    "quality_metro_get_spc_grade_item":     ("tune",         "SPC 등급 조회 중"),
+    "quality_metro_spc_integrated_setting": ("tune",         "SPC 설정 조회 중"),
+    "quality_anomaly_detect_iqr":           ("troubleshoot", "이상치 탐지 중(IQR)"),
+    "quality_anomaly_detect_zscore":        ("troubleshoot", "이상치 탐지 중(Z-score)"),
+    # 아직 등록된 툴이 없는 이름들 — quality/__init__ 의 _PENDING 도메인이
+    # 들어오면 살아난다. 등록명을 확인할 방법이 없어 그대로 둔다.
+    "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
+    "search_quality_documents":     ("auto_stories",         "문서 검색 중"),
 }
-_TOOL_STAGE.update({f"mcp__qai__{k}": v for k, v in list(_TOOL_STAGE.items())})
+# MCP 서버가 둘이라 접두사도 둘이다(qai=가벼운 툴 /mcp, qaisql=SQL /mcp-sql).
+# 서버를 나눈 이유는 동시성 예산 분리다 — mcp_server/__init__.py 상단 참고.
+for _p in ("mcp__qai__", "mcp__qaisql__"):
+    _TOOL_STAGE.update({f"{_p}{k}": v for k, v in list(_TOOL_STAGE.items())
+                        if not k.startswith("mcp__")})
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
 

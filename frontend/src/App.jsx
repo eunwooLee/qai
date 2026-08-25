@@ -208,10 +208,21 @@ function growth(value) {
   return `${numeric > 0 ? "+" : ""}${numeric.toFixed(1)}%`;
 }
 
+// 측정값 계열 컬럼 — 소수 6자리로 맞춰 보여준다.
+// ⚠️ 백엔드(qai_utils/common.py 의 is_spec_column)와 **같은 규칙**이어야 한다.
+//    예전엔 백엔드가 "9.500000" 처럼 문자열로 저장해서 자릿수를 맞췄는데,
+//    그 값이 그대로 분석 경로(load_data_refs → DataFrame)로 흘러 숫자 컬럼이
+//    문자열이 되고 비교가 사전순이 됐다("9.5" > "100.0" 이 참). 저장은 숫자로
+//    되돌리고, 자릿수 표기는 표시 책임인 여기로 옮겼다 — 화면 결과는 종전과 동일.
+const SPEC_FIELD_RE = /spec|value|^(ucl|lcl|usl|lsl|target)$/i;
+
 function valueForField(field, value) {
   if (field.includes("revenue")) return currency(value);
   if (field.includes("churn")) return `${Number(value).toFixed(1)}%`;
   if (field.includes("growth")) return growth(value);
+  if (value != null && SPEC_FIELD_RE.test(field) && isNumericLike(value)) {
+    return Number(value).toFixed(6);
+  }
   return String(value ?? "");
 }
 
