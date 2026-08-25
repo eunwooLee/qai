@@ -107,7 +107,11 @@ def inspect_store() -> dict[str, Any]:
     metas_by_time = sorted(metas, key=lambda p: p.stat().st_mtime, reverse=True)
 
     recent = []
-    meta_tool_names: Counter[str] = Counter()
+    # 이름 → {count, last_seen}. last_seen(mtime)이 꼭 필요하다 — 이름을 고쳐도
+    # **옛 meta 파일에는 옛 이름이 그대로 남으므로**, 개수만 보면 고친 뒤에도
+    # 영원히 불일치로 뜬다. "언제 마지막으로 그 이름으로 기록됐나"가 있어야
+    # 과거 잔재와 살아 있는 불일치를 구분할 수 있다(check_tool_names 참고).
+    meta_tool_names: dict[str, dict[str, Any]] = {}
     for p in metas_by_time:
         rid = p.name[: -len("_meta.json")]
         try:
@@ -117,7 +121,12 @@ def inspect_store() -> dict[str, Any]:
             executions = []
         # 이름 대조(collect 의 tool_name_check)는 **전체** meta 를 봐야 한다 —
         # 최근 5개만 보면 가끔 불리는 툴의 불일치를 놓친다.
-        meta_tool_names.update(str(e.get("tool_name")) for e in executions)
+        mtime = p.stat().st_mtime
+        for e in executions:
+            name = str(e.get("tool_name"))
+            slot = meta_tool_names.setdefault(name, {"count": 0, "last_seen": 0.0})
+            slot["count"] += 1
+            slot["last_seen"] = max(float(slot["last_seen"]), mtime)
         if len(recent) < 5:
             recent.append({
                 "reference_id": _short_ref(rid),
@@ -181,7 +190,7 @@ def inspect_store() -> dict[str, Any]:
         "meta_files": len(metas),
         "recent_meta": recent,
         # collect() 가 훅 로그의 등록명과 맞대본다(check_tool_names 참고).
-        "meta_tool_names": dict(meta_tool_names),
+        "meta_tool_names": meta_tool_names,
     }
 
 
@@ -240,13 +249,29 @@ def check_tool_names(
     · unmatched — 등록명 목록에 아예 없다. 로그 tail 안에서 그 툴이 안 불렸을 뿐일
       수 있어(과거 배포 포함) 참고용으로만 싣는다.
 
+    ⚠️ 고친 뒤에도 뜨는 걸 어떻게 구분하나
+    ───────────────────────────────────────────────────────────────────────────
+    이름을 맞춰도 **옛 meta 파일에는 옛 이름이 그대로 남는다**. 그래서 개수만
+    보면 고친 뒤에도 영원히 불일치로 뜬다. last_seen(그 이름으로 마지막 기록된
+    시각)을 같이 보고, **올바른 이름이 더 최근에 기록됐으면** 과거 잔재로 보고
+    resolved 로 뺀다. 즉 이 함수를 통과시키려면 고친 뒤 그 툴을 **한 번 더
+    호출**해서 새 이름으로 meta 를 한 건 남기면 된다.
+
     로그 tail 에 등록명이 하나도 없으면 대조 자체가 불가능하므로 건너뛴다.
     """
     registered = {_MCP_PREFIX_RE.sub("", str(name)) for name in tools_seen}
     if not registered:
         return {"ok": True, "skipped": "훅 로그에 툴 호출이 없어 대조하지 않았습니다."}
 
-    likely: list[dict[str, str]] = []
+    def _seen(name: str) -> tuple[int, float]:
+        """meta_tool_names 값에서 (count, last_seen). 옛 형식(int)도 받는다."""
+        slot = meta_tool_names.get(name)
+        if isinstance(slot, dict):
+            return int(slot.get("count", 0)), float(slot.get("last_seen", 0.0))
+        return (int(slot or 0), 0.0)
+
+    likely: list[dict[str, Any]] = []
+    resolved: list[dict[str, Any]] = []
     unmatched: list[str] = []
     for meta_name in sorted(meta_tool_names):
         if not meta_name or meta_name in registered:
@@ -254,20 +279,36 @@ def check_tool_names(
         # 접두/접미만 다른 짝을 찾는다(`quality_` 가 붙고 안 붙고의 차이가 실제 사례).
         near = [r for r in registered
                 if r and (meta_name.endswith(r) or r.endswith(meta_name))]
-        if near:
-            likely.append({"meta_tool_name": meta_name, "registered_name": sorted(near)[0]})
-        else:
+        if not near:
             unmatched.append(meta_name)
+            continue
+
+        partner = sorted(near)[0]
+        stale_count, stale_at = _seen(meta_name)
+        _, fixed_at = _seen(partner)
+        item = {
+            "meta_tool_name": meta_name,
+            "registered_name": partner,
+            "stale_records": stale_count,
+            "stale_last_seen": stale_at,
+            "registered_last_seen": fixed_at,
+        }
+        # 올바른 이름으로 더 최근에 기록됐다 = 이미 고쳤고 옛 기록만 남은 것.
+        (resolved if fixed_at > stale_at > 0 else likely).append(item)
 
     return {
         "ok": not likely,
         "verdict": (
-            "등록명과 기록명이 일치합니다."
+            ("등록명과 기록명이 일치합니다."
+             if not resolved else
+             f"등록명과 기록명이 일치합니다(옛 이름 기록 {len(resolved)}건은 과거 잔재).")
             if not likely else
             "⚠️ 등록명과 기록명이 다른 툴이 있습니다 — qai_find_sources(tool_names=…) 가 "
-            "이 툴의 이전 결과를 찾지 못합니다. TOOL_NAME 과 register(name=) 를 맞추세요."
+            "이 툴의 이전 결과를 찾지 못합니다. TOOL_NAME 과 register(name=) 를 맞추세요. "
+            "방금 고쳤다면 게이트웨이를 재기동하고 그 툴을 한 번 더 호출한 뒤 다시 보세요."
         ),
         "likely_mismatch": likely,
+        "resolved_mismatch": resolved,
         "unmatched_meta_names": unmatched,
         "registered_names": sorted(registered),
     }
