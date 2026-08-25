@@ -22,4 +22,42 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host "   MCP 툴 호출이 서버당 1개씩 직렬 처리됩니다(동작에는 지장 없음)." -ForegroundColor Yellow
 }
 
+# ── 샌드박스 내부 Tool 차단 — 보안 통제라 위와 정책이 다르다 ────────────────────
+# execute_code 로 도는 코드는 RPC 로 Hermes 내부 툴(terminal/read_file/write_file/
+# patch/web_*)을 부를 수 있고, 그 RPC 는 **이 게이트웨이 프로세스가** 실행한다.
+# 즉 자식을 아무리 격리해도 terminal("rm -rf ...") 한 줄이면 그대로 뚫린다.
+# 게다가 원본은 fail-open 이라(교집합이 비면 전부 허용) 우리 config 처럼 해당 툴을
+# 하나도 안 켠 경우 오히려 **7개가 전부 열린다**. 자세한 내용:
+#   patches\apply_sandbox_toolgate.py
+#
+# ⚠️ 위의 병렬 패치와 달리 실패하면 **기동을 멈춘다**.
+#    병렬 패치는 안 걸려도 느려질 뿐이지만, 이건 안 걸리면 격리가 0인 채로 뜬다.
+#    경고 한 줄은 기동 로그에 묻혀 아무도 안 본다 — 그래서 멈추는 쪽을 택했다.
+python "$repo\patches\apply_sandbox_toolgate.py"
+$gateApplied = ($LASTEXITCODE -eq 0)
+if ($gateApplied) {
+    python "$repo\patches\apply_sandbox_toolgate.py" --verify
+    $gateApplied = ($LASTEXITCODE -eq 0)
+}
+
+if (-not $gateApplied) {
+    Write-Host ""
+    Write-Host "[start-gateway] ❌ 샌드박스 Tool 차단 패치를 적용하지 못했습니다." -ForegroundColor Red
+    Write-Host "   이 상태로 띄우면 execute_code 안의 코드가 terminal/read_file/write_file 을" -ForegroundColor Red
+    Write-Host "   게이트웨이 권한으로 부를 수 있습니다(파일 삭제·유출 가능)." -ForegroundColor Red
+    Write-Host ""
+    Write-Host "   해결 방법 중 하나를 고르세요:" -ForegroundColor Yellow
+    Write-Host "     1) Hermes 버전이 바뀌었으면 patches\apply_sandbox_toolgate.py 의 패턴을 갱신" -ForegroundColor Yellow
+    Write-Host "     2) .hermes\config.yaml 의 platform_toolsets 에서 code_execution 을 제거" -ForegroundColor Yellow
+    Write-Host "     3) 위험을 감수하고 이번만 강행:" -ForegroundColor Yellow
+    Write-Host "          `$env:QAI_ALLOW_UNSANDBOXED_EXEC=1; .\scripts\start-gateway.ps1" -ForegroundColor Yellow
+    Write-Host ""
+
+    if ($env:QAI_ALLOW_UNSANDBOXED_EXEC -eq "1") {
+        Write-Host "[start-gateway] ⚠️ QAI_ALLOW_UNSANDBOXED_EXEC=1 — 격리 없이 강행합니다." -ForegroundColor Red
+    } else {
+        exit 1
+    }
+}
+
 hermes gateway run
