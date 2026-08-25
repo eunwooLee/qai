@@ -129,6 +129,16 @@ _BODY = """{i}# """ + MARKER + """
 """
 
 
+def _is_current(source: str) -> bool:
+    """걸려 있는 패치가 **지금 버전**인가.
+
+    마커만 보면 안 된다 — 패치 본문이 바뀌어도 마커는 그대로라 "이미 적용" 으로
+    넘어가고, 그러면 낡은 패치가 영영 남는다. 지금은 레포 경로를 박아 넣으므로
+    그 값이 현재 위치와 같은지로 판정한다(레포를 옮겨도 이걸로 잡힌다).
+    """
+    return repr(str(REPO_ROOT)) in source
+
+
 def _verify_runtime() -> int:
     """실제로 import 해서 배선을 확인한다 — 소스 문자열 검사보다 강한 증거."""
     try:
@@ -197,6 +207,7 @@ def main() -> int:
 
     source = path.read_text(encoding="utf-8")
     applied = MARKER in source
+    current = applied and _is_current(source)
 
     if args.verify:
         if not applied:
@@ -204,12 +215,26 @@ def main() -> int:
             return EXIT_NOT_APPLIED
         return _verify_runtime()
 
-    if applied:
+    if current:
         print("✅ 이미 적용돼 있습니다 (변경 없음).")
         return EXIT_OK
     if args.check:
-        print("❌ 아직 적용되지 않았습니다.")
+        print("❌ 아직 적용되지 않았습니다." if not applied else
+              "❌ 적용돼 있지만 내용이 낡았습니다(레포 경로 불일치).")
         return EXIT_NOT_APPLIED
+
+    if applied:
+        # ⚠️ 마커만 보고 "이미 적용" 으로 넘기면, 패치 **내용**이 바뀌었을 때
+        #    영원히 낡은 채로 남는다. 실제로 레포 경로를 박아 넣는 변경을 했더니
+        #    apply 는 "이미 적용" 이라 넘어가고 --verify 는 "경로 불일치" 로 막아
+        #    교착이 됐다. 낡았으면 백업으로 되돌린 뒤 새로 적용한다.
+        print("   패치가 낡았습니다(레포 경로 불일치) — 되돌린 뒤 다시 적용합니다.")
+        if not backup.is_file():
+            print("❌ 백업이 없어 되돌릴 수 없습니다.")
+            print("   pip install --force-reinstall hermes-agent 로 원본을 되살린 뒤 다시 실행하세요.")
+            return EXIT_PATTERN
+        shutil.copy2(backup, path)
+        source = path.read_text(encoding="utf-8")
 
     matches = list(_PATTERN.finditer(source))
     if len(matches) != 1:

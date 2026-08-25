@@ -257,6 +257,50 @@ def test_missing_repo_falls_back_to_unwrapped():
         env.cleanup()
 
 
+def test_stale_patch_is_refreshed_automatically():
+    """옛 버전 패치가 걸려 있으면 되돌린 뒤 다시 적용해야 한다.
+
+    운영에서 실제로 교착이 났다 — 패치 본문에 레포 경로를 박는 변경을 했더니
+    apply 는 마커만 보고 "이미 적용" 으로 넘어가고, --verify 는 "경로 불일치" 로
+    막아서 어느 쪽으로도 못 나갔다. 마커 유무가 아니라 **내용이 지금 버전인가**로
+    판정해야 한다.
+    """
+    env = _FakeHermes()
+    try:
+        env.run()
+        # 레포 경로가 없던 옛 패치 모양으로 되돌린다.
+        stale = env.source()
+        marker_line = [l for l in stale.splitlines() if "_qai_sys.path.insert" in l]
+        assert marker_line, "박힌 경로가 없다 — 테스트 전제가 깨졌다"
+        stale = "\n".join(l for l in stale.splitlines()
+                          if "_qai_sys" not in l and "레포 경로를 패치 시점에" not in l
+                          and "않는다. 레포를 옮기면" not in l)
+        env.target.write_text(stale, encoding="utf-8")
+        assert "_qai_sys" not in env.source()
+
+        result = env.run()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "낡았습니다" in result.stdout, result.stdout
+        assert repr(str(REPO_ROOT)) in env.source(), "새로 적용되지 않았다"
+
+        assert env.run("--verify").returncode == EXIT_OK, env.run("--verify").stdout
+    finally:
+        env.cleanup()
+
+
+def test_check_reports_a_stale_patch():
+    env = _FakeHermes()
+    try:
+        env.run()
+        stale = env.source().replace(repr(str(REPO_ROOT)), repr("/old/path"))
+        env.target.write_text(stale, encoding="utf-8")
+        result = env.run("--check")
+        assert result.returncode == EXIT_NOT_APPLIED, result.stdout
+        assert "낡았습니다" in result.stdout, result.stdout
+    finally:
+        env.cleanup()
+
+
 def test_verify_catches_a_moved_repo():
     """레포를 옮기면 박힌 경로가 낡는다 — --verify 가 잡아야 한다."""
     env = _FakeHermes()

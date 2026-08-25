@@ -213,7 +213,14 @@ def main() -> int:
         return EXIT_OK
 
     src = path.read_text(encoding="utf-8")
-    applied = MARKER in src
+    # ⚠️ 마커만 보고 "이미 적용" 으로 넘기면, 패치 **내용**을 바꿨을 때 낡은 것이
+    #    영영 남는다(apply_sandbox_exec.py 에서 실제로 교착이 났다: apply 는
+    #    "이미 적용" 이라 넘어가고 --verify 는 불일치로 막았다).
+    #    이 패치는 결과 상태가 곧 정답이라 그것으로 판정한다 — 상수가 비었고
+    #    fail-open 이 없으면 지금 버전이다.
+    applied = (MARKER in src
+               and "SANDBOX_ALLOWED_TOOLS = frozenset()" in src
+               and _FAILOPEN_OLD not in src)
 
     if args.verify:
         if not applied:
@@ -225,8 +232,20 @@ def main() -> int:
         print("✅ 이미 적용돼 있습니다 (변경 없음).")
         return EXIT_OK
     if args.check:
-        print("❌ 아직 적용되지 않았습니다.")
+        print("❌ 아직 적용되지 않았습니다." if MARKER not in src else
+              "❌ 적용돼 있지만 상태가 어긋났습니다(누군가 되돌렸거나 반쯤 적용됨).")
         return EXIT_NOT_APPLIED
+
+    if MARKER in src:
+        # 마커는 있는데 결과 상태가 어긋났다 — 원본으로 되돌린 뒤 새로 적용한다.
+        # 되돌리지 않으면 fail-open 이 이미 지워져 있어 패턴 검증이 0곳으로 실패한다.
+        print("   패치 상태가 어긋났습니다 — 되돌린 뒤 다시 적용합니다.")
+        if not backup.is_file():
+            print("❌ 백업이 없어 되돌릴 수 없습니다.")
+            print("   pip install --force-reinstall hermes-agent 로 원본을 되살린 뒤 다시 실행하세요.")
+            return EXIT_PATTERN
+        shutil.copy2(backup, path)
+        src = path.read_text(encoding="utf-8")
 
     # 모든 패턴을 먼저 검증한 뒤에야 쓴다 — 부분 적용 방지.
     new_src, done = _apply(src)

@@ -266,6 +266,31 @@ def test_apply_is_idempotent():
         env.cleanup()
 
 
+def test_broken_state_is_repaired():
+    """마커는 있는데 결과가 어긋났으면 되돌린 뒤 다시 적용해야 한다.
+
+    마커 유무로만 "이미 적용" 을 판단하면 반쯤 적용된 상태가 영영 남는다.
+    되돌리지 않고 재적용하면 fail-open 이 이미 지워져 있어 패턴 검증이 0곳으로
+    실패한다 — 되돌리기가 함께 있어야 복구가 된다.
+    """
+    env = _FakeHermes()
+    try:
+        env.run()
+        broken = env.source().replace("SANDBOX_ALLOWED_TOOLS = frozenset()",
+                                      'SANDBOX_ALLOWED_TOOLS = frozenset(["terminal"])')
+        env.target.write_text(broken, encoding="utf-8")
+        assert env.run("--check").returncode == EXIT_NOT_APPLIED
+
+        result = env.run()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "어긋났습니다" in result.stdout, result.stdout
+        assert "SANDBOX_ALLOWED_TOOLS = frozenset()" in env.source()
+        assert '"terminal",' not in env.source()
+        assert env.run("--verify").returncode == EXIT_OK
+    finally:
+        env.cleanup()
+
+
 def test_check_reports_state_without_changing():
     env = _FakeHermes()
     try:
