@@ -39,35 +39,46 @@ router = APIRouter()
 _STAGING_MAX_ROWS = 500_000
 
 
-@router.get("/api/staging/{result_id}.csv")
-async def staging_csv(result_id: str, reference_id: str, tab: int = 0,
-                      limit: int = _STAGING_MAX_ROWS):
-    """저장된 조회 결과를 CSV 로 흘려보낸다 — execute_code 가 전체 데이터를 읽는 통로.
+@router.get("/api/staging/{result_id}.json")
+async def staging_json(result_id: str, reference_id: str, tab: int = 0,
+                       limit: int = _STAGING_MAX_ROWS):
+    """저장된 조회 결과 전체를 내준다 — execute_code 가 데이터를 읽는 통로.
 
-    생성된 코드에서 이렇게 쓴다:
+    생성된 코드에서 이렇게 쓴다(플래그 없이 한 줄):
 
-        df = pd.read_csv(f"{QAI_APP_URL}/api/staging/{result_id}.csv"
-                         f"?reference_id={reference_id}")
+        df = pd.read_json(f"{QAI_APP_URL}/api/staging/{result_id}.json"
+                          f"?reference_id={reference_id}", orient="table")
 
     data_ref(`DATA::{result_id}::{tab_index}`)를 받았다면 가운데가 result_id,
     끝이 tab 이다.
 
-    CSV 인 이유: pandas 가 URL 을 그대로 읽고, JSON 보다 몇 배 가볍다.
+    왜 CSV 가 아니라 JSON(orient='table')인가
+    ───────────────────────────────────────────────────────────────────────────
+    저장 형식이 이미 JSON 이라 일관되기도 하지만, 결정적인 건 **식별자 손상**이다.
+    CSV 는 타입을 싣지 못해 읽는 쪽이 전부 재추론하는데, 이 도메인의 키값은
+    숫자처럼 생긴 문자열이라 그대로 망가진다:
 
-    옛 결과 파일에는 측정값이 `"9.500000"` 처럼 **문자열**로 들어 있다(fmt_float 이
-    예전에 그렇게 저장했다). 그대로 두면 비교가 사전순이 되어 조용히 틀리는데
-    ("9.5" > "100.0" 이 참), CSV 경로에서는 따로 손댈 게 없다 — to_csv 가 따옴표
-    없이 숫자꼴로 쓰고 read_csv 가 다시 숫자로 추론하기 때문이다. 여기에
-    _restore_numeric 을 한 번 더 태워도 결과가 같은 걸 테스트로 확인했으므로
-    넣지 않는다(하지 않는 일을 하는 것처럼 보이는 코드를 두지 않는다).
-    tests/test_staging_endpoint.py 가 소비자 쪽 dtype 을 직접 검사한다.
+        LOT_ID "0012345" → CSV 왕복 → 12345      (앞의 0 이 사라진다)
+        STEP_ID "0100"   → CSV 왕복 → 100
+
+    orient='table' 은 JSON Table Schema 를 같이 실어서 읽는 쪽이 **추론하지 않고**
+    dtype 을 그대로 복원한다. orient='records' + dtype=False 로도 되지만, 그 플래그를
+    LLM 이 매번 정확히 붙여야 해서 한 번 빠지면 위와 같이 조용히 망가진다.
+    스키마 오버헤드는 고정 ~300 바이트라 큰 표에서는 무시할 수준이다.
+
+    반대로 측정값은 숫자여야 한다 — 옛 결과 파일에는 `"9.500000"` 처럼 **문자열**로
+    들어 있어(fmt_float 이 예전에 그렇게 저장했다) 그대로 두면 비교가 사전순이 되어
+    조용히 틀린다("9.5" > "100.0" 이 참). 그래서 내보내기 전에 _restore_numeric 을
+    태운다 — 이건 is_spec_column 으로 **측정값 컬럼만** 골라 바꾸므로 위의 식별자는
+    건드리지 않는다(CSV 의 무차별 재추론과 다른 지점이다).
     """
     if not _re.fullmatch(r"[A-Za-z0-9_.\-]+", result_id or ""):
         raise HTTPException(status_code=400, detail="result_id 형식이 올바르지 않습니다.")
     if not (reference_id or "").strip():
         raise HTTPException(status_code=400, detail="reference_id 가 필요합니다.")
 
-    from mcp_server.tools.artifact.reference_store import check_result_ownership_sync
+    from mcp_server.tools.artifact.reference_store import (
+        _restore_numeric, check_result_ownership_sync)
     from mcp_server.tools.artifact.service_result_adapter import load_service_tabs_sync
 
     def _build() -> str:
@@ -88,10 +99,10 @@ async def staging_csv(result_id: str, reference_id: str, tab: int = 0,
                 status_code=404,
                 detail=f"tab={tab} 이 없습니다(표 {len(tabs)}개).")
         rows = (tabs[tab].get("rows") or [])[: max(1, int(limit))]
-        return pd.DataFrame(rows).to_csv(index=False)
+        return _restore_numeric(pd.DataFrame(rows)).to_json(orient="table")
 
     # 결과 파일이 클 수 있다(대형 쿼리 실측 ≈0.57GB) — 이벤트 루프를 막지 않는다.
     body = await asyncio.to_thread(_build)
     return StreamingResponse(
-        iter([body]), media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'inline; filename="{result_id}.csv"'})
+        iter([body]), media_type="application/json; charset=utf-8",
+        headers={"Content-Disposition": f'inline; filename="{result_id}.json"'})

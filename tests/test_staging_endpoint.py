@@ -61,8 +61,9 @@ def _seed(root: Path, reference_id: str, session_id: str, result_id: str) -> Non
 def _write_result(result_dir: Path, result_id: str) -> None:
     """옛 저장 형식 그대로 — 측정값이 문자열이다(fmt_float 이 예전에 그랬다)."""
     rows = [{"STEP": f"S{i:03d}",
-             "MEASURE": f"{9.5 + i * 0.5:.6f}",     # ← 문자열
-             "UCL": "100.000000",
+             "MEASURE_VALUE": f"{9.5 + i * 0.5:.6f}",   # ← 문자열. 숫자로 와야 한다
+             "SPEC_UCL": "100.000000",
+             "LOT_ID": f"{i:07d}",                  # ← 0 으로 시작 — 문자열로 남아야 한다
              "SPEC_ID": f"CODE_{i}"}                # 숫자 아님 — 그대로 남아야 한다
             for i in range(N_ROWS)]
     result_dir.mkdir(parents=True, exist_ok=True)
@@ -121,13 +122,14 @@ def _client():
 
 def _get(result_id: str, reference_id: str, **params):
     with _Env():
-        return _client().get(f"/api/staging/{result_id}.csv",
+        return _client().get(f"/api/staging/{result_id}.json",
                              params={"reference_id": reference_id, **params})
 
 
 def _frame(response):
+    """소비자가 쓰는 것과 **똑같은 한 줄**로 읽는다 — 플래그를 더 주면 안 된다."""
     import pandas as pd
-    return pd.read_csv(io.StringIO(response.text))
+    return pd.read_json(io.StringIO(response.text), orient="table")
 
 
 # ── 열려야 하는 것 ──────────────────────────────────────────────────────────────
@@ -148,12 +150,30 @@ def test_measure_columns_come_back_numeric():
     """
     import pandas as pd
     frame = _frame(_get(RESULT_A, REF_A))
-    assert pd.api.types.is_numeric_dtype(frame["MEASURE"]), frame.dtypes.to_dict()
-    assert pd.api.types.is_numeric_dtype(frame["UCL"]), frame.dtypes.to_dict()
+    assert pd.api.types.is_numeric_dtype(frame["MEASURE_VALUE"]), frame.dtypes.to_dict()
+    assert pd.api.types.is_numeric_dtype(frame["SPEC_UCL"]), frame.dtypes.to_dict()
     # 숫자가 아닌 코드값은 건드리지 않는다.
     assert not pd.api.types.is_numeric_dtype(frame["SPEC_ID"]), frame.dtypes.to_dict()
     # 사전순이었다면 300행 전부가 UCL 초과로 잡힌다.
-    assert int((frame.MEASURE > frame.UCL).sum()) < N_ROWS
+    assert int((frame.MEASURE_VALUE > frame.SPEC_UCL).sum()) < N_ROWS
+
+
+def test_identifier_columns_keep_leading_zeros():
+    """숫자처럼 생긴 **식별자**는 문자열로 남아야 한다 — CSV 를 안 쓰는 이유다.
+
+    이 도메인의 키값은 0 으로 시작하는 숫자꼴 문자열이 흔한데(LOT_ID '0012345',
+    STEP_ID '0100'), CSV 는 타입을 못 실어 읽는 쪽이 전부 재추론한다 →
+    12345 로 바뀌어 조인·비교가 통째로 어긋난다. orient='table' 은 스키마를 같이
+    실어 추론 자체를 하지 않는다.
+
+    측정값(_restore_numeric 대상)만 숫자로 바뀌고 나머지는 그대로여야 한다는 게
+    핵심이다 — CSV 의 무차별 재추론과 갈리는 지점이 정확히 여기다.
+    """
+    import pandas as pd
+    frame = _frame(_get(RESULT_A, REF_A))
+    assert not pd.api.types.is_numeric_dtype(frame["LOT_ID"]), frame.dtypes.to_dict()
+    assert frame["LOT_ID"].iloc[1] == "0000001", frame["LOT_ID"].iloc[1]
+    assert frame["STEP"].iloc[1] == "S001", frame["STEP"].iloc[1]
 
 
 def test_result_without_meta_is_served():
@@ -172,12 +192,12 @@ def test_other_session_result_is_refused():
     """세션 A 의 reference 로 세션 B 의 결과를 요구하면 403."""
     response = _get(RESULT_B, REF_A)
     assert response.status_code == 403, f"{response.status_code}: {response.text[:200]}"
-    assert "MEASURE" not in response.text, "거절했는데 데이터가 샜다"
+    assert "MEASURE_VALUE" not in response.text, "거절했는데 데이터가 샜다"
 
 
 def test_reference_id_is_required():
     with _Env():
-        response = _client().get(f"/api/staging/{RESULT_A}.csv")
+        response = _client().get(f"/api/staging/{RESULT_A}.json")
     assert response.status_code == 422, response.status_code   # FastAPI 필수 쿼리 검증
 
 
@@ -187,7 +207,7 @@ def test_blank_reference_id_is_refused():
 
 def test_path_traversal_is_refused():
     with _Env():
-        response = _client().get("/api/staging/..%2F..%2Fetc%2Fpasswd.csv",
+        response = _client().get("/api/staging/..%2F..%2Fetc%2Fpasswd.json",
                                  params={"reference_id": REF_A})
     assert response.status_code in (400, 404), response.status_code
 
