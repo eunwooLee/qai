@@ -99,6 +99,16 @@ def _profile_tabs(result_id: str, tab: int, max_rows: int) -> dict:
         "sample_rows": rows[:max_rows],
         "truncated": len(rows) > max_rows,
     }
+    if out["truncated"]:
+        # truncated: true 만으로는 부족한 게 운영에서 확인됐다 — LLM 이 잘린 샘플로
+        # 개수를 세어 답한다(_tabs_sample 의 같은 교훈). 무엇을 하면 안 되는지와
+        # 대신 무엇을 쓸지를 붙인다.
+        out["warning"] = (
+            f"⚠️ 전체 {len(rows)}행 중 앞 {max_rows}행만 실었습니다"
+            f"(상한 {_MAX_SAMPLE_ROWS}행). 이 샘플로 개수를 세거나 조건에 맞는 행을 "
+            "찾지 마세요 — 틀립니다. 전수 계산·필터링은 execute_code 로 스테이징된 "
+            "전체 파일을 읽어서 하세요(QAI_EXECUTE_CODE_DATA 참고)."
+        )
     if not df.empty:
         out["null_counts"] = df.isna().sum().astype(int).to_dict()
         num = df.select_dtypes(include="number")
