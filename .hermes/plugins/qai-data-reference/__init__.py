@@ -36,11 +36,17 @@ try:
         find_source_refs_sync as _store_find_source_refs_sync,
         register_reference_context_sync as _store_register_context,
     )
+    # execute_code 스테이징도 저장소가 있어야 한다 — 없으면 안내 자체를 안 내보낸다
+    # (없는 경로를 알려주면 LLM 이 그걸 읽으려다 실패한다).
+    from mcp_server.tools.artifact.exec_staging import (  # type: ignore
+        staging_dir_for as _store_stage_dir_for,
+    )
 except Exception as _e:                                      # noqa: BLE001
     _STORE_IMPORT_ERROR = f"{type(_e).__name__}: {_e}"
     _store_create_reference_id = None                        # type: ignore[assignment]
     _store_find_source_refs_sync = None                      # type: ignore[assignment]
     _store_register_context = None                           # type: ignore[assignment]
+    _store_stage_dir_for = None                              # type: ignore[assignment]
     print(f"[qai-data-reference] reference_store 를 못 불러왔습니다 — 컨텍스트 주입과 "
           f"검증만 동작합니다(세션 인덱스·후보검색 비활성): {_STORE_IMPORT_ERROR}",
           file=sys.stderr, flush=True)
@@ -154,6 +160,43 @@ def _extract_reference_id(tool_args: dict[str, Any] | None) -> str:
     return str((tool_args or {}).get("reference_id") or "").strip()
 
 
+def _execute_code_context(reference_id: str) -> str:
+    """execute_code 로 전수 계산할 때 데이터를 어디서 읽는지 알려준다.
+
+    이걸 **pre_llm_call 에서** 넣어야 하는 이유: LLM 은 코드를 먼저 쓰고 스테이징은
+    그 뒤(pre_tool_call)에 돈다. 코드 작성 시점에 경로를 몰라도 되게 하려면 여기서
+    미리 알려주는 수밖에 없다. reference_id 기준이라 예측 가능하다.
+
+    툴 응답은 앞 15행만 싣는다(_tabs_sample). 그 샘플로 계산하면 10,000행짜리
+    질문에 조용히 틀린 답이 나오므로, "전부" 를 물으면 파일을 읽으라고 못 박는다.
+
+    저장소 모듈을 못 불러온 배포에서는 이 안내를 빼는 게 맞다 — 없는 경로를
+    알려주면 LLM 이 그걸 읽으려다 실패한다.
+    """
+    if _store_stage_dir_for is None:
+        return ""
+    try:
+        path = str(_store_stage_dir_for(reference_id))
+    except Exception:
+        return ""
+    return (
+        "\n[QAI_EXECUTE_CODE_DATA]\n"
+        "QAI Tool 응답의 표는 앞 15행 샘플입니다. 전체 행이 필요한 계산"
+        "(전수 필터링, 합계·평균, 상한 초과 행 찾기, 두 결과 비교 등)에는 그 샘플을 쓰지 마세요.\n"
+        "execute_code 를 호출하면 현재 질문의 QAI 결과 **전체**가 아래 폴더에 파일로 준비됩니다:\n"
+        f"  {path}\n"
+        "코드에서는 manifest.json 을 먼저 읽고 거기 적힌 path 로 데이터를 여세요:\n"
+        "  import json, os, pandas as pd\n"
+        f"  base = r\"{path}\"\n"
+        "  mf = json.load(open(os.path.join(base, 'manifest.json'), encoding='utf-8'))\n"
+        "  df = pd.read_json(os.path.join(base, mf['artifacts'][0]['path']), orient='table')\n"
+        "manifest.artifacts 가 비어 있으면 아직 조회 결과가 없다는 뜻입니다 — 같은 응답에서 "
+        "조회와 execute_code 를 함께 부르지 말고, 조회가 끝난 다음 라운드에 실행하세요.\n"
+        "manifest.truncated 가 true 면 상한에 걸려 일부만 들어 있으니 그 사실을 답변에 밝히세요.\n"
+        "[/QAI_EXECUTE_CODE_DATA]\n"
+    )
+
+
 def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     """
     매 사용자 turn마다 새 reference_id만 발급/등록합니다.
@@ -220,6 +263,7 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
         "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
         "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
+        + _execute_code_context(reference_id) +
         f"오늘 날짜(최근 날짜 조회시 활용) = `{today}`\n"
         "[/QAI_REFERENCE_CONTEXT]\n"
     )
@@ -330,22 +374,17 @@ def _is_execute_code(tool_name: str) -> bool:
     return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
 
 
-def _log_execute_code_call(tool_name: str, args: dict, task_id: str,
-                           kwargs: dict[str, Any]) -> None:
-    """[4a 진단] execute_code 호출에 무엇이 실려 오는지만 기록한다.
+def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
+                                  kwargs: dict[str, Any]) -> None:
+    """execute_code 가 읽을 데이터를 실행 **전에** 파일로 꺼내 둔다.
 
-    아직 스테이징은 하지 않는다. 스테이징 디렉터리를 무엇으로 구분할지(=경로 키)를
-    정하려면 실제로 어떤 식별자가 오는지 봐야 하는데, 지금은 이 훅이
-    `_is_qai_tool()` 에서 걸러져 execute_code 가 로그에 아예 안 남는다.
+    reference_id 는 LLM 에게 받지 않는다 — session_id 로 신뢰 경로에서 직접 찾는다.
+    LLM 이 준 값을 쓰면 남의 것을 지목할 수 있고, 그건 이 훅이 막으라고 있는 바로 그
+    문제다.
 
-    특히 확인해야 하는 것:
-      · session_id    현재 활성 reference_id 를 찾는 열쇠(신뢰 경로)
-      · tool_call_id  한 턴에서 execute_code 가 여러 번(병렬로) 불릴 때 구분자.
-                      reference_id 만으로 디렉터리를 잡으면 서로 덮어쓴다.
-      · task_id       Hermes 쪽 실행 단위
-
-    ⚠️ 코드 본문(args["code"])은 사용자 데이터가 섞일 수 있어 싣지 않는다.
-       길이와 키 목록만 남긴다 — 여기서 알아야 하는 건 구조다.
+    ⚠️ 무슨 일이 있어도 예외를 밖으로 내보내지 않는다. 여기서 터지면 execute_code 가
+       통째로 죽는다 — 스테이징은 편의 기능이지 실행의 전제가 아니다.
+       (_debug_log 상단의 같은 교훈 참고: 진단이 본 기능을 죽이면 안 된다.)
     """
     session_id = str(kwargs.get("session_id") or "").strip()
     active = ""
@@ -354,19 +393,45 @@ def _log_execute_code_call(tool_name: str, args: dict, task_id: str,
             active = _active_reference_by_session.get(session_id, "")
 
     code = args.get("code") if isinstance(args, dict) else None
-    _debug_log(
-        "PRE_TOOL_EXEC_CODE",
-        tool_name=tool_name,
-        session_id=session_id,
-        task_id=str(task_id or ""),
-        tool_call_id=str(kwargs.get("tool_call_id") or ""),
-        turn_id=str(kwargs.get("turn_id") or ""),
-        active_reference_id=active,
-        has_active_reference=bool(active),
-        arg_keys=sorted(args.keys()) if isinstance(args, dict) else None,
-        code_len=len(code) if isinstance(code, str) else None,
-        kwargs_keys=sorted(kwargs.keys()),
-    )
+    record: dict[str, Any] = {
+        "tool_name": tool_name,
+        "session_id": session_id,
+        "task_id": str(task_id or ""),
+        "tool_call_id": str(kwargs.get("tool_call_id") or ""),
+        "turn_id": str(kwargs.get("turn_id") or ""),
+        "active_reference_id": active,
+        "has_active_reference": bool(active),
+        # ⚠️ 코드 본문(args["code"])은 사내 데이터가 섞일 수 있어 싣지 않는다.
+        "arg_keys": sorted(args.keys()) if isinstance(args, dict) else None,
+        "code_len": len(code) if isinstance(code, str) else None,
+        "kwargs_keys": sorted(kwargs.keys()),
+    }
+
+    if not active:
+        # pre_llm_call 이 안 돌았다는 뜻 — 스테이징할 질문 자체가 없다.
+        record["staged"] = False
+        record["stage_reason"] = "활성 reference_id 없음"
+        _debug_log("PRE_TOOL_EXEC_CODE", **record)
+        return
+
+    try:
+        from mcp_server.tools.artifact.exec_staging import stage_current_turn
+
+        manifest = stage_current_turn(reference_id=active)
+        record["staged"] = True
+        record["datasets"] = len(manifest.get("artifacts") or [])
+        record["staged_bytes"] = manifest.get("bytes")
+        record["truncated"] = bool(manifest.get("truncated"))
+        # 표 제목·행 데이터는 싣지 않는다. 개수와 사유만.
+        if manifest.get("reason"):
+            record["stage_reason"] = manifest["reason"][:200]
+        if manifest.get("error"):
+            record["stage_error"] = manifest["error"][:200]
+    except Exception as e:
+        record["staged"] = False
+        record["stage_error"] = f"{type(e).__name__}: {e}"[:200]
+
+    _debug_log("PRE_TOOL_EXEC_CODE", **record)
 
 
 def on_pre_tool_call(
@@ -375,9 +440,10 @@ def on_pre_tool_call(
     task_id: str = "",
     **kwargs: Any,
 ):
-    # [4a] execute_code 는 기록만 하고 통과시킨다(스테이징은 4c 에서).
+    # execute_code 는 소유권 검증 대상이 아니다(reference_id 파라미터가 없다).
+    # 대신 실행 전에 데이터를 꺼내 두고, 무조건 통과시킨다.
     if _is_execute_code(tool_name):
-        _log_execute_code_call(tool_name, args, task_id, kwargs)
+        _prepare_execute_code_staging(tool_name, args, task_id, kwargs)
         return None
 
     del task_id

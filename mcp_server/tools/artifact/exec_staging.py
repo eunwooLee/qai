@@ -1,0 +1,245 @@
+"""execute_code 가 읽을 데이터를 미리 파일로 꺼내 둔다(스테이징).
+
+무엇을 푸는가
+───────────────────────────────────────────────────────────────────────────────
+툴이 LLM 에게 돌려주는 표는 _tabs_sample(n=15) 로 **앞 15행만** 잘라 보낸다
+(전체를 실으면 수천 행이 컨텍스트를 다 먹는다). 그래서 LLM 이 execute_code 로
+계산하려 하면 손에 든 게 15행뿐이라, 그 15행을 코드에 복붙해서 돌린다 —
+10,000행짜리 조회에 대해 "UCL 초과한 행 전부" 같은 질문이 조용히 틀린 답을 냈다.
+
+전체 데이터는 이미 result_id 파일에 있으므로, 실행 **전에** 그걸 꺼내 두면 된다.
+
+왜 HTTP 가 아니라 파일인가
+───────────────────────────────────────────────────────────────────────────────
+샌드박스(bubblewrap) 안에서는 네트워크가 끊기고(--unshare-net) /tmp 도 새 tmpfs 라
+RPC 소켓조차 안 보인다. 그리고 샌드박스 코드가 부를 수 있는 Hermes 내부 툴은
+0개다(patches/apply_sandbox_toolgate.py). 즉 **읽기 전용으로 넣어준 파일**만이
+데이터가 들어갈 수 있는 유일한 통로다. 0단계 검증도 그 구조(/input + manifest)로
+통과했다 — qai_utils/sandbox_check.py 참고.
+
+경로 키가 reference_id 인 이유 — tool_call_id 가 아니다
+───────────────────────────────────────────────────────────────────────────────
+LLM 은 코드를 **먼저** 쓰고, 이 스테이징은 그 뒤(pre_tool_call)에 돈다. 그래서
+경로에 tool_call_id 를 넣으면 LLM 이 코드를 쓸 때 자기 호출 id 를 몰라 읽을 수가
+없다. reference_id 는 QAI_REFERENCE_CONTEXT 로 미리 알려주므로 예측 가능하다.
+
+한 턴에 execute_code 가 병렬로 여러 번 불려도 같은 디렉터리를 쓰는데, 내용이
+reference_id 에만 의존하므로(현재 질문의 결과 전체) 서로 같은 것을 쓴다. 쓰기는
+임시 디렉터리에 만든 뒤 통째로 바꿔치기해 반쯤 쓰인 상태가 안 보이게 한다.
+
+한계 — 같은 배치에서 부르면 데이터가 아직 없다
+───────────────────────────────────────────────────────────────────────────────
+LLM 이 query_quality_data 와 execute_code 를 **한 응답에** 담으면 둘이 병렬로 돌아
+조회 결과가 저장되기 전에 스테이징이 실행된다. 그때는 빈 manifest 가 나가고
+(reason 을 실어 준다) LLM 이 다음 라운드에 다시 부르면 된다. 막지는 않는다 —
+실패로 만들면 답변 자체가 끊긴다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+from .reference_store import (
+    find_source_refs_sync,
+    get_reference_root,
+    load_data_refs_sync,
+)
+
+# ── 상한 ──────────────────────────────────────────────────────────────────────
+# 결과 파일은 실측 최대 0.57GB 다. 무제한으로 두면 게이트웨이 메모리를 그대로 먹고,
+# 샌드박스에 넣을 파일도 그만큼 커진다. 넘치면 **자르고 manifest 에 표시**한다 —
+# 조용히 자르면 LLM 이 전수 계산인 줄 알고 틀린 답을 낸다(15행 문제의 재발).
+MAX_DATASETS = 10
+MAX_ROWS_PER_DATASET = 200_000
+MAX_TOTAL_BYTES = 200 * 1024 * 1024
+
+# 오래된 스테이징은 다음 실행 때 함께 지운다(턴 종료 훅이 없다).
+TTL_SECONDS = 6 * 3600
+
+_SAFE = re.compile(r"[^A-Za-z0-9_.=-]")
+
+
+def get_staging_root() -> Path:
+    """qai_reference/qai_result 와 같은 규칙(__file__ 기준)."""
+    root = Path(__file__).resolve().parents[3] / "qai_staging"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def staging_dir_for(reference_id: str) -> Path:
+    """reference_id → 스테이징 디렉터리.
+
+    reference_id 는 `{session_id}+REF_...` 라 '+' 가 들어 있고, session_id 형식은
+    클라이언트마다 다르다(UUID 도 있고 `20260825_1245...` 도 실측됐다). 파일명에
+    못 쓰는 문자가 섞일 수 있으므로 안전한 문자만 남긴다.
+
+    ⚠️ 구분자를 지우는 것만으로는 부족하다 — '.' 은 파일명에 정상적으로 쓰이는
+       문자라 안전 집합에 있는데, 그러면 ".." 가 그대로 통과해 `root/..` 가 되고
+       스테이징 루트의 **부모**를 가리킨다. 점만 남는 이름은 따로 걸러낸다.
+       (빈 문자열도 마찬가지로 루트 자신이 된다.)
+    """
+    slug = _SAFE.sub("_", str(reference_id))[:120]
+    if not slug.strip(".") or slug in {".", ".."}:
+        # 점뿐이거나 비었으면 원본에서 유도한 안정적인 이름으로 대체한다.
+        slug = "ref_" + hashlib.sha256(str(reference_id).encode("utf-8")).hexdigest()[:16]
+    return get_staging_root() / slug
+
+
+def cleanup_expired(*, now: float | None = None) -> int:
+    """TTL 지난 스테이징 디렉터리를 지운다. 지운 개수를 돌려준다.
+
+    턴이 끝났다는 신호를 받을 훅이 없어서, 다음 스테이징 때 같이 청소한다.
+    실패는 무시한다 — 청소가 본 기능을 막으면 안 된다.
+    """
+    now = time.time() if now is None else now
+    removed = 0
+    try:
+        entries = list(get_staging_root().iterdir())
+    except Exception:
+        return 0
+    for path in entries:
+        try:
+            if not path.is_dir():
+                continue
+            if now - path.stat().st_mtime <= TTL_SECONDS:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+        except Exception:
+            continue
+    return removed
+
+
+def _write_atomically(target: Path, files: dict[str, str], manifest: dict[str, Any]) -> None:
+    """임시 디렉터리에 다 쓴 뒤 통째로 바꿔치기한다.
+
+    병렬 execute_code 가 같은 디렉터리를 쓰므로, 한쪽이 쓰는 중간을 다른 쪽이 읽으면
+    안 된다. 디렉터리 단위로 교체하면 반쯤 쓰인 상태가 노출되지 않는다.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(target.parent)))
+    try:
+        for name, body in files.items():
+            (staged / name).write_text(body, encoding="utf-8")
+        (staged / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        # os.replace 는 비어 있지 않은 디렉터리를 못 덮는다(Windows 는 빈 것도 못 덮는다).
+        # 이전 것을 옆으로 치웠다가 지운다 — 교체 자체는 rename 두 번이라 짧다.
+        previous = None
+        if target.exists():
+            previous = target.with_name(target.name + f".old-{int(time.time() * 1000)}")
+            target.rename(previous)
+        staged.rename(target)
+        staged = None            # 성공 — 아래 정리에서 건드리지 않는다
+        if previous is not None:
+            shutil.rmtree(previous, ignore_errors=True)
+    finally:
+        if staged is not None:
+            shutil.rmtree(staged, ignore_errors=True)
+
+
+def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None) -> dict[str, Any]:
+    """이 질문의 QAI 결과를 파일로 꺼내 두고 manifest 를 돌려준다.
+
+    data_refs 를 주면 그것만, 없으면 현재 질문(scope='current')의 결과 전부를 넣는다.
+    어느 쪽이든 load_data_refs_sync 가 **같은 세션 범위**만 읽으므로 남의 데이터는
+    들어올 수 없다.
+
+    예외를 밖으로 내보내지 않는다 — 이 함수는 pre_tool_call 훅에서 불리고, 거기서
+    터지면 execute_code 자체가 죽는다. 실패는 manifest 의 reason 으로 알린다.
+    """
+    started = time.time()
+    manifest: dict[str, Any] = {
+        "reference_id": reference_id,
+        "created_at": started,
+        "artifacts": [],
+        "truncated": False,
+    }
+    target = staging_dir_for(reference_id)
+
+    try:
+        cleanup_expired(now=started)
+
+        refs = [str(x) for x in (data_refs or []) if str(x).strip()]
+        if not refs:
+            # 현재 질문에서 나온 결과를 모은다. 지난 질문까지 자동으로 끌어오지는
+            # 않는다 — 필요하면 LLM 이 source_refs 로 명시해야 한다(scope 확대는
+            # 의도치 않은 데이터가 샌드박스에 들어가는 길이다).
+            found = find_source_refs_sync(reference_id=reference_id, scope="current",
+                                          limit=MAX_DATASETS * 4)
+            seen: set[str] = set()
+            for item in found:
+                ref = str(item.get("data_ref", ""))
+                if ref and ref not in seen:
+                    seen.add(ref)
+                    refs.append(ref)
+
+        if not refs:
+            manifest["reason"] = (
+                "이 질문에서 만들어진 QAI 결과가 아직 없습니다. 데이터 조회 툴을 먼저 "
+                "호출해 결과가 저장된 뒤 execute_code 를 다시 부르세요. "
+                "(같은 응답에서 조회와 실행을 함께 호출하면 병렬로 돌아 이 상태가 됩니다.)")
+            _write_atomically(target, {}, manifest)
+            return manifest
+
+        if len(refs) > MAX_DATASETS:
+            manifest["truncated"] = True
+            manifest["truncated_reason"] = f"데이터셋이 {len(refs)}개라 {MAX_DATASETS}개만 넣었습니다."
+            refs = refs[:MAX_DATASETS]
+
+        frames = load_data_refs_sync(reference_id=reference_id, data_refs=refs)
+
+        files: dict[str, str] = {}
+        total_bytes = 0
+        for index, ref in enumerate(refs):
+            frame = frames.get(ref)
+            if frame is None:
+                continue
+            rows = len(frame)
+            clipped = rows > MAX_ROWS_PER_DATASET
+            if clipped:
+                frame = frame.head(MAX_ROWS_PER_DATASET)
+                manifest["truncated"] = True
+
+            body = frame.to_json(orient="table")
+            size = len(body.encode("utf-8"))
+            if total_bytes + size > MAX_TOTAL_BYTES:
+                manifest["truncated"] = True
+                manifest["truncated_reason"] = (
+                    f"총 크기 상한({MAX_TOTAL_BYTES // 1024 // 1024}MB)에 걸려 "
+                    f"{index}개까지만 넣었습니다.")
+                break
+            total_bytes += size
+
+            name = f"dataset_{index}.json"
+            files[name] = body
+            manifest["artifacts"].append({
+                "data_ref": ref,
+                "path": name,          # manifest 기준 상대 경로 — 5단계에서 /input 으로 바뀐다
+                "rows": int(len(frame)),
+                "total_rows": int(rows),
+                "clipped": bool(clipped),
+                "columns": [str(c) for c in frame.columns],
+            })
+
+        manifest["bytes"] = total_bytes
+        manifest["elapsed_ms"] = int((time.time() - started) * 1000)
+        _write_atomically(target, files, manifest)
+        return manifest
+
+    except Exception as e:
+        manifest["error"] = f"{type(e).__name__}: {e}"
+        manifest["reason"] = "스테이징에 실패했습니다 — execute_code 는 그대로 실행됩니다."
+        try:
+            _write_atomically(target, {}, manifest)
+        except Exception:
+            pass
+        return manifest

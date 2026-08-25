@@ -236,6 +236,49 @@ def test_execute_code_call_is_logged():
     assert rec["tool_call_id"] == "call_1", "tool_call_id 가 기록되지 않았다"
 
 
+def test_execute_code_hook_actually_stages():
+    """훅이 로그만 남기는 게 아니라 **스테이징을 실제로 부르는지** 본다.
+
+    로그 필드만 검사하면 배선이 끊겨도(예: import 실패로 조용히 건너뜀) 통과한다.
+    스테이징 함수를 가로채 호출 여부와 인자를 직접 확인한다 — 특히 reference_id 가
+    LLM 이 준 값이 아니라 **session_id 로 찾은 활성 값**이어야 한다.
+    """
+    from unittest import mock
+    import mcp_server.tools.artifact.exec_staging as staging
+
+    _reset()
+    active = _new_turn("session-A")
+    other = _new_turn("session-B")     # LLM 이 남의 것을 넣어도 무시돼야 한다
+
+    calls = []
+
+    def _spy(*, reference_id, data_refs=None):
+        calls.append(reference_id)
+        return {"artifacts": [], "truncated": False, "reason": "테스트"}
+
+    with mock.patch.object(staging, "stage_current_turn", _spy):
+        got = PLUGIN.on_pre_tool_call(
+            "execute_code", {"code": "print(1)", "reference_id": other},
+            session_id="session-A", tool_call_id="call_1")
+
+    assert got is None, f"스테이징 후에도 통과시켜야 한다: {got!r}"
+    assert calls == [active], f"활성 reference_id 로 스테이징하지 않았다: {calls}"
+
+
+def test_execute_code_survives_staging_failure():
+    """스테이징이 터져도 execute_code 는 돌아야 한다 — 편의 기능이 실행을 막으면 안 된다."""
+    from unittest import mock
+    import mcp_server.tools.artifact.exec_staging as staging
+
+    _reset()
+    _new_turn("session-A")
+    with mock.patch.object(staging, "stage_current_turn",
+                           side_effect=RuntimeError("boom")):
+        got = PLUGIN.on_pre_tool_call("execute_code", {"code": "print(1)"},
+                                      session_id="session-A", tool_call_id="c1")
+    assert got is None, f"스테이징 실패가 execute_code 를 막았다: {got!r}"
+
+
 # ── 알려진 한계(고장이 아니라 '문서화') ────────────────────────────────────────
 
 def test_without_session_id_nothing_is_enforced():
