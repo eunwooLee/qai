@@ -24,6 +24,17 @@ import sys
 import tempfile
 from pathlib import Path
 
+# 콘솔이 한글을 못 쓰는 환경(LANG 없는 컨테이너 등)에서 결과 출력 때문에
+# 테스트가 죽지 않도록 먼저 안전하게 만든다 — 실패 여부는 종료코드로 남는다.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        try:
+            _stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PATCHER = REPO_ROOT / "patches" / "apply_sandbox_toolgate.py"
 
@@ -164,6 +175,7 @@ class _FakeHermes:
         return subprocess.run(
             [sys.executable, str(PATCHER), *args],
             cwd=str(self.tmp), capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
             env={**_env(), "PYTHONPATH": str(self.tmp)},
         )
 
@@ -176,7 +188,12 @@ class _FakeHermes:
 
 def _env() -> dict:
     import os
-    return {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    # 패처는 stdout/stderr 를 UTF-8 로 맞춰 쓴다. 부모가 로케일(Windows=cp949)로
+    # 읽으면 한글 출력에서 UnicodeDecodeError 가 나고 stdout 이 None 이 된다.
+    # 양쪽을 UTF-8 로 못 박아 플랫폼에 관계없이 같은 바이트를 주고받게 한다.
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 
 # ── 적용 ────────────────────────────────────────────────────────────────────
@@ -244,6 +261,7 @@ def test_patched_module_grants_nothing():
         )
         out = subprocess.run([sys.executable, "-c", probe], cwd=str(env.tmp),
                              capture_output=True, text=True,
+                             encoding="utf-8", errors="replace",
                              env={**_env(), "PYTHONPATH": str(env.tmp)})
         assert out.returncode == 0, out.stderr
         assert out.stdout.strip() == "[] [] '' []", out.stdout

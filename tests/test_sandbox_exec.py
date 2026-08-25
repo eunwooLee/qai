@@ -24,11 +24,33 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+# 콘솔이 한글을 못 쓰는 환경(LANG 없는 컨테이너 등)에서 결과 출력 때문에
+# 테스트가 죽지 않도록 먼저 안전하게 만든다 — 실패 여부는 종료코드로 남는다.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        try:
+            _stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from qai_utils import exec_handoff, sandbox_exec as sx  # noqa: E402
+
+# ⚠️ 여기서 확인하는 이유: 설치본(site-packages)이 남아 있으면 새 테스트 파일이
+#    낡은 모듈을 시험하게 된다. 그러면 "고쳤는데 왜 계속 터지지" 로 시간을 버린다.
+#    실제로 Windows 에서 os.geteuid AttributeError 가 그렇게 보였다.
+_LOADED_FROM = Path(sx.__file__).resolve()
+if REPO_ROOT not in _LOADED_FROM.parents:
+    raise SystemExit(
+        f"이 테스트는 레포의 qai_utils 를 시험해야 합니다.\n"
+        f"  기대: {REPO_ROOT / 'qai_utils' / 'sandbox_exec.py'}\n"
+        f"  실제: {_LOADED_FROM}\n"
+        f"설치본이 잡히고 있습니다 — `pip uninstall qai` 하거나 그 사본을 지우세요.")
 
 HAVE_BWRAP = sx.availability()[0]
 
@@ -69,8 +91,10 @@ def _cleanup(*paths: Path) -> None:
 # ── argv·정책 (bwrap 없어도 돈다) ──────────────────────────────────────────────
 
 def test_policy_reads_the_env():
+    # ⚠️ 값은 ASCII 로 둔다. LANG 이 없는 컨테이너에서는 os.environ 이 ascii 로
+    #    인코딩해 한글 값을 넣는 것 자체가 터진다 — 제품이 아니라 테스트가 죽는다.
     for value, expected in (("", "auto"), ("require", "require"), ("OFF", "off"),
-                            ("이상한값", "auto")):
+                            ("nonsense", "auto")):
         with mock.patch.dict(os.environ, {sx.POLICY_ENV: value}):
             assert sx.policy() == expected, value
 
@@ -253,6 +277,7 @@ def test_isolated_run_without_staging_still_works():
 
 
 def main() -> int:
+    print(f"  모듈:  {_LOADED_FROM}")
     print(f"  bwrap: {'있음' if HAVE_BWRAP else '없음 — 실행 검증은 건너뜁니다'}")
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

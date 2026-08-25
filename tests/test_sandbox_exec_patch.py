@@ -23,6 +23,17 @@ import sys
 import tempfile
 from pathlib import Path
 
+# 콘솔이 한글을 못 쓰는 환경(LANG 없는 컨테이너 등)에서 결과 출력 때문에
+# 테스트가 죽지 않도록 먼저 안전하게 만든다 — 실패 여부는 종료코드로 남는다.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        try:
+            _stream.reconfigure(errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PATCHER = REPO_ROOT / "patches" / "apply_sandbox_exec.py"
 
@@ -103,8 +114,10 @@ class _FakeHermes:
         env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
         # 레포도 함께 올린다 — 패치된 코드가 qai_utils 를 import 한다.
         env["PYTHONPATH"] = f"{self.tmp}{_os.pathsep}{REPO_ROOT}"
+        env["PYTHONIOENCODING"] = "utf-8"
         return subprocess.run([sys.executable, str(PATCHER), *args],
-                              cwd=str(self.tmp), capture_output=True, text=True, env=env)
+                              cwd=str(self.tmp), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", env=env)
 
     def source(self) -> str:
         return self.target.read_text(encoding="utf-8")
@@ -132,9 +145,11 @@ def _exec_probe(env: _FakeHermes, extra_env: dict | None = None) -> str:
     )
     run_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
     run_env["PYTHONPATH"] = f"{env.tmp}{_os.pathsep}{REPO_ROOT}"
+    run_env["PYTHONIOENCODING"] = "utf-8"
     run_env.update(extra_env or {})
     out = subprocess.run([sys.executable, "-c", probe], cwd=str(env.tmp),
-                         capture_output=True, text=True, env=run_env)
+                         capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", env=run_env)
     if out.returncode != 0:
         raise AssertionError(f"패치된 모듈 실행 실패:\n{out.stderr[-900:]}")
     return out.stdout.strip().splitlines()[-1]
@@ -211,6 +226,7 @@ def test_baked_repo_path_works_without_pythonpath():
         env.run()
         probe_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
         probe_env["PYTHONPATH"] = str(env.tmp)          # 레포를 뺀다
+        probe_env["PYTHONIOENCODING"] = "utf-8"
         probe_env["QAI_SANDBOX_EXEC"] = "auto"
         out = subprocess.run(
             [sys.executable, "-c",
@@ -220,7 +236,8 @@ def test_baked_repo_path_works_without_pythonpath():
              "import tools.code_execution_tool as m\n"
              "m.execute_code_local('x', task_id='t', tmpdir='/tmp/hs')\n"
              "print(json.dumps(seen))\n"],
-            cwd=str(env.tmp), capture_output=True, text=True, env=probe_env)
+            cwd=str(env.tmp), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=probe_env)
         assert out.returncode == 0, out.stderr[-600:]
         seen = json.loads(out.stdout.strip().splitlines()[-1])
         assert "bwrap" in seen["argv"], f"레포를 뺐더니 안 감싸졌다: {seen['argv'][:5]}"
@@ -246,6 +263,7 @@ def test_missing_repo_falls_back_to_unwrapped():
 
         probe_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
         probe_env["PYTHONPATH"] = str(env.tmp)
+        probe_env["PYTHONIOENCODING"] = "utf-8"
         out = subprocess.run(
             [sys.executable, "-c",
              "import subprocess, json\n"
@@ -254,7 +272,8 @@ def test_missing_repo_falls_back_to_unwrapped():
              "import tools.code_execution_tool as m\n"
              "m.execute_code_local('x', task_id='t', tmpdir='/tmp/hs')\n"
              "print(json.dumps(seen))\n"],
-            cwd=str(env.tmp), capture_output=True, text=True, env=probe_env)
+            cwd=str(env.tmp), capture_output=True, text=True,
+            encoding="utf-8", errors="replace", env=probe_env)
         assert out.returncode == 0, out.stderr[-600:]
         seen = json.loads(out.stdout.strip().splitlines()[-1])
         assert seen["argv"] == UNWRAPPED, seen["argv"]
