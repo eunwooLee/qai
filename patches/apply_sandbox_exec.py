@@ -65,6 +65,15 @@ MARKER = "[QAI 패치] 자식 프로세스를 bubblewrap 으로 감싼다"
 
 EXIT_OK, EXIT_NOT_APPLIED, EXIT_PATTERN, EXIT_VERIFY = 0, 1, 2, 3
 
+# ⚠️ 스크립트를 경로로 실행하면 sys.path[0] 은 **이 파일이 있는 patches/** 가 된다
+#    (cwd 가 아니다). 그래서 레포 루트의 qai_utils 를 못 찾아 --verify 가 이렇게 죽었다:
+#        ModuleNotFoundError: No module named 'qai_utils'
+#    게이트웨이 런타임은 레포 루트가 이미 sys.path 에 있어(플러그인이 mcp_server 를
+#    import 한다) 문제가 없었는데, 이 스크립트만 컨텍스트가 달랐던 것이다.
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 
 def _locate() -> Path:
     """설치된 Hermes 의 tools/code_execution_tool.py 를 찾는다."""
@@ -99,6 +108,11 @@ _BODY = """{i}# """ + MARKER + """
 {i}# 이 파일은 Hermes 업그레이드로 덮어써지지만 레포 코드는 남는다).
 {i}_qai_argv = [_child_python, _script_path]
 {i}try:
+{i}    # 레포 경로를 패치 시점에 박아 넣는다 — 게이트웨이의 sys.path 에 기대지
+{i}    # 않는다. 레포를 옮기면 이 경로가 낡는데, 패처가 기동 때마다 도니 다시 맞는다.
+{i}    import sys as _qai_sys
+{i}    if {repo!r} not in _qai_sys.path:
+{i}        _qai_sys.path.insert(0, {repo!r})
 {i}    from qai_utils.sandbox_exec import wrap as _qai_sandbox_wrap
 {i}except ImportError:
 {i}    # QAI 레포가 sys.path 에 없는 배포 — 격리 없이 그대로 실행한다.
@@ -131,6 +145,13 @@ def _verify_runtime() -> int:
         print("❌ Popen 이 감싼 argv 를 쓰고 있지 않습니다.")
         return EXIT_VERIFY
     print("   ✓ Popen 이 감싼 argv 를 사용")
+
+    # 박아 넣은 레포 경로가 지금 위치와 같은지 — 레포를 옮기면 낡는다.
+    if repr(str(REPO_ROOT)) not in source:
+        print(f"❌ 패치에 박힌 레포 경로가 지금 위치와 다릅니다: {REPO_ROOT}")
+        print("   --revert 후 다시 적용하세요(레포를 옮겼다면 이 상태가 됩니다).")
+        return EXIT_VERIFY
+    print(f"   ✓ 레포 경로 일치: {REPO_ROOT}")
 
     try:
         from qai_utils import sandbox_exec
@@ -197,7 +218,7 @@ def main() -> int:
         return EXIT_PATTERN
 
     indent = matches[0].group("indent")
-    replacement = _BODY.replace("{i}", indent)
+    replacement = _BODY.replace("{i}", indent).replace("{repo!r}", repr(str(REPO_ROOT)))
 
     shutil.copy2(path, backup)
     print(f"   백업: {backup}")

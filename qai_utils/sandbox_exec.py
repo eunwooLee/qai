@@ -146,6 +146,14 @@ def _python_binds(child_python: str) -> tuple[list[str], list[str]]:
         seen.add(path)
         if any(path == root or path.startswith(root + "/") for root in _RO_ROOTS):
             continue                                   # 이미 _RO_ROOTS 로 덮인다
+        # ⚠️ 우리가 tmpfs 로 덮을 자리는 bind 해봐야 소용없다 — 나중에 오는
+        #    --tmpfs 가 가려서 그 모듈이 샌드박스 안에서 사라진다. 조용히 사라지면
+        #    ImportError 원인을 찾기 어려우니 아예 후보에서 뺀다.
+        if any(path == shadow or path.startswith(shadow + "/")
+               for shadow in ("/tmp", WORK_DIR, RUNNER_DIR, INPUT_DIR)):
+            warns.append(f"tmpfs 로 덮이는 자리라 bind 하지 않습니다: {path} "
+                         f"(이 경로의 모듈은 샌드박스 안에서 import 되지 않습니다)")
+            continue
         if path == qai_root or path.startswith(qai_root + "/"):
             warns.append(f"파이썬 경로가 QAI 소스 안에 있어 bind 를 생략했습니다: {path} "
                          f"(QAI 밖의 파이썬을 쓰세요)")

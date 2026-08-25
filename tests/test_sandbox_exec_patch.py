@@ -190,18 +190,57 @@ def test_off_policy_leaves_the_command_alone():
         env.cleanup()
 
 
-def test_missing_qai_repo_does_not_break_execution():
-    """QAI 레포가 sys.path 에 없는 배포에서도 execute_code 는 돌아야 한다.
+def test_baked_repo_path_works_without_pythonpath():
+    """레포 경로를 패치에 박아 넣으므로 PYTHONPATH 에 없어도 격리가 걸린다.
 
-    격리는 못 하지만, 임포트 실패로 코드 실행 자체가 죽으면 안 된다.
+    게이트웨이의 sys.path 가 배포마다 다른 것에 기대지 않는다 — 실제로 패처를
+    독립 실행했을 때 qai_utils 를 못 찾아 --verify 가 죽은 적이 있다.
+    """
+    import json
+    import os as _os
+    if not _bwrap_available():
+        print("       (bwrap 없음 — 감싸기 검증 건너뜀)")
+        return
+    env = _FakeHermes()
+    try:
+        env.run()
+        probe_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
+        probe_env["PYTHONPATH"] = str(env.tmp)          # 레포를 뺀다
+        probe_env["QAI_SANDBOX_EXEC"] = "auto"
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "import subprocess, json\n"
+             "seen={}\n"
+             "subprocess.Popen = lambda argv, **kw: seen.update(argv=list(argv)) or object()\n"
+             "import tools.code_execution_tool as m\n"
+             "m.execute_code_local('x', task_id='t', tmpdir='/tmp/hs')\n"
+             "print(json.dumps(seen))\n"],
+            cwd=str(env.tmp), capture_output=True, text=True, env=probe_env)
+        assert out.returncode == 0, out.stderr[-600:]
+        seen = json.loads(out.stdout.strip().splitlines()[-1])
+        assert "bwrap" in seen["argv"], f"레포를 뺐더니 안 감싸졌다: {seen['argv'][:5]}"
+    finally:
+        env.cleanup()
+
+
+def test_missing_repo_falls_back_to_unwrapped():
+    """박아 넣은 경로가 사라지면(레포 삭제·이동) 격리는 못 하되 실행은 되어야 한다.
+
+    임포트 실패로 execute_code 자체가 죽으면 안 된다 — 격리는 편의가 아니지만,
+    그것 때문에 기능이 통째로 멈추는 것도 답이 아니다. 대신 기동 시 --verify 가
+    경로 불일치를 잡아 배포에서 드러난다.
     """
     import json
     import os as _os
     env = _FakeHermes()
     try:
         env.run()
+        # 박힌 경로를 없는 곳으로 바꿔 "레포가 사라진" 상태를 만든다.
+        source = env.source().replace(repr(str(REPO_ROOT)), repr("/nonexistent/qai"))
+        env.target.write_text(source, encoding="utf-8")
+
         probe_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
-        probe_env["PYTHONPATH"] = str(env.tmp)        # 레포를 뺀다
+        probe_env["PYTHONPATH"] = str(env.tmp)
         out = subprocess.run(
             [sys.executable, "-c",
              "import subprocess, json\n"
@@ -214,6 +253,20 @@ def test_missing_qai_repo_does_not_break_execution():
         assert out.returncode == 0, out.stderr[-600:]
         seen = json.loads(out.stdout.strip().splitlines()[-1])
         assert seen["argv"] == ["PYTHON", "/tmp/hs/script.py"], seen["argv"]
+    finally:
+        env.cleanup()
+
+
+def test_verify_catches_a_moved_repo():
+    """레포를 옮기면 박힌 경로가 낡는다 — --verify 가 잡아야 한다."""
+    env = _FakeHermes()
+    try:
+        env.run()
+        source = env.source().replace(repr(str(REPO_ROOT)), repr("/moved/qai"))
+        env.target.write_text(source, encoding="utf-8")
+        result = env.run("--verify")
+        assert result.returncode == EXIT_VERIFY, f"rc={result.returncode}\n{result.stdout}"
+        assert "레포 경로가 지금 위치와 다릅니다" in result.stdout, result.stdout
     finally:
         env.cleanup()
 
