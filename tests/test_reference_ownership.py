@@ -81,6 +81,11 @@ def _call(tool_name: str, *, session_id: str | None, reference_id: str | None):
     return PLUGIN.on_pre_tool_call(tool_name, args, **kwargs)
 
 
+def _call_with_args(tool_name: str, *, session_id: str, args: dict):
+    return PLUGIN.on_pre_tool_call(tool_name, args, session_id=session_id,
+                                   tool_call_id="call_1", turn_id="turn_1")
+
+
 def _reset() -> None:
     with PLUGIN._lock:
         PLUGIN._active_reference_by_session.clear()
@@ -171,6 +176,64 @@ def test_sql_server_tool_is_covered():
     verdict = _call("mcp__qaisql__query_quality_data",
                     session_id="session-B", reference_id=ref_a)
     assert _blocked(verdict), f"SQL 서버 툴이 훅을 안 탔다: {verdict!r}"
+
+
+# ── execute_code 전용 분기(4a) ──────────────────────────────────────────────────
+
+def test_execute_code_is_never_blocked():
+    """execute_code 는 기록만 하고 **반드시 통과**시켜야 한다.
+
+    _is_qai_tool 에 끼워 넣으면 reference_id 파라미터가 없는 툴에 소유권 검증이
+    걸려 호출마다 차단된다 — d295e7d 로 고친 그 회귀가 그대로 재발한다.
+    reference_id 를 넣든 안 넣든, 심지어 **남의 것**을 넣어도 통과해야 한다
+    (execute_code 는 그 인자를 쓰지 않는다).
+    """
+    _reset()
+    ref_a = _new_turn("session-A")
+    _new_turn("session-B")
+
+    for supplied in (None, "", ref_a):
+        got = _call("execute_code", session_id="session-B", reference_id=supplied)
+        assert got is None, f"execute_code 가 차단됐다(reference_id={supplied!r}): {got!r}"
+
+
+def test_execute_code_is_detected_with_prefix():
+    """게이트웨이가 접두를 붙여 보내도 같은 분기를 타야 한다."""
+    _reset()
+    _new_turn("session-A")
+    for name in ("execute_code", "code_execution", "mcp__hermes__execute_code"):
+        assert PLUGIN._is_execute_code(name), name
+    for name in ("analyze_result", "mcp__qai__quality_lot_get_lot_info", "execute_code_helper"):
+        assert not PLUGIN._is_execute_code(name), name
+
+
+def test_execute_code_call_is_logged():
+    """진단이 읽을 수 있게 PRE_TOOL_EXEC_CODE 기록이 남아야 한다.
+
+    이 기록이 없으면 4c 의 스테이징 경로 키를 정할 근거가 없다.
+    코드 본문은 싣지 않고 길이만 남기는지도 함께 본다(사내 데이터 보호).
+    """
+    import json as _json
+    _reset()
+    ref = _new_turn("session-A")
+
+    # ⚠️ st_size(바이트)로 문자열을 슬라이스하면 안 된다 — 한글이 섞이면
+    #    바이트 ≠ 문자라 엉뚱한 데를 자른다. 전체를 읽고 마지막 기록을 본다.
+    secret = "print('사내 비밀 데이터')"
+    _call_with_args("execute_code", session_id="session-A", args={"code": secret})
+
+    log = Path(PLUGIN._log_dir()) / "qai-data-reference.log"
+    records = [_json.loads(line) for line in
+               log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    recs = [r for r in records if r.get("event") == "PRE_TOOL_EXEC_CODE"]
+    assert recs, f"PRE_TOOL_EXEC_CODE 기록이 없다(전체 {len(records)}건)"
+
+    rec = recs[-1]
+    assert rec["session_id"] == "session-A", rec
+    assert rec["active_reference_id"] == ref, rec
+    assert rec["code_len"] == len(secret), rec
+    assert "사내" not in _json.dumps(rec, ensure_ascii=False), "코드 본문이 로그에 실렸다"
+    assert rec["tool_call_id"] == "call_1", "tool_call_id 가 기록되지 않았다"
 
 
 # ── 알려진 한계(고장이 아니라 '문서화') ────────────────────────────────────────

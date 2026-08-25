@@ -317,12 +317,69 @@ def on_transform_tool_result(
     return "\n".join(lines)
 
 
+# execute_code 는 Hermes 플랫폼 툴이라 `mcp__qai__` 접두가 없다 — _is_qai_tool 에
+# 억지로 끼워 넣으면 안 된다. 그러면 reference_id 소유권 검증(이 훅의 본래 일)이
+# reference_id 파라미터도 없는 툴에 걸려 매번 차단된다 — d295e7d 로 고친 그 회귀다.
+# 전용 분기를 따로 둔다.
+_EXEC_TOOL_NAMES = ("execute_code", "code_execution")
+
+
+def _is_execute_code(tool_name: str) -> bool:
+    name = str(tool_name or "")
+    # 게이트웨이가 접두를 붙일 수도 있어(mcp__*__) 끝부분으로 판정한다.
+    return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
+
+
+def _log_execute_code_call(tool_name: str, args: dict, task_id: str,
+                           kwargs: dict[str, Any]) -> None:
+    """[4a 진단] execute_code 호출에 무엇이 실려 오는지만 기록한다.
+
+    아직 스테이징은 하지 않는다. 스테이징 디렉터리를 무엇으로 구분할지(=경로 키)를
+    정하려면 실제로 어떤 식별자가 오는지 봐야 하는데, 지금은 이 훅이
+    `_is_qai_tool()` 에서 걸러져 execute_code 가 로그에 아예 안 남는다.
+
+    특히 확인해야 하는 것:
+      · session_id    현재 활성 reference_id 를 찾는 열쇠(신뢰 경로)
+      · tool_call_id  한 턴에서 execute_code 가 여러 번(병렬로) 불릴 때 구분자.
+                      reference_id 만으로 디렉터리를 잡으면 서로 덮어쓴다.
+      · task_id       Hermes 쪽 실행 단위
+
+    ⚠️ 코드 본문(args["code"])은 사용자 데이터가 섞일 수 있어 싣지 않는다.
+       길이와 키 목록만 남긴다 — 여기서 알아야 하는 건 구조다.
+    """
+    session_id = str(kwargs.get("session_id") or "").strip()
+    active = ""
+    if session_id:
+        with _lock:
+            active = _active_reference_by_session.get(session_id, "")
+
+    code = args.get("code") if isinstance(args, dict) else None
+    _debug_log(
+        "PRE_TOOL_EXEC_CODE",
+        tool_name=tool_name,
+        session_id=session_id,
+        task_id=str(task_id or ""),
+        tool_call_id=str(kwargs.get("tool_call_id") or ""),
+        turn_id=str(kwargs.get("turn_id") or ""),
+        active_reference_id=active,
+        has_active_reference=bool(active),
+        arg_keys=sorted(args.keys()) if isinstance(args, dict) else None,
+        code_len=len(code) if isinstance(code, str) else None,
+        kwargs_keys=sorted(kwargs.keys()),
+    )
+
+
 def on_pre_tool_call(
     tool_name: str,
     args: dict,
     task_id: str = "",
     **kwargs: Any,
 ):
+    # [4a] execute_code 는 기록만 하고 통과시킨다(스테이징은 4c 에서).
+    if _is_execute_code(tool_name):
+        _log_execute_code_call(tool_name, args, task_id, kwargs)
+        return None
+
     del task_id
     if not _is_qai_tool(tool_name):
         return None
