@@ -35,6 +35,48 @@ ENV QAI_SANDBOX_EXEC=require
 `②` 의 세 패처는 실패하면 0 이 아닌 코드로 끝나므로, `RUN` 이 통째로 실패해
 **이미지 빌드가 멈춘다.** 그게 의도다 — 패치 없이 배포되는 것보다 낫다.
 
+⚠️ `&&` 를 겹쳐 쓰지 않도록 주의. 아래는 셸 문법 오류라 빌드가 깨진다:
+
+```dockerfile
+RUN pip install /project/hermes-agent && \
+    && python /project/patches/apply_mcp_parallel.py \
+```
+
+## CMD 도 바꾼다
+
+패치는 빌드 시점에 이미 적용됐지만, 기동 때 **확인**은 해야 한다 — 런타임에
+`pip install` 이 돌면(예: 사이드카·초기화 스크립트) site-packages 가 덮어써져
+패치가 조용히 사라진다. `start-gateway.sh` 가 그 확인과 bwrap 점검을 한다.
+
+```dockerfile
+CMD ["bash", "-c", "export HERMES_HOME=/project/.hermes; \
+export API_SERVER_KEY=\"${API_SERVER_KEY:-$HERMES_API_KEY}\"; \
+python -m uvicorn app_server:app --host 127.0.0.1 --port 8001 --loop asyncio --timeout-keep-alive 3600 & \
+python memory_controller.py & \
+( python scripts/wait_for_mcp.py || true; bash scripts/start-gateway.sh ) & \
+exec nginx -g 'daemon off;'"]
+```
+
+바뀌는 건 `hermes gateway run` → `bash scripts/start-gateway.sh` 한 곳뿐이다.
+
+읽기전용 파일시스템이어도 안전하다 — 패치가 이미 적용돼 있으면 패처는 "이미
+적용됐습니다" 만 찍고 **아무것도 쓰지 않는다.** 쓰기를 시도하는 건 패치가 사라진
+경우뿐이고, 그때는 기동을 멈추는 게 맞다.
+
+## 첫 배포는 auto 로, 확인 후 require 로
+
+`--unshare-user` 가 부르는 시스템콜이 k8s 보안 설정(securityContext/seccomp)에
+막혀 있으면 bwrap 을 설치해도 안 뜬다. 그 상태에서 `require` 면 **execute_code 가
+전부 거부된다.**
+
+```
+1) ENV QAI_SANDBOX_EXEC=auto   로 배포
+2) GET /api/diag/sandbox/full?scenarios=true  → 16개 항목 통과 확인
+3) ENV QAI_SANDBOX_EXEC=require 로 바꿔 재배포
+```
+
+`auto` 에서는 bwrap 이 안 되면 경고만 남기고 그대로 실행되므로 기능이 안 막힌다.
+
 ## k8s 에서 확인할 것
 
 `--unshare-user` 가 부르는 시스템콜이 막혀 있으면 bwrap 을 설치해도 소용없다.

@@ -16,6 +16,14 @@ set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export HERMES_HOME="${HERMES_HOME:-$REPO/.hermes}"
 export PYTHONUTF8=1
+# 이미지마다 python3 만 있기도 하고 python 만 있기도 하다(베이스가 python:3.x 면
+# 보통 둘 다 있지만, 없는 쪽을 부르면 패처가 통째로 실패해 fail-closed 로 기동이
+# 막힌다 — 그건 "격리 실패" 가 아니라 그냥 잘못 부른 것이다).
+if [ -z "${PYTHON:-}" ]; then
+    for candidate in python3 python; do
+        if command -v "$candidate" >/dev/null 2>&1; then PYTHON="$candidate"; break; fi
+    done
+fi
 PYTHON="${PYTHON:-python3}"
 
 echo "[start-gateway] REPO=$REPO"
