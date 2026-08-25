@@ -423,9 +423,23 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
         return
 
     try:
-        from mcp_server.tools.artifact.exec_staging import stage_current_turn
+        from mcp_server.tools.artifact.exec_staging import (
+            stage_current_turn, staging_dir_for)
 
         manifest = stage_current_turn(reference_id=active)
+
+        # 실행기(tools/code_execution_tool.py)는 reference_id 를 모른다 — task_id 만
+        # 안다. 어느 폴더를 /input 으로 bind 할지 알려면 여기서 넘겨줘야 한다.
+        # 훅과 실행기가 같은 프로세스(게이트웨이)라 프로세스 내 dict 로 충분하다.
+        try:
+            from qai_utils.exec_handoff import set_staging_dir
+            set_staging_dir(str(task_id or ""), str(staging_dir_for(active)))
+            record["handoff"] = True
+        except Exception as e:                                   # noqa: BLE001
+            # 넘기지 못하면 /input 없이 실행된다 — 코드는 돌되 데이터가 없다.
+            record["handoff"] = False
+            record["handoff_error"] = f"{type(e).__name__}: {e}"[:200]
+
         record["staged"] = True
         record["datasets"] = len(manifest.get("artifacts") or [])
         record["staged_bytes"] = manifest.get("bytes")

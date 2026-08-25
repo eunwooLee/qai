@@ -1,0 +1,314 @@
+"""apply_sandbox_exec 패처 — Popen 이 정말 감싼 argv 를 쓰는가.
+
+왜 fixture 를 만들어 시험하나
+───────────────────────────────────────────────────────────────────────────────
+대상은 site-packages 의 Hermes(tools/code_execution_tool.py)라 이 저장소에도 CI 에도
+없다. 안 시험하면 "패턴이 안 맞아 조용히 미적용" 을 사장님 PC 에서야 알게 되는데,
+이건 보안 통제라 그게 곧 격리 없이 도는 상태다.
+
+그래서 실측한 구조를 본뜬 fixture 를 임시 tools 패키지로 심어 패처를 돌리고,
+**패치된 코드를 실제로 실행해서** 감싼 argv 가 Popen 에 들어가는지 확인한다.
+문자열 검사만 하면 들여쓰기가 어긋나 SyntaxError 가 나도 통과한다.
+
+실행
+───────────────────────────────────────────────────────────────────────────────
+    python3 tests/test_sandbox_exec_patch.py
+"""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+PATCHER = REPO_ROOT / "patches" / "apply_sandbox_exec.py"
+
+EXIT_OK, EXIT_NOT_APPLIED, EXIT_PATTERN, EXIT_VERIFY = 0, 1, 2, 3
+
+# Hermes v0.20.4 의 Popen 블록을 실측대로 옮긴 것. 앞뒤에 다른 코드를 두어
+# 패처가 줄번호가 아니라 본문으로 찾는지도 함께 본다.
+FIXTURE = '''"""가짜 code_execution_tool — 패처 시험용."""
+
+import os
+import subprocess
+
+DEFAULT_TIMEOUT = 120
+
+
+def _get_execution_mode():
+    return "strict"
+
+
+def _resolve_child_python(mode):
+    return "PYTHON"
+
+
+def _resolve_child_cwd(mode, tmpdir, task_id=""):
+    return tmpdir
+
+
+def execute_code_local(code, task_id=None, enabled_tools=None, tmpdir="/tmp/hs",
+                       timeout=DEFAULT_TIMEOUT, child_env=None):
+    """로컬 실행 경로."""
+    child_env = dict(child_env or {})
+    child_env["TZ"] = "UTC"
+
+    # 실제 Hermes 는 이 Popen 이 중첩 블록 안에 있어 들여쓰기가 8칸이다.
+    if True:
+        _mode = _get_execution_mode()
+        _child_python = _resolve_child_python(_mode)
+        _child_cwd = _resolve_child_cwd(_mode, tmpdir, task_id=task_id or "")
+        _script_path = os.path.join(tmpdir, "script.py")
+
+        proc = subprocess.Popen(
+            [_child_python, _script_path],
+            cwd=_child_cwd,
+            env=child_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            start_new_session=True,
+            creationflags=0,
+        )
+        return proc
+'''
+
+
+# 같은 코드를 **4칸 들여쓰기**로 둔 변형. Hermes 가 블록 구조를 바꾸면 이렇게 된다.
+FIXTURE_FLAT = FIXTURE.replace(
+    "    # 실제 Hermes 는 이 Popen 이 중첩 블록 안에 있어 들여쓰기가 8칸이다.\n    if True:\n",
+    "",
+).replace("\n        ", "\n    ")
+
+
+class _FakeHermes:
+    def __init__(self, fixture: str = FIXTURE):
+        self.tmp = Path(tempfile.mkdtemp(prefix="qai-execpatch-"))
+        pkg = self.tmp / "tools"
+        pkg.mkdir()
+        (pkg / "__init__.py").write_text("", encoding="utf-8")
+        self.target = pkg / "code_execution_tool.py"
+        self.target.write_text(fixture, encoding="utf-8")
+
+    def run(self, *args: str) -> subprocess.CompletedProcess:
+        import os as _os
+        env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
+        # 레포도 함께 올린다 — 패치된 코드가 qai_utils 를 import 한다.
+        env["PYTHONPATH"] = f"{self.tmp}{_os.pathsep}{REPO_ROOT}"
+        return subprocess.run([sys.executable, str(PATCHER), *args],
+                              cwd=str(self.tmp), capture_output=True, text=True, env=env)
+
+    def source(self) -> str:
+        return self.target.read_text(encoding="utf-8")
+
+    def cleanup(self) -> None:
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def _exec_probe(env: _FakeHermes, extra_env: dict | None = None) -> str:
+    """패치된 모듈을 **실제로 실행**해 Popen 에 들어간 argv 를 찍는다."""
+    import os as _os
+
+    probe = (
+        "import subprocess, json\n"
+        "seen = {}\n"
+        "class FakeProc:\n"
+        "    pass\n"
+        "def fake_popen(argv, **kw):\n"
+        "    seen['argv'] = list(argv); seen['cwd'] = kw.get('cwd')\n"
+        "    return FakeProc()\n"
+        "subprocess.Popen = fake_popen\n"
+        "import tools.code_execution_tool as m\n"
+        "m.execute_code_local('x', task_id='t', tmpdir='/tmp/hs')\n"
+        "print(json.dumps(seen))\n"
+    )
+    run_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
+    run_env["PYTHONPATH"] = f"{env.tmp}{_os.pathsep}{REPO_ROOT}"
+    run_env.update(extra_env or {})
+    out = subprocess.run([sys.executable, "-c", probe], cwd=str(env.tmp),
+                         capture_output=True, text=True, env=run_env)
+    if out.returncode != 0:
+        raise AssertionError(f"패치된 모듈 실행 실패:\n{out.stderr[-900:]}")
+    return out.stdout.strip().splitlines()[-1]
+
+
+# ── 적용 ────────────────────────────────────────────────────────────────────
+
+def test_apply_succeeds():
+    env = _FakeHermes()
+    try:
+        result = env.run()
+        assert result.returncode == EXIT_OK, result.stdout + result.stderr
+        assert "_qai_argv," in env.source(), env.source()[-600:]
+    finally:
+        env.cleanup()
+
+
+def test_patched_module_still_compiles():
+    """들여쓰기가 어긋나면 여기서 걸린다 — 문자열 검사만으로는 못 잡는다."""
+    import ast
+    env = _FakeHermes()
+    try:
+        env.run()
+        ast.parse(env.source())
+    finally:
+        env.cleanup()
+
+
+def test_popen_receives_the_wrapped_argv():
+    """실제로 실행해서 Popen 이 감싼 argv 를 받는지 본다."""
+    import json
+    if not _bwrap_available():
+        print("       (bwrap 없음 — 감싸기 검증 건너뜀)")
+        return
+    env = _FakeHermes()
+    try:
+        env.run()
+        seen = json.loads(_exec_probe(env, {"QAI_SANDBOX_EXEC": "auto"}))
+        assert seen["argv"][0] != "PYTHON", f"감싸지지 않았다: {seen['argv'][:3]}"
+        assert "bwrap" in seen["argv"], seen["argv"][:12]
+        assert "--unshare-net" in seen["argv"], seen["argv"]
+        # 바깥 cwd 는 확실히 존재하는 곳이어야 한다(안쪽은 --chdir 이 정한다).
+        assert seen["cwd"] == "/", seen["cwd"]
+    finally:
+        env.cleanup()
+
+
+def test_off_policy_leaves_the_command_alone():
+    """QAI_SANDBOX_EXEC=off 면 원래 명령 그대로 — 임시 해제 경로."""
+    import json
+    env = _FakeHermes()
+    try:
+        env.run()
+        seen = json.loads(_exec_probe(env, {"QAI_SANDBOX_EXEC": "off"}))
+        assert seen["argv"] == ["PYTHON", "/tmp/hs/script.py"], seen["argv"]
+        assert seen["cwd"] == "/tmp/hs", seen["cwd"]
+    finally:
+        env.cleanup()
+
+
+def test_missing_qai_repo_does_not_break_execution():
+    """QAI 레포가 sys.path 에 없는 배포에서도 execute_code 는 돌아야 한다.
+
+    격리는 못 하지만, 임포트 실패로 코드 실행 자체가 죽으면 안 된다.
+    """
+    import json
+    import os as _os
+    env = _FakeHermes()
+    try:
+        env.run()
+        probe_env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
+        probe_env["PYTHONPATH"] = str(env.tmp)        # 레포를 뺀다
+        out = subprocess.run(
+            [sys.executable, "-c",
+             "import subprocess, json\n"
+             "seen={}\n"
+             "subprocess.Popen = lambda argv, **kw: seen.update(argv=list(argv)) or object()\n"
+             "import tools.code_execution_tool as m\n"
+             "m.execute_code_local('x', task_id='t', tmpdir='/tmp/hs')\n"
+             "print(json.dumps(seen))\n"],
+            cwd=str(env.tmp), capture_output=True, text=True, env=probe_env)
+        assert out.returncode == 0, out.stderr[-600:]
+        seen = json.loads(out.stdout.strip().splitlines()[-1])
+        assert seen["argv"] == ["PYTHON", "/tmp/hs/script.py"], seen["argv"]
+    finally:
+        env.cleanup()
+
+
+# ── 멱등·되돌리기·실패 ────────────────────────────────────────────────────────
+
+def test_apply_is_idempotent():
+    env = _FakeHermes()
+    try:
+        env.run()
+        once = env.source()
+        again = env.run()
+        assert again.returncode == EXIT_OK and "이미 적용" in again.stdout, again.stdout
+        assert env.source() == once
+    finally:
+        env.cleanup()
+
+
+def test_revert_restores_the_original():
+    env = _FakeHermes()
+    try:
+        before = env.source()
+        env.run()
+        assert env.source() != before
+        assert env.run("--revert").returncode == EXIT_OK
+        assert env.source() == before
+    finally:
+        env.cleanup()
+
+
+def test_unknown_layout_fails_loudly():
+    """패턴이 안 맞으면 조용히 넘어가지 않는다 — start-gateway 가 기동을 멈춘다."""
+    broken = FIXTURE.replace("[_child_python, _script_path],", "[_child_python, _other],")
+    env = _FakeHermes(broken)
+    try:
+        before = env.source()
+        result = env.run()
+        assert result.returncode == EXIT_PATTERN, f"rc={result.returncode}\n{result.stdout}"
+        assert env.source() == before, "패턴이 안 맞는데 파일을 건드렸다"
+    finally:
+        env.cleanup()
+
+
+def test_pattern_survives_a_different_indent():
+    """들여쓰기가 바뀌어도 붙어야 한다.
+
+    이 Popen 은 중첩 블록 안이라 지금 8칸인데, Hermes 가 블록 구조를 바꾸면
+    칸수가 달라진다. 그때 "패턴 없음" 으로 실패하면 보안 패치가 안 걸린 채
+    배포가 막힌다 — 들여쓰기를 고정하지 않는 이유다.
+    """
+    import ast
+    ast.parse(FIXTURE_FLAT)          # 변형 자체가 성한지 먼저 본다
+    env = _FakeHermes(FIXTURE_FLAT)
+    try:
+        result = env.run()
+        assert result.returncode == EXIT_OK, result.stdout
+        ast.parse(env.source())      # 감싼 뒤에도 문법이 성해야 한다
+        assert "_qai_argv," in env.source()
+    finally:
+        env.cleanup()
+
+
+def test_backup_name_differs_from_toolgate():
+    """대상 파일이 toolgate 패치와 같다 — 백업이 서로 덮어쓰면 revert 가 망가진다."""
+    source = PATCHER.read_text(encoding="utf-8")
+    assert ".py.sandboxexec.orig" in source, "백업 이름이 toolgate 와 겹친다"
+
+
+def _bwrap_available() -> bool:
+    if str(REPO_ROOT) not in sys.path:
+        sys.path.insert(0, str(REPO_ROOT))
+    from qai_utils import sandbox_exec
+    return sandbox_exec.availability()[0]
+
+
+def main() -> int:
+    if not PATCHER.is_file():
+        print(f"  ERROR 패처가 없습니다: {PATCHER}")
+        return 1
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:
+            failed += 1
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

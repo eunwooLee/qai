@@ -131,6 +131,7 @@ def test_gateway_fails_closed_on_toolgate_failure():
     path = REPO_ROOT / "scripts" / "start-gateway.ps1"
     text = _body(path)
     assert "apply_sandbox_toolgate.py" in text, "툴게이트 패처 호출이 없다"
+    assert "apply_sandbox_exec.py" in text, "bwrap 패처 호출이 없다"
     assert "exit 1" in text, (
         "패치 실패 시 exit 1 이 없다 — 격리 없이 기동될 수 있다")
     assert "QAI_ALLOW_UNSANDBOXED_EXEC" in text, (
