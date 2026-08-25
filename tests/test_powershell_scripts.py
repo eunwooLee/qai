@@ -151,7 +151,10 @@ def test_linux_launcher_mirrors_the_windows_one():
     for needed in ("apply_sandbox_toolgate.py", "apply_sandbox_exec.py",
                    "QAI_ALLOW_UNSANDBOXED_EXEC", "exit 1", "QAI_SANDBOX_EXEC"):
         assert needed in text, f"start-gateway.sh 에 {needed!r} 가 없다"
-    assert os.access(sh, os.X_OK), "실행 권한이 없다(chmod +x)"
+    # Windows 에는 실행 비트가 없어 os.access(X_OK) 가 항상 참이다 — 그쪽에서는
+    # 이 검사가 무의미하므로 아예 건너뛴다(통과했다고 착각하지 않게).
+    if os.name == "posix":
+        assert os.access(sh, os.X_OK), "실행 권한이 없다(chmod +x)"
 
 
 def test_deploy_notes_cover_the_image_build():

@@ -230,7 +230,9 @@ def build_argv(*, child_python: str, script_path: str, runner_dir: str,
     막힌다(실측: forked 0 of 200).
     """
     binds, warns = _python_binds(child_python)
-    drop = os.geteuid() == 0        # 이미 비특권이면 setuid 자체가 불가
+    # os.geteuid 는 Windows 에 없다. 거기서는 argv 를 만들 일이 없지만(availability 가
+    # 먼저 막는다) 검토·테스트용으로 부를 수 있어야 하므로 크래시하지 않게 둔다.
+    drop = getattr(os, "geteuid", lambda: -1)() == 0   # 이미 비특권이면 setuid 자체가 불가
 
     # ⚠️ uid 를 떨어뜨리면 그 uid 로 bind 경로를 **지나갈 수 있어야** 한다.
     #    실측: site-packages 가 /root/.local/... 에 있으면 nobody 는 /root(0700)에서
@@ -295,7 +297,9 @@ def build_argv(*, child_python: str, script_path: str, runner_dir: str,
     #    쳐다보지 않는다. 실측에서 pandas 는 뜨는데 그 의존성 dateutil 이 user site 에
     #    있어 ImportError 가 났다 — bind 는 돼 있었는데 sys.path 에 없던 것이다.
     #    RUNNER_DIR 이 앞이라 script.py 가 hermes_tools 를 먼저 찾는다.
-    child_env["PYTHONPATH"] = os.pathsep.join([RUNNER_DIR, *binds])
+    # ⚠️ 구분자는 os.pathsep 이 아니라 ':' 다. 샌드박스 **안**은 항상 리눅스이므로,
+    #    Windows 에서 argv 를 만들면(테스트·검토) ';' 가 들어가 잘못된다.
+    child_env["PYTHONPATH"] = ":".join([RUNNER_DIR, *binds])
     child_env["PYTHONDONTWRITEBYTECODE"] = "1"  # /runner 는 읽기전용이라 .pyc 를 못 쓴다
     if staging_dir:
         child_env["QAI_INPUT_DIR"] = INPUT_DIR
@@ -331,7 +335,7 @@ def wrap(argv: list[str], cwd: str | None, env: dict, *,
     staging_dir = pop_staging_dir(task_id)
 
     # uid 를 떨어뜨리는 경우에만 필요하다 — 그대로 root 로 돌면 원래 읽힌다.
-    if os.geteuid() == 0:
+    if getattr(os, "geteuid", lambda: -1)() == 0:
         _open_for_sandbox_uid(tmpdir)
         if staging_dir and os.path.isdir(staging_dir):
             _open_for_sandbox_uid(staging_dir)

@@ -61,6 +61,20 @@ import shutil
 import sys
 from pathlib import Path
 
+# ⚠️ Windows 콘솔은 기본이 cp949 라 ✓ · — 같은 문자를 못 써서 **패처가 죽는다**:
+#        UnicodeEncodeError: 'cp949' codec can't encode character '\u2713'
+#    start-gateway.ps1 은 PYTHONUTF8=1 을 켜서 넘어갔지만, 직접 실행하면 터진다.
+#    출력이 본 기능을 죽이면 안 되므로 인코딩을 먼저 안전하게 만든다.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        try:
+            _stream.reconfigure(errors="replace")   # 인코딩은 그대로, 못 쓰는 글자만 대체
+        except Exception:
+            pass
+
+
 MARKER = "[QAI 패치] 자식 프로세스를 bubblewrap 으로 감싼다"
 
 EXIT_OK, EXIT_NOT_APPLIED, EXIT_PATTERN, EXIT_VERIFY = 0, 1, 2, 3

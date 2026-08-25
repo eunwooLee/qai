@@ -124,7 +124,7 @@ def test_argv_has_the_load_bearing_flags():
 
 def test_setpriv_comes_before_prlimit():
     """순서가 뒤집히면 fork 가 0개부터 막힌다(실측: forked 0 of 200)."""
-    with mock.patch.object(os, "geteuid", lambda: 0), \
+    with mock.patch.object(os, "geteuid", lambda: 0, create=True), \
          mock.patch.object(sx, "_traversable_by_others", lambda p: True), \
          mock.patch.dict(os.environ, {"QAI_SANDBOX_DROP_PRIVS": "1"}):
         argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
@@ -140,7 +140,7 @@ def test_unreachable_python_path_skips_privilege_drop():
     bwrap 이 아예 못 뜬다. 그러면 코드 실행 자체가 불가능하므로, 나머지 격리를
     살리는 쪽을 택하되 조용히 넘어가지는 않는다.
     """
-    with mock.patch.object(os, "geteuid", lambda: 0), \
+    with mock.patch.object(os, "geteuid", lambda: 0, create=True), \
          mock.patch.object(sx, "_traversable_by_others", lambda p: False), \
          mock.patch.object(sx, "_python_binds", lambda p: (["/root/.local/x"], [])):
         argv, warns = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
@@ -159,7 +159,7 @@ def test_bound_paths_are_on_pythonpath():
     argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
                             runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
     entry = next(a for a in argv if a.startswith("PYTHONPATH="))
-    listed = entry.split("=", 1)[1].split(os.pathsep)
+    listed = entry.split("=", 1)[1].split(":")   # 샌드박스 안은 항상 리눅스
     assert listed[0] == sx.RUNNER_DIR, listed
     for path in binds:
         assert path in listed, f"{path} 가 PYTHONPATH 에 없다: {listed}"

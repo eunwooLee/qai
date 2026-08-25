@@ -28,6 +28,11 @@ PATCHER = REPO_ROOT / "patches" / "apply_sandbox_exec.py"
 
 EXIT_OK, EXIT_NOT_APPLIED, EXIT_PATTERN, EXIT_VERIFY = 0, 1, 2, 3
 
+# fixture 가 os.path.join(tmpdir, "script.py") 를 쓰므로 구분자가 OS 마다 다르다.
+# 기대값을 "/tmp/hs/script.py" 로 못 박으면 Windows 에서만 실패한다 — 제품 버그가
+# 아니라 테스트 이식성 문제라, 같은 방식으로 만들어 비교한다.
+UNWRAPPED = ["PYTHON", __import__("os").path.join("/tmp/hs", "script.py")]
+
 # Hermes v0.20.4 의 Popen 블록을 실측대로 옮긴 것. 앞뒤에 다른 코드를 두어
 # 패처가 줄번호가 아니라 본문으로 찾는지도 함께 본다.
 FIXTURE = '''"""가짜 code_execution_tool — 패처 시험용."""
@@ -184,7 +189,7 @@ def test_off_policy_leaves_the_command_alone():
     try:
         env.run()
         seen = json.loads(_exec_probe(env, {"QAI_SANDBOX_EXEC": "off"}))
-        assert seen["argv"] == ["PYTHON", "/tmp/hs/script.py"], seen["argv"]
+        assert seen["argv"] == UNWRAPPED, seen["argv"]
         assert seen["cwd"] == "/tmp/hs", seen["cwd"]
     finally:
         env.cleanup()
@@ -252,7 +257,7 @@ def test_missing_repo_falls_back_to_unwrapped():
             cwd=str(env.tmp), capture_output=True, text=True, env=probe_env)
         assert out.returncode == 0, out.stderr[-600:]
         seen = json.loads(out.stdout.strip().splitlines()[-1])
-        assert seen["argv"] == ["PYTHON", "/tmp/hs/script.py"], seen["argv"]
+        assert seen["argv"] == UNWRAPPED, seen["argv"]
     finally:
         env.cleanup()
 
