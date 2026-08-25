@@ -166,6 +166,37 @@ def test_deploy_notes_cover_the_image_build():
         assert needed in text, f"DEPLOY.md 에 {needed!r} 안내가 없다"
 
 
+def test_deploy_notes_point_at_the_http_check():
+    """서버에 셸이 없다 — 확인 경로가 HTTP 뿐이라 문서가 그걸 가리켜야 한다."""
+    text = (REPO_ROOT / "patches" / "DEPLOY.md").read_text(encoding="utf-8")
+    for needed in ("/api/diag/patches", "gateway-blocked", "QAI_SANDBOX_EXEC=auto"):
+        assert needed in text, f"DEPLOY.md 에 {needed!r} 안내가 없다"
+
+
+def test_gateway_reports_why_it_refused_to_start():
+    """fail-closed 로 멈추면 셸 없는 서버에서는 증상이 '챗이 무응답' 하나뿐이다.
+
+    그래서 이유를 app_server 로 보낸다. 보내는 것 자체가 기동을 막으면 안 되므로
+    (서버가 아직 안 떴을 수 있다) 실패해도 0 으로 끝나야 한다 — 그걸 실측한다.
+    """
+    text = (REPO_ROOT / "scripts" / "start-gateway.sh").read_text(encoding="utf-8")
+    assert "notify()" in text, "기동 결과를 알리는 함수가 없다"
+    for event in ("gateway-blocked", "gateway-starting"):
+        assert event in text, f"start-gateway.sh 가 {event!r} 를 안 보낸다"
+
+    if os.name != "posix":
+        return                       # bash 가 없는 곳에서는 실행 검증을 건너뛴다
+
+    import subprocess
+    # notify 정의만 떼어내 **서버가 없는 상태로** 부른다. 여기서 0 이 아니면
+    # `set -uo pipefail` 아래에서 기동이 진단 때문에 죽는다.
+    body = text.split("notify() {", 1)[1].split("\n}\n", 1)[0]
+    script = f'PYTHON={sys.executable}\nnotify() {{\n{body}\n}}\nnotify "e" "d"\n'
+    out = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    assert out.returncode == 0, f"서버가 없을 때 notify 가 실패했다:\n{out.stderr[-400:]}"
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -30,6 +30,24 @@ echo "[start-gateway] REPO=$REPO"
 echo "[start-gateway] HERMES_HOME=$HERMES_HOME"
 cd "$REPO"
 
+# ── 기동 결과를 app_server 로 흘린다 ─────────────────────────────────────────
+# 운영·개발 서버는 배포만 가능하다(셸 없음). 여기서 fail-closed 로 멈추면 증상은
+# "챗이 대답을 안 함" 하나뿐이고, 게이트웨이 로그는 볼 수 없다. 그래서 이유를
+# app_server 로 보내 둔다 — 그쪽 stdout 에 찍히고 GET /api/diag/reference 의
+# plugin_pings 에도 남아서, 셸 없이 브라우저만으로 원인을 볼 수 있다.
+# curl 이 없는 이미지가 있어 파이썬으로 보낸다. 실패해도 무시한다(진단이 본
+# 기능을 막으면 안 된다).
+notify() {
+    "$PYTHON" - "$1" "$2" <<'PY' 2>/dev/null || true
+import json, sys, urllib.request
+body = json.dumps({"event": sys.argv[1], "detail": sys.argv[2],
+                   "source": "start-gateway.sh"}).encode()
+req = urllib.request.Request("http://127.0.0.1:8001/api/diag/plugin-ping",
+                             data=body, headers={"Content-Type": "application/json"})
+urllib.request.urlopen(req, timeout=3).read()
+PY
+}
+
 # ── MCP 병렬 패치 — 실패해도 띄운다 ──────────────────────────────────────────
 # 안 걸려도 느려질 뿐 동작에는 지장이 없다. 자세한 내용: patches/apply_mcp_parallel.py
 "$PYTHON" "$REPO/patches/apply_mcp_parallel.py" || {
@@ -62,7 +80,9 @@ if [ "$gate_ok" -ne 1 ]; then
 MSG
     if [ "${QAI_ALLOW_UNSANDBOXED_EXEC:-}" = "1" ]; then
         echo "[start-gateway] ⚠️ QAI_ALLOW_UNSANDBOXED_EXEC=1 — 격리 없이 강행합니다." >&2
+        notify "gateway-unsandboxed" "패치 실패했지만 QAI_ALLOW_UNSANDBOXED_EXEC=1 로 강행"
     else
+        notify "gateway-blocked" "샌드박스 격리 패치 적용 실패 — GET /api/diag/patches 참고"
         exit 1
     fi
 fi
@@ -77,8 +97,10 @@ if ! command -v bwrap >/dev/null 2>&1; then
     if [ "$QAI_SANDBOX_EXEC" = "require" ]; then
         echo "[start-gateway] ❌ require 인데 bwrap 이 없어 execute_code 가 전부 거부됩니다." >&2
         echo "   설치하거나 QAI_SANDBOX_EXEC=auto 로 두세요." >&2
+        notify "gateway-blocked" "QAI_SANDBOX_EXEC=require 인데 bwrap 이 없습니다 — 이미지에 bubblewrap 설치 필요"
         exit 1
     fi
 fi
 
+notify "gateway-starting" "패치 확인 완료 / QAI_SANDBOX_EXEC=$QAI_SANDBOX_EXEC"
 exec hermes gateway run

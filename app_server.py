@@ -480,6 +480,29 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
     return _diag_safe("sandbox/full", _run)
 
 
+@app.get("/api/diag/patches")
+def diag_patches() -> dict:
+    """Hermes 패치가 지금 이 컨테이너에 실제로 걸려 있는가 — 배포 후 합격 판정.
+
+    배포 경로가 git → CI/CD 뿐이라 Pod 안에서 `apply_*.py --verify` 를 손으로
+    못 돌린다. 그런데 이 패치들은 site-packages 를 고치는 것이라 pip 재설치·
+    이미지 재빌드·Hermes 업그레이드로 **조용히** 사라진다. 사라진 증상이
+    "코드 실행이 잘 됨" 이라 눈으로는 안 보인다 — 격리 없이 잘 되는 것이다.
+
+    그래서 앱이 소스를 직접 읽어 확인한다. 게이트웨이와 같은 site-packages 를
+    보므로 여기서 읽은 결과가 곧 게이트웨이의 상태다. 부작용이 없고 빠르다
+    (Hermes 를 import 하지 않는다 — qai_utils/patch_probe.py 참고).
+
+    배포 직후 이거 하나만 보면 된다:  ok=true 면 격리가 걸린 것이고,
+    false 면 problems 에 무엇이 왜 잘못됐는지 한국어로 적혀 있다.
+    """
+    _diag_guard()
+    def _run():
+        from qai_utils.patch_probe import collect
+        return collect()
+    return _diag_safe("patches", _run)
+
+
 # 플러그인(게이트웨이 프로세스)이 보내는 생존 신호. 파일시스템이 갈려도 닿는
 # 유일한 경로라, "플러그인이 안 떴다" 와 "떴는데 파일이 안 보인다" 를 가른다.
 # 프로세스 메모리에만 둔다 — 재시작하면 비는 게 맞다(지금 살아 있는지가 궁금한 것).
@@ -502,9 +525,12 @@ async def diag_plugin_ping(request: Request) -> dict:
     del _PLUGIN_PINGS[:-50]          # 최근 50개만
     # 게이트웨이 로그는 안 보이고 app_server 로그만 보이는 환경이 있다. 플러그인이
     # 살아 있다는 사실이 **보이는 로그**에 남아야 진단이 된다.
+    # start-gateway.sh 도 여기로 기동 결과를 보낸다(셸이 없는 서버에서 게이트웨이가
+    # 왜 안 떴는지 알 수 있는 유일한 경로다). 그쪽은 detail 에 사유를 담으므로
+    # 그 필드가 로그에서 빠지면 안 된다 — 정작 중요한 한 줄이 그것이다.
     print(f"[plugin-ping] {body.get('event')} pid={body.get('pid')} "
           f"store={body.get('store')} registered={body.get('registered')} "
-          f"{body.get('store_error') or ''}".rstrip(), flush=True)
+          f"{body.get('detail') or ''} {body.get('store_error') or ''}".rstrip(), flush=True)
     return {"ok": True}
 
 
