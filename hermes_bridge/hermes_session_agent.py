@@ -62,17 +62,25 @@ def _headers() -> dict:
 # Hermes 툴 이름 → (material-symbol 아이콘, 한글 라벨).
 # MCP 툴은 게이트웨이가 mcp__qai__ 접두사를 붙여 보내므로 두 이름을 모두 매핑한다
 # (플러그인에 남아 있는 툴은 접두사 없이 온다).
+#
+# ⚠️ 키는 **등록명**(register 의 name=)과 글자 그대로 같아야 한다. 조회는
+#    _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE) 라 안 맞아도 안 터지고 그냥
+#    "Tool 실행 중" 으로 조용히 떨어진다 — 그래서 오래 안 들킨다. 실제로
+#    "get_lot_info" 로 적혀 있었는데 등록명은 quality_lot_get_lot_info 라
+#    LOT 조회 내내 라벨이 안 떴다. tests/test_tool_names.py 가 이걸 지킨다.
 _TOOL_STAGE = {
-    "query_quality_data":       ("database",             "데이터 조회 중"),
-    "analyze_result":           ("query_stats",          "결과 분석 중"),
-    "get_lot_info":             ("inventory_2",          "LOT 이력 조회 중"),
-    "cpk_ppk_calculation":      ("rule",                 "공정능력(Cpk/Ppk) 계산 중"),
-    "spc_grade_item":           ("tune",                 "SPC 등급 조회 중"),
-    "spc_integrated_setting":   ("tune",                 "SPC 설정 조회 중"),
-    "audit_alarm":              ("notifications_active", "알람 이력 조회 중"),
-    "search_quality_documents": ("auto_stories",         "문서 검색 중"),
-    "qai_calculator":           ("calculate",            "계산 중"),
-    "espec_process_flow_pro_id": ("account_tree",        "공정흐름도 조회 중"),
+    "query_quality_data":           ("database",             "데이터 조회 중"),
+    "analyze_result":               ("query_stats",          "결과 분석 중"),
+    "qai_find_sources":             ("search",               "이전 결과 찾는 중"),
+    "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
+    "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
+    "cpk_ppk_calculation":          ("rule",                 "공정능력(Cpk/Ppk) 계산 중"),
+    "spc_grade_item":               ("tune",                 "SPC 등급 조회 중"),
+    "spc_integrated_setting":       ("tune",                 "SPC 설정 조회 중"),
+    "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
+    "search_quality_documents":     ("auto_stories",         "문서 검색 중"),
+    "qai_calculator":               ("calculate",            "계산 중"),
+    "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
 }
 # MCP 서버가 둘이라 접두사도 둘이다(qai=가벼운 툴 /mcp, qaisql=SQL /mcp-sql).
 # 서버를 나눈 이유는 동시성 예산 분리다 — mcp_server/__init__.py 상단 참고.
