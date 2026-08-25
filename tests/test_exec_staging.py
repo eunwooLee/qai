@@ -128,6 +128,45 @@ def test_stages_every_row_not_just_the_sample():
         assert manifest["truncated"] is False, manifest
 
 
+def test_previous_turn_results_are_staged():
+    """턴이 갈려도 스테이징돼야 한다 — 운영에서 실제로 빈손이 났던 그 경우다.
+
+        턴 1 "LOT 조회해줘"       → 결과가 REF_1 아래 저장
+        턴 2 "UCL 넘은 것 찾아줘" → execute_code, reference_id=REF_2
+
+    scope='current' 였을 때는 REF_2 만 뒤져서 artifacts 가 늘 비었다. 조회와 실행이
+    같은 턴일 때만 동작했는데, 그건 오히려 드문 경우다(같은 응답에 넣으면 병렬로
+    돌아 저장 전에 스테이징된다).
+    """
+    with _Env() as env:
+        # 같은 세션의 다음 질문 — 이 턴 자체에는 결과가 없다.
+        next_ref = "sessA+REF_2"
+        (env.ref_root / f"{next_ref}_context.json").write_text(
+            json.dumps({"session_id": SESSION_A}), encoding="utf-8")
+        index = env.ref_root / "sessions" / f"{SESSION_A}.json"
+        payload = json.loads(index.read_text(encoding="utf-8"))
+        payload["references"].append(
+            {"reference_id": next_ref, "created_at": "2026-08-25T01:00:00",
+             "user_message": "UCL 넘은 것 찾아줘"})
+        index.write_text(json.dumps(payload), encoding="utf-8")
+
+        manifest = st.stage_current_turn(reference_id=next_ref)
+        assert manifest["artifacts"], f"지난 턴 결과가 안 올라갔다: {manifest}"
+        assert sorted(a["rows"] for a in manifest["artifacts"]) == [42, N_ROWS], manifest
+
+
+def test_manifest_labels_let_the_agent_choose():
+    """여러 질문의 표가 함께 올라가므로 어느 것인지 구분할 정보가 있어야 한다.
+
+    컬럼 목록만으로는 "LOT A 조회" 와 "LOT B 조회" 를 구분할 수 없다.
+    """
+    with _Env():
+        manifest = st.stage_current_turn(reference_id=REF_A)
+        for art in manifest["artifacts"]:
+            assert art.get("title"), f"제목이 없다: {art}"
+            assert art.get("tool_name"), f"어느 툴 결과인지 없다: {art}"
+
+
 def test_dtypes_survive_the_round_trip():
     """측정값은 숫자로, 0으로 시작하는 식별자는 문자열로."""
     import pandas as pd
@@ -204,19 +243,30 @@ def test_byte_cap_marks_truncated():
 # ── 데이터가 없을 때 ────────────────────────────────────────────────────────────
 
 def test_no_results_yet_leaves_a_reason():
-    """조회와 execute_code 를 같은 응답에서 부르면 결과가 아직 없다.
+    """세션에 결과가 하나도 없으면 사유를 남긴다.
 
-    죽이지 않고 사유를 남겨 LLM 이 다음 라운드에 다시 부르게 한다.
+    첫 질문부터 execute_code 를 부르거나, 조회와 실행을 같은 응답에 담아 병렬로
+    돌아 저장 전에 스테이징된 경우다. 죽이지 않고 사유를 남겨 LLM 이 다음 라운드에
+    다시 부르게 한다.
+
+    ⚠️ 같은 **세션**에 결과가 없어야 한다 — scope 가 session 이라 같은 세션의 지난
+       질문 결과는 올라온다(그게 이 기능의 요점이다).
     """
     with _Env():
-        empty = "sessA+REF_EMPTY"
-        (st.get_reference_root() / f"{empty}_context.json").write_text(
-            json.dumps({"session_id": SESSION_A}), encoding="utf-8")
-        manifest = st.stage_current_turn(reference_id=empty)
+        empty_session, empty_ref = "sessEMPTY", "sessEMPTY+REF_1"
+        root = st.get_reference_root()
+        (root / "sessions" / f"{empty_session}.json").write_text(
+            json.dumps({"references": [{"reference_id": empty_ref,
+                                        "created_at": "2026-08-25T00:00:00",
+                                        "user_message": "첫 질문"}]}), encoding="utf-8")
+        (root / f"{empty_ref}_context.json").write_text(
+            json.dumps({"session_id": empty_session}), encoding="utf-8")
+
+        manifest = st.stage_current_turn(reference_id=empty_ref)
         assert manifest["artifacts"] == [], manifest
         assert "아직 없습니다" in manifest.get("reason", ""), manifest
         # manifest 파일 자체는 있어야 한다 — 없으면 코드가 열다가 죽는다.
-        assert (st.staging_dir_for(empty) / "manifest.json").is_file()
+        assert (st.staging_dir_for(empty_ref) / "manifest.json").is_file()
 
 
 def test_failure_does_not_raise():

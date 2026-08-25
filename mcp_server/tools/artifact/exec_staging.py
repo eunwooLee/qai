@@ -169,22 +169,41 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
         cleanup_expired(now=started)
 
         refs = [str(x) for x in (data_refs or []) if str(x).strip()]
+        labels: dict[str, dict[str, str]] = {}
         if not refs:
-            # 현재 질문에서 나온 결과를 모은다. 지난 질문까지 자동으로 끌어오지는
-            # 않는다 — 필요하면 LLM 이 source_refs 로 명시해야 한다(scope 확대는
-            # 의도치 않은 데이터가 샌드박스에 들어가는 길이다).
-            found = find_source_refs_sync(reference_id=reference_id, scope="current",
+            # ⚠️ scope 는 'session' 이어야 한다 — 'current' 로는 거의 항상 빈손이다.
+            #    실제 사용은 턴이 갈린다:
+            #        턴 1 "LOT 조회해줘"       → 결과가 REF_1 아래 저장
+            #        턴 2 "UCL 넘은 것 찾아줘" → execute_code, reference_id=REF_2
+            #    scope='current' 면 REF_2 만 뒤지므로 턴 1 의 결과를 못 본다.
+            #    조회와 실행이 **같은 턴**일 때만 동작하는 셈인데, 그건 오히려 드물다
+            #    (같은 응답에 넣으면 병렬로 돌아 저장 전에 스테이징된다).
+            #
+            #    범위를 넓혀도 load_data_refs_sync 가 **같은 세션**만 읽으므로 남의
+            #    데이터는 들어올 수 없다. 늘어나는 건 "이 사용자의 이전 질문 결과"
+            #    뿐이고, 그건 MAX_DATASETS 로 묶는다(최근 것부터).
+            found = find_source_refs_sync(reference_id=reference_id, scope="session",
                                           limit=MAX_DATASETS * 4)
+            # ⚠️ 여기서 MAX_DATASETS 로 끊지 않는다 — 끊어 버리면 아래의
+            #    "후보가 상한보다 많았나" 검사가 영영 안 걸려서 **조용히** 잘린다.
+            #    후보를 다 모은 뒤에 자르고 표시한다.
             seen: set[str] = set()
-            for item in found:
+            for item in reversed(found):          # 최근 것부터
                 ref = str(item.get("data_ref", ""))
-                if ref and ref not in seen:
-                    seen.add(ref)
-                    refs.append(ref)
+                if not ref or ref in seen:
+                    continue
+                seen.add(ref)
+                refs.append(ref)
+                # 여러 개가 올라가므로 LLM 이 **어느 표인지** 골라야 한다.
+                labels[ref] = {
+                    "title": str(item.get("title", "")),
+                    "tool_name": str(item.get("tool_name", "")),
+                    "question": str(item.get("question", ""))[:200],
+                }
 
         if not refs:
             manifest["reason"] = (
-                "이 질문에서 만들어진 QAI 결과가 아직 없습니다. 데이터 조회 툴을 먼저 "
+                "이 세션에서 만들어진 QAI 결과가 아직 없습니다. 데이터 조회 툴을 먼저 "
                 "호출해 결과가 저장된 뒤 execute_code 를 다시 부르세요. "
                 "(같은 응답에서 조회와 실행을 함께 호출하면 병렬로 돌아 이 상태가 됩니다.)")
             _write_atomically(target, {}, manifest)
@@ -221,14 +240,19 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
 
             name = f"dataset_{index}.json"
             files[name] = body
-            manifest["artifacts"].append({
+            entry = {
                 "data_ref": ref,
                 "path": name,          # manifest 기준 상대 경로 — 5단계에서 /input 으로 바뀐다
                 "rows": int(len(frame)),
                 "total_rows": int(rows),
                 "clipped": bool(clipped),
                 "columns": [str(c) for c in frame.columns],
-            })
+            }
+            # 세션 범위라 여러 질문의 결과가 함께 올라간다 — LLM 이 **어느 표인지**
+            # 골라야 하므로 제목과 그때의 질문을 같이 싣는다. 컬럼 목록만으로는
+            # "LOT A 조회" 와 "LOT B 조회" 를 구분할 수 없다.
+            entry.update({k: v for k, v in (labels.get(ref) or {}).items() if v})
+            manifest["artifacts"].append(entry)
 
         manifest["bytes"] = total_bytes
         manifest["elapsed_ms"] = int((time.time() - started) * 1000)
