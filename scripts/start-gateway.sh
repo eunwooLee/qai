@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Hermes 게이트웨이 실행 (Linux) — start-gateway.ps1 의 짝.
+#
+# 왜 따로 있나
+# ─────────────────────────────────────────────────────────────────────────────
+# .ps1 은 Windows 전용이라 개발/운영(Linux)에서는 돌지 않는다. 그런데 Hermes 패치는
+# **기동할 때마다** 확인해야 한다 — pip 재설치·이미지 재빌드로 site-packages 가
+# 덮어써지면 패치가 조용히 사라지기 때문이다. 그래서 두 벌을 둔다.
+#
+# Dockerfile 에서 빌드 시점에 한 번 적용해도, 런타임에 다시 확인하는 편이 안전하다
+# (멱등이라 이미 돼 있으면 그냥 넘어간다).
+#
+# 사용:  ./scripts/start-gateway.sh
+set -uo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export HERMES_HOME="${HERMES_HOME:-$REPO/.hermes}"
+export PYTHONUTF8=1
+PYTHON="${PYTHON:-python3}"
+
+echo "[start-gateway] REPO=$REPO"
+echo "[start-gateway] HERMES_HOME=$HERMES_HOME"
+cd "$REPO"
+
+# ── MCP 병렬 패치 — 실패해도 띄운다 ──────────────────────────────────────────
+# 안 걸려도 느려질 뿐 동작에는 지장이 없다. 자세한 내용: patches/apply_mcp_parallel.py
+"$PYTHON" "$REPO/patches/apply_mcp_parallel.py" || {
+    echo "[start-gateway] ⚠️ MCP 병렬 패치 미적용 — 툴 호출이 서버당 1개씩 직렬 처리됩니다."
+}
+
+# ── 보안 패치 둘 — 실패하면 기동을 멈춘다 ────────────────────────────────────
+# 병렬 패치와 정책이 다르다. 안 걸리면 execute_code 가 격리 없이 도는데, 경고 한 줄은
+# 기동 로그에 묻혀 아무도 안 본다.
+#   apply_sandbox_toolgate.py  샌드박스가 부를 수 있는 Hermes 내부 툴을 0개로
+#   apply_sandbox_exec.py      자식 프로세스를 bubblewrap 으로 감싼다
+gate_ok=1
+for patch in apply_sandbox_toolgate apply_sandbox_exec; do
+    if ! "$PYTHON" "$REPO/patches/$patch.py"; then gate_ok=0; break; fi
+    if ! "$PYTHON" "$REPO/patches/$patch.py" --verify; then gate_ok=0; break; fi
+done
+
+if [ "$gate_ok" -ne 1 ]; then
+    cat >&2 <<'MSG'
+
+[start-gateway] ❌ 샌드박스 격리 패치를 적용하지 못했습니다.
+   이 상태로 띄우면 execute_code 안의 코드가 게이트웨이 권한으로
+   내부 Tool 을 부르거나 레포 파일을 읽을 수 있습니다(삭제·유출 가능).
+
+   해결 방법 중 하나를 고르세요:
+     1) Hermes 버전이 바뀌었으면 patches/ 아래 패처의 패턴을 갱신
+     2) .hermes/config.yaml 의 platform_toolsets 에서 code_execution 을 제거
+     3) 위험을 감수하고 이번만 강행:
+          QAI_ALLOW_UNSANDBOXED_EXEC=1 ./scripts/start-gateway.sh
+MSG
+    if [ "${QAI_ALLOW_UNSANDBOXED_EXEC:-}" = "1" ]; then
+        echo "[start-gateway] ⚠️ QAI_ALLOW_UNSANDBOXED_EXEC=1 — 격리 없이 강행합니다." >&2
+    else
+        exit 1
+    fi
+fi
+
+# ── 격리를 실제로 켤지 ───────────────────────────────────────────────────────
+# 패치가 걸린 것과 격리가 켜지는 것은 별개다. Linux 서버에는 bwrap 이 있어야 하고,
+# 없으면 require 로 두어 "격리 없이 조용히 도는" 상태를 막는다.
+export QAI_SANDBOX_EXEC="${QAI_SANDBOX_EXEC:-require}"
+echo "[start-gateway] QAI_SANDBOX_EXEC=$QAI_SANDBOX_EXEC"
+if ! command -v bwrap >/dev/null 2>&1; then
+    echo "[start-gateway] ⚠️ bwrap 이 없습니다 — apt-get install -y bubblewrap" >&2
+    if [ "$QAI_SANDBOX_EXEC" = "require" ]; then
+        echo "[start-gateway] ❌ require 인데 bwrap 이 없어 execute_code 가 전부 거부됩니다." >&2
+        echo "   설치하거나 QAI_SANDBOX_EXEC=auto 로 두세요." >&2
+        exit 1
+    fi
+fi
+
+exec hermes gateway run

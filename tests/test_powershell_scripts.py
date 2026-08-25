@@ -24,6 +24,7 @@ Windows PowerShell 5.1 은 **BOM 이 없는 .ps1 을 ANSI(한국어 로캘이면
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -136,6 +137,30 @@ def test_gateway_fails_closed_on_toolgate_failure():
         "패치 실패 시 exit 1 이 없다 — 격리 없이 기동될 수 있다")
     assert "QAI_ALLOW_UNSANDBOXED_EXEC" in text, (
         "강행 옵션이 없다 — 패턴이 깨졌을 때 우회 경로가 막힌다")
+
+
+def test_linux_launcher_mirrors_the_windows_one():
+    """.ps1 은 Windows 전용이라 개발/운영(Linux)에서는 돌지 않는다.
+
+    패처를 .ps1 에만 걸어두면 리눅스 배포에서는 **한 번도 실행되지 않는다** —
+    격리가 통째로 빠진 채 뜨는데 아무도 모른다. 두 벌이 같은 것을 하는지 지킨다.
+    """
+    sh = REPO_ROOT / "scripts" / "start-gateway.sh"
+    assert sh.is_file(), "리눅스용 기동 스크립트가 없다"
+    text = sh.read_text(encoding="utf-8")
+    for needed in ("apply_sandbox_toolgate.py", "apply_sandbox_exec.py",
+                   "QAI_ALLOW_UNSANDBOXED_EXEC", "exit 1", "QAI_SANDBOX_EXEC"):
+        assert needed in text, f"start-gateway.sh 에 {needed!r} 가 없다"
+    assert os.access(sh, os.X_OK), "실행 권한이 없다(chmod +x)"
+
+
+def test_deploy_notes_cover_the_image_build():
+    """이미지 빌드 쪽은 이 저장소에 Dockerfile 이 없어 문서로 남긴다."""
+    doc = REPO_ROOT / "patches" / "DEPLOY.md"
+    assert doc.is_file(), "patches/DEPLOY.md 가 없다"
+    text = doc.read_text(encoding="utf-8")
+    for needed in ("bubblewrap", "apply_sandbox_exec.py", "QAI_SANDBOX_EXEC=require"):
+        assert needed in text, f"DEPLOY.md 에 {needed!r} 안내가 없다"
 
 
 def main() -> int:
