@@ -74,8 +74,14 @@ _TOOL_STAGE = {
     "qai_find_sources":             ("search",               "이전 결과 찾는 중"),
     "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
     "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
-    "cpk_ppk_calculation":          ("rule",                 "공정능력(Cpk/Ppk) 계산 중"),
-    "spc_grade_item":               ("tune",                 "SPC 등급 조회 중"),
+    # metro 두 툴은 등록명(quality_ 없음)과 기록명(quality_ 있음)이 아직 갈려 있다
+    # — product 툴과 같은 버그다. 통일되기 전까지 **양쪽 이름을 다 매핑**해 두면
+    #   라벨이 지금도 뜨고 이름을 맞춘 뒤에도 그대로 뜬다. 통일된 뒤 quality_ 없는
+    #   쪽을 지우면 된다.
+    "metro_extract_cpk_ppk":            ("rule", "공정능력(Cpk/Ppk) 계산 중"),  # 현재 등록명(로그 실측)
+    "quality_metro_extract_cpk_ppk":    ("rule", "공정능력(Cpk/Ppk) 계산 중"),  # 기록명 = 통일 후 이름
+    "metro_get_spc_grade_item":         ("tune", "SPC 등급 조회 중"),
+    "quality_metro_get_spc_grade_item": ("tune", "SPC 등급 조회 중"),
     "spc_integrated_setting":       ("tune",                 "SPC 설정 조회 중"),
     "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
     "search_quality_documents":     ("auto_stories",         "문서 검색 중"),
