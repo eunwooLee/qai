@@ -14,7 +14,7 @@ from typing import Any, Mapping, Sequence
 import pandas as pd
 from filelock import FileLock
 
-from .service_result_adapter import load_service_tabs
+from .service_result_adapter import load_service_tabs, load_service_tabs_sync
 
 logger = logging.getLogger(__name__)
 
@@ -518,7 +518,7 @@ def find_source_refs_sync(**kwargs: Any) -> list[dict[str, str]]:
     return _find_source_refs_sync(**kwargs)
 
 
-async def load_data_refs(
+def _load_data_refs_sync(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
@@ -531,6 +531,13 @@ async def load_data_refs(
     3) 실제 rawdata는 원본 result_id 파일에서 필요한 tab만 복원합니다.
 
     따라서 새 질문에서도 source_refs만 전달하면 이전 질문의 data_ref를 그대로 재사용할 수 있습니다.
+
+    ⚠️ 본체가 sync 인 이유 — Hermes 플러그인 훅이 sync 다
+    ───────────────────────────────────────────────────────────────────────────
+    execute_code 스테이징은 on_pre_tool_call(sync)에서 일어나는데, 거기서 async
+    함수를 부르려고 asyncio.run() 을 쓰면 이미 돌고 있는 이벤트 루프 안이라
+    RuntimeError 로 죽는다. 그래서 find_source_refs 와 같은 규약을 따른다 —
+    본체는 sync, async 쪽이 to_thread 로 감싼다(그 반대가 아니다).
     """
     if not data_refs:
         return {}
@@ -548,7 +555,11 @@ async def load_data_refs(
 
     locator: dict[str, tuple[str, int, str]] = {}
     for origin_reference_id in search_order:
-        executions = await read_reference_meta(origin_reference_id)
+        executions = _read_json_list_sync(
+            path=get_reference_meta_path(origin_reference_id),
+            lock_path=_meta_lock_path(origin_reference_id),
+            root_key="executions",
+        )
         for execution in executions:
             for output in execution.get("outputs", []):
                 data_ref = str(output.get("data_ref", ""))
@@ -573,7 +584,7 @@ async def load_data_refs(
     for data_ref in ordered_refs:
         result_id, tab_index, _origin_reference_id = locator[data_ref]
         if result_id not in result_cache:
-            result_cache[result_id] = await load_service_tabs(result_id)
+            result_cache[result_id] = load_service_tabs_sync(result_id)
         tabs = result_cache[result_id]
         if tab_index >= len(tabs):
             raise IndexError(f"result_id={result_id}에 tab_index={tab_index}가 없습니다.")
@@ -581,6 +592,30 @@ async def load_data_refs(
             pd.DataFrame(tabs[tab_index].get("rows", [])))
 
     return source_data
+
+
+def load_data_refs_sync(
+    *,
+    reference_id: str,
+    data_refs: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
+    """sync 경로용 loader — Hermes 플러그인 훅(on_pre_tool_call)이 sync 라서 필요하다.
+
+    find_source_refs_sync 와 같은 규약이다. async 훅이었다면 load_data_refs 를
+    그대로 쓰면 된다.
+    """
+    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs)
+
+
+async def load_data_refs(
+    *,
+    reference_id: str,
+    data_refs: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
+    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다."""
+    return await asyncio.to_thread(
+        _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs
+    )
 
 
 def _restore_numeric(df: pd.DataFrame) -> pd.DataFrame:

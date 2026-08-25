@@ -37,7 +37,7 @@ from mcp_server.tools.artifact import reference_store as rs  # noqa: E402
 def _seed(root: Path, reference_id: str, result_id: str, session_id: str) -> None:
     """reference 하나를 통째로 만든다 — 세션 인덱스 + context + meta."""
     (root / "sessions").mkdir(parents=True, exist_ok=True)
-    (root / "sessions" / f"{rs._session_key(session_id)}.json").write_text(
+    (root / "sessions" / f"{session_id}.json").write_text(
         json.dumps({"references": [{"reference_id": reference_id,
                                     "created_at": "2026-08-24T00:00:00",
                                     "user_message": "질문"}]}),
