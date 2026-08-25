@@ -81,8 +81,8 @@ _TOOL_STAGE = {
     "quality_metro_extract_cpk_ppk":        ("rule",         "공정능력(Cpk/Ppk) 계산 중"),
     "quality_metro_get_spc_grade_item":     ("tune",         "SPC 등급 조회 중"),
     "quality_metro_spc_integrated_setting": ("tune",         "SPC 설정 조회 중"),
-    "quality_detect_iqr_anomalies":         ("troubleshoot", "이상치 탐지 중(IQR)"),
-    "quality_detect_zscore_anomalies":      ("troubleshoot", "이상치 탐지 중(Z-score)"),
+    "quality_anomaly_detect_iqr":           ("troubleshoot", "이상치 탐지 중(IQR)"),
+    "quality_anomaly_detect_zscore":        ("troubleshoot", "이상치 탐지 중(Z-score)"),
     # 아직 등록된 툴이 없는 이름들 — quality/__init__ 의 _PENDING 도메인이
     # 들어오면 살아난다. 등록명을 확인할 방법이 없어 그대로 둔다.
     "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
