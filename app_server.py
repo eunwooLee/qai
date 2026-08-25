@@ -259,6 +259,10 @@ if FRONTEND_ASSETS_DIR.exists():
 from hermes_bridge.fine_progress import router as _fine_progress_router
 app.include_router(_fine_progress_router)
 
+# execute_code 가 조회 결과 전체를 읽어가는 통로(/api/staging) — staging_routes 참고.
+from staging_routes import router as _staging_router
+app.include_router(_staging_router)
+
 # 코드 격리(bubblewrap) 가능 여부를 기동 시 한 줄 남긴다.
 # 운영 반영이 git → CI/CD 뿐이라 Pod 에서 스크립트를 못 돌리므로, 로그와
 # GET /api/diag/sandbox 두 경로로 결과를 볼 수 있게 한다. 실패해도 기동을
