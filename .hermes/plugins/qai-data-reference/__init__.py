@@ -470,6 +470,13 @@ def on_pre_tool_call(
 
     del task_id
     if not _is_qai_tool(tool_name):
+        # ⚠️ 이름만 남긴다(args 는 안 남긴다 — 크고, 우리 관심사도 아니다).
+        #    이게 없으면 QAI 툴이 아닌 호출은 흔적조차 없이 지나간다. 실제로
+        #    "프로젝트 내 .py 파일 뭐뭐있어?" 에 에이전트가 4044개를 찾아왔는데,
+        #    execute_code 였는지 별도의 terminal 툴이었는지 로그로 가릴 수가 없었다.
+        #    무엇이 도는지 모르면 무엇을 막아야 하는지도 모른다.
+        _debug_log("PRE_TOOL_OTHER", tool_name=tool_name,
+                   session_id=str(kwargs.get("session_id") or "").strip())
         return None
 
     supplied = _extract_reference_id(args)

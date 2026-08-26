@@ -399,6 +399,13 @@ def collect(limit: int = 200) -> dict[str, Any]:
     pre_tool = [r for r in records if r.get("event") == "PRE_TOOL"]
     tools_seen = dict(Counter(str(r.get("tool_name")) for r in pre_tool))
 
+    # QAI 가 아닌 툴(플랫폼 기본 툴 등)은 훅이 통과시키지만 이름은 남긴다.
+    # "에이전트가 대체 무엇으로 그걸 했나" 에 답하는 유일한 자리다 — 예를 들어
+    # 파일 목록을 훑어 온 것이 execute_code 였는지 별도의 terminal 툴이었는지는
+    # 막을 방법이 전혀 다르므로, 가리지 못하면 대응도 못 한다.
+    other_tools = dict(Counter(
+        str(r.get("tool_name")) for r in records if r.get("event") == "PRE_TOOL_OTHER"))
+
     # ── 핵심 판정 ────────────────────────────────────────────────────────────
     with_sid = [r for r in pre_tool if str(r.get("session_id") or "").strip()]
     verdict_ok = bool(pre_tool) and len(with_sid) == len(pre_tool)
@@ -437,6 +444,7 @@ def collect(limit: int = 200) -> dict[str, Any]:
         "pre_tool_total": len(pre_tool),
         "pre_tool_with_session_id": len(with_sid),
         "tools_seen": tools_seen,
+        "non_qai_tools_seen": other_tools,
         "samples": samples,
         # [4a] execute_code 스테이징 설계용 — 훅에 어떤 식별자가 오는지 본다.
         "execute_code": _execute_code_report(records),
