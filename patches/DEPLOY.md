@@ -33,8 +33,10 @@ RUN pip install hermes-agent \
  && python /project/patches/apply_sandbox_toolgate.py \
  && python /project/patches/apply_sandbox_exec.py
 
-# ③ 첫 배포는 auto 로. 확인이 끝나면 require 로 바꾼다(아래 3번).
-ENV QAI_SANDBOX_EXEC=auto
+# ③ 정착 상태는 require 다. 다만 **처음 올리는 환경**에서는 auto 로 한 번 띄워
+#    /api/diag/sandbox/full 을 확인한 뒤 require 로 바꾼다(아래 3번).
+#    k8s 가 unshare 를 막고 있으면 require 에서 execute_code 가 전부 거부된다.
+ENV QAI_SANDBOX_EXEC=require
 ```
 
 `②` 의 세 패처는 실패하면 0 이 아닌 코드로 끝나므로 `RUN` 이 통째로 실패해
@@ -88,7 +90,7 @@ exec nginx -g 'daemon off;'"]
     {"name": "sandbox_exec",     "state": "ok", "repo_root": "/project"},
     {"name": "mcp_parallel",     "state": "ok"}
   ],
-  "runtime": {"policy": "auto", "bwrap_ok": true}
+  "runtime": {"policy": "require", "bwrap_ok": true}
 }
 ```
 
@@ -157,22 +159,28 @@ Pod 설정을 고쳐야 한다.
 
 ---
 
-## 3. `auto` → `require`
+## 3. 정착 상태는 `require` — `auto` 로 두지 말 것
 
-첫 배포는 `auto` 로 한다. `require` 인데 bwrap 이 k8s 에 막혀 있으면 **execute_code
-가 전부 거부된다**(나머지 기능은 정상이지만, 되돌리는 배포를 한 번 더 해야 한다).
+`auto` 는 **"격리가 되면 하고, 안 되면 격리 없이 그냥 실행"** 이다. 서버에서는
+그 경고가 게이트웨이 stderr 로 한 줄 나가는데 셸이 없어 아무도 못 본다.
+
+실측(2026-08-26 개발서버): 이미지가 옛 코드라 패치가 안 걸린 상태였는데 `auto`
+였고, 챗에 ".py 파일 몇 개야?" 를 물으니 **4,044개를 훑어 왔다.** 에러도 경고도
+안 보였다. `require` 였다면 execute_code 만 거부되고 나머지는 정상이었을 것이다.
+
+**처음 올리는 환경에서만** `auto` 를 거친다 — `--unshare-user` 가 k8s
+securityContext/seccomp 에 막혀 있으면 `require` 에서 execute_code 가 전부
+거부되므로, 그걸 먼저 확인하려는 것이다.
 
 ```
-1) ENV QAI_SANDBOX_EXEC=auto   로 배포
-2) GET /api/diag/patches                      → ok 확인 (policy=auto 경고 1건은 정상)
-   GET /api/diag/sandbox/full?scenarios=true  → 16개 항목 통과 확인
+1) ENV QAI_SANDBOX_EXEC=auto   로 배포        (처음 올리는 환경만)
+2) GET /api/diag/sandbox/full?scenarios=true  → 16개 항목 통과 확인
 3) ENV QAI_SANDBOX_EXEC=require 로 바꿔 재배포
 4) GET /api/diag/patches                      → problems 가 빈 배열이 된다
 ```
 
-`auto` 에서는 bwrap 이 안 되면 경고만 남기고 그대로 실행되므로 기능이 안 막힌다.
-대신 **격리도 안 걸린다** — 그래서 `/api/diag/patches` 가 `auto` 를 problems 에
-넣는다. 2번을 통과했으면 반드시 3번까지 갈 것.
+2번이 통과했으면 **반드시 3번까지 갈 것.** `/api/diag/patches` 는 `auto` 를
+problems 에 넣어 이 상태를 남겨 둔다 — 빈 배열이 되어야 끝난 것이다.
 
 ---
 
