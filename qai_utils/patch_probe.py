@@ -69,7 +69,21 @@ def _load_patcher(name: str):
     return module
 
 
+TOOLS_DIR_ENV = "QAI_HERMES_TOOLS_DIR"
+
+
 def _hermes_tools_dir() -> Path | None:
+    """검사할 Hermes `tools` 디렉터리.
+
+    보통은 import 해서 찾는다. 다만 app_server 와 게이트웨이가 서로 다른
+    가상환경에서 도는 배포가 있어(app_server 쪽에서는 `import tools` 가 실패한다)
+    경로를 직접 지정할 수 있게 열어 둔다. 그런 배포에서 진단이 "Hermes 가 없다" 로
+    끝나면 정작 봐야 할 것을 못 본다.
+    """
+    override = os.getenv(TOOLS_DIR_ENV, "").strip()
+    if override:
+        path = Path(override)
+        return path if path.is_dir() else None
     try:
         import tools                      # Hermes 가 심는 top-level 패키지
     except Exception:

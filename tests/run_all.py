@@ -41,6 +41,41 @@ TESTS = sorted((REPO_ROOT / "tests").glob("test_*.py"))
 _SCORE = re.compile(r"^\d+/\d+ ")
 
 
+def _git_state() -> str:
+    """어느 커밋을 시험하고 있나 + 손댄 파일이 있나.
+
+    왜 찍나: "고쳤는데 왜 그대로 터지지" 로 한나절을 버린 적이 있다. 원인은
+    작업트리가 커밋과 달랐던 것인데, 테스트 출력만 봐서는 알 방법이 없었다.
+    실패를 읽기 전에 **무엇을 시험한 것인지**부터 보이게 한다.
+    """
+    def _git(*args: str) -> str:
+        try:
+            out = subprocess.run(["git", *args], cwd=str(REPO_ROOT),
+                                 capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=10)
+        except Exception:
+            return ""
+        return out.stdout.strip() if out.returncode == 0 else ""
+
+    head = _git("rev-parse", "--short", "HEAD")
+    if not head:
+        return "(git 정보 없음)"
+    branch = _git("rev-parse", "--abbrev-ref", "HEAD") or "?"
+    subject = _git("log", "-1", "--format=%s")
+    state = f"{head} ({branch})  {subject[:50]}"
+
+    dirty = [line for line in _git("status", "--porcelain").splitlines() if line.strip()]
+    tracked = [line for line in dirty if not line.startswith("??")]
+    if tracked:
+        # ⚠️ line[3:] 로 자르면 안 된다 — _git 이 stdout 을 strip 해서 첫 줄만
+        #    앞 공백이 사라지고, 그 줄의 파일명 첫 글자가 잘린다(실제로 그랬다).
+        names = ", ".join(line.strip().split(" ", 1)[-1].strip() for line in tracked[:4])
+        more = f" 외 {len(tracked) - 4}개" if len(tracked) > 4 else ""
+        state += f"\n        ⚠️ 커밋과 다른 파일 {len(tracked)}개: {names}{more}"
+        state += "\n           → 지금 도는 것은 커밋된 코드가 아닙니다."
+    return state
+
+
 def _run(path: Path) -> tuple[int, str, float]:
     env = dict(os.environ)
     env["PYTHONIOENCODING"] = "utf-8"
@@ -63,6 +98,7 @@ def main() -> int:
 
     print(f"파이썬: {sys.version.split()[0]}  ({sys.executable})")
     print(f"레포:   {REPO_ROOT}")
+    print(f"커밋:   {_git_state()}")
     print(f"파일:   {len(TESTS)}개\n")
 
     failures: list[tuple[Path, str]] = []

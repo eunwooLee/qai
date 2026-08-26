@@ -39,6 +39,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "tests") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "tests"))
 
+from qai_utils.patch_probe import TOOLS_DIR_ENV                # noqa: E402
 from test_sandbox_toolgate import FIXTURE as TOOLGATE_FIXTURE  # noqa: E402
 from test_sandbox_exec_patch import FIXTURE as EXEC_FIXTURE    # noqa: E402
 
@@ -66,7 +67,7 @@ def _patched(tmp: Path, patcher: str) -> None:
     assert out.returncode == 0, f"{patcher} 적용 실패:\n{out.stdout}{out.stderr}"
 
 
-def _collect(tmp: Path) -> dict:
+def _collect(tmp: Path, tools_dir: str | None = None) -> dict:
     """가짜 tools 를 보게 하고 진단을 돌린다 — 별도 프로세스라 import 오염이 없다."""
     import json
     import os
@@ -77,7 +78,11 @@ def _collect(tmp: Path) -> dict:
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     env["PYTHONPATH"] = str(tmp)
     env["PYTHONIOENCODING"] = "utf-8"
-    env["QAI_SANDBOX_EXEC"] = "require"      # 정책 경고를 판정에서 빼기 위해
+    env["QAI_SANDBOX_EXEC"] = "require"      # auto 경고를 판정에서 빼기 위해
+    # ⚠️ PYTHONPATH 로 가짜 tools 를 앞세우는 것만으로는 부족하다. Hermes 가 진짜로
+    #    깔린 개발 PC 에서는 user site-packages 의 것이 잡혀 **실제 설치본**을 검사해
+    #    버린다(사장님 Windows 에서 그렇게 나왔다). 검사 대상을 명시한다.
+    env[TOOLS_DIR_ENV] = tools_dir or str(tmp / "tools")
     out = subprocess.run([sys.executable, "-c", code], cwd=str(tmp),
                          capture_output=True, text=True,
                          encoding="utf-8", errors="replace", env=env)
@@ -87,6 +92,16 @@ def _collect(tmp: Path) -> dict:
 
 def _find(report: dict, name: str) -> dict:
     return next(p for p in report["patches"] if p["name"] == name)
+
+
+def _patch_problems(report: dict) -> list[str]:
+    """패치와 무관한 문제(bwrap 없음 등)를 뺀 나머지.
+
+    ⚠️ 여기서 report["ok"] 를 그대로 보면 안 된다. bwrap 이 없는 개발 PC(Windows)
+        에서는 패치가 다 걸려도 ok 가 false 다 — 그건 사실이고 판정으로도 맞지만,
+        "패처가 제대로 걸렸나" 를 보는 테스트는 그것 때문에 실패하면 안 된다.
+    """
+    return [p for p in report["problems"] if not p.startswith("[bwrap]")]
 
 
 # ── 패치 안 된 상태 ──────────────────────────────────────────────────────────
@@ -155,7 +170,7 @@ def test_both_applied_reports_ok():
         assert _find(report, "sandbox_exec")["state"] == "ok", report
         # mcp_parallel(성능)은 없지만 판정에는 안 들어간다.
         assert _find(report, "mcp_parallel")["state"] == "missing", report
-        assert report["ok"] is True, report["problems"]
+        assert _patch_problems(report) == [], report["problems"]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -217,13 +232,18 @@ def test_missing_server_side_guard_warns():
 
 
 def test_no_hermes_says_so():
-    """Hermes 자체가 없는 것과 패치가 없는 것은 고치는 방법이 다르다."""
+    """Hermes 자체가 없는 것과 패치가 없는 것은 고치는 방법이 다르다.
+
+    ⚠️ 빈 디렉터리를 PYTHONPATH 로 앞세우는 것만으로는 이 상황을 못 만든다 —
+        Hermes 가 진짜로 깔린 개발 PC 에서는 그게 잡혀 실제 설치본을 검사한다.
+        검사 대상을 없는 경로로 지정해 "없는 상태" 를 확실히 만든다.
+    """
     tmp = Path(tempfile.mkdtemp(prefix="qai-probe-empty-"))
     try:
-        report = _collect(tmp)
-        assert report["ok"] is False
+        report = _collect(tmp, tools_dir=str(tmp / "nowhere"))
+        assert report["target"] is None, report["target"]
         assert any("설치돼 있지 않습니다" in p for p in report["problems"]), report
-        assert report["target"] is None, report
+        assert report["ok"] is False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
