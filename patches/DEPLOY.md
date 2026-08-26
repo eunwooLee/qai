@@ -8,7 +8,7 @@
 | | 어디서 | 실패하면 |
 |---|---|---|
 | **적용** | 이미지 빌드 (`RUN`) | 빌드가 깨진다 → 애초에 배포가 안 된다 |
-| **확인** | 기동 (`start-gateway.sh`) + `GET /api/diag/patches` | 게이트웨이가 안 뜨고, 이유는 HTTP 로 본다 |
+| **확인** | 기동 (`start-gateway.sh`) + `GET /api/diag/patches` | 게이트웨이는 뜨되 execute_code 만 막힌다. 이유는 HTTP 로 본다 |
 
 패치는 site-packages 를 고치는 것이라 pip 재설치·이미지 재빌드·Hermes 업그레이드로
 **조용히** 사라진다. 사라진 증상이 "코드 실행이 잘 됨" 이라 — 격리 없이 잘 되는
@@ -70,7 +70,7 @@ exec nginx -g 'daemon off;'"]
 
 읽기전용 파일시스템이어도 안전하다 — 패치가 이미 적용돼 있으면 패처는 "이미
 적용됐습니다" 만 찍고 **아무것도 쓰지 않는다.** 쓰기를 시도하는 건 패치가 사라진
-경우뿐이고, 그때는 기동을 멈추는 게 맞다.
+경우뿐이고, 그때는 아래 "격리가 깨지면" 대로 execute_code 만 막힌 채 뜬다.
 
 ---
 
@@ -102,19 +102,47 @@ exec nginx -g 'daemon off;'"]
 | `broken` | 반쯤 적용됐다 | 이미지를 다시 빌드한다 |
 | `unknown` | Hermes 나 대상 파일이 없다 | 이미지 빌드를 확인한다 |
 
-### 게이트웨이가 안 떴을 때
+### 격리가 깨지면 무슨 일이 일어나나
 
-`start-gateway.sh` 는 보안 패치가 안 걸리면 **기동을 멈춘다**(격리 없이 도는 것보다
-낫다). 셸이 없으면 증상은 "챗이 대답을 안 함" 하나뿐이라, 스크립트가 이유를
-app_server 로 보내 둔다:
+**게이트웨이는 뜬다. execute_code 하나만 막힌다.**
+
+기동을 멈추면 챗이 통째로 죽는다 — SQL 조회도, LOT 이력도, 스펙 조회도 전부.
+정작 위험한 건 execute_code 하나인데 서비스 전체를 끄는 셈이다.
+`QAI_SANDBOX_EXEC=require` 의 약속은 "격리 없이는 실행하지 않는다" 이지
+"격리 없으면 서비스를 중단한다" 가 아니다.
+
+| 상황 | 게이트웨이 | execute_code | 나머지 툴 |
+|---|---|---|---|
+| 정상 | 뜬다 | 격리되어 실행 | 정상 |
+| 패치 실패 (`require`) | **뜬다** | 훅이 차단 | **정상** |
+| bwrap 없음 (`require`) | **뜬다** | 훅이 차단 | **정상** |
+| 패치 실패 (`auto`) | 뜬다 | 격리 없이 실행 ⚠️ | 정상 |
+
+차단은 플러그인의 `on_pre_tool_call` 훅이 한다(`qai_utils.patch_probe.
+execute_code_isolation_status`). LLM 에게는 "코드 실행이 비활성화됐다, 다른
+기능은 정상이니 그걸로 답하라, 재시도하지 말라" 는 메시지가 간다.
+
+⚠️ 이 차단은 **`require` 일 때만** 걸린다. `auto` 는 "되면 하고 안 되면 만다"
+라는 뜻이라 격리 없이 그냥 돈다. 개발·운영을 `require` 로 두어야 하는 이유다.
+
+기동 자체를 막고 싶으면(격리 없는 서비스는 아예 원치 않는 경우)
+`QAI_GATEWAY_FAIL_CLOSED=1` 을 명시한다. 기본값이 아니다.
+
+### 셸 없이 상태 보기
+
+스크립트가 기동 결과를 app_server 로 보낸다:
 
 ```
-GET /api/diag/reference   →  plugin_pings 에 event=gateway-blocked 와 detail
+GET /api/diag/reference   →  plugin_pings 의 event
 ```
 
-app_server 의 stdout 에도 `[plugin-ping] gateway-blocked ...` 로 찍힌다.
+| event | 뜻 |
+|---|---|
+| `gateway-starting` | 정상 |
+| `gateway-degraded` | 격리가 깨진 채 떴다 — execute_code 만 막힌 상태 |
+| `gateway-blocked` | `QAI_GATEWAY_FAIL_CLOSED=1` 이라 기동을 멈췄다 |
 
-정상이면 `event=gateway-starting` 이 남는다.
+app_server 의 stdout 에도 `[plugin-ping] ...` 로 찍힌다.
 
 ### 그 밖의 진단 경로
 
@@ -132,7 +160,7 @@ Pod 설정을 고쳐야 한다.
 ## 3. `auto` → `require`
 
 첫 배포는 `auto` 로 한다. `require` 인데 bwrap 이 k8s 에 막혀 있으면 **execute_code
-가 전부 거부되고**, 서버에서 고칠 방법이 없어 되돌리는 배포를 한 번 더 해야 한다.
+가 전부 거부된다**(나머지 기능은 정상이지만, 되돌리는 배포를 한 번 더 해야 한다).
 
 ```
 1) ENV QAI_SANDBOX_EXEC=auto   로 배포

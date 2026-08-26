@@ -152,6 +152,72 @@ def test_no_staging_means_no_promise():
         [a for a in argv if "QAI_" in a]
 
 
+# ── 격리가 깨졌을 때 execute_code 만 막는가 ──────────────────────────────────
+
+def _gate(policy: str, isolated: bool, why: str = "테스트 사유"):
+    """플러그인의 차단 판정을 격리 상태를 흉내내어 부른다."""
+    plugin = _plugin()
+    import qai_utils.patch_probe as pp
+    with mock.patch.dict(os.environ, {sx.POLICY_ENV: policy}), \
+         mock.patch.object(pp, "execute_code_isolation_status", lambda: (isolated, why)):
+        return plugin._execute_code_isolation_block()
+
+
+def test_broken_isolation_blocks_execute_code_under_require():
+    """require + 격리 깨짐 = execute_code 만 막는다."""
+    blocked = _gate("require", isolated=False, why="sandbox_exec: 패치가 없습니다")
+    assert blocked is not None, "격리가 깨졌는데 통과시켰다"
+    assert blocked["action"] == "block", blocked
+    assert "sandbox_exec: 패치가 없습니다" in blocked["message"], blocked["message"]
+
+
+def test_block_message_tells_the_llm_not_to_retry():
+    """같은 호출을 반복하면 턴만 태운다 — 재시도 금지를 명시해야 한다."""
+    blocked = _gate("require", isolated=False)
+    assert blocked is not None
+    assert "반복하지 마세요" in blocked["message"], blocked["message"]
+    # 다른 기능은 살아 있다는 사실도 알려야 한다 — 아니면 LLM 이 전부 포기한다.
+    assert "다른 기능은 정상" in blocked["message"], blocked["message"]
+
+
+def test_healthy_isolation_does_not_block():
+    """멀쩡한데 막으면 기능이 통째로 죽는다 — 그게 이 차단의 최악 실패다."""
+    assert _gate("require", isolated=True) is None
+
+
+def test_auto_and_off_never_block():
+    """auto 는 '되면 하고 안 되면 만다', off 는 일부러 끈 것 — 둘 다 막지 않는다.
+
+    로컬(Windows)에서 개발이 막히면 안 된다.
+    """
+    assert _gate("auto", isolated=False) is None
+    assert _gate("off", isolated=False) is None
+
+
+def test_gate_failure_does_not_block():
+    """판정 자체가 터지면 막지 않는다 — 진단이 본 기능을 죽이면 안 된다."""
+    plugin = _plugin()
+    import qai_utils.patch_probe as pp
+
+    def boom():
+        raise RuntimeError("판정 실패")
+
+    with mock.patch.dict(os.environ, {sx.POLICY_ENV: "require"}), \
+         mock.patch.object(pp, "execute_code_isolation_status", boom):
+        assert plugin._execute_code_isolation_block() is None
+
+
+def test_isolation_status_is_not_optimistic_when_it_cannot_tell():
+    """상태를 못 읽으면 '안전' 이라고 말하지 않는다 — 모르는 것은 괜찮은 것이 아니다."""
+    import qai_utils.patch_probe as pp
+    pp._status_cache = None
+    with mock.patch.object(pp, "collect", lambda: (_ for _ in ()).throw(OSError("못 읽음"))):
+        ok, why = pp.execute_code_isolation_status()
+    pp._status_cache = None
+    assert ok is False, why
+    assert "확인하지 못했" in why, why
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

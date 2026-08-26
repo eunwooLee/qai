@@ -35,6 +35,7 @@ import importlib.util
 import io
 import os
 import sys
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -206,6 +207,56 @@ def _sandbox_runtime() -> dict:
     ok, reason = sandbox_exec.availability()
     out.update({"policy": sandbox_exec.policy(), "bwrap_ok": ok, "bwrap": reason})
     return out
+
+
+_STATUS_TTL = 30.0
+_status_cache: tuple[float, bool, str] | None = None
+
+
+def execute_code_isolation_status() -> tuple[bool, str]:
+    """지금 execute_code 를 실행하면 정말 격리되는가. 반환 (안전한가, 이유).
+
+    왜 이게 따로 필요한가
+    ───────────────────────────────────────────────────────────────────────────
+    격리가 깨졌을 때 **게이트웨이를 죽이는 것은 과한 대응**이다. 그러면 챗이 통째로
+    멈춘다 — SQL 조회도, LOT 이력도, 스펙 조회도 전부. 정작 위험한 건 execute_code
+    하나뿐인데 서비스 전체를 끄는 셈이다.
+
+    require 의 약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면 서비스를
+    중단한다" 가 아니다. 그래서 이 함수로 execute_code **하나만** 막는다.
+
+    세 가지가 다 맞아야 안전하다 — 하나라도 빠지면 우회된다:
+      · sandbox_exec 패치   없으면 Popen 이 안 감싸져 호스트에서 그대로 돈다
+      · toolgate 패치       없으면 샌드박스 안에서 terminal RPC 로 격리를 우회한다
+                            (그 RPC 는 부모 프로세스가 실행한다)
+      · bwrap 가용          패치가 걸려도 이게 없으면 감싸지지 않는다
+
+    툴 호출마다 부르므로 짧게 캐시한다. 파일 두 개를 읽는 정도라 무겁지는 않지만,
+    한 턴에 여러 번 부를 이유는 없다.
+    """
+    global _status_cache
+    now = time.monotonic()
+    if _status_cache and now - _status_cache[0] < _STATUS_TTL:
+        return _status_cache[1], _status_cache[2]
+
+    try:
+        report = collect()
+    except Exception as e:                                   # noqa: BLE001
+        # 판정을 못 하면 안전하다고 말하지 않는다 — 모르는 것은 괜찮은 것이 아니다.
+        ok, why = False, f"격리 상태를 확인하지 못했습니다: {type(e).__name__}: {e}"
+    else:
+        broken = [p for p in report["patches"]
+                  if p.get("security") is not False and p["state"] != "ok"]
+        if broken:
+            ok = False
+            why = "; ".join(f"{p['name']}: {p.get('why', p['state'])}" for p in broken)
+        elif not report["runtime"].get("bwrap_ok"):
+            ok, why = False, str(report["runtime"].get("bwrap") or "bwrap 을 쓸 수 없습니다")
+        else:
+            ok, why = True, "격리가 걸려 있습니다"
+
+    _status_cache = (now, ok, why)
+    return ok, why
 
 
 def collect() -> dict:

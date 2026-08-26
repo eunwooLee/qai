@@ -396,6 +396,52 @@ def _is_execute_code(tool_name: str) -> bool:
     return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
 
 
+def _execute_code_isolation_block() -> dict[str, Any] | None:
+    """격리가 깨졌으면 execute_code 만 막는다. 막지 않으면 None.
+
+    왜 게이트웨이를 죽이지 않나
+    ───────────────────────────────────────────────────────────────────────────
+    격리가 깨졌다고 기동을 멈추면 챗이 통째로 죽는다 — SQL 조회도, LOT 이력도,
+    스펙 조회도 전부. 정작 위험한 건 execute_code 하나뿐인데 서비스 전체를 끄는
+    셈이다. require 의 약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면
+    서비스를 중단한다" 가 아니다.
+
+    그래서 여기서 그 하나만 막는다. 나머지 툴은 그대로 돈다.
+
+    ⚠️ QAI_SANDBOX_EXEC=require 일 때만 막는다. auto 는 "되면 하고 안 되면 만다"
+       라는 뜻이고(로컬 개발), off 는 일부러 끈 것이다. 개발·운영은 require 로
+       두는 것이 전제다 — 그래야 이 차단이 의미가 있다.
+    """
+    try:
+        from qai_utils.sandbox_exec import policy
+        if policy() != "require":
+            return None
+        from qai_utils.patch_probe import execute_code_isolation_status
+        ok, why = execute_code_isolation_status()
+    except Exception as e:                                   # noqa: BLE001
+        # 판정 자체가 안 되면 막지 않는다. 이 모듈들이 없는 배포도 있고, 진단이
+        # 본 기능을 죽이면 안 된다는 원칙은 여기서도 같다.
+        _debug_log("EXEC_CODE_GATE_ERROR", error=f"{type(e).__name__}: {e}")
+        return None
+
+    if ok:
+        return None
+
+    _debug_log("EXEC_CODE_BLOCKED", reason=why)
+    print(f"[qai-data-reference] ❌ execute_code 차단 — 격리가 걸려 있지 않습니다: {why}",
+          file=sys.stderr, flush=True)
+    return {
+        "action": "block",
+        "message": (
+            "코드 실행이 현재 비활성화돼 있습니다(서버 격리 설정 문제). "
+            "다른 기능은 정상이니 조회·분석 툴로 답변하시고, 전수 계산이 꼭 필요한 "
+            "질문이면 그 사실을 사용자에게 알리세요. "
+            "같은 호출을 반복하지 마세요 — 재시도해도 같은 결과입니다.\n"
+            f"(관리자용 사유: {why})"
+        ),
+    }
+
+
 def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
                                   kwargs: dict[str, Any]) -> None:
     """execute_code 가 읽을 데이터를 실행 **전에** 파일로 꺼내 둔다.
@@ -479,6 +525,9 @@ def on_pre_tool_call(
     # execute_code 는 소유권 검증 대상이 아니다(reference_id 파라미터가 없다).
     # 대신 실행 전에 데이터를 꺼내 두고, 무조건 통과시킨다.
     if _is_execute_code(tool_name):
+        blocked = _execute_code_isolation_block()
+        if blocked is not None:
+            return blocked
         _prepare_execute_code_staging(tool_name, args, task_id, kwargs)
         return None
 

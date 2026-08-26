@@ -149,12 +149,41 @@ def test_linux_launcher_mirrors_the_windows_one():
     assert sh.is_file(), "리눅스용 기동 스크립트가 없다"
     text = sh.read_text(encoding="utf-8")
     for needed in ("apply_sandbox_toolgate.py", "apply_sandbox_exec.py",
-                   "QAI_ALLOW_UNSANDBOXED_EXEC", "exit 1", "QAI_SANDBOX_EXEC"):
+                   "QAI_GATEWAY_FAIL_CLOSED", "exit 1", "QAI_SANDBOX_EXEC"):
         assert needed in text, f"start-gateway.sh 에 {needed!r} 가 없다"
     # Windows 에는 실행 비트가 없어 os.access(X_OK) 가 항상 참이다 — 그쪽에서는
     # 이 검사가 무의미하므로 아예 건너뛴다(통과했다고 착각하지 않게).
     if os.name == "posix":
         assert os.access(sh, os.X_OK), "실행 권한이 없다(chmod +x)"
+
+
+def test_linux_launcher_degrades_instead_of_dying():
+    """격리가 깨져도 게이트웨이는 뜬다 — 죽는 건 execute_code 하나뿐이어야 한다.
+
+    기동을 멈추면 챗이 통째로 죽는다: SQL 조회도, LOT 이력도, 스펙 조회도 전부.
+    정작 위험한 건 execute_code 하나인데 서비스 전체를 끄는 셈이다. require 의
+    약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면 서비스를 중단한다" 가
+    아니다 — 그 하나는 플러그인 훅이 막는다.
+
+    exit 1 은 QAI_GATEWAY_FAIL_CLOSED=1 을 **명시했을 때만** 나와야 한다.
+    """
+    text = (REPO_ROOT / "scripts" / "start-gateway.sh").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    # ⚠️ 주석은 빼고 본다. 처음엔 그냥 앞 몇 줄에 그 이름이 있나만 봤는데,
+    #    바로 위에 있던 **설명 주석**이 그 이름을 담고 있어서 변이 시험이 통과했다.
+    #    코드를 지키려는 검사가 산문에 속으면 아무것도 못 지킨다.
+    code = [(n, ln) for n, ln in enumerate(lines, 1) if not ln.strip().startswith("#")]
+    for index, (number, line) in enumerate(code):
+        if line.strip() != "exit 1":
+            continue
+        # 이 exit 를 감싸는 조건이 앞쪽 **코드**에 있어야 한다(같은 if 블록 안).
+        window = "\n".join(ln for _, ln in code[max(0, index - 4):index])
+        assert "QAI_GATEWAY_FAIL_CLOSED" in window, (
+            f"start-gateway.sh:{number} 의 exit 1 이 무조건 실행된다 — "
+            "격리가 깨졌다고 서비스를 통째로 멈추면 안 된다:\n" + window)
+
+    assert "gateway-degraded" in text, (
+        "격리가 깨진 채 뜬 사실을 app_server 로 알리지 않는다 — 셸이 없으면 아무도 모른다")
 
 
 def test_deploy_notes_cover_the_image_build():
