@@ -136,15 +136,16 @@ def test_availability_checks_every_command_argv_uses():
     argv 를 직접 만들어 거기 든 명령으로 검사하므로, 나중에 명령을 하나 더
     끼워 넣으면 이 테스트가 그것도 잡는다.
     """
-    with mock.patch.object(os, "geteuid", lambda: 0, create=True), \
-         mock.patch.object(sx, "_traversable_by_others", lambda p: True), \
-         mock.patch.object(sx, "_python_binds", lambda p: ([], [])):
-        dropped, _ = sx.build_argv(child_python="/opt/py/bin/python3",
-                                   script_path="/tmp/x/s.py", runner_dir="/tmp/x",
-                                   staging_dir=None, timeout_s=60)
-    plain, _ = sx.build_argv(child_python="/opt/py/bin/python3",
-                             script_path="/tmp/x/s.py", runner_dir="/tmp/x",
-                             staging_dir=None, timeout_s=60)
+    def _argv(euid: int) -> list[str]:
+        with mock.patch.object(os, "geteuid", lambda: euid, create=True), \
+             mock.patch.object(sx, "_traversable_by_others", lambda p: True), \
+             mock.patch.object(sx, "_python_binds", lambda p: ([], [])):
+            argv, _ = sx.build_argv(child_python="/opt/py/bin/python3",
+                                    script_path="/tmp/x/s.py", runner_dir="/tmp/x",
+                                    staging_dir=None, timeout_s=60)
+        return argv
+
+    dropped, plain = _argv(0), _argv(1000)      # uid 강등하는 경로 / 안 하는 경로
 
     # bwrap 앞의 래퍼들만 본다 — 그 뒤는 bwrap 자신의 인자다.
     used = set()
@@ -155,8 +156,13 @@ def test_availability_checks_every_command_argv_uses():
     used.add("env")                       # argv 에는 /usr/bin/env 절대경로로 들어간다
     used.discard("60")                    # timeout 인자
 
+    # ⚠️ os.name 은 availability() 를 부르는 동안만 바꾼다. Windows 에서는 첫 줄이
+    #    "리눅스 전용" 으로 즉시 반환해 명령 검사까지 가지도 않는다(그 자체는 옳다).
+    #    그렇다고 전역으로 바꾸면 pathlib 이 WindowsPath 를 만들려다 죽으므로
+    #    build_argv 바깥에서, 이 호출만 감싼다.
     for command in sorted(used):
-        with mock.patch.object(sx.shutil, "which",
+        with mock.patch.object(sx.os, "name", "posix"), \
+             mock.patch.object(sx.shutil, "which",
                                lambda name, _bad=command: None if name == _bad else "/usr/bin/" + name):
             ok, reason = sx.availability()
         assert not ok, f"{command} 가 없는데 availability() 가 통과시켰다"
