@@ -78,6 +78,27 @@ def policy() -> str:
     return value if value in {"auto", "require", "off"} else "auto"
 
 
+def will_wrap() -> bool:
+    """지금 execute_code 를 부르면 감싸지는가 — wrap() 과 **같은 판단**.
+
+    스테이징 데이터가 보이는 경로가 여기에 달려 있다:
+        감싼다   → 샌드박스 안의 /input (호스트 경로는 아예 없다)
+        안 감싼다 → 호스트의 스테이징 폴더
+
+    LLM 에게 경로를 알려주는 쪽(플러그인의 pre_llm_call)이 이걸 잘못 고르면,
+    코드가 없는 경로를 읽고 FileNotFoundError 로 죽는다 — 실제로 개발서버에서
+    격리를 켠 직후 그 일이 났다(manifest.json 을 못 찾았다). 그래서 판단을
+    여기 한 곳에 두고 wrap() 과 안내가 갈리지 않게 한다.
+
+    require 인데 bwrap 이 없으면 wrap() 이 예외를 던져 실행 자체가 안 되므로,
+    경로 안내는 의미가 없다 — 그 경우는 True 로 둔다(안내가 아니라 실행이
+    막히는 게 맞다).
+    """
+    if policy() == "off":
+        return False
+    return availability()[0] or policy() == "require"
+
+
 def availability() -> tuple[bool, str]:
     """(쓸 수 있는가, 이유). 이유는 로그·에러 메시지에 그대로 쓴다."""
     if os.name != "posix":

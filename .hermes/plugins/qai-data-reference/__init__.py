@@ -179,6 +179,18 @@ def _execute_code_context(reference_id: str) -> str:
         path = str(_store_stage_dir_for(reference_id))
     except Exception:
         return ""
+
+    # ⚠️ 격리가 걸리면 **호스트 경로는 샌드박스 안에 존재하지 않는다.** 스테이징
+    #    폴더는 /input 으로 읽기전용 bind 된다. 개발서버에서 격리를 켠 직후 이걸
+    #    안 바꿔서 LLM 이 호스트 경로의 manifest.json 을 읽으려다 실패했다.
+    #    판단은 sandbox_exec.will_wrap() 한 곳에 있다 — 실행부와 안내가 갈리면
+    #    이 사고가 그대로 재발한다.
+    try:
+        from qai_utils.sandbox_exec import INPUT_DIR, will_wrap
+        if will_wrap():
+            path = INPUT_DIR
+    except Exception:
+        pass                    # 모듈이 없는 배포 = 감싸지도 않는다 → 호스트 경로가 맞다
     return (
         "\n[QAI_EXECUTE_CODE_DATA]\n"
         "QAI Tool 응답의 표는 앞 15~20행 **샘플**입니다(전체는 row_count 로 표시).\n"
@@ -194,7 +206,9 @@ def _execute_code_context(reference_id: str) -> str:
         "코드에서는 manifest.json 을 먼저 읽으세요. artifacts 에는 여러 질문의 표가 함께 "
         "들어 있으므로 title / question / columns 를 보고 필요한 것을 고릅니다:\n"
         "  import json, os, pandas as pd\n"
-        f"  base = r\"{path}\"\n"
+        # 환경변수를 먼저 본다 — 격리 여부에 따라 경로가 달라지는데, 자식 프로세스의
+        # 환경변수가 그 시점의 정답이다. 안내가 틀려도 코드는 스스로 맞는 곳을 본다.
+        f"  base = os.environ.get('QAI_INPUT_DIR', r\"{path}\")\n"
         "  mf = json.load(open(os.path.join(base, 'manifest.json'), encoding='utf-8'))\n"
         "  print([(a['path'], a.get('title'), a['rows'], a['columns']) for a in mf['artifacts']])\n"
         "  df = pd.read_json(os.path.join(base, mf['artifacts'][0]['path']), orient='table')\n"
