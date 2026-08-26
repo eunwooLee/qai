@@ -109,12 +109,13 @@ class _FakeHermes:
         self.target = pkg / "code_execution_tool.py"
         self.target.write_text(fixture, encoding="utf-8")
 
-    def run(self, *args: str) -> subprocess.CompletedProcess:
+    def run(self, *args: str, extra_env: dict | None = None) -> subprocess.CompletedProcess:
         import os as _os
         env = {k: v for k, v in _os.environ.items() if k != "PYTHONPATH"}
         # 레포도 함께 올린다 — 패치된 코드가 qai_utils 를 import 한다.
         env["PYTHONPATH"] = f"{self.tmp}{_os.pathsep}{REPO_ROOT}"
         env["PYTHONIOENCODING"] = "utf-8"
+        env.update(extra_env or {})
         return subprocess.run([sys.executable, str(PATCHER), *args],
                               cwd=str(self.tmp), capture_output=True, text=True,
                               encoding="utf-8", errors="replace", env=env)
@@ -408,6 +409,32 @@ def _bwrap_available() -> bool:
         sys.path.insert(0, str(REPO_ROOT))
     from qai_utils import sandbox_exec
     return sandbox_exec.availability()[0]
+
+
+def test_verify_separates_patch_health_from_bwrap_availability():
+    """--verify 는 "패치가 걸렸나" 만 판정한다 — bwrap 유무로 실패하면 안 된다.
+
+    둘은 다른 질문이고 고치는 방법도 다르다(패처·레포 경로 / bubblewrap 설치).
+    섞어 놓으면 기동 스크립트가 "패치를 적용하지 못했습니다" 를 띄우는데 **패치는
+    멀쩡한** 상황이 나온다 — 사실이 아닌 말을 하니 원인을 엉뚱한 데서 찾게 된다.
+    로컬 Windows 는 bwrap 이 없는 게 정상인데 매번 그 경고가 떴다.
+
+    게다가 지금은 그 상태가 처리된 상태다: require 이면 플러그인 훅이 execute_code
+    하나만 막고 나머지는 정상 동작한다. 실패가 아니라 정보다.
+    """
+    env = _FakeHermes()
+    try:
+        env.run()
+        for policy in ("require", "auto", "off"):
+            # bwrap 이 없는 상태를 만든다(Windows 와 같은 상황).
+            # PATH 를 비워 bwrap 을 못 찾게 한다 — 없는 상태를 흉내내는 게 아니라
+            # 실제로 shutil.which 가 못 찾는 상태를 만든다(sys.executable 은 절대경로).
+            result = env.run("--verify", extra_env={"QAI_SANDBOX_EXEC": policy, "PATH": ""})
+            assert result.returncode == EXIT_OK, (
+                f"policy={policy} 에서 --verify 가 실패했다 — 패치는 멀쩡한데:\n"
+                + (result.stdout or "") + (result.stderr or ""))
+    finally:
+        env.cleanup()
 
 
 def main() -> int:

@@ -154,7 +154,20 @@ def _is_current(source: str) -> bool:
 
 
 def _verify_runtime() -> int:
-    """실제로 import 해서 배선을 확인한다 — 소스 문자열 검사보다 강한 증거."""
+    """실제로 import 해서 배선을 확인한다 — 소스 문자열 검사보다 강한 증거.
+
+    ⚠️ 여기서 답하는 질문은 **"패치가 제대로 걸렸나"** 하나다.
+        "지금 격리가 실제로 켜지나" 는 다른 질문이고, 고치는 방법도 다르다
+        (전자는 패처·레포 경로, 후자는 bwrap 설치·securityContext).
+
+        예전엔 둘을 섞어서, require 인데 bwrap 이 없으면 검증 실패로 처리했다.
+        그러면 기동 스크립트가 "샌드박스 격리 패치를 적용하지 못했습니다" 를 띄우는데
+        **패치는 멀쩡하다** — 사실이 아닌 말을 하는 셈이라 원인을 엉뚱한 데서 찾게 된다.
+        (로컬 Windows 는 bwrap 이 없는 게 정상인데 매번 이 경고가 떴다.)
+
+        게다가 지금은 그 상태가 **처리된 상태**다: require 이면 플러그인 훅이
+        execute_code 하나만 막고 나머지는 정상 동작한다. 실패가 아니라 정보다.
+    """
     try:
         import tools.code_execution_tool as module
     except Exception as e:
@@ -184,13 +197,20 @@ def _verify_runtime() -> int:
         print("   패치는 걸렸지만 격리는 동작하지 않습니다(QAI 레포가 sys.path 에 있어야 합니다).")
         return EXIT_VERIFY
 
+    print("   ✓ 패치 정상")
+
+    # ── 여기부터는 정보다. 패치 성패와 무관하므로 exit code 를 바꾸지 않는다.
     ok, reason = sandbox_exec.availability()
-    print(f"   ✓ 정책 {sandbox_exec.policy()} / {reason}")
-    if not ok and sandbox_exec.policy() == "require":
-        print("❌ require 인데 bwrap 을 쓸 수 없습니다 — 이 상태로는 실행이 거부됩니다.")
-        return EXIT_VERIFY
-    if not ok:
-        print("   ⚠️ 격리 없이 실행됩니다. 개발/운영에서는 QAI_SANDBOX_EXEC=require 로 두세요.")
+    policy = sandbox_exec.policy()
+    print(f"   · 정책 {policy} / {reason}")
+    if ok:
+        print("   · 격리가 켜집니다.")
+    elif policy == "require":
+        print("   · bwrap 이 없어 execute_code 는 차단됩니다(나머지 기능은 정상).")
+        print("     로컬 Windows 라면 정상입니다. 서버라면 bubblewrap 을 설치하세요.")
+    else:
+        print(f"   ⚠️ 격리 **없이** 실행됩니다(정책 {policy}).")
+        print("     개발/운영에서는 QAI_SANDBOX_EXEC=require 로 두세요.")
     return EXIT_OK
 
 
