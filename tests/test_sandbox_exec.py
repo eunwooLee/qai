@@ -126,6 +126,43 @@ def test_auto_falls_back_when_unavailable():
     assert argv == ["python", "/x/s.py"], argv
 
 
+def test_availability_checks_every_command_argv_uses():
+    """argv 가 부르는 외부 명령은 전부 가용성 검사에 들어 있어야 한다.
+
+    하나라도 빠지면 기동 검사는 통과하고 **실행할 때** 알 수 없이 죽는다. 셸 없는
+    서버에서는 그게 제일 나쁘다 — 원인을 볼 방법이 없다. 실제로 setpriv 가 빠져
+    있었다(강등을 건너뛸 때도 --no-new-privs 용으로 항상 붙는데도).
+
+    argv 를 직접 만들어 거기 든 명령으로 검사하므로, 나중에 명령을 하나 더
+    끼워 넣으면 이 테스트가 그것도 잡는다.
+    """
+    with mock.patch.object(os, "geteuid", lambda: 0, create=True), \
+         mock.patch.object(sx, "_traversable_by_others", lambda p: True), \
+         mock.patch.object(sx, "_python_binds", lambda p: ([], [])):
+        dropped, _ = sx.build_argv(child_python="/opt/py/bin/python3",
+                                   script_path="/tmp/x/s.py", runner_dir="/tmp/x",
+                                   staging_dir=None, timeout_s=60)
+    plain, _ = sx.build_argv(child_python="/opt/py/bin/python3",
+                             script_path="/tmp/x/s.py", runner_dir="/tmp/x",
+                             staging_dir=None, timeout_s=60)
+
+    # bwrap 앞의 래퍼들만 본다 — 그 뒤는 bwrap 자신의 인자다.
+    used = set()
+    for argv in (dropped, plain):
+        for token in argv[:argv.index("bwrap")]:
+            if not token.startswith("-") and "=" not in token:
+                used.add(token)
+    used.add("env")                       # argv 에는 /usr/bin/env 절대경로로 들어간다
+    used.discard("60")                    # timeout 인자
+
+    for command in sorted(used):
+        with mock.patch.object(sx.shutil, "which",
+                               lambda name, _bad=command: None if name == _bad else "/usr/bin/" + name):
+            ok, reason = sx.availability()
+        assert not ok, f"{command} 가 없는데 availability() 가 통과시켰다"
+        assert command in reason, f"{command} 가 없다는 사실이 이유에 안 나온다: {reason}"
+
+
 def test_argv_never_mounts_the_qai_tree():
     """QAI 레포가 마운트 목록에 있으면 격리의 의미가 없다."""
     argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/script.py",

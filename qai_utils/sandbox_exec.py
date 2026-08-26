@@ -84,7 +84,12 @@ def availability() -> tuple[bool, str]:
         return False, "bubblewrap 은 리눅스 전용입니다(현재 OS: %s)." % os.name
     if not shutil.which("bwrap"):
         return False, "bwrap 이 설치돼 있지 않습니다(apt install bubblewrap)."
-    for tool in ("timeout", "prlimit", "env"):
+    # ⚠️ setpriv 를 빼먹으면 안 된다 — build_argv 는 uid 를 떨어뜨리든 아니든
+    #    **항상** setpriv 를 쓴다(강등을 건너뛸 때도 --no-new-privs 용으로 붙는다).
+    #    없으면 기동 검사는 통과하고 정작 실행할 때 알 수 없는 에러가 나는데,
+    #    셸 없는 서버에서는 그게 제일 나쁜 실패 방식이다. require 로 두면
+    #    이 검사가 기동을 멈춰 배포에서 바로 드러난다.
+    for tool in ("timeout", "prlimit", "setpriv", "env"):
         if not shutil.which(tool):
             return False, f"{tool} 을 찾을 수 없습니다(coreutils/util-linux 필요)."
     return True, "bwrap 사용 가능"
