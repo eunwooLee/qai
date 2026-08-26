@@ -178,15 +178,41 @@ def test_bound_paths_are_on_pythonpath():
 
     실측: pandas 는 떴는데 그 의존성 dateutil 이 user site 에 있어 ImportError.
     bind 만으로는 부족하고 sys.path 에 들어가야 한다.
+
+    ⚠️ 결과를 ':' 로 쪼개서 보면 안 된다. 샌드박스 **안**은 리눅스라 잇는 문자는
+        ':' 가 맞지만, Windows 에서 시험하면 bind 경로 자체가 'C:\\...' 라 드라이브
+        문자에서 두 동강 난다 — 제품이 아니라 검사 방식이 틀린 것이다. 여기서는
+        "빠진 게 없나" 만 보고, 순서·구분자는 아래 테스트가 따로 못 박는다.
     """
     binds, _ = sx._python_binds(sys.executable)
     argv, _ = sx.build_argv(child_python=sys.executable, script_path="/tmp/x/s.py",
                             runner_dir="/tmp/x", staging_dir=None, timeout_s=60)
     entry = next(a for a in argv if a.startswith("PYTHONPATH="))
-    listed = entry.split("=", 1)[1].split(":")   # 샌드박스 안은 항상 리눅스
-    assert listed[0] == sx.RUNNER_DIR, listed
+    value = entry.split("=", 1)[1]
+    assert value.startswith(sx.RUNNER_DIR + ":"), value[:120]
     for path in binds:
-        assert path in listed, f"{path} 가 PYTHONPATH 에 없다: {listed}"
+        assert path in value, f"{path} 가 PYTHONPATH 에 없다: {value[:200]}"
+
+
+def test_pythonpath_is_joined_with_colons():
+    """구분자와 순서를 못 박는다 — os.pathsep 으로 되돌아가면 여기서 걸린다.
+
+    실제 경로를 쓰면 OS 마다 모양이 달라 비교가 흔들리므로, 리눅스 모양의 가짜
+    bind 를 넣어 어디서 돌리든 같은 답이 나오게 한다. RUNNER_DIR 이 맨 앞이어야
+    script.py 가 hermes_tools 를 먼저 찾는다.
+
+    ⚠️ os.pathsep 을 ';' 로 바꿔 두고 부른다. 리눅스에서는 os.pathsep 이 ':' 라,
+        코드가 os.pathsep 으로 되돌아가도 결과가 같아 아무것도 못 잡는다(실제로
+        되돌려 봤더니 그대로 통과했다). 이렇게 해야 어디서 돌리든 걸린다.
+    """
+    fake = ["/opt/py/lib/python3.11/site-packages", "/home/u/.local/lib/python3.11"]
+    with mock.patch.object(sx, "_python_binds", lambda p: (list(fake), [])), \
+         mock.patch.object(os, "pathsep", ";"):
+        argv, _ = sx.build_argv(child_python="/opt/py/bin/python3",
+                                script_path="/tmp/x/s.py", runner_dir="/tmp/x",
+                                staging_dir=None, timeout_s=60)
+    entry = next(a for a in argv if a.startswith("PYTHONPATH="))
+    assert entry == "PYTHONPATH=" + ":".join([sx.RUNNER_DIR, *fake]), entry
 
 
 # ── 핸드오프 ────────────────────────────────────────────────────────────────────
