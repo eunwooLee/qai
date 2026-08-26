@@ -35,9 +35,11 @@ if ($LASTEXITCODE -ne 0) {
 # 하나도 안 켠 경우 오히려 **7개가 전부 열린다**. 자세한 내용:
 #   patches\apply_sandbox_toolgate.py
 #
-# ⚠️ 위의 병렬 패치와 달리 실패하면 **기동을 멈춘다**.
+# ⚠️ 위의 병렬 패치와 달리 실패하면 **execute_code 를 막는다**(기동은 한다).
 #    병렬 패치는 안 걸려도 느려질 뿐이지만, 이건 안 걸리면 격리가 0인 채로 뜬다.
-#    경고 한 줄은 기동 로그에 묻혀 아무도 안 본다 — 그래서 멈추는 쪽을 택했다.
+#    그렇다고 기동을 멈추면 챗이 통째로 죽는다 — 위험한 건 execute_code 하나뿐인데
+#    조회·분석까지 멈출 이유가 없다. 그 하나는 플러그인 훅이 막는다.
+#    (start-gateway.sh 와 같은 정책이다.)
 python "$repo\patches\apply_sandbox_toolgate.py"
 $gateApplied = ($LASTEXITCODE -eq 0)
 if ($gateApplied) {
@@ -45,14 +47,18 @@ if ($gateApplied) {
     $gateApplied = ($LASTEXITCODE -eq 0)
 }
 
-# ── 자식 프로세스 격리(bubblewrap) — 위와 같은 fail-closed 정책 ────────────────
+# ── 자식 프로세스 격리(bubblewrap) — 위와 같은 정책 ────────────────────────────
 # 툴 게이트는 RPC 터널을 막았지만, 자식은 여전히 평범한 파이썬이라 표준 라이브러리로
 # 레포 파일을 읽는다(실측: 에이전트가 os.listdir 로 사내 소스를 훑었다). 그 축을
 # 이 패치가 닫는다. 자세한 내용: patches\apply_sandbox_exec.py
 #
 # 패치가 걸려도 **격리가 켜지는지**는 QAI_SANDBOX_EXEC 가 정한다:
 #   (미설정) 로컬 Windows — bwrap 이 없으므로 경고만 남기고 그대로 실행
-#   require  개발/운영     — bwrap 이 없으면 실행 자체를 거부
+#   require  개발/운영     — 격리가 안 걸리면 execute_code 를 거부(나머지는 정상)
+#
+# 로컬에서 차단 동작을 시험하려면:
+#   $env:QAI_SANDBOX_EXEC = 'require'; .\scripts\start-gateway.ps1
+# Windows 에는 bwrap 이 없으므로 execute_code 만 막히고 나머지는 그대로 돈다.
 if ($gateApplied) {
     python "$repo\patches\apply_sandbox_exec.py"
     $gateApplied = ($LASTEXITCODE -eq 0)
@@ -64,22 +70,29 @@ if ($gateApplied) {
 
 if (-not $gateApplied) {
     Write-Host ""
-    Write-Host "[start-gateway] ❌ 샌드박스 격리 패치를 적용하지 못했습니다." -ForegroundColor Red
-    Write-Host "   이 상태로 띄우면 execute_code 안의 코드가 게이트웨이 권한으로" -ForegroundColor Red
-    Write-Host "   내부 Tool 을 부르거나 레포 파일을 읽을 수 있습니다(삭제·유출 가능)." -ForegroundColor Red
+    Write-Host "[start-gateway] ⚠️ 샌드박스 격리 패치를 적용하지 못했습니다." -ForegroundColor Yellow
+    Write-Host "   이대로면 execute_code 안의 코드가 게이트웨이 권한으로" -ForegroundColor Yellow
+    Write-Host "   내부 Tool 을 부르거나 레포 파일을 읽을 수 있습니다(삭제·유출 가능)." -ForegroundColor Yellow
     Write-Host ""
-    Write-Host "   해결 방법 중 하나를 고르세요:" -ForegroundColor Yellow
+    Write-Host "   QAI_SANDBOX_EXEC=require 이면 플러그인이 execute_code 하나만 막습니다." -ForegroundColor Yellow
+    Write-Host "   게이트웨이는 그대로 뜨고 조회·분석 등 나머지 기능은 정상입니다." -ForegroundColor Yellow
+    Write-Host ""
+    Write-Host "   고치는 방법:" -ForegroundColor Yellow
     Write-Host "     1) Hermes 버전이 바뀌었으면 patches\ 아래 패처의 패턴을 갱신" -ForegroundColor Yellow
-    Write-Host "     2) .hermes\config.yaml 의 platform_toolsets 에서 code_execution 을 제거" -ForegroundColor Yellow
-    Write-Host "     3) 위험을 감수하고 이번만 강행:" -ForegroundColor Yellow
-    Write-Host "          `$env:QAI_ALLOW_UNSANDBOXED_EXEC=1; .\scripts\start-gateway.ps1" -ForegroundColor Yellow
+    Write-Host "     2) 코드 실행이 아예 필요 없다면 .hermes\config.yaml 의" -ForegroundColor Yellow
+    Write-Host "        platform_toolsets 에서 code_execution 을 제거" -ForegroundColor Yellow
     Write-Host ""
 
-    if ($env:QAI_ALLOW_UNSANDBOXED_EXEC -eq "1") {
-        Write-Host "[start-gateway] ⚠️ QAI_ALLOW_UNSANDBOXED_EXEC=1 — 격리 없이 강행합니다." -ForegroundColor Red
-    } else {
+    # ⚠️ 여기서 exit 하면 챗이 통째로 죽는다. 기본값은 그것만 막고 뜨는 것이고,
+    #    기동 자체를 막고 싶으면 QAI_GATEWAY_FAIL_CLOSED=1 로 명시한다.
+    if ($env:QAI_GATEWAY_FAIL_CLOSED -eq "1") {
+        Write-Host "[start-gateway] ❌ QAI_GATEWAY_FAIL_CLOSED=1 — 기동을 멈춥니다." -ForegroundColor Red
         exit 1
     }
 }
+
+$policy = $env:QAI_SANDBOX_EXEC
+if (-not $policy) { $policy = "(미설정 → auto)" }
+Write-Host "[start-gateway] QAI_SANDBOX_EXEC=$policy" -ForegroundColor Cyan
 
 hermes gateway run

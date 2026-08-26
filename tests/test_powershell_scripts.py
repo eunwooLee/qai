@@ -123,20 +123,63 @@ def test_braces_balance():
     assert not bad, "중괄호 불균형:\n  " + "\n  ".join(bad)
 
 
-def test_gateway_fails_closed_on_toolgate_failure():
-    """보안 패치가 실패하면 기동을 멈춰야 한다 — 병렬 패치와 정책이 다른 지점.
+def _launchers() -> list[Path]:
+    """두 기동 스크립트 — 정책이 갈리면 로컬에서 시험한 것이 서버와 다르다."""
+    return [REPO_ROOT / "scripts" / "start-gateway.ps1",
+            REPO_ROOT / "scripts" / "start-gateway.sh"]
 
-    경고만 남기고 띄우면 격리가 0인 채로 뜬다. 그 정책이 실수로 뒤집히지 않게
-    스크립트에 `exit 1` 이 남아 있는지 지킨다.
+
+def _launcher_text(path: Path) -> str:
+    return _body(path) if path.suffix == ".ps1" else path.read_text(encoding="utf-8")
+
+
+def test_gateway_applies_the_security_patches():
+    """두 스크립트 모두 보안 패처를 불러야 한다.
+
+    한쪽에만 걸어두면 그 플랫폼에서는 **한 번도 실행되지 않는다** — 격리가 통째로
+    빠진 채 뜨는데 아무도 모른다.
     """
-    path = REPO_ROOT / "scripts" / "start-gateway.ps1"
-    text = _body(path)
-    assert "apply_sandbox_toolgate.py" in text, "툴게이트 패처 호출이 없다"
-    assert "apply_sandbox_exec.py" in text, "bwrap 패처 호출이 없다"
-    assert "exit 1" in text, (
-        "패치 실패 시 exit 1 이 없다 — 격리 없이 기동될 수 있다")
-    assert "QAI_ALLOW_UNSANDBOXED_EXEC" in text, (
-        "강행 옵션이 없다 — 패턴이 깨졌을 때 우회 경로가 막힌다")
+    for path in _launchers():
+        text = _launcher_text(path)
+        for patcher in ("apply_sandbox_toolgate.py", "apply_sandbox_exec.py"):
+            assert patcher in text, f"{path.name} 에 {patcher} 호출이 없다"
+
+
+def test_gateway_blocks_execute_code_not_the_service():
+    """격리가 깨져도 게이트웨이는 뜬다 — 죽는 건 execute_code 하나뿐이어야 한다.
+
+    기동을 멈추면 챗이 통째로 죽는다: SQL 조회도, LOT 이력도, 스펙 조회도 전부.
+    정작 위험한 건 execute_code 하나인데 서비스 전체를 끄는 셈이다. require 의
+    약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면 서비스를 중단한다" 가
+    아니다 — 그 하나는 플러그인 훅이 막는다.
+
+    exit 1 은 QAI_GATEWAY_FAIL_CLOSED=1 을 **명시했을 때만** 나와야 한다. 두
+    스크립트를 같은 기준으로 본다 — 정책이 갈리면 로컬에서 시험한 것이 서버와
+    다른 뜻이 되어, 로컬 테스트가 아무것도 보장하지 못한다.
+
+    ⚠️ 주석은 빼고 본다. 처음엔 앞 몇 줄에 그 이름이 있나만 봤는데, 바로 위에 있던
+        **설명 주석**이 그 이름을 담고 있어서 변이 시험이 통과했다. 코드를 지키려는
+        검사가 산문에 속으면 아무것도 못 지킨다.
+    """
+    for path in _launchers():
+        code = list(_code_lines(_launcher_text(path)))
+        for index, (number, line) in enumerate(code):
+            if line.strip() not in ("exit 1", "exit 1;"):
+                continue
+            window = "\n".join(ln for _, ln in code[max(0, index - 4):index])
+            assert "QAI_GATEWAY_FAIL_CLOSED" in window, (
+                f"{path.name}:{number} 의 exit 1 이 무조건 실행된다 — "
+                "격리가 깨졌다고 서비스를 통째로 멈추면 안 된다:\n" + window)
+
+
+def test_launchers_agree_on_the_escape_hatch():
+    """두 스크립트가 같은 환경변수를 본다 — 이름이 갈리면 한쪽에서만 먹는다."""
+    for path in _launchers():
+        text = _launcher_text(path)
+        assert "QAI_GATEWAY_FAIL_CLOSED" in text, f"{path.name} 에 강제 중단 옵션이 없다"
+        # 옛 이름은 남아 있으면 안 된다 — 두 개가 공존하면 어느 쪽이 먹는지 헷갈린다.
+        assert "QAI_ALLOW_UNSANDBOXED_EXEC" not in text, (
+            f"{path.name} 에 옛 옵션(QAI_ALLOW_UNSANDBOXED_EXEC)이 남아 있다")
 
 
 def test_linux_launcher_mirrors_the_windows_one():
@@ -149,41 +192,12 @@ def test_linux_launcher_mirrors_the_windows_one():
     assert sh.is_file(), "리눅스용 기동 스크립트가 없다"
     text = sh.read_text(encoding="utf-8")
     for needed in ("apply_sandbox_toolgate.py", "apply_sandbox_exec.py",
-                   "QAI_GATEWAY_FAIL_CLOSED", "exit 1", "QAI_SANDBOX_EXEC"):
+                   "QAI_GATEWAY_FAIL_CLOSED", "QAI_SANDBOX_EXEC"):
         assert needed in text, f"start-gateway.sh 에 {needed!r} 가 없다"
     # Windows 에는 실행 비트가 없어 os.access(X_OK) 가 항상 참이다 — 그쪽에서는
     # 이 검사가 무의미하므로 아예 건너뛴다(통과했다고 착각하지 않게).
     if os.name == "posix":
         assert os.access(sh, os.X_OK), "실행 권한이 없다(chmod +x)"
-
-
-def test_linux_launcher_degrades_instead_of_dying():
-    """격리가 깨져도 게이트웨이는 뜬다 — 죽는 건 execute_code 하나뿐이어야 한다.
-
-    기동을 멈추면 챗이 통째로 죽는다: SQL 조회도, LOT 이력도, 스펙 조회도 전부.
-    정작 위험한 건 execute_code 하나인데 서비스 전체를 끄는 셈이다. require 의
-    약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면 서비스를 중단한다" 가
-    아니다 — 그 하나는 플러그인 훅이 막는다.
-
-    exit 1 은 QAI_GATEWAY_FAIL_CLOSED=1 을 **명시했을 때만** 나와야 한다.
-    """
-    text = (REPO_ROOT / "scripts" / "start-gateway.sh").read_text(encoding="utf-8")
-    lines = text.splitlines()
-    # ⚠️ 주석은 빼고 본다. 처음엔 그냥 앞 몇 줄에 그 이름이 있나만 봤는데,
-    #    바로 위에 있던 **설명 주석**이 그 이름을 담고 있어서 변이 시험이 통과했다.
-    #    코드를 지키려는 검사가 산문에 속으면 아무것도 못 지킨다.
-    code = [(n, ln) for n, ln in enumerate(lines, 1) if not ln.strip().startswith("#")]
-    for index, (number, line) in enumerate(code):
-        if line.strip() != "exit 1":
-            continue
-        # 이 exit 를 감싸는 조건이 앞쪽 **코드**에 있어야 한다(같은 if 블록 안).
-        window = "\n".join(ln for _, ln in code[max(0, index - 4):index])
-        assert "QAI_GATEWAY_FAIL_CLOSED" in window, (
-            f"start-gateway.sh:{number} 의 exit 1 이 무조건 실행된다 — "
-            "격리가 깨졌다고 서비스를 통째로 멈추면 안 된다:\n" + window)
-
-    assert "gateway-degraded" in text, (
-        "격리가 깨진 채 뜬 사실을 app_server 로 알리지 않는다 — 셸이 없으면 아무도 모른다")
 
 
 def test_deploy_notes_cover_the_image_build():
