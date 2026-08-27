@@ -390,10 +390,15 @@ def health() -> dict[str, str]:
 
 # ── 임시 진단 엔드포인트 스위치 ──────────────────────────────────────────────
 # /api/diag/* 는 execute_code 격리 도입을 판단하기 위한 **한시적** 경로다.
-# 커널·securityContext·플러그인 상태를 노출하므로 판단이 끝나면 코드를 지운다.
-# 그 전에라도 QAI_DIAG=0 으로 즉시 닫을 수 있게 해 둔다 — 보안 검토에서 지적이
-# 나와도 재배포 없이(환경변수만으로) 대응하기 위함이다.
-_DIAG_ENABLED = os.getenv("QAI_DIAG", "1").strip().lower() not in ("0", "false", "no", "off")
+# 판단이 끝났으므로 **기본값은 닫힘**이다. 필요할 때만 QAI_DIAG=1 로 연다.
+#
+# 판단 근거와 기본값이 닫힘인 이유는 qai_utils/diag_switch.py 에 적어 두었다.
+# (정책을 그쪽에 둔 이유: app_server 는 DB 드라이버까지 끌어오므로 그게 없는
+#  환경에서는 import 가 안 된다 — "기본이 닫힘인가" 는 거기서도 시험돼야 한다.)
+# 열려면 배포 환경에 ENV QAI_DIAG=1 을 주고 재배포한다.
+from qai_utils.diag_switch import diag_enabled as _diag_enabled
+
+_DIAG_ENABLED = _diag_enabled()
 
 
 def _diag_guard() -> None:
@@ -507,8 +512,18 @@ _PLUGIN_PINGS: "list[dict]" = []
 
 @app.post("/api/diag/plugin-ping")
 async def diag_plugin_ping(request: Request) -> dict:
-    """qai-data-reference 플러그인 생존 신호 수신(진단 전용)."""
-    _diag_guard()
+    """플러그인·기동 스크립트가 보내는 상태 신호 수신.
+
+    ⚠️ 여기만 QAI_DIAG 스위치를 안 탄다. 이유는 방향이 반대라서다 — 이 엔드포인트는
+       **받기만 하고 아무것도 내주지 않는다.** 정보 노출이 걱정이라 닫는 것인데,
+       내주는 게 없으면 닫을 이유도 없다(읽는 쪽인 /api/diag/reference 는 닫힌다).
+
+       그리고 닫으면 잃는 게 크다. start-gateway.sh 가 격리 실패를 여기로 알리는데,
+       404 가 나면 notify 가 조용히 삼킨다(|| true). 셸 없는 서버에서 게이트웨이가
+       왜 반쪽으로 떴는지 알 방법이 사라진다 — 진단을 닫으려다 안전망까지 끄는 꼴이다.
+
+       기록은 app_server stdout 에 남으므로 배포 로그에서 보인다.
+    """
     try:
         body = await request.json()
     except Exception:

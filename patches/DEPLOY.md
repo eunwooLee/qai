@@ -80,6 +80,18 @@ exec nginx -g 'daemon off;'"]
 
 **이거 하나만 보면 된다.** 셸 없이 브라우저로 확인할 수 있는 합격 판정이다.
 
+⚠️ **진단은 기본으로 닫혀 있다(404).** 확인하려면 배포에 `ENV QAI_DIAG=1` 을
+주고 올린 뒤, 확인이 끝나면 그 줄을 빼고 다시 배포한다.
+
+인증이 없는 경로인데(nginx 가 `/api/` 를 그대로 넘긴다) `problems` 에 "지금
+격리가 풀려 있다" 가 그대로 나온다 — 우리에게 유용한 만큼 반대쪽에도 유용하다.
+그래서 "빠뜨리면 열림" 이 아니라 **"빠뜨리면 닫힘"** 으로 두었다.
+자세한 내용: `qai_utils/diag_switch.py`
+
+`POST /api/diag/plugin-ping` 만 예외로 항상 열려 있다. **받기만 하고 아무것도
+내주지 않으며**, 닫으면 기동 실패 신호(`gateway-degraded`)가 사라진다.
+그 신호는 app_server stdout 에도 찍히므로 배포 로그에서 볼 수 있다.
+
 ```json
 {
   "ok": true,
@@ -173,10 +185,11 @@ securityContext/seccomp 에 막혀 있으면 `require` 에서 execute_code 가 �
 거부되므로, 그걸 먼저 확인하려는 것이다.
 
 ```
-1) ENV QAI_SANDBOX_EXEC=auto   로 배포        (처음 올리는 환경만)
+1) ENV QAI_SANDBOX_EXEC=auto  +  ENV QAI_DIAG=1  로 배포   (처음 올리는 환경만)
 2) GET /api/diag/sandbox/full?scenarios=true  → 16개 항목 통과 확인
 3) ENV QAI_SANDBOX_EXEC=require 로 바꿔 재배포
 4) GET /api/diag/patches                      → problems 가 빈 배열이 된다
+5) ENV QAI_DIAG=1 을 빼고 재배포              → 진단을 다시 닫는다
 ```
 
 2번이 통과했으면 **반드시 3번까지 갈 것.** `/api/diag/patches` 는 `auto` 를
