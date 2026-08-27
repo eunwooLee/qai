@@ -140,10 +140,22 @@ async def query_quality_data(
     except Exception:
         drainer = None  # 진행표시 없이도 조회는 계속한다
 
+    # 사용자가 UI 에서 고른 모델. 게이트웨이 세션에만 실려 있어 툴 호출 인자로는
+    # 안 오므로 app_server 가 thread_id 로 넘겨 둔 것을 읽는다. 안 읽으면
+    # run_sql_agent_graph 의 기본값이 그대로 먹어, 무엇을 고르든 SQL 은 같은
+    # 모델로 돈다(qai_utils/model_handoff.py 참고).
+    try:
+        from qai_utils.model_handoff import get_model as _turn_model
+        selected_model = _turn_model(thread_id)
+    except Exception:
+        selected_model = None
+
     try:
         # 정지 감시·중지됨 응답은 @cancellable 이 담당한다.
+        # model 은 못 찾았으면 넘기지 않는다 — 호출부 기본값이 답이 된다.
+        extra = {"model": selected_model} if selected_model else {}
         result = await run_sql_agent_graph(
-            question, thread_id=thread_id, progress_key=execution_key
+            question, thread_id=thread_id, progress_key=execution_key, **extra
         )
     except Exception as e:
         return json.dumps({"error": str(e), "reference_id": reference_id}, ensure_ascii=False)
