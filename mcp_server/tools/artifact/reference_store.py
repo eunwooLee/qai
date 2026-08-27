@@ -316,6 +316,27 @@ async def append_tool_execution(
     output_meanings: Mapping[str, str] | None = None,
     source_refs: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    # 계약 검사 — 빈 결과는 [] 다. None 은 "안 채웠다" 는 뜻이라 버그다.
+    #
+    # 왜 조용히 [] 로 바꾸지 않는가
+    # ───────────────────────────────────────────────────────────────────────
+    # 그냥 통과시키면 넘긴 툴의 버그가 영영 안 고쳐지고, 사용자는 "그런 항목이
+    # 없습니다" 라는 **틀린 답**을 받는다(실제로는 툴이 데이터를 안 넘긴 것).
+    # 빈 결과의 표현은 이미 [] 로 정해져 있다(get_lot_info 의 empty 참고).
+    #
+    # 여기서 검사하는 이유는 tool_name 을 아는 유일한 자리라서다. _build_outputs
+    # 안에서 터지면 traceback 이 reference_store 만 가리켜, 정작 어느 툴이
+    # 범인인지 안 보인다(실측 사고: quality_metro_get_spc_grade_item — 그 이름은
+    # traceback 어디에도 없었다).
+    #
+    # 이 예외는 등록 경계의 가드가 정상 결과로 바꿔 준다 — 서버 전체가 아니라
+    # 이 호출 하나만 실패한다(mcp_server/tools/__init__.py 상단 참고).
+    if tabs is None:
+        raise TypeError(
+            f"{tool_name} 이(가) tabs=None 을 넘겼습니다 — 계약 위반입니다. "
+            f"빈 결과면 [] 를 넘기세요(result_id={result_id!r}). "
+            f"조회 결과가 없을 때도 tabs 는 반드시 리스트여야 합니다."
+        )
     outputs = _build_outputs(result_id=result_id, tabs=tabs, output_meanings=output_meanings)
 
     # 기존 v2와의 호환성을 위해 reference_id_data.json 저장은 유지합니다.

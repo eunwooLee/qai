@@ -61,9 +61,133 @@ fastmcp 의 `mount(sub, namespace="sql")` 를 쓰면 툴 이름이 `sql_query_qu
 나중에 도메인별로 **서버 자체를 분리**(예: SQL 전용 서버를 별도 배포)하고 싶어지면
 그때 mount/namespace 로 올리면 된다 — 지금 구조에서 패키지만 떼면 되도록 register()
 시그니처를 통일해 뒀다.
+
+툴 예외는 **서버 장애가 아니다** — 등록 경계에서 값으로 바꾼다
+───────────────────────────────────────────────────────────────────────────────
+Hermes 는 툴이 던진 예외(fastmcp 가 isError 로 감싼 결과)를 **MCP 서버 실패**로
+센다. 3번 연속이면 서킷브레이커가 열려 그 서버의 **모든 툴**이 차단된다:
+
+    "MCP server 'qai' is unreachable after 3 consecutive failures.
+     Auto-retry available in ~57s."
+
+실제로 서버는 멀쩡했다(그때 app_server 로그는 `POST /mcp 200 OK`). 툴 하나의
+버그가 서버 전체 장애로 승격된 것이다. 실측 사고 둘:
+
+    line_converter.validate_process_line_match  process_ids=None → TypeError
+    reference_store._build_outputs              tabs=None        → TypeError
+
+게다가 "인자를 고쳐서 다시 부르라"는 **정상 안내조차 raise 로 하면** 같은 일이
+난다 — LLM 이 안내대로 재시도하다 3회를 채운다.
+
+사고의 뿌리는 방어가 **툴마다 제각각**이었다는 것이다. 같은 위험(tabs=None)에
+espec 은 조기반환, lot 은 계약통일, sql 은 try/except 로 각자 다르게 대응했고
+metro 는 아무것도 안 했다. 중앙에 답이 없으니 각자 발명했고, 하나가 빠뜨렸다.
+
+그래서 여기서 한 겹 두른다. 툴이 무엇을 던지든 **정상 결과(JSON 문자열)** 로
+바꿔 돌려주므로 Hermes 의 실패 카운터가 안 올라간다. 폭발 반경이 "그 호출 하나"
+로 줄고, 등록 경로가 _register 하나뿐이라 **앞으로 추가될 툴에도 자동 적용**된다.
+
+⚠️ 이건 버그를 **고치는** 게 아니라 **가두는** 것이다. 그래서 조용하면 안 된다:
+   · traceback 전문을 stdout 에 남긴다(게이트웨이 쪽만 조용해질 뿐 우리 로그는 아니다)
+   · 결과에 `"bug": true` 를 실어 "데이터가 없는 것"과 "코드가 터진 것"을 가른다.
+     안 그러면 LLM 이 버그를 "그런 데이터가 없나 보다" 로 읽고 오답을 낸다.
+
+⚠️ 취소는 삼키지 않는다. asyncio.CancelledError 는 BaseException 이라 아래
+   except Exception 에 안 걸리고, ToolCancelled 는 안쪽 _cancel.cancellable 이
+   이미 정상 결과로 바꾼 뒤라 여기까지 오지 않는다(순서: 가드(cancellable(fn))).
 """
 
 from __future__ import annotations
+
+import functools
+import inspect
+import json
+import traceback
+
+
+def _bug_result(tool_name: str, exc: BaseException) -> str:
+    """툴이 던진 예외를 **정상 결과**로 바꾼다(서킷브레이커를 안 건드리게).
+
+    LLM 에게 주는 메시지가 중요하다 — "결과가 없다" 로 읽히면 사용자에게 오답이
+    나간다. 코드 결함임을 명시하고, 같은 인자로 재시도하지 말라고 못 박는다.
+    """
+    traceback.print_exc()
+    print(f"[MCP] ⚠️ 툴 예외를 가둠: {tool_name} — {type(exc).__name__}: {exc}",
+          flush=True)
+    return json.dumps({
+        "error": f"{type(exc).__name__}: {exc}",
+        "tool": tool_name,
+        "bug": True,
+        "retry": "같은 인자로 다시 호출하지 마세요. 데이터가 없는 것이 아니라 "
+                 "도구 코드에 결함이 있습니다. 사용자에게 이 도구가 실패했음을 "
+                 "알리고 다른 방법을 쓰거나 질문을 바꿔 주세요.",
+    }, ensure_ascii=False)
+
+
+def _guard(fn, tool_name: str | None = None):
+    """툴 하나에 예외 장벽을 두른다. 동기·비동기 둘 다 받는다.
+
+    ⚠️ 동기 분기를 빠뜨리면 qai_calculator 가 무방비가 된다(그 툴만 `def` 다).
+
+    functools.wraps 가 __wrapped__ 를 남기므로 inspect.signature 가 원본
+    시그니처를 따라가 fastmcp 의 JSON Schema 자동 생성이 그대로 동작한다
+    (_cancel.cancellable 이 같은 방식으로 이미 검증됨).
+    """
+    name = tool_name or getattr(fn, "__name__", "?")
+
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def async_wrapper(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except Exception as e:
+                return _bug_result(name, e)
+        return async_wrapper
+
+    @functools.wraps(fn)
+    def sync_wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:
+            return _bug_result(name, e)
+    return sync_wrapper
+
+
+class _GuardedServer:
+    """server.tool() 로 등록되는 **모든** 툴에 _guard 를 자동으로 두른다.
+
+    툴마다 손으로 감싸면 결국 지금과 같아진다 — 누군가는 빠뜨린다(metro 가
+    그랬다). 등록 경로가 _register 하나뿐이므로 여기서 한 번 감싸면 툴 작성자가
+    이 규칙을 기억할 필요가 없어진다.
+
+    호출 형태가 두 가지라 둘 다 받는다(실측):
+        server.tool(fn, name=...)      espec/lot/sql/analyze/calculator
+        server.tool(name=...)(fn)      source_finder
+    ⚠️ 둘 중 하나만 처리하면 나머지 형태로 등록된 툴이 조용히 무방비가 된다.
+    """
+
+    __slots__ = ("_server",)
+
+    def __init__(self, server):
+        object.__setattr__(self, "_server", server)
+
+    def tool(self, fn=None, **kwargs):
+        name = kwargs.get("name")
+        if fn is None:
+            # 데코레이터 형태 — 실제 함수는 반환된 데코레이터에 들어온다.
+            decorate = self._server.tool(**kwargs)
+
+            def _apply(func):
+                return decorate(_guard(func, name))
+            return _apply
+        return self._server.tool(_guard(fn, name), **kwargs)
+
+    # tool 외의 모든 접근은 진짜 서버로 넘긴다(add_resource, mount, _qai_path 등).
+    def __getattr__(self, item):
+        return getattr(self._server, item)
+
+    def __setattr__(self, item, value):
+        setattr(self._server, item, value)
 
 
 def _register(server, mods) -> None:
@@ -72,10 +196,15 @@ def _register(server, mods) -> None:
     특정 체크아웃에 qai 함수가 없거나 한 모듈에 문법 오류가 나도 나머지 툴은
     살아 있어야 한다. 실패는 로그로 남긴다(조용히 사라지면 "툴이 왜 없지"를
     추적할 수 없다).
+
+    등록은 _GuardedServer 를 통해 한다 — import 경계(아래 try/except)뿐 아니라
+    **호출 경계**도 격리하기 위해서다. 둘 다 원칙은 같다: 하나가 죽어도
+    나머지는 산다(모듈 상단 "툴 예외는 서버 장애가 아니다" 참고).
     """
+    guarded = _GuardedServer(server)
     for mod in mods:
         try:
-            mod.register(server)
+            mod.register(guarded)
         except Exception as e:
             print(f"[MCP] 툴 등록 실패({mod.__name__}): {e!r}", flush=True)
 
