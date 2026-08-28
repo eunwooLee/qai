@@ -124,10 +124,17 @@ def filter_outliers_iqr(df: pd.DataFrame, value_col: str = 'fab_value',
         return group[(group[value_col] >= q1 - 3 * iqr) &
                      (group[value_col] <= q3 + 3 * iqr)]
 
-    # include_groups=False: pandas 2.2+ 에서 그룹 키를 apply 대상에 넣는 동작이
-    # deprecated 다(count_process_per_group 과 규약을 맞춘다).
-    return df.groupby(group_cols, group_keys=False).apply(
-        filter_group, include_groups=False)
+    # ⚠️ 여기에 include_groups=False 를 붙이면 안 된다(붙였다가 되돌린 자리다).
+    #    이 apply 는 **행을 그대로 돌려주는** 필터라 그룹 컬럼이 결과에 남아야 한다.
+    #    include_groups=False 를 주면 그 컬럼들이 빠져서 호출부의
+    #        site_filtered.loc[:, group_cols + ['lot_id','wafer_id','tkout_time']]
+    #    가 KeyError 로 죽는다(pandas 2.2.3 실측).
+    #    count_process_per_group 은 그룹 컬럼을 읽지 않아 붙여도 되는 것이고,
+    #    여기와는 상황이 다르다 — 규약을 맞추려 하지 말 것.
+    #
+    #    ⚠️ pandas 3.0 에서는 그룹 컬럼 제외가 기본이 되어 이 함수가 그대로는
+    #       깨진다. 올릴 때는 filter_group 이 그룹 컬럼을 되붙이도록 고쳐야 한다.
+    return df.groupby(group_cols, group_keys=False).apply(filter_group)
 
 
 def count_process_per_group(
