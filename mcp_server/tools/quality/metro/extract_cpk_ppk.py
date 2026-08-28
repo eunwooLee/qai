@@ -6,20 +6,14 @@ Calculates CPK and PPK metrics from fab_f_fab_tracking data
 import json
 from qai_utils.common import _to_tabs, fmt_float, save_result, _tabs_sample
 from qai_utils.sql_conditions import generate_like_or_condition
-from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 from qai_utils.line_converter import infer_line_id_from_process_prefix
 import pandas as pd
-import numpy as np
-from typing import Optional, Tuple, List, Any, Annotated
+from typing import Optional, List, Annotated
 import re
-import asyncio
-from db_connect import read_table
-from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 from bigdataquery_func import bdq_getData
 import sys
 
-from mcp_server.tools.artifact.service_result_adapter import save_service_tabs
 from ..._common import finish_tool_execution, prepare_source_data
 from .... import _cancel
 
@@ -139,6 +133,11 @@ def filter_outliers_iqr(df: pd.DataFrame, value_col: str = 'fab_value',
 
     if group_cols is None:
         group_cols = ['line_id', 'process_id', 'step_seq', 'item_a']
+
+    # 빈 프레임에 groupby().apply() 를 걸면 컬럼 없는 결과가 나와 호출부가 깨진다.
+    # (예: SITE 행이 하나도 없는 조회)
+    if df.empty:
+        return df
 
     def filter_group(group):
         q1 = group[value_col].quantile(0.25)
@@ -276,9 +275,12 @@ def calculate_cpk_ppk(df: pd.DataFrame, from_date: str, to_date: str, group_cols
     result = result.merge(ppk_sigma, on=group_cols, how='left')
 
     def _derive_numerator(row):
-        if (row['spec_high'] is None) or (row['spec_high'] <= 1e-8):
+        # pd.isna 를 쓴다. `is None` 은 pandas 의 결측(NaN)에 걸리지 않고
+        # `NaN <= 1e-8` 도 False 라, 편측 규격이 두 분기를 다 비껴가 else 로
+        # 떨어졌다 → min(NaN - avg, ...) = NaN → cpk/ppk 가 조용히 결측이 됐다.
+        if pd.isna(row['spec_high']) or (row['spec_high'] <= 1e-8):
             numerator = row['avg_value'] - row['spec_low']
-        elif (row['spec_low'] is None):
+        elif pd.isna(row['spec_low']):
             numerator = row['spec_high'] - row['avg_value']
         else:
             numerator = min(row['spec_high'] - row['avg_value'],
@@ -394,19 +396,18 @@ class CpkPpkArgs(BaseModel):
 
 
 
-@tool(TOOL_NAME, args_schema=CpkPpkArgs, description=TOOL_DESCRIPTION)
-async def extract_cpk_ppk_tool(args: CpkPpkArgs) -> str:
-    """
-    LangGraph에서 사용하는 CPK, PPK Tool Adapter.
-    필요한 입력 조건을 받아 계산을 수행한다.
+# LangGraph 용 @tool 어댑터(extract_cpk_ppk_tool)는 제거했다.
+# extract_cpk_ppk_service(args) 로 인자 1개만 넘기는데 서비스는 source_data 가
+# 필수라 부르는 즉시 TypeError 였다 — 이미 죽어 있던 경로다. MCP 어댑터
+# (extract_cpk_ppk_mcp)가 정식 진입점이다.
 
-    입력 조건이 부족한 경우 임의로 추정하지 말고 사용자에게 확인한다.
-    """
-
-    return await extract_cpk_ppk_service(args)
+# 실패 경로가 쓸 공통 뼈대. 반환 키를 빠뜨리면 어댑터의 result.get('tabs') 가
+# None 이 되어 finish_tool_execution 의 enumerate(None) 에서 죽는다.
+_EMPTY: dict = {"result_id": None, "tabs": [], "summary": None}
 
 
-async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.DataFrame]) -> dict:
+async def extract_cpk_ppk_service(args: CpkPpkArgs,
+                                  source_data: dict[str, pd.DataFrame] | None = None) -> dict:
     """FAB 데이터를 추출하고, 추출된 데이터에서 CPK/PPK 지표를 계산하여 반환합니다.
 
     이 함수는 fab.f_fab_wf_met 테이블에서 데이터를 조회하여
@@ -435,23 +436,33 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
     lot_type = args.lot_type
     include_edge = args.include_edge
 
-    if ((source_data is None) or (source_data == {})) and (step_seq is None):
-        raise NotImplementedError("STEP/ITEM정보가 반드시 있어야 합니다. 질문에서 STEP/ITEM 지정 여부 또는 SPC GRADE ITEM TOOL 실행결과 및 데이터 존재 여부를 확인하세요")
-    if (source_data is not None) and (source_data != {}):
-        i = 0
-        for data_ref, df in source_data.items():
-            if i == 0:
-                ref_step_item = df
-                data_ref = data_ref
-            i += 1
+    # ⚠️ source_data 는 None 과 {} 를 **같은 조건으로** 다뤄야 한다. 원래는 세 군데의
+    #    조건이 서로 달라서({} 는 위에서 걸리고 아래는 통과) source_data={} 일 때
+    #    ref_step_item 이 정의되지 않은 채 쓰여 UnboundLocalError 가 났다.
+    #    prepare_source_data 는 source_refs 가 없으면 {} 를 돌려준다.
+    ref_step_item = None
+    if source_data:
+        # 원본을 그대로 고치면(아래 drop) 같은 턴에 이 결과를 다시 쓰는 툴이 깨진다.
+        ref_step_item = next(iter(source_data.values())).copy()
 
+    if ref_step_item is None and step_seq is None:
+        # raise 하지 않는다 — Hermes 는 툴 예외를 MCP **서버 실패**로 세고,
+        # 3회 연속이면 서킷브레이커가 열려 qai 서버의 모든 툴이 차단된다.
+        # "조건을 더 받아오라"는 정상 안내를 raise 로 하면 LLM 이 안내대로
+        # 재시도하다 그 3회를 채운다.
+        return {
+            "content": "STEP/ITEM 정보가 반드시 있어야 합니다.",
+            "retry": "질문에서 STEP/ITEM 지정 여부, 또는 SPC GRADE ITEM TOOL 실행결과와 "
+                     "데이터 존재 여부를 확인하세요. 계산은 아직 실행되지 않았습니다.",
+            **_EMPTY,
+        }
 
-    if source_data is not None:
+    if ref_step_item is not None:
         step_seq = ref_step_item['step_seq'].unique().tolist()
         item_id = ref_step_item['item_id'].unique().tolist()
 
     print(f"CPK/PPK 계산 시작: step_seq={step_seq}, item_id={item_id}, line_id={line_id}, process_group_name={process_group_name}, process_id={process_id}, from_date={from_date}, to_date={to_date}, group_cols={group_cols}, lot_type={lot_type}")
-    print(f'STEP#: {len(step_seq)}({step_seq[:10]}), ITEM#: {len(item_id)}({item_id[:10]})')
+    print(f'STEP#: {len(step_seq or [])}({(step_seq or [])[:10]}), ITEM#: {len(item_id or [])}({(item_id or [])[:10]})')
     try:
         # Set default lot_type to ['P'] if not provided
         if lot_type is None:
@@ -459,9 +470,13 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
 
         if line_id is None and process_id:
             # 공법으로 라인 추정
+            # ⚠️ 루프 변수 이름을 분리한다. 원래는 `for process_id in process_id:` 라
+            #    루프가 끝나면 process_id 가 리스트가 아니라 **마지막 원소(문자열)** 가
+            #    됐고, 아래 SQL 에서 IN 이 아니라 `= '마지막공법'` 이 되어 공법을
+            #    여러 개 줘도 하나만 조회됐다(에러 없이 틀린 숫자).
             derived_line_ids = []
-            for process_id in process_id:
-                inferred_line_id = infer_line_id_from_process_prefix(process_id)
+            for pid in process_id:
+                inferred_line_id = infer_line_id_from_process_prefix(pid)
                 if inferred_line_id:
                     derived_line_ids.append(inferred_line_id)
 
@@ -503,26 +518,21 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
             else:
                 query += f" AND step_seq = {step_seq}"
         if item_id:
-            # Create item_id_all_str including both main and edge item_ids
+            # ⚠️ EDGE 확장은 include_edge 일 때만 한다. 원래는 무조건 붙여서,
+            #    include_edge=False 여도 EDGE 데이터가 그대로 계산에 들어갔다
+            #    (결과 열에만 'N' 이 찍혀 표기와 실제가 달랐다).
+            values = item_id if isinstance(item_id, list) else [item_id]
             item_id_all = []
-            if isinstance(item_id, list):
-                for iid in item_id:
-                    item_id_all.append(str(iid))
-                    # Add edge item_id if different from main
+            for iid in values:
+                item_id_all.append(str(iid))
+                if include_edge:
                     edge_iid = main_to_edge_item_id(str(iid))
                     if edge_iid != str(iid):
                         item_id_all.append(edge_iid)
-                # Remove duplicates while preserving order
-                item_id_all = list(dict.fromkeys(item_id_all))
-                item_id_str = "', '".join(item_id_all)
-                query += f" AND item_id IN ('{item_id_str}')"
-            else:
-                item_id_all = [str(item_id)]
-                edge_iid = main_to_edge_item_id(str(item_id))
-                if edge_iid != str(item_id):
-                    item_id_all.append(edge_iid)
-                item_id_str = "', '".join(item_id_all)
-                query += f" AND item_id IN ('{item_id_str}')"
+            # Remove duplicates while preserving order
+            item_id_all = list(dict.fromkeys(item_id_all))
+            item_id_str = "', '".join(item_id_all)
+            query += f" AND item_id IN ('{item_id_str}')"
         if process_id:
             if isinstance(process_id, list):
                 process_id_str = "', '".join([str(pid) for pid in process_id])
@@ -538,50 +548,51 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
 
         # Read data from database
         df = await bdq_getData(query, convert_type=True)
+
+        # ⚠️ 컬럼 접근 **전에** 비었는지 본다. 원래는 to_numeric 이 먼저라, 0행이면
+        #    df['spec_high'] 가 KeyError 를 내고 그게 아래 except 로 떨어져
+        #    tabs 없는 결과가 됐다(실측 사고의 경로).
+        #    반환도 json.dumps(문자열)가 아니라 dict 여야 한다 — 여기만 문자열이면
+        #    어댑터의 result.get('tabs') 가 AttributeError 로 죽는다.
+        if df is None or df.empty:
+            return {'content': '지정된 조건에 해당하는 데이터가 없습니다.', **_EMPTY}
+
         for c in ['spec_high','spec_low','fab_value']:
             df[c] = pd.to_numeric(df[c])
         for c in ['tkout_time']:
             df[c] = pd.to_datetime(df[c].astype(str))
-        print(df.dtypes)
 
-        if df.empty:
-            return json.dumps({
-                'content': '지정된 조건에 해당하는 데이터가 없습니다.',
-                'result_id': None,
-                #'raw_data': None
-            })
-        print('test1')
         given_exact_combinations = False
         # exact_combinations가 있으면 조인하여 필터링
-        if (source_data is not None) and (source_data != {}):
-            print('test2')
+        if ref_step_item is not None:
             ref_step_item['item_a'] = ref_step_item['item_id']
-            ref_step_item.drop('item_id',axis=1,inplace=True)
-            print('test3')
+            ref_step_item = ref_step_item.drop('item_id', axis=1)
             if not ref_step_item.empty:
                 df['item_a'] = df['item_id'].apply(preprocess_item_a)
-                print('before join',df.shape)
+                before = df.shape
                 df = df.merge(ref_step_item, on=group_cols, how='inner')
-                print('after join',df.shape)
+                # 교차곱을 얼마나 버리는지 남긴다 — before/after 비율이 낭비 배수다.
+                print(f'[cpkppk] join {before} → {df.shape}', file=sys.stderr)
                 if df.empty:
                     return {
                         'content': 'Reference Step Item 정보와 일치하는 데이터가 없습니다.',
-                        'result_id': None,
+                        **_EMPTY,
                     }
-                df.drop('item_a',axis=1,inplace=True)
+                df = df.drop('item_a', axis=1)
                 given_exact_combinations = True
-            print('test4')
         # Store raw data info
         raw_data_info = f"**원본 데이터 정보:**\n- 총 데이터 행 수: {len(df)}\n- 데이터 기간: {df['tkout_time'].min()} ~ {df['tkout_time'].max()}\n"
         print(raw_data_info, file=sys.stderr)
-        print('test5')
         # Calculate CPK/PPK with split parameter
         # Use default date range if not provided
         calc_from_date = from_date if from_date else df['tkout_time'].min().strftime('%Y-%m-%d')
         calc_to_date = to_date if to_date else df['tkout_time'].max().strftime('%Y-%m-%d')
         print(calc_from_date, calc_to_date, file=sys.stderr)
         result, raw_data = calculate_cpk_ppk(df, calc_from_date, calc_to_date, group_cols=group_cols, include_edge=include_edge)
-        print('test6')
+
+        if result.empty:
+            return {'content': '계산 가능한 그룹이 없습니다(규격/시그마 정보 부족).', **_EMPTY}
+
         # split_info = " (line_id, step_seq, item_a, process_id별)" if split else " (step_seq, item_a별 - line_id, process_id 통합)"
         split_info = ', '.join(group_cols)+'별'
         if 'line_id' not in group_cols:
@@ -589,9 +600,6 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
         if 'process_id' not in group_cols:
             split_info += "(공법 통합)"
 
-        # Format result for display
-        result_str = result.to_string(index=False)
-        print('test7')
         # Format raw_data for serialization
         for c in raw_data.columns:
             c_ = c.lower()
@@ -599,56 +607,36 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs, source_data: dict[str, pd.Da
                 raw_data[c] = raw_data[c].apply(fmt_float)
             else:
                 raw_data[c] = raw_data[c].astype(str)
-        print('test8')
         message = f"""**CPK/PPK 계산 완료** ({calc_from_date} ~ {calc_to_date}){split_info}
 총 {len(result)}/{ref_step_item.shape[0] if given_exact_combinations else len(result)}개 그룹에 대해 계산되었습니다.
 
 {raw_data_info}
 """
-        print('test9')
         all_data = {
             "result": result,
             "rawdata": raw_data
         }
         # if (exact_combinations_result_id is not None) and (not exact_combinations_df.empty):
         #     all_data.update({'spc_grade': exact_combinations_df})
-        # tabs = await _to_tabs(all_data)
 
         tabs = await _to_tabs(all_data)
-        result_id = save_result(tabs, node="tool")
-        print('test10')
         return {
             "content": message,
             "tabs": tabs,
-            "result_id": result_id,
+            "result_id": save_result(tabs, node="tool"),
             "summary": _tabs_sample(tabs, 20)
         }
 
-        # result_id = save_result(tabs, node="tool")
-
-        return json.dumps({
-                "content": message,
-                #"summary": summary_tabs,
-                "result_id": result_id,
-                #'raw_data': raw_data,
-            }, ensure_ascii=True, cls=_SafeEncoder)
-
-
     except Exception as e:
-        print(str(e))
+        # traceback 은 반드시 남긴다 — str(e) 만 남기면 어느 줄에서 났는지가 사라진다.
         import traceback
         print(traceback.format_exc())
         return {
             "content": f'CPK/PPK 계산 중 오류가 발생했습니다: {str(e)}',
-            "tabs": [],
-            "summary": None
+            **_EMPTY,
         }
-        return json.dumps({
-                "content": f'CPK/PPK 계산 중 오류가 발생했습니다: {str(e)}',
-                #"summary": None,
-                "result_id": None,
-                #'raw_data': None,
-            }, ensure_ascii=True, cls=_SafeEncoder)
+
+
 async def extract_cpk_ppk_mcp(
     args: CpkPpkArgs,
     reference_id: Annotated[
@@ -660,7 +648,8 @@ async def extract_cpk_ppk_mcp(
                 "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."
             )
         ),
-    ],
+    ] = "",   # ← 기본값이 있어야 아래 안내 메시지가 도달 가능하다. 필수 필드로 두면
+              #   fastmcp 스키마 검증이 먼저 막아 LLM 이 이유를 못 본다.
     source_refs: Annotated[
         list[str] | None,
         Field(
@@ -675,38 +664,50 @@ async def extract_cpk_ppk_mcp(
     ] = None,
 ) -> str:
     """Hermes MCP adapter. 실제 계산 로직은 application service에 있다."""
-    print('cpkppk_mcp reference_id',reference_id)
-    print('cpkppk_mcp source_refs',source_refs)
+    if not reference_id:
+        return json.dumps({
+            "error": "reference_id 가 필요합니다.",
+            "retry": "QAI_REFERENCE_CONTEXT 의 reference_id 값을 그대로 넣어 "
+                     "이 도구를 다시 호출하세요. 계산은 아직 실행되지 않았습니다.",
+        }, ensure_ascii=False)
 
     source_data = await prepare_source_data(
         reference_id=reference_id,
         source_refs=source_refs,
     )
-    print('cpkppk_mcp source_data loaded', str(source_data))
 
-    result = await extract_cpk_ppk_service(args, source_data or None)
-    tabs = result.get('tabs')
+    result = await extract_cpk_ppk_service(args, source_data)
+    result_id = result.get("result_id")
+    tabs = result.get("tabs")
 
-    artifact_result = await finish_tool_execution(
+    # 실패/0행이면 크로스턴에 등록하지 않는다 — result_id=None 인 항목이 쌓이면
+    # 뒤이은 툴이 source_refs 로 집어갈 수 있는 빈 data_ref 가 생긴다.
+    if not result_id or not tabs:
+        return json.dumps({
+            "reference_id": reference_id,
+            "result_id": result_id,
+            "content": result.get("content") or "계산된 표가 없습니다.",
+            **({"retry": result["retry"]} if result.get("retry") else {}),
+        }, ensure_ascii=False)
+
+    return await finish_tool_execution(
         reference_id=reference_id,
         source_refs=source_refs,
         args=args,
         tool_name=TOOL_NAME,
-        result_id=result.get("result_id"),
+        result_id=result_id,
         tabs=tabs,
-        output_meanings={f"{TOOL_NAME} 결과": f"조회 조건: {args} 에 대한 {TOOL_DISPLAY_NAME} 데이터"},
+        # ⚠️ 키는 **탭 제목**이어야 한다(_build_outputs 가 meanings.get(title) 로 찾는다).
+        #    탭 제목은 all_data 의 키인 "result"/"rawdata" 다. 원래는
+        #    f"{TOOL_NAME} 결과" 라 어떤 탭과도 매칭되지 않았다.
+        output_meanings={
+            "result": f"{TOOL_DISPLAY_NAME} 계산 결과",
+            "rawdata": "계산에 사용된 계측 원본 데이터",
+        },
         content=result.get("content"),
         summary=result.get("summary"),
     )
 
-    return artifact_result
-
-    # return json.dumps({
-    #     "result_id" : result.get("result_id"),
-    #     "content": result.get("content"),
-    #     "summary": result.get("summary"),
-    #     }, ensure_ascii=True, cls=_SafeEncoder
-    # )
 
 def register(server):
     server.tool(
