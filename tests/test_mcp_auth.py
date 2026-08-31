@@ -189,6 +189,69 @@ def test_verify_raising_does_not_propagate():
     assert "SSO 서버 다운" in reason, reason
 
 
+# ── 정적 토큰 (MCP 클라이언트 설정에 박는 값) ───────────────────────────────
+
+def test_service_token_passes_without_sso():
+    """SSO 토큰은 만료돼서 mcpServers 설정에 못 박는다. 이게 그 대안이다."""
+    def never(_t):
+        raise AssertionError("정적 토큰이면 SSO 를 부르면 안 된다")
+
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:ab12cd34"):
+        allowed, reason = _decide(
+            "10.0.0.5", {"Authorization": "Bearer ab12cd34"}, verify=never)
+    assert allowed, reason
+    assert reason == "service-token:alice", reason
+
+
+def test_service_token_name_appears_for_audit():
+    """정적 토큰의 약점은 '누가 썼는지 모름' 이다 — 이름이 로그에 남아야 한다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="ci-bot:xyz789"):
+        _, reason = _decide("10.0.0.5", {"X-SSO-Token": "xyz789"})
+    assert "ci-bot" in reason, reason
+
+
+def test_bare_token_without_name_still_works():
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="plaintoken123"):
+        allowed, reason = _decide("10.0.0.5", {"Authorization": "Bearer plaintoken123"})
+    assert allowed
+    assert "plaintoken123" not in reason, f"전체 토큰이 로그에 샌다: {reason}"
+
+
+def test_wrong_service_token_falls_through_to_sso():
+    """정적 토큰이 아니면 SSO 로 넘어간다 — 두 경로가 공존해야 한다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:ab12"):
+        allowed, reason = _decide(
+            "10.0.0.5", {"Authorization": "Bearer 다른토큰"}, verify=_ok)
+    assert allowed and reason == "sso-ok", reason
+
+
+def test_no_service_tokens_configured_is_safe():
+    """env 를 안 넣었다고 아무나 통과하면 안 된다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
+        assert not _decide("10.0.0.5", {"Authorization": "Bearer 아무거나"},
+                           verify=_no)[0]
+
+
+def test_empty_token_never_matches():
+    with _env(QAI_MCP_TOKENS="alice:ab12"):
+        assert A.match_service_token("") is None
+
+
+def test_non_ascii_token_does_not_raise():
+    """hmac.compare_digest 는 non-ASCII **문자열**에 TypeError 를 던진다.
+    여기서 터지면 /mcp 가 500 이 되고 게이트웨이가 parking 한다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:ab12"):
+        allowed, reason = _decide(
+            "10.0.0.5", {"Authorization": "Bearer 한글토큰"}, verify=_no)
+    assert not allowed
+    assert "TypeError" not in reason, reason
+
+
 def test_blank_trusted_hosts_falls_back_to_default():
     """env 를 빈 값으로 두는 실수가 게이트웨이를 막으면 안 된다.
 

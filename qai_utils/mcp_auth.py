@@ -20,10 +20,25 @@ Hermes 게이트웨이는 **기동할 때** config.yaml 의 URL 로 /mcp 에 붙
    호스트를 넣어야 한다. 넣지 않으면 위의 parking 이 그대로 난다. 그래서 거부는
    **반드시 로그에 남긴다** — 배포 로그에서 곧바로 원인이 보이게.
 
+왜 SSO 만으로는 안 되나 — 서비스 토큰이 같이 필요하다
+───────────────────────────────────────────────────────────────────────────────
+SSO 토큰은 **브라우저로 로그인해야** 받고, 만료된다. 그런데 MCP 클라이언트는
+설정 파일에 값을 고정해 둔다:
+
+    { "mcpServers": { "qai": { "url": "...", "headers": {"Authorization": "..."} } } }
+
+여기에 만료되는 값을 넣을 수 없다. 봇·CI 처럼 사람이 없는 쪽은 아예 로그인을
+못 한다. 그래서 **이름 붙인 정적 토큰**을 따로 받는다.
+
+이름을 붙이는 이유: 정적 토큰의 약점은 "누가 썼는지 모른다" 는 것이다. 토큰마다
+이름을 두면 로그에 그 이름이 남아 최소한의 추적이 된다.
+
 환경변수
 ───────────────────────────────────────────────────────────────────────────────
     QAI_MCP_AUTH           off/0/false 면 검사를 끈다(비상 스위치). 기본은 켜짐.
     QAI_MCP_TRUSTED_HOSTS  쉼표 구분. 기본 "127.0.0.1,::1,localhost"
+    QAI_MCP_TOKENS         "이름:토큰" 을 쉼표로. 예 "alice:ab12,ci-bot:cd34"
+                           이름 없이 토큰만 줘도 된다(로그에 이름이 안 남는다).
 
 비상 스위치를 두는 이유: 운영/개발 서버는 배포만 가능해 셸이 없다. 인증 때문에
 툴이 사라지면 손으로 못 고친다 — env 하나로 되돌릴 길을 남긴다.
@@ -31,11 +46,13 @@ Hermes 게이트웨이는 **기동할 때** config.yaml 의 URL 로 /mcp 에 붙
 
 from __future__ import annotations
 
+import hmac
 import os
 from typing import Callable, Mapping
 
 ENV_MODE = "QAI_MCP_AUTH"
 ENV_TRUSTED = "QAI_MCP_TRUSTED_HOSTS"
+ENV_TOKENS = "QAI_MCP_TOKENS"
 
 DEFAULT_TRUSTED = ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1")
 
@@ -61,6 +78,48 @@ def trusted_hosts() -> frozenset[str]:
 
 def is_trusted(client_host: str | None) -> bool:
     return bool(client_host) and str(client_host).strip().lower() in trusted_hosts()
+
+
+def service_tokens() -> dict[str, str]:
+    """{토큰: 이름}. 형식은 "이름:토큰" 을 쉼표로 이은 것.
+
+    이름을 생략하면 토큰 앞 4자를 이름 대신 쓴다 — 로그에 전체 토큰이 남지
+    않게 하면서 어느 것인지는 구분되게.
+    """
+    raw = os.getenv(ENV_TOKENS, "").strip()
+    if not raw:
+        return {}
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        name, sep, token = item.partition(":")
+        if sep:
+            name, token = name.strip(), token.strip()
+        else:
+            token, name = name.strip(), ""
+        if token:
+            out[token] = name or f"{token[:4]}…"
+    return out
+
+
+def match_service_token(token: str) -> str | None:
+    """정적 토큰이면 그 이름을, 아니면 None.
+
+    hmac.compare_digest 로 비교한다 — 길이·내용에 따라 시간이 달라지면
+    토큰을 한 글자씩 맞춰 볼 수 있다.
+    """
+    if not token:
+        return None
+    # ⚠️ bytes 로 비교한다. compare_digest 는 non-ASCII **문자열**에
+    #    TypeError 를 던진다 — 한글이 든 토큰 하나로 /mcp 가 500 이 되고,
+    #    게이트웨이는 그것도 접속 실패로 세어 parking 한다(실측으로 잡힌 버그).
+    raw = token.encode("utf-8", "surrogatepass")
+    for known, name in service_tokens().items():
+        if hmac.compare_digest(raw, known.encode("utf-8", "surrogatepass")):
+            return name
+    return None
 
 
 def extract_token(headers: Mapping[str, str] | None) -> str:
@@ -107,7 +166,13 @@ def decide(
 
     token = extract_token(headers)
     if not token:
-        return False, "토큰 없음 (Authorization: Bearer <sso_token>)"
+        return False, "토큰 없음 (Authorization: Bearer <토큰>)"
+
+    # 정적 토큰을 먼저 본다 — 네트워크를 안 타고, MCP 클라이언트 설정에
+    # 고정해 둘 수 있는 유일한 값이다.
+    name = match_service_token(token)
+    if name is not None:
+        return True, f"service-token:{name}"
 
     try:
         permission, reason = verify(token)
