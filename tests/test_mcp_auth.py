@@ -189,6 +189,45 @@ def test_verify_raising_does_not_propagate():
     assert "SSO 서버 다운" in reason, reason
 
 
+# ── 프록시 뒤에서 루프백 위장 ───────────────────────────────────────────────
+
+def test_proxied_request_does_not_get_loopback_bypass():
+    """프론트(vite/nginx)가 /mcp 를 넘기면 client host 가 127.0.0.1 이 된다.
+    그대로 통과시키면 **외부 요청이 인증을 통째로 건너뛴다.**"""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
+        allowed, reason = _decide(
+            "127.0.0.1", {"X-Forwarded-For": "10.9.9.9"}, verify=_no)
+    assert not allowed, f"프록시 경유가 루프백으로 통과했다: {reason}"
+
+
+def test_proxied_request_with_valid_token_passes():
+    """막는 게 목적이 아니라 **토큰을 요구하는 것**이 목적이다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:tok1"):
+        allowed, _ = _decide("127.0.0.1",
+                             {"X-Forwarded-For": "10.9.9.9",
+                              "Authorization": "Bearer tok1"})
+    assert allowed
+
+
+def test_gateway_direct_call_still_passes():
+    """게이트웨이는 프록시를 안 거친다 — 이게 깨지면 툴이 전부 사라진다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
+        assert _decide("127.0.0.1", {"User-Agent": "hermes"})[0]
+
+
+def test_other_proxy_headers_are_recognized():
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
+        for header in ("X-Real-IP", "Forwarded", "X-Forwarded-Host"):
+            assert not _decide("127.0.0.1", {header: "10.9.9.9"}, verify=_no)[0], header
+
+
+def test_blank_proxy_header_is_ignored():
+    """빈 값이면 프록시를 거친 게 아니다 — 게이트웨이를 막으면 안 된다."""
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
+        assert _decide("127.0.0.1", {"X-Forwarded-For": "   "})[0]
+
+
 # ── 정적 토큰 (MCP 클라이언트 설정에 박는 값) ───────────────────────────────
 
 def test_service_token_passes_without_sso():

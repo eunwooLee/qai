@@ -122,6 +122,22 @@ def match_service_token(token: str) -> str | None:
     return None
 
 
+_PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded", "x-forwarded-host")
+
+
+def _via_proxy(headers: Mapping[str, str] | None) -> bool:
+    """프록시를 거쳐 온 요청인가.
+
+    프론트(vite/nginx)가 /mcp 를 app_server 로 넘기면 client host 가 127.0.0.1 이
+    되어 루프백 통과에 걸린다 — 외부 요청이 인증을 건너뛴다. 프록시는 원 주소를
+    이 헤더들에 남기므로 그것으로 가른다. 게이트웨이의 직접 호출에는 없다.
+    """
+    if not headers:
+        return False
+    lowered = {str(k).lower() for k, v in headers.items() if str(v).strip()}
+    return any(h in lowered for h in _PROXY_HEADERS)
+
+
 def extract_token(headers: Mapping[str, str] | None) -> str:
     """헤더에서 SSO 토큰을 뽑는다. 없으면 빈 문자열.
 
@@ -161,7 +177,13 @@ def decide(
     if not auth_enabled():
         return True, "auth-disabled"
 
-    if is_trusted(client_host):
+    # ⚠️ 루프백 통과에는 조건이 하나 더 있다.
+    #    앞에 프록시(vite dev, nginx)가 있으면 그 프록시가 127.0.0.1 로 붙으므로
+    #    **외부 요청이 루프백으로 위장**되어 인증을 통째로 건너뛴다.
+    #    프록시를 거친 요청에는 X-Forwarded-For 가 붙고, 게이트웨이의 직접 호출에는
+    #    없다 — 그걸로 가른다.
+    #    (직접 호출자가 XFF 를 지어내면 더 **엄격**해질 뿐이라 안전한 방향이다.)
+    if is_trusted(client_host) and not _via_proxy(headers):
         return True, "trusted-host"
 
     token = extract_token(headers)
