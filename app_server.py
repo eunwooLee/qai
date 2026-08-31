@@ -254,6 +254,41 @@ app.add_middleware(
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
 
+
+# ── /mcp 접근 통제 ───────────────────────────────────────────────────────────
+# 루프백(게이트웨이)은 통과, 외부는 SSO. 판정은 qai_utils/mcp_auth.py 에 있다
+# (거기 상단에 왜 그냥 인증을 걸면 안 되는지 적어 뒀다 — 게이트웨이가 기동 시
+#  토큰 없이 붙으므로 막으면 툴이 통째로 사라진다).
+from qai_utils import mcp_auth as _mcp_auth
+
+_MCP_PATHS = ("/mcp", "/mcp-sql")
+
+
+@app.middleware("http")
+async def _mcp_access_control(request, call_next):
+    path = request.url.path
+    if not path.startswith(_MCP_PATHS):
+        return await call_next(request)
+
+    client_host = request.client.host if request.client else None
+    allowed, reason = _mcp_auth.decide(
+        client_host=client_host,
+        headers=request.headers,
+        verify=_verify_sso_token,
+    )
+    if not allowed:
+        # 거부는 **반드시** 남긴다 — 게이트웨이가 루프백이 아닌 경로로 붙는
+        # 배포라면 이 줄이 유일한 단서다(셸이 없어 확인할 방법이 없다).
+        print(f"[mcp-auth] 거부 path={path} host={client_host!r} 이유={reason}",
+              flush=True)
+        return JSONResponse(status_code=401,
+                            content={"error": "unauthorized", "reason": reason})
+    return await call_next(request)
+
+
+print(f"[mcp-auth] {'켜짐' if _mcp_auth.auth_enabled() else '꺼짐(QAI_MCP_AUTH)'} — "
+      f"통과 호스트: {sorted(_mcp_auth.trusted_hosts())}", flush=True)
+
 # SQL 세부 진행(fine) 수신 라우터.
 # (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
 from hermes_bridge.fine_progress import router as _fine_progress_router
