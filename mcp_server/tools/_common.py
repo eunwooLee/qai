@@ -39,12 +39,41 @@ async def finish_tool_execution(
     source_refs: list[str] | None,
     args: BaseModel,
     tool_name: str,
-    result_id: str,
-    tabs: list[dict[str, Any]],
+    result_id: str | None,
+    tabs: list[dict[str, Any]] | None,
     output_meanings: Mapping[str, str] | None = None,
     content: str | None = None,
     summary: str | None = None,
 ) -> str:
+    # 서비스 단계의 인자 검증/조회 실패는 보통 {"error": ...}와 함께
+    # result_id/tabs 없이 돌아온다. 이 상태를 정상 결과처럼 reference_store에
+    # 넘기면 _build_outputs가 enumerate(None)에서 TypeError를 내고, FastMCP 요청
+    # 자체가 실패해 Hermes가 MCP 연결 장애로 오인할 수 있다.
+    #
+    # 실패 결과는 카드/크로스턴 reference에 등록하지 않고 Tool 결과 JSON으로
+    # 정상 반환한다. 개별 Tool의 누락된 방어 코드가 있어도 transport까지
+    # 예외가 번지지 않게 하는 공통 안전망이다.
+    if not result_id or not tabs:
+        missing = []
+        if not result_id:
+            missing.append("result_id")
+        if not tabs:
+            missing.append("tabs")
+        detail = f"Tool 결과에 {', '.join(missing)}가 없어 결과 등록을 생략했습니다."
+        print(f"[MCP][artifact] 결과 등록 생략 tool={tool_name!r} "
+              f"missing={missing} reference_id={reference_id!r}", flush=True)
+        return json.dumps(
+            {
+                "reference_id": reference_id,
+                "result_id": result_id,
+                "error": detail,
+                "content": content,
+                "summary": summary,
+            },
+            ensure_ascii=False,
+            cls=_SafeEncoder,
+        )
+
     meta = await append_tool_execution(
         reference_id=reference_id,
         tool_name=tool_name,

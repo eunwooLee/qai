@@ -37,7 +37,7 @@ from mcp_server.tools.artifact import reference_store as rs  # noqa: E402
 def _seed(root: Path, reference_id: str, result_id: str, session_id: str) -> None:
     """reference 하나를 통째로 만든다 — 세션 인덱스 + context + meta."""
     (root / "sessions").mkdir(parents=True, exist_ok=True)
-    (root / "sessions" / f"{rs._session_key(session_id)}.json").write_text(
+    (root / "sessions" / f"{session_id}.json").write_text(
         json.dumps({"references": [{"reference_id": reference_id,
                                     "created_at": "2026-08-24T00:00:00",
                                     "user_message": "질문"}]}),
@@ -219,7 +219,15 @@ def main() -> int:
             print(f"  FAIL  {fn.__name__}\n        {e}")
         except Exception as e:
             failed += 1
+            # ⚠️ 예상 못 한 예외는 **어디서** 났는지가 곧 원인이다. 종류와 메시지만
+            #    찍으면 "AttributeError: module 'os' has no attribute 'geteuid'" 를
+            #    보고도 어느 파일 몇 번째 줄인지 몰라 한참 헤맨다(실제로 그랬다).
+            import traceback as _tb
             print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+            # 첫 프레임은 항상 이 main() 의 fn() 호출이라 정보가 없다 — 뺀다.
+            for _frame in _tb.format_tb(e.__traceback__)[1:][-2:]:
+                for _line in _frame.rstrip().splitlines():
+                    print(f"        {_line.strip()}")
         else:
             print(f"  ok    {fn.__name__}")
     print(f"\n{len(tests) - failed}/{len(tests)} 통과")

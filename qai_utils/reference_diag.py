@@ -314,6 +314,58 @@ def check_tool_names(
     }
 
 
+def _execute_code_report(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """execute_code 훅에 실려 온 식별자를 요약한다 — 스테이징 경로 키를 정하려고.
+
+    스테이징 디렉터리를 무엇으로 구분할지가 4단계 설계의 첫 갈래다:
+      · session_id 가 없으면   → 활성 reference_id 를 못 찾는다(신뢰 경로가 끊긴다)
+      · tool_call_id 가 없으면 → 한 턴에 execute_code 가 여러 번 불릴 때 서로 덮어쓴다
+                                 (analyze_result 가 1ms 간격으로 두 번 불린 실측이 있다)
+
+    값 자체는 싣지 않는다(있음/없음과 개수만) — 이 로그에는 사내 데이터가 섞인다.
+    """
+    calls = [r for r in records if r.get("event") == "PRE_TOOL_EXEC_CODE"]
+    if not calls:
+        return {
+            "seen": 0,
+            "verdict": ("execute_code 호출 기록이 없습니다 — 아직 안 불렸거나, "
+                        "플러그인이 4a 분기 없이 도는 옛 버전입니다."),
+        }
+
+    def _present(field: str) -> int:
+        return sum(1 for r in calls if str(r.get(field) or "").strip())
+
+    have_session = _present("session_id")
+    have_call_id = _present("tool_call_id")
+    have_active = sum(1 for r in calls if r.get("has_active_reference"))
+
+    missing = []
+    if have_session < len(calls):
+        missing.append("session_id")
+    if have_call_id < len(calls):
+        missing.append("tool_call_id")
+
+    return {
+        "seen": len(calls),
+        "with_session_id": have_session,
+        "with_tool_call_id": have_call_id,
+        "with_active_reference": have_active,
+        # 한 turn_id 안에서 execute_code 가 몇 번 불렸나 — 2 이상이면 병렬 호출이
+        # 실재한다는 뜻이라 경로 키에 tool_call_id 가 반드시 필요하다.
+        "max_calls_per_turn": max(
+            Counter(str(r.get("turn_id") or "") for r in calls).values()),
+        "arg_keys_seen": sorted({k for r in calls for k in (r.get("arg_keys") or [])}),
+        "kwargs_keys_seen": sorted({k for r in calls for k in (r.get("kwargs_keys") or [])}),
+        "verdict": (
+            "스테이징 경로 키로 session_id + tool_call_id 를 쓸 수 있습니다."
+            if not missing else
+            f"⚠️ 일부 호출에 {', '.join(missing)} 가 없습니다 — 경로 키를 다시 잡아야 합니다."
+        ),
+        "note": ("active_reference 가 0이면 그 턴에 QAI 툴이 없었다는 뜻일 수 있습니다"
+                 "(pre_llm_call 이 먼저 돌아야 활성 reference 가 생깁니다)."),
+    }
+
+
 def collect(limit: int = 200) -> dict[str, Any]:
     """최근 로그를 구조만 요약한다. 값은 싣지 않는다(모듈 docstring 참고)."""
     # 저장소 검사는 로그 유무와 무관하게 항상 한다 — 게이트웨이 컨테이너가
@@ -346,6 +398,13 @@ def collect(limit: int = 200) -> dict[str, Any]:
     events = Counter(str(r.get("event")) for r in records)
     pre_tool = [r for r in records if r.get("event") == "PRE_TOOL"]
     tools_seen = dict(Counter(str(r.get("tool_name")) for r in pre_tool))
+
+    # QAI 가 아닌 툴(플랫폼 기본 툴 등)은 훅이 통과시키지만 이름은 남긴다.
+    # "에이전트가 대체 무엇으로 그걸 했나" 에 답하는 유일한 자리다 — 예를 들어
+    # 파일 목록을 훑어 온 것이 execute_code 였는지 별도의 terminal 툴이었는지는
+    # 막을 방법이 전혀 다르므로, 가리지 못하면 대응도 못 한다.
+    other_tools = dict(Counter(
+        str(r.get("tool_name")) for r in records if r.get("event") == "PRE_TOOL_OTHER"))
 
     # ── 핵심 판정 ────────────────────────────────────────────────────────────
     with_sid = [r for r in pre_tool if str(r.get("session_id") or "").strip()]
@@ -385,7 +444,10 @@ def collect(limit: int = 200) -> dict[str, Any]:
         "pre_tool_total": len(pre_tool),
         "pre_tool_with_session_id": len(with_sid),
         "tools_seen": tools_seen,
+        "non_qai_tools_seen": other_tools,
         "samples": samples,
+        # [4a] execute_code 스테이징 설계용 — 훅에 어떤 식별자가 오는지 본다.
+        "execute_code": _execute_code_report(records),
         "tool_name_check": check_tool_names(
             tools_seen=tools_seen,
             meta_tool_names=dict(store.get("meta_tool_names") or {}),

@@ -14,7 +14,7 @@ from typing import Any, Mapping, Sequence
 import pandas as pd
 from filelock import FileLock
 
-from .service_result_adapter import load_service_tabs
+from .service_result_adapter import load_service_tabs, load_service_tabs_sync
 
 logger = logging.getLogger(__name__)
 
@@ -316,6 +316,27 @@ async def append_tool_execution(
     output_meanings: Mapping[str, str] | None = None,
     source_refs: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    # 계약 검사 — 빈 결과는 [] 다. None 은 "안 채웠다" 는 뜻이라 버그다.
+    #
+    # 왜 조용히 [] 로 바꾸지 않는가
+    # ───────────────────────────────────────────────────────────────────────
+    # 그냥 통과시키면 넘긴 툴의 버그가 영영 안 고쳐지고, 사용자는 "그런 항목이
+    # 없습니다" 라는 **틀린 답**을 받는다(실제로는 툴이 데이터를 안 넘긴 것).
+    # 빈 결과의 표현은 이미 [] 로 정해져 있다(get_lot_info 의 empty 참고).
+    #
+    # 여기서 검사하는 이유는 tool_name 을 아는 유일한 자리라서다. _build_outputs
+    # 안에서 터지면 traceback 이 reference_store 만 가리켜, 정작 어느 툴이
+    # 범인인지 안 보인다(실측 사고: quality_metro_get_spc_grade_item — 그 이름은
+    # traceback 어디에도 없었다).
+    #
+    # 이 예외는 등록 경계의 가드가 정상 결과로 바꿔 준다 — 서버 전체가 아니라
+    # 이 호출 하나만 실패한다(mcp_server/tools/__init__.py 상단 참고).
+    if tabs is None:
+        raise TypeError(
+            f"{tool_name} 이(가) tabs=None 을 넘겼습니다 — 계약 위반입니다. "
+            f"빈 결과면 [] 를 넘기세요(result_id={result_id!r}). "
+            f"조회 결과가 없을 때도 tabs 는 반드시 리스트여야 합니다."
+        )
     outputs = _build_outputs(result_id=result_id, tabs=tabs, output_meanings=output_meanings)
 
     # 기존 v2와의 호환성을 위해 reference_id_data.json 저장은 유지합니다.
@@ -518,7 +539,7 @@ def find_source_refs_sync(**kwargs: Any) -> list[dict[str, str]]:
     return _find_source_refs_sync(**kwargs)
 
 
-async def load_data_refs(
+def _load_data_refs_sync(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
@@ -531,6 +552,13 @@ async def load_data_refs(
     3) 실제 rawdata는 원본 result_id 파일에서 필요한 tab만 복원합니다.
 
     따라서 새 질문에서도 source_refs만 전달하면 이전 질문의 data_ref를 그대로 재사용할 수 있습니다.
+
+    ⚠️ 본체가 sync 인 이유 — Hermes 플러그인 훅이 sync 다
+    ───────────────────────────────────────────────────────────────────────────
+    execute_code 스테이징은 on_pre_tool_call(sync)에서 일어나는데, 거기서 async
+    함수를 부르려고 asyncio.run() 을 쓰면 이미 돌고 있는 이벤트 루프 안이라
+    RuntimeError 로 죽는다. 그래서 find_source_refs 와 같은 규약을 따른다 —
+    본체는 sync, async 쪽이 to_thread 로 감싼다(그 반대가 아니다).
     """
     if not data_refs:
         return {}
@@ -548,7 +576,11 @@ async def load_data_refs(
 
     locator: dict[str, tuple[str, int, str]] = {}
     for origin_reference_id in search_order:
-        executions = await read_reference_meta(origin_reference_id)
+        executions = _read_json_list_sync(
+            path=get_reference_meta_path(origin_reference_id),
+            lock_path=_meta_lock_path(origin_reference_id),
+            root_key="executions",
+        )
         for execution in executions:
             for output in execution.get("outputs", []):
                 data_ref = str(output.get("data_ref", ""))
@@ -573,7 +605,7 @@ async def load_data_refs(
     for data_ref in ordered_refs:
         result_id, tab_index, _origin_reference_id = locator[data_ref]
         if result_id not in result_cache:
-            result_cache[result_id] = await load_service_tabs(result_id)
+            result_cache[result_id] = load_service_tabs_sync(result_id)
         tabs = result_cache[result_id]
         if tab_index >= len(tabs):
             raise IndexError(f"result_id={result_id}에 tab_index={tab_index}가 없습니다.")
@@ -581,6 +613,30 @@ async def load_data_refs(
             pd.DataFrame(tabs[tab_index].get("rows", [])))
 
     return source_data
+
+
+def load_data_refs_sync(
+    *,
+    reference_id: str,
+    data_refs: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
+    """sync 경로용 loader — Hermes 플러그인 훅(on_pre_tool_call)이 sync 라서 필요하다.
+
+    find_source_refs_sync 와 같은 규약이다. async 훅이었다면 load_data_refs 를
+    그대로 쓰면 된다.
+    """
+    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs)
+
+
+async def load_data_refs(
+    *,
+    reference_id: str,
+    data_refs: Sequence[str] | None,
+) -> dict[str, pd.DataFrame]:
+    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다."""
+    return await asyncio.to_thread(
+        _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs
+    )
 
 
 def _restore_numeric(df: pd.DataFrame) -> pd.DataFrame:

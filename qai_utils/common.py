@@ -95,15 +95,33 @@ def _tabs_sample(tabs: list[dict], n: int = 15) -> list[dict]:
     필요한 만큼(앞 n행)과 전체 행수(row_count)만 준다 — 더 필요하면 analyze_result.
 
     columns는 field 이름만 남긴다(label은 field와 같은 값이라 두 벌 보낼 이유가 없다).
+
+    ⚠️ 잘렸다는 사실을 **응답 안에서** 말해 준다
+    ───────────────────────────────────────────────────────────────────────────
+    row_count 만 실어도 정보로는 충분하지만, 운영에서 그걸로는 부족한 게 확인됐다:
+    115행짜리 결과에서 LLM 이 앞 20행만 보고 "UCL 초과는 2건" 이라고 답했다.
+    숫자는 옆에 있었는데도 잘린 줄 모른 것이다.
+
+    지침을 시스템 컨텍스트에만 두면 정작 **답을 만드는 순간**(툴 결과를 읽을 때)
+    눈에 안 띈다. 그래서 잘린 표에는 데이터 바로 옆에 경고를 붙인다.
     """
     limit = max(0, int(n))
     out: list[dict] = []
     for tab in tabs or []:
         rows = tab.get("rows") or []
-        out.append({
+        item = {
             "title":     tab.get("title"),
             "columns":   [str(c.get("field")) for c in (tab.get("columns") or [])],
             "row_count": len(rows),
             "rows":      rows[:limit],
-        })
+        }
+        if len(rows) > limit:
+            item["truncated"] = True
+            item["warning"] = (
+                f"⚠️ 전체 {len(rows)}행 중 앞 {limit}행만 실었습니다. "
+                "이 샘플로 개수를 세거나 조건에 맞는 행을 찾지 마세요 — 틀립니다. "
+                "전수 계산·필터링·집계·비교는 execute_code 로 스테이징된 전체 파일을 "
+                "읽어서 하세요(QAI_EXECUTE_CODE_DATA 참고)."
+            )
+        out.append(item)
     return out

@@ -43,6 +43,21 @@ def _when(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%m-%d %H:%M")
 
 
+def _row_count(path: Path) -> int | None:
+    """결과 파일의 총 행수. 못 읽으면 None.
+
+    unknown 을 두 가지로 가르기 위해 필요하다. 0행/실패 결과는 카드도 meta 도
+    **일부러** 안 만든다(_is_failed 참고) — 파일만 남으므로 meta 에 없는 게 정상이다.
+    반대로 행이 있는데 meta 에 없으면 그 툴이 아직 finish_tool_execution 을 안
+    쓴다는 뜻이라, 이건 전환 대상이다. 둘을 섞어 보면 판단이 안 선다.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return sum(len(tab.get("rows") or []) for tab in (payload.get("tabs") or []))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="실데이터 소유권 판정 확인")
     ap.add_argument("--limit", type=int, default=20,
@@ -88,6 +103,7 @@ def main() -> int:
     print("  " + "─" * 96)
 
     verdicts: Counter[str] = Counter()
+    orphans_with_rows: list[str] = []
     for path in result_paths[: args.limit]:
         result_id = path.stem
         reference_id = owner_of.get(result_id)
@@ -98,13 +114,28 @@ def main() -> int:
             verdict = str(got.get("verdict"))
             who = reference_id[:28]
         else:
-            verdict, who = "unknown", "(meta 없음)"
+            verdict = "unknown"
+            rows = _row_count(path)
+            if rows == 0:
+                who = "(빈 결과 — 등록 대상 아님)"
+            elif rows is None:
+                who = "(meta 없음, 파일 못 읽음)"
+            else:
+                who = f"(meta 없음 — {rows}행 있음!)"
+                orphans_with_rows.append(result_id)
         verdicts[verdict] += 1
         mark = {"own": "OK ", "foreign": "!! ", "unknown": "-  "}.get(verdict, "?  ")
         print(f"  {mark}{result_id[:42]:42} {_when(path.stat().st_mtime):12} "
               f"{verdict:9} {who}")
 
     print("\n판정 요약:", dict(verdicts))
+
+    if orphans_with_rows:
+        print(f"\n⚠️ 행이 있는데 meta 에 없는 결과 {len(orphans_with_rows)}건 — 그 툴이 아직")
+        print("   finish_tool_execution 을 안 쓴다는 뜻이다(qai_find_sources 로 못 찾는다).")
+        for result_id in orphans_with_rows[:5]:
+            print(f"     {result_id}")
+        print("   파일명 앞의 도메인이 전환 대상 툴이다.")
 
     # ── 남의 것을 정말 막는지 — 실데이터로 교차 확인 ─────────────────────────
     owned = [(rid, ref) for rid, ref in owner_of.items()]

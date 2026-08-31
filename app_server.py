@@ -390,10 +390,15 @@ def health() -> dict[str, str]:
 
 # ── 임시 진단 엔드포인트 스위치 ──────────────────────────────────────────────
 # /api/diag/* 는 execute_code 격리 도입을 판단하기 위한 **한시적** 경로다.
-# 커널·securityContext·플러그인 상태를 노출하므로 판단이 끝나면 코드를 지운다.
-# 그 전에라도 QAI_DIAG=0 으로 즉시 닫을 수 있게 해 둔다 — 보안 검토에서 지적이
-# 나와도 재배포 없이(환경변수만으로) 대응하기 위함이다.
-_DIAG_ENABLED = os.getenv("QAI_DIAG", "1").strip().lower() not in ("0", "false", "no", "off")
+# 판단이 끝났으므로 **기본값은 닫힘**이다. 필요할 때만 QAI_DIAG=1 로 연다.
+#
+# 판단 근거와 기본값이 닫힘인 이유는 qai_utils/diag_switch.py 에 적어 두었다.
+# (정책을 그쪽에 둔 이유: app_server 는 DB 드라이버까지 끌어오므로 그게 없는
+#  환경에서는 import 가 안 된다 — "기본이 닫힘인가" 는 거기서도 시험돼야 한다.)
+# 열려면 배포 환경에 ENV QAI_DIAG=1 을 주고 재배포한다.
+from qai_utils.diag_switch import diag_enabled as _diag_enabled
+
+_DIAG_ENABLED = _diag_enabled()
 
 
 def _diag_guard() -> None:
@@ -476,6 +481,29 @@ def diag_sandbox_full(qai_root: Optional[str] = None, scenarios: bool = False,
     return _diag_safe("sandbox/full", _run)
 
 
+@app.get("/api/diag/patches")
+def diag_patches() -> dict:
+    """Hermes 패치가 지금 이 컨테이너에 실제로 걸려 있는가 — 배포 후 합격 판정.
+
+    배포 경로가 git → CI/CD 뿐이라 Pod 안에서 `apply_*.py --verify` 를 손으로
+    못 돌린다. 그런데 이 패치들은 site-packages 를 고치는 것이라 pip 재설치·
+    이미지 재빌드·Hermes 업그레이드로 **조용히** 사라진다. 사라진 증상이
+    "코드 실행이 잘 됨" 이라 눈으로는 안 보인다 — 격리 없이 잘 되는 것이다.
+
+    그래서 앱이 소스를 직접 읽어 확인한다. 게이트웨이와 같은 site-packages 를
+    보므로 여기서 읽은 결과가 곧 게이트웨이의 상태다. 부작용이 없고 빠르다
+    (Hermes 를 import 하지 않는다 — qai_utils/patch_probe.py 참고).
+
+    배포 직후 이거 하나만 보면 된다:  ok=true 면 격리가 걸린 것이고,
+    false 면 problems 에 무엇이 왜 잘못됐는지 한국어로 적혀 있다.
+    """
+    _diag_guard()
+    def _run():
+        from qai_utils.patch_probe import collect
+        return collect()
+    return _diag_safe("patches", _run)
+
+
 # 플러그인(게이트웨이 프로세스)이 보내는 생존 신호. 파일시스템이 갈려도 닿는
 # 유일한 경로라, "플러그인이 안 떴다" 와 "떴는데 파일이 안 보인다" 를 가른다.
 # 프로세스 메모리에만 둔다 — 재시작하면 비는 게 맞다(지금 살아 있는지가 궁금한 것).
@@ -484,8 +512,18 @@ _PLUGIN_PINGS: "list[dict]" = []
 
 @app.post("/api/diag/plugin-ping")
 async def diag_plugin_ping(request: Request) -> dict:
-    """qai-data-reference 플러그인 생존 신호 수신(진단 전용)."""
-    _diag_guard()
+    """플러그인·기동 스크립트가 보내는 상태 신호 수신.
+
+    ⚠️ 여기만 QAI_DIAG 스위치를 안 탄다. 이유는 방향이 반대라서다 — 이 엔드포인트는
+       **받기만 하고 아무것도 내주지 않는다.** 정보 노출이 걱정이라 닫는 것인데,
+       내주는 게 없으면 닫을 이유도 없다(읽는 쪽인 /api/diag/reference 는 닫힌다).
+
+       그리고 닫으면 잃는 게 크다. start-gateway.sh 가 격리 실패를 여기로 알리는데,
+       404 가 나면 notify 가 조용히 삼킨다(|| true). 셸 없는 서버에서 게이트웨이가
+       왜 반쪽으로 떴는지 알 방법이 사라진다 — 진단을 닫으려다 안전망까지 끄는 꼴이다.
+
+       기록은 app_server stdout 에 남으므로 배포 로그에서 보인다.
+    """
     try:
         body = await request.json()
     except Exception:
@@ -498,9 +536,12 @@ async def diag_plugin_ping(request: Request) -> dict:
     del _PLUGIN_PINGS[:-50]          # 최근 50개만
     # 게이트웨이 로그는 안 보이고 app_server 로그만 보이는 환경이 있다. 플러그인이
     # 살아 있다는 사실이 **보이는 로그**에 남아야 진단이 된다.
+    # start-gateway.sh 도 여기로 기동 결과를 보낸다(셸이 없는 서버에서 게이트웨이가
+    # 왜 안 떴는지 알 수 있는 유일한 경로다). 그쪽은 detail 에 사유를 담으므로
+    # 그 필드가 로그에서 빠지면 안 된다 — 정작 중요한 한 줄이 그것이다.
     print(f"[plugin-ping] {body.get('event')} pid={body.get('pid')} "
           f"store={body.get('store')} registered={body.get('registered')} "
-          f"{body.get('store_error') or ''}".rstrip(), flush=True)
+          f"{body.get('detail') or ''} {body.get('store_error') or ''}".rstrip(), flush=True)
     return {"ok": True}
 
 
@@ -774,6 +815,15 @@ async def post_message_stream(
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
     user_id = user["id"]
     selected_model = payload.model or "GaussO4.1"
+    # SQL 생성은 MCP 툴 안에서 별도 LLM 을 띄우므로 게이트웨이 세션의 모델 선택이
+    # 닿지 않는다. 같은 프로세스이니 thread_id 로 넘겨 준다 — 안 하면 툴이
+    # run_sql_agent_graph 의 기본값("GPT-OSS")으로 돌아, UI 에서 무엇을 골라도
+    # SQL 은 늘 같은 모델을 쓴다(qai_utils/model_handoff.py 참고).
+    try:
+        from qai_utils.model_handoff import set_model as _set_turn_model
+        _set_turn_model(thread_id, selected_model)
+    except Exception:
+        pass                     # 넘기기 실패가 대화를 막으면 안 된다
 
     stream_session = _StreamSession()
     _active_sessions[thread_id] = stream_session

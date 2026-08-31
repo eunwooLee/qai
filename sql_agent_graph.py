@@ -1383,6 +1383,8 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
         return {
             **state,
             "column_selector_output": column_selector_output,
+            # 재시도 성공 시 이전 column_selector 실패가 최종 결과에 남지 않게 한다.
+            "error": None,
         }
     except Exception as e:
         if logger:
@@ -2062,6 +2064,9 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             **state,
             "execution_success": True,
             "execution_error": None,
+            # DB 실행까지 성공했다면 앞선 선택/생성 단계의 오류는 복구된 오류다.
+            # 남겨두면 MCP가 정상 표를 실패 결과로 판단해 카드를 생략한다.
+            "error": None,
             "dataframe": df,
             "data_profile": data_profile,
         }
@@ -3818,6 +3823,17 @@ async def _run_sql_agent_graph_inner(
             final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
         print('resulttest2')
 
+        # 이전 버전에서 column_selector 오류가 state에 남은 채 DB 실행이
+        # 성공한 결과가 저장될 수 있었다. executor가 정상적으로 지우지만,
+        # 기존/병렬 state 병합에서도 정상 표가 누락되지 않도록 한 번 더 방어한다.
+        final_error = final_state.get("error")
+        if (
+            final_state.get("execution_success")
+            and isinstance(final_error, str)
+            and final_error.startswith("Column selector error:")
+        ):
+            final_error = None
+
         result = {
             "question": question,
             "final_sql": final_state.get("final_sql", final_state.get("sql_query", "")),
@@ -3829,7 +3845,7 @@ async def _run_sql_agent_graph_inner(
             "result_id": result_id,
             #"dataframe": final_state.get("dataframe",pd.DataFrame()),
             "data_profile": final_state.get("data_profile"),
-            "error": final_state.get("error"),
+            "error": final_error,
             "log_file_path": logger.log_file,
             "conclude_reason": final_state.get("conclude_reason"),
             "keywords": valid_keywords,

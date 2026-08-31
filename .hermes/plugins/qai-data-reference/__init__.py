@@ -36,11 +36,17 @@ try:
         find_source_refs_sync as _store_find_source_refs_sync,
         register_reference_context_sync as _store_register_context,
     )
+    # execute_code 스테이징도 저장소가 있어야 한다 — 없으면 안내 자체를 안 내보낸다
+    # (없는 경로를 알려주면 LLM 이 그걸 읽으려다 실패한다).
+    from mcp_server.tools.artifact.exec_staging import (  # type: ignore
+        staging_dir_for as _store_stage_dir_for,
+    )
 except Exception as _e:                                      # noqa: BLE001
     _STORE_IMPORT_ERROR = f"{type(_e).__name__}: {_e}"
     _store_create_reference_id = None                        # type: ignore[assignment]
     _store_find_source_refs_sync = None                      # type: ignore[assignment]
     _store_register_context = None                           # type: ignore[assignment]
+    _store_stage_dir_for = None                              # type: ignore[assignment]
     print(f"[qai-data-reference] reference_store 를 못 불러왔습니다 — 컨텍스트 주입과 "
           f"검증만 동작합니다(세션 인덱스·후보검색 비활성): {_STORE_IMPORT_ERROR}",
           file=sys.stderr, flush=True)
@@ -154,6 +160,65 @@ def _extract_reference_id(tool_args: dict[str, Any] | None) -> str:
     return str((tool_args or {}).get("reference_id") or "").strip()
 
 
+def _execute_code_context(reference_id: str) -> str:
+    """execute_code 로 전수 계산할 때 데이터를 어디서 읽는지 알려준다.
+
+    이걸 **pre_llm_call 에서** 넣어야 하는 이유: LLM 은 코드를 먼저 쓰고 스테이징은
+    그 뒤(pre_tool_call)에 돈다. 코드 작성 시점에 경로를 몰라도 되게 하려면 여기서
+    미리 알려주는 수밖에 없다. reference_id 기준이라 예측 가능하다.
+
+    툴 응답은 앞 15행만 싣는다(_tabs_sample). 그 샘플로 계산하면 10,000행짜리
+    질문에 조용히 틀린 답이 나오므로, "전부" 를 물으면 파일을 읽으라고 못 박는다.
+
+    저장소 모듈을 못 불러온 배포에서는 이 안내를 빼는 게 맞다 — 없는 경로를
+    알려주면 LLM 이 그걸 읽으려다 실패한다.
+    """
+    if _store_stage_dir_for is None:
+        return ""
+    try:
+        path = str(_store_stage_dir_for(reference_id))
+    except Exception:
+        return ""
+
+    # ⚠️ 격리가 걸리면 **호스트 경로는 샌드박스 안에 존재하지 않는다.** 스테이징
+    #    폴더는 /input 으로 읽기전용 bind 된다. 개발서버에서 격리를 켠 직후 이걸
+    #    안 바꿔서 LLM 이 호스트 경로의 manifest.json 을 읽으려다 실패했다.
+    #    판단은 sandbox_exec.will_wrap() 한 곳에 있다 — 실행부와 안내가 갈리면
+    #    이 사고가 그대로 재발한다.
+    try:
+        from qai_utils.sandbox_exec import INPUT_DIR, will_wrap
+        if will_wrap():
+            path = INPUT_DIR
+    except Exception:
+        pass                    # 모듈이 없는 배포 = 감싸지도 않는다 → 호스트 경로가 맞다
+    return (
+        "\n[QAI_EXECUTE_CODE_DATA]\n"
+        "QAI Tool 응답의 표는 앞 15~20행 **샘플**입니다(전체는 row_count 로 표시).\n"
+        "표에 truncated=true 나 warning 이 있으면 잘린 것입니다. 그 샘플을 세거나 훑어서 "
+        "다음에 답하지 마세요 — 거의 확실히 틀립니다:\n"
+        "  · \"몇 건인가\", \"전부 찾아줘\", \"어떤 게 초과했나\" 같은 개수·목록 질문\n"
+        "  · 합계·평균·최대·최소 등 집계\n"
+        "  · 두 결과 비교, 조인, 그룹별 통계\n"
+        "이런 질문에는 **반드시 execute_code** 로 스테이징된 전체 파일을 읽어서 계산하세요.\n"
+        "execute_code 를 호출하면 이 대화에서 조회한 QAI 결과 **전체**(최근 것부터)가 "
+        "아래 폴더에 파일로 준비됩니다:\n"
+        f"  {path}\n"
+        "코드에서는 manifest.json 을 먼저 읽으세요. artifacts 에는 여러 질문의 표가 함께 "
+        "들어 있으므로 title / question / columns 를 보고 필요한 것을 고릅니다:\n"
+        "  import json, os, pandas as pd\n"
+        # 환경변수를 먼저 본다 — 격리 여부에 따라 경로가 달라지는데, 자식 프로세스의
+        # 환경변수가 그 시점의 정답이다. 안내가 틀려도 코드는 스스로 맞는 곳을 본다.
+        f"  base = os.environ.get('QAI_INPUT_DIR', r\"{path}\")\n"
+        "  mf = json.load(open(os.path.join(base, 'manifest.json'), encoding='utf-8'))\n"
+        "  print([(a['path'], a.get('title'), a['rows'], a['columns']) for a in mf['artifacts']])\n"
+        "  df = pd.read_json(os.path.join(base, mf['artifacts'][0]['path']), orient='table')\n"
+        "manifest.artifacts 가 비어 있으면 아직 조회 결과가 없다는 뜻입니다 — 같은 응답에서 "
+        "조회와 execute_code 를 함께 부르지 말고, 조회가 끝난 다음 라운드에 실행하세요.\n"
+        "manifest.truncated 가 true 면 상한에 걸려 일부만 들어 있으니 그 사실을 답변에 밝히세요.\n"
+        "[/QAI_EXECUTE_CODE_DATA]\n"
+    )
+
+
 def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     """
     매 사용자 turn마다 새 reference_id만 발급/등록합니다.
@@ -220,6 +285,7 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
         "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
         "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
+        + _execute_code_context(reference_id) +
         f"오늘 날짜(최근 날짜 조회시 활용) = `{today}`\n"
         "[/QAI_REFERENCE_CONTEXT]\n"
     )
@@ -317,14 +383,163 @@ def on_transform_tool_result(
     return "\n".join(lines)
 
 
+# execute_code 는 Hermes 플랫폼 툴이라 `mcp__qai__` 접두가 없다 — _is_qai_tool 에
+# 억지로 끼워 넣으면 안 된다. 그러면 reference_id 소유권 검증(이 훅의 본래 일)이
+# reference_id 파라미터도 없는 툴에 걸려 매번 차단된다 — d295e7d 로 고친 그 회귀다.
+# 전용 분기를 따로 둔다.
+_EXEC_TOOL_NAMES = ("execute_code", "code_execution")
+
+
+def _is_execute_code(tool_name: str) -> bool:
+    name = str(tool_name or "")
+    # 게이트웨이가 접두를 붙일 수도 있어(mcp__*__) 끝부분으로 판정한다.
+    return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
+
+
+def _execute_code_isolation_block() -> dict[str, Any] | None:
+    """격리가 깨졌으면 execute_code 만 막는다. 막지 않으면 None.
+
+    왜 게이트웨이를 죽이지 않나
+    ───────────────────────────────────────────────────────────────────────────
+    격리가 깨졌다고 기동을 멈추면 챗이 통째로 죽는다 — SQL 조회도, LOT 이력도,
+    스펙 조회도 전부. 정작 위험한 건 execute_code 하나뿐인데 서비스 전체를 끄는
+    셈이다. require 의 약속은 "격리 없이는 실행하지 않는다" 이지 "격리 없으면
+    서비스를 중단한다" 가 아니다.
+
+    그래서 여기서 그 하나만 막는다. 나머지 툴은 그대로 돈다.
+
+    ⚠️ QAI_SANDBOX_EXEC=require 일 때만 막는다. auto 는 "되면 하고 안 되면 만다"
+       라는 뜻이고(로컬 개발), off 는 일부러 끈 것이다. 개발·운영은 require 로
+       두는 것이 전제다 — 그래야 이 차단이 의미가 있다.
+    """
+    try:
+        from qai_utils.sandbox_exec import policy
+        if policy() != "require":
+            return None
+        from qai_utils.patch_probe import execute_code_isolation_status
+        ok, why = execute_code_isolation_status()
+    except Exception as e:                                   # noqa: BLE001
+        # 판정 자체가 안 되면 막지 않는다. 이 모듈들이 없는 배포도 있고, 진단이
+        # 본 기능을 죽이면 안 된다는 원칙은 여기서도 같다.
+        _debug_log("EXEC_CODE_GATE_ERROR", error=f"{type(e).__name__}: {e}")
+        return None
+
+    if ok:
+        return None
+
+    _debug_log("EXEC_CODE_BLOCKED", reason=why)
+    print(f"[qai-data-reference] ❌ execute_code 차단 — 격리가 걸려 있지 않습니다: {why}",
+          file=sys.stderr, flush=True)
+    return {
+        "action": "block",
+        "message": (
+            "코드 실행이 현재 비활성화돼 있습니다(서버 격리 설정 문제). "
+            "다른 기능은 정상이니 조회·분석 툴로 답변하시고, 전수 계산이 꼭 필요한 "
+            "질문이면 그 사실을 사용자에게 알리세요. "
+            "같은 호출을 반복하지 마세요 — 재시도해도 같은 결과입니다.\n"
+            f"(관리자용 사유: {why})"
+        ),
+    }
+
+
+def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
+                                  kwargs: dict[str, Any]) -> None:
+    """execute_code 가 읽을 데이터를 실행 **전에** 파일로 꺼내 둔다.
+
+    reference_id 는 LLM 에게 받지 않는다 — session_id 로 신뢰 경로에서 직접 찾는다.
+    LLM 이 준 값을 쓰면 남의 것을 지목할 수 있고, 그건 이 훅이 막으라고 있는 바로 그
+    문제다.
+
+    ⚠️ 무슨 일이 있어도 예외를 밖으로 내보내지 않는다. 여기서 터지면 execute_code 가
+       통째로 죽는다 — 스테이징은 편의 기능이지 실행의 전제가 아니다.
+       (_debug_log 상단의 같은 교훈 참고: 진단이 본 기능을 죽이면 안 된다.)
+    """
+    session_id = str(kwargs.get("session_id") or "").strip()
+    active = ""
+    if session_id:
+        with _lock:
+            active = _active_reference_by_session.get(session_id, "")
+
+    code = args.get("code") if isinstance(args, dict) else None
+    record: dict[str, Any] = {
+        "tool_name": tool_name,
+        "session_id": session_id,
+        "task_id": str(task_id or ""),
+        "tool_call_id": str(kwargs.get("tool_call_id") or ""),
+        "turn_id": str(kwargs.get("turn_id") or ""),
+        "active_reference_id": active,
+        "has_active_reference": bool(active),
+        # ⚠️ 코드 본문(args["code"])은 사내 데이터가 섞일 수 있어 싣지 않는다.
+        "arg_keys": sorted(args.keys()) if isinstance(args, dict) else None,
+        "code_len": len(code) if isinstance(code, str) else None,
+        "kwargs_keys": sorted(kwargs.keys()),
+    }
+
+    if not active:
+        # pre_llm_call 이 안 돌았다는 뜻 — 스테이징할 질문 자체가 없다.
+        record["staged"] = False
+        record["stage_reason"] = "활성 reference_id 없음"
+        _debug_log("PRE_TOOL_EXEC_CODE", **record)
+        return
+
+    try:
+        from mcp_server.tools.artifact.exec_staging import (
+            stage_current_turn, staging_dir_for)
+
+        manifest = stage_current_turn(reference_id=active)
+
+        # 실행기(tools/code_execution_tool.py)는 reference_id 를 모른다 — task_id 만
+        # 안다. 어느 폴더를 /input 으로 bind 할지 알려면 여기서 넘겨줘야 한다.
+        # 훅과 실행기가 같은 프로세스(게이트웨이)라 프로세스 내 dict 로 충분하다.
+        try:
+            from qai_utils.exec_handoff import set_staging_dir
+            set_staging_dir(str(task_id or ""), str(staging_dir_for(active)))
+            record["handoff"] = True
+        except Exception as e:                                   # noqa: BLE001
+            # 넘기지 못하면 /input 없이 실행된다 — 코드는 돌되 데이터가 없다.
+            record["handoff"] = False
+            record["handoff_error"] = f"{type(e).__name__}: {e}"[:200]
+
+        record["staged"] = True
+        record["datasets"] = len(manifest.get("artifacts") or [])
+        record["staged_bytes"] = manifest.get("bytes")
+        record["truncated"] = bool(manifest.get("truncated"))
+        # 표 제목·행 데이터는 싣지 않는다. 개수와 사유만.
+        if manifest.get("reason"):
+            record["stage_reason"] = manifest["reason"][:200]
+        if manifest.get("error"):
+            record["stage_error"] = manifest["error"][:200]
+    except Exception as e:
+        record["staged"] = False
+        record["stage_error"] = f"{type(e).__name__}: {e}"[:200]
+
+    _debug_log("PRE_TOOL_EXEC_CODE", **record)
+
+
 def on_pre_tool_call(
     tool_name: str,
     args: dict,
     task_id: str = "",
     **kwargs: Any,
 ):
+    # execute_code 는 소유권 검증 대상이 아니다(reference_id 파라미터가 없다).
+    # 대신 실행 전에 데이터를 꺼내 두고, 무조건 통과시킨다.
+    if _is_execute_code(tool_name):
+        blocked = _execute_code_isolation_block()
+        if blocked is not None:
+            return blocked
+        _prepare_execute_code_staging(tool_name, args, task_id, kwargs)
+        return None
+
     del task_id
     if not _is_qai_tool(tool_name):
+        # ⚠️ 이름만 남긴다(args 는 안 남긴다 — 크고, 우리 관심사도 아니다).
+        #    이게 없으면 QAI 툴이 아닌 호출은 흔적조차 없이 지나간다. 실제로
+        #    "프로젝트 내 .py 파일 뭐뭐있어?" 에 에이전트가 4044개를 찾아왔는데,
+        #    execute_code 였는지 별도의 terminal 툴이었는지 로그로 가릴 수가 없었다.
+        #    무엇이 도는지 모르면 무엇을 막아야 하는지도 모른다.
+        _debug_log("PRE_TOOL_OTHER", tool_name=tool_name,
+                   session_id=str(kwargs.get("session_id") or "").strip())
         return None
 
     supplied = _extract_reference_id(args)
