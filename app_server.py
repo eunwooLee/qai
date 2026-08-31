@@ -274,7 +274,6 @@ async def _mcp_access_control(request, call_next):
     allowed, reason = _mcp_auth.decide(
         client_host=client_host,
         headers=request.headers,
-        verify=_verify_sso_token,
     )
     if not allowed:
         # 거부는 **반드시** 남긴다 — 게이트웨이가 루프백이 아닌 경로로 붙는

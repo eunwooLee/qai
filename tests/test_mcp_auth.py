@@ -1,22 +1,23 @@
-"""/mcp 접근 통제 — 게이트웨이는 통과, 외부는 SSO.
+"""/mcp 접근 통제 — 게이트웨이는 통과, 외부는 등록된 토큰만.
 
 무엇이 위험한가
 ───────────────────────────────────────────────────────────────────────────────
 그냥 인증을 걸면 **챗의 툴이 통째로 사라진다.** Hermes 게이트웨이는 기동할 때
-config.yaml 의 URL 로 /mcp 에 붙는데, 그 시점엔 사용자가 없어 SSO 토큰도 없다:
+config.yaml 의 URL 로 /mcp 에 붙는데, 그 시점엔 토큰을 실을 방법이 없다:
 
-    게이트웨이 접속 → 401 → 3회 재시도 후 parking(자동 재접속 없음)
+    게이트웨이 접속 → 거부 → 3회 재시도 후 parking(자동 재접속 없음)
     → 툴 목록 0개 → 챗은 뜨는데 조회·분석이 전부 없다 → 재배포 전까지 그대로
 
-그래서 루프백은 통과시킨다. 지금과 비교해 나빠지는 건 없다 — 현재는 루프백이든
-외부든 전부 통과다. 외부만 새로 막는 것이다.
+그래서 루프백은 통과시킨다. 인증 도입 전과 비교해 나빠지는 건 없다 — 전에는
+루프백이든 외부든 전부 통과였다. 외부만 새로 막는 것이다.
 
 여기서 지키는 것
   · 루프백은 토큰 없이 통과한다        ← 이게 깨지면 서비스가 멈춘다
-  · 외부는 토큰이 없거나 permission != "Y" 면 거부
+  · 외부는 QAI_MCP_TOKENS 에 등록된 토큰만 통과
+  · 프록시를 거친 요청은 루프백으로 보여도 토큰을 요구한다
   · 기본이 **켜짐**이다 (빠뜨리면 닫히는 쪽)
   · 비상 스위치로 끌 수 있다 (셸이 없어 손으로 못 고치므로)
-  · 검증 함수가 터져도 예외가 안 나간다 — 500 도 게이트웨이엔 접속 실패다
+  · 어떤 입력에도 예외를 던지지 않는다 — 500 도 게이트웨이엔 접속 실패다
 
 실행
 ───────────────────────────────────────────────────────────────────────────────
@@ -67,16 +68,8 @@ class _env:
                 os.environ[k] = v
 
 
-def _ok(_token):
-    return "Y", ""
-
-
-def _no(_token):
-    return "N", "만료된 토큰"
-
-
-def _decide(host, headers=None, verify=_ok):
-    return A.decide(client_host=host, headers=headers or {}, verify=verify)
+def _decide(host, headers=None):
+    return A.decide(client_host=host, headers=headers or {})
 
 
 # ── 게이트웨이가 살아야 한다 ─────────────────────────────────────────────────
@@ -111,17 +104,18 @@ def test_external_without_token_is_denied():
     assert "토큰" in reason, reason
 
 
-def test_external_with_bad_permission_is_denied():
-    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None):
-        allowed, reason = _decide(
-            "10.0.0.5", {"Authorization": "Bearer t"}, verify=_no)
+def test_external_with_unregistered_token_is_denied():
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:real"):
+        allowed, reason = _decide("10.0.0.5", {"Authorization": "Bearer fake"})
     assert not allowed
-    assert "만료된 토큰" in reason, reason
+    assert "등록되지 않은" in reason, reason
 
 
-def test_external_with_good_token_passes():
-    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None):
-        allowed, _ = _decide("10.0.0.5", {"Authorization": "Bearer t"}, verify=_ok)
+def test_external_with_registered_token_passes():
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:real"):
+        allowed, _ = _decide("10.0.0.5", {"Authorization": "Bearer real"})
     assert allowed
 
 
@@ -177,16 +171,16 @@ def test_garbage_switch_value_keeps_auth_on():
 
 # ── 터지지 않는다 ────────────────────────────────────────────────────────────
 
-def test_verify_raising_does_not_propagate():
+def test_weird_input_does_not_raise():
     """여기서 예외가 나가면 /mcp 가 500 이 되고, 게이트웨이는 그것도
     접속 실패로 세어 parking 한다."""
-    def boom(_t):
-        raise RuntimeError("SSO 서버 다운")
-
-    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None):
-        allowed, reason = _decide("10.0.0.5", {"Authorization": "Bearer t"}, boom)
-    assert not allowed
-    assert "SSO 서버 다운" in reason, reason
+    with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
+              QAI_MCP_TOKENS="alice:ab12"):
+        for headers in ({}, None, {"Authorization": ""},
+                        {"Authorization": "Bearer"}, {"Authorization": "한글"},
+                        {"X-Forwarded-For": None}):
+            allowed, reason = A.decide(client_host="10.0.0.5", headers=headers)
+            assert not allowed, f"{headers} 가 통과했다: {reason}"
 
 
 # ── 프록시 뒤에서 루프백 위장 ───────────────────────────────────────────────
@@ -196,7 +190,7 @@ def test_proxied_request_does_not_get_loopback_bypass():
     그대로 통과시키면 **외부 요청이 인증을 통째로 건너뛴다.**"""
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
         allowed, reason = _decide(
-            "127.0.0.1", {"X-Forwarded-For": "10.9.9.9"}, verify=_no)
+            "127.0.0.1", {"X-Forwarded-For": "10.9.9.9"})
     assert not allowed, f"프록시 경유가 루프백으로 통과했다: {reason}"
 
 
@@ -219,7 +213,7 @@ def test_gateway_direct_call_still_passes():
 def test_other_proxy_headers_are_recognized():
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
         for header in ("X-Real-IP", "Forwarded", "X-Forwarded-Host"):
-            assert not _decide("127.0.0.1", {header: "10.9.9.9"}, verify=_no)[0], header
+            assert not _decide("127.0.0.1", {header: "10.9.9.9"})[0], header
 
 
 def test_blank_proxy_header_is_ignored():
@@ -230,15 +224,12 @@ def test_blank_proxy_header_is_ignored():
 
 # ── 정적 토큰 (MCP 클라이언트 설정에 박는 값) ───────────────────────────────
 
-def test_service_token_passes_without_sso():
-    """SSO 토큰은 만료돼서 mcpServers 설정에 못 박는다. 이게 그 대안이다."""
-    def never(_t):
-        raise AssertionError("정적 토큰이면 SSO 를 부르면 안 된다")
-
+def test_service_token_passes():
+    """MCP 클라이언트 설정에 고정해 둘 수 있는 유일한 값이다."""
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
               QAI_MCP_TOKENS="alice:ab12cd34"):
         allowed, reason = _decide(
-            "10.0.0.5", {"Authorization": "Bearer ab12cd34"}, verify=never)
+            "10.0.0.5", {"Authorization": "Bearer ab12cd34"})
     assert allowed, reason
     assert reason == "service-token:alice", reason
 
@@ -259,20 +250,19 @@ def test_bare_token_without_name_still_works():
     assert "plaintoken123" not in reason, f"전체 토큰이 로그에 샌다: {reason}"
 
 
-def test_wrong_service_token_falls_through_to_sso():
-    """정적 토큰이 아니면 SSO 로 넘어간다 — 두 경로가 공존해야 한다."""
+def test_wrong_service_token_is_denied():
+    """등록 목록에 없으면 그대로 거부다 — 다른 폴백 경로는 없다."""
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
               QAI_MCP_TOKENS="alice:ab12"):
         allowed, reason = _decide(
-            "10.0.0.5", {"Authorization": "Bearer 다른토큰"}, verify=_ok)
-    assert allowed and reason == "sso-ok", reason
+            "10.0.0.5", {"Authorization": "Bearer 다른토큰"})
+    assert not allowed, reason
 
 
 def test_no_service_tokens_configured_is_safe():
     """env 를 안 넣었다고 아무나 통과하면 안 된다."""
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None, QAI_MCP_TOKENS=None):
-        assert not _decide("10.0.0.5", {"Authorization": "Bearer 아무거나"},
-                           verify=_no)[0]
+        assert not _decide("10.0.0.5", {"Authorization": "Bearer 아무거나"})[0]
 
 
 def test_empty_token_never_matches():
@@ -286,7 +276,7 @@ def test_non_ascii_token_does_not_raise():
     with _env(QAI_MCP_AUTH=None, QAI_MCP_TRUSTED_HOSTS=None,
               QAI_MCP_TOKENS="alice:ab12"):
         allowed, reason = _decide(
-            "10.0.0.5", {"Authorization": "Bearer 한글토큰"}, verify=_no)
+            "10.0.0.5", {"Authorization": "Bearer 한글토큰"})
     assert not allowed
     assert "TypeError" not in reason, reason
 
@@ -309,8 +299,10 @@ def test_app_server_wires_the_middleware():
     source = (REPO_ROOT / "app_server.py").read_text(encoding="utf-8")
     assert "mcp_auth" in source, "app_server 가 mcp_auth 를 안 쓴다"
     assert "_mcp_access_control" in source, "미들웨어가 없다"
-    assert "_verify_sso_token" in source.split("_mcp_access_control", 1)[1][:900], \
-        "미들웨어가 SSO 검증을 안 부른다"
+    block = source.split("_mcp_access_control", 1)[1][:900]
+    assert "_mcp_auth.decide" in block, "미들웨어가 판정 함수를 안 부른다"
+    assert "_verify_sso_token" not in block, \
+        "SSO 경로는 제거됐다 — 다시 들어오면 안 된다"
 
 
 def test_middleware_covers_both_mcp_paths():

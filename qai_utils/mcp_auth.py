@@ -1,17 +1,17 @@
-"""/mcp · /mcp-sql 접근 판정 — 게이트웨이는 통과, 외부는 SSO.
+"""/mcp · /mcp-sql 접근 판정 — 게이트웨이는 통과, 외부는 토큰.
 
 왜 단순히 "인증을 건다" 로 안 되나
 ───────────────────────────────────────────────────────────────────────────────
 Hermes 게이트웨이는 **기동할 때** config.yaml 의 URL 로 /mcp 에 붙는다. 그 시점엔
-사용자가 없어서 SSO 토큰도 없다. 그냥 인증을 걸면:
+토큰을 실을 방법이 없다. 그냥 인증을 걸면:
 
-    게이트웨이 접속 → 401 → 3회 재시도 후 parking(자동 재접속 없음)
+    게이트웨이 접속 → 거부 → 3회 재시도 후 parking(자동 재접속 없음)
     → 툴 목록 0개 → 챗은 뜨는데 조회·분석이 통째로 사라진다
 
 재배포 전까지 그 상태로 남는다. 그래서 **루프백은 통과**시킨다:
 
     127.0.0.1 / ::1 에서 온 요청   → 통과 (게이트웨이. 같은 컨테이너)
-    그 외                          → SSO 토큰 검사, permission == "Y" 만 통과
+    그 외                          → QAI_MCP_TOKENS 에 등록된 토큰만 통과
 
 지금과 비교해 나빠지는 건 없다 — 현재는 루프백이든 외부든 전부 통과다.
 외부만 새로 막는 것이다.
@@ -20,18 +20,26 @@ Hermes 게이트웨이는 **기동할 때** config.yaml 의 URL 로 /mcp 에 붙
    호스트를 넣어야 한다. 넣지 않으면 위의 parking 이 그대로 난다. 그래서 거부는
    **반드시 로그에 남긴다** — 배포 로그에서 곧바로 원인이 보이게.
 
-왜 SSO 만으로는 안 되나 — 서비스 토큰이 같이 필요하다
+왜 SSO 가 아니라 정적 토큰인가
 ───────────────────────────────────────────────────────────────────────────────
-SSO 토큰은 **브라우저로 로그인해야** 받고, 만료된다. 그런데 MCP 클라이언트는
-설정 파일에 값을 고정해 둔다:
+처음엔 SSO 토큰을 재사용하려 했는데 실제로는 못 쓴다:
 
-    { "mcpServers": { "qai": { "url": "...", "headers": {"Authorization": "..."} } } }
+  · SSO 토큰은 **브라우저 로그인 흐름**으로만 받는다. 사용자가 자기 토큰 값을
+    알 방법이 없다(개발자도구에서 꺼내는 건 테스트지 사용법이 아니다).
+  · 만료된다. 그런데 MCP 클라이언트는 설정 파일에 값을 **고정**해 둔다:
+        { "mcpServers": { "qai": { "url": "...", "headers": {"Authorization": "..."} } } }
+    여기에 만료되는 값을 넣을 수 없다.
+  · 봇·CI 는 로그인 자체를 못 한다.
 
-여기에 만료되는 값을 넣을 수 없다. 봇·CI 처럼 사람이 없는 쪽은 아예 로그인을
-못 한다. 그래서 **이름 붙인 정적 토큰**을 따로 받는다.
+그래서 **이름 붙인 정적 토큰**만 받는다. 발급·배포는 사람이 한다(env).
 
 이름을 붙이는 이유: 정적 토큰의 약점은 "누가 썼는지 모른다" 는 것이다. 토큰마다
-이름을 두면 로그에 그 이름이 남아 최소한의 추적이 된다.
+이름을 두면 로그에 그 이름이 남아 최소한의 추적이 된다. 부서·팀 단위로 나눠
+주면 유출 시 그 줄만 지우면 된다.
+
+⚠️ 토큰이 공유되는 것은 막지 못한다. 값만 알면 누구든 쓸 수 있는 bearer 토큰의
+   성질이다. 그걸 넘어서려면 QAI 로그인 후 개인 토큰을 발급하는 저장소가
+   필요하다 — 지금은 사내망 전제라 여기까지로 둔다.
 
 환경변수
 ───────────────────────────────────────────────────────────────────────────────
@@ -48,7 +56,7 @@ from __future__ import annotations
 
 import hmac
 import os
-from typing import Callable, Mapping
+from typing import Mapping
 
 ENV_MODE = "QAI_MCP_AUTH"
 ENV_TRUSTED = "QAI_MCP_TRUSTED_HOSTS"
@@ -58,7 +66,8 @@ DEFAULT_TRUSTED = ("127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1")
 
 # 토큰을 실어 보낼 수 있는 헤더들. 표준 MCP 클라이언트는 Authorization 을 쓰고,
 # 사내 도구는 sso_token 이름에 익숙하다 — 둘 다 받는다.
-_TOKEN_HEADERS = ("authorization", "x-sso-token", "sso-token", "sso_token")
+_TOKEN_HEADERS = ("authorization", "x-sso-token", "sso-token", "sso_token",
+                  "x-qai-token")
 
 _FALSY = frozenset({"0", "off", "false", "no"})
 
@@ -139,7 +148,7 @@ def _via_proxy(headers: Mapping[str, str] | None) -> bool:
 
 
 def extract_token(headers: Mapping[str, str] | None) -> str:
-    """헤더에서 SSO 토큰을 뽑는다. 없으면 빈 문자열.
+    """헤더에서 토큰을 뽑는다. 없으면 빈 문자열.
 
     `Authorization: Bearer xxx` 의 접두는 떼고 값만 돌려준다.
     """
@@ -164,12 +173,8 @@ def decide(
     *,
     client_host: str | None,
     headers: Mapping[str, str] | None,
-    verify: Callable[[str], tuple[str, str]],
 ) -> tuple[bool, str]:
     """접근 허용 여부와 이유를 돌려준다. (allowed, reason)
-
-    verify 는 app_server._verify_sso_token 과 같은 계약이다:
-        토큰 → (permission, reason). 예외를 던지지 않고 실패 시 ("N", 이유).
 
     ⚠️ 예외를 던지지 않는다. 여기서 터지면 /mcp 가 500 이 되고, 게이트웨이는
        그것도 접속 실패로 세어 parking 한다.
@@ -190,17 +195,8 @@ def decide(
     if not token:
         return False, "토큰 없음 (Authorization: Bearer <토큰>)"
 
-    # 정적 토큰을 먼저 본다 — 네트워크를 안 타고, MCP 클라이언트 설정에
-    # 고정해 둘 수 있는 유일한 값이다.
     name = match_service_token(token)
     if name is not None:
         return True, f"service-token:{name}"
 
-    try:
-        permission, reason = verify(token)
-    except Exception as e:                      # verify 가 계약을 어겨도 막지 않는다
-        return False, f"검증 실패: {type(e).__name__}: {e}"
-
-    if str(permission).upper() != "Y":
-        return False, f"권한 없음: {reason}"
-    return True, "sso-ok"
+    return False, "등록되지 않은 토큰 (QAI_MCP_TOKENS 확인)"
