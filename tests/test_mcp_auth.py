@@ -318,6 +318,22 @@ def test_middleware_covers_both_mcp_paths():
     assert '"/mcp", "/mcp-sql"' in source, "SQL 서버 경로가 빠졌다"
 
 
+def test_denial_uses_403_not_401():
+    """401 을 주면 MCP 클라이언트가 규격대로 OAuth 협상을 시작한다.
+    우리는 OAuth 를 안 쓰므로 그 경로는 404 로 끝나고, 사용자에게는
+    '토큰이 틀렸다' 대신 이런 게 보인다(Roo Code 실측):
+
+        HTTP 404: Invalid OAuth error response: SyntaxError: ...
+
+    403 이면 협상 없이 우리 메시지가 그대로 표시된다.
+    """
+    source = (REPO_ROOT / "app_server.py").read_text(encoding="utf-8")
+    block = source.split("_mcp_access_control", 1)[1][:1500]
+    code = "\n".join(line.split("#", 1)[0] for line in block.splitlines())
+    assert "status_code=403" in code, "거부에 403 을 쓰지 않는다"
+    assert "status_code=401" not in code, "401 은 OAuth 협상을 유발한다"
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

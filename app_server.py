@@ -281,8 +281,15 @@ async def _mcp_access_control(request, call_next):
         # 배포라면 이 줄이 유일한 단서다(셸이 없어 확인할 방법이 없다).
         print(f"[mcp-auth] 거부 path={path} host={client_host!r} 이유={reason}",
               flush=True)
-        return JSONResponse(status_code=401,
-                            content={"error": "unauthorized", "reason": reason})
+        # ⚠️ 401 이 아니라 403 이다. MCP 클라이언트는 401 을 받으면 규격대로
+        #    OAuth 협상을 시작한다(/.well-known/oauth-authorization-server 탐색).
+        #    우리는 OAuth 를 안 쓰므로 그 경로는 404 로 끝나고, 사용자에게는
+        #    "토큰이 틀렸다" 대신 이런 게 보인다(실측):
+        #        HTTP 404: Invalid OAuth error response: SyntaxError: ...
+        #    403 은 "협상할 것 없이 거부" 라 클라이언트가 우리 메시지를 그대로
+        #    보여준다.
+        return JSONResponse(status_code=403,
+                            content={"error": "forbidden", "reason": reason})
     return await call_next(request)
 
 
