@@ -70,8 +70,9 @@ def drop_artifact(thread_id: str, artifact_id: str) -> dict | None:
             get_fine_queue(thread_id).put_nowait(
                 {"event": "artifact", "artifact": {"id": artifact_id, "removed": True}}
             )
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[fine] 카드 회수 전송 실패(무시) thread={thread_id!r} "
+                  f"ref={artifact_id!r}: {e!r}", flush=True)
     return removed
 
 

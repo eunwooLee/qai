@@ -64,7 +64,10 @@ def _available(thread_id: Optional[str]) -> list[dict]:
         return []
     try:
         from hermes_bridge.fine_progress import list_artifacts
-    except Exception:
+    except Exception as e:
+        # app_server 와 다른 프로세스면 여기로 온다(설계상 정상). 다만 같은
+        # 프로세스인데 실패하면 결과 목록 힌트가 조용히 사라지므로 남긴다.
+        print(f"[MCP] 결과 목록 조회 불가(힌트 생략): {e!r}", flush=True)
         return []
     out = []
     for a in list_artifacts(thread_id):
@@ -188,11 +191,17 @@ async def analyze_result(
         # 결과 파일이 클 수 있다(대형 쿼리 실측 ≈0.57GB) — 이벤트 루프를 막지 않는다.
         out = await asyncio.to_thread(_profile_tabs, result_id, int(tab or 0), max_rows)
     except FileNotFoundError:
+        print(f"[MCP] 결과 파일 없음 result_id={result_id!r}", flush=True)
         return json.dumps({
             "error": f"결과 파일이 없습니다(삭제되었을 수 있음): {result_id}",
             "available": _available(thread_id),
         }, ensure_ascii=False)
     except Exception as e:
+        # 메시지만 LLM 에게 돌려주면 어느 줄에서 났는지가 사라진다 —
+        # _profile_tabs 안의 진짜 버그가 "분석 실패" 한 줄로 뭉개진다.
+        import traceback
+        print(f"[MCP] analyze_result 실패 result_id={result_id!r}: {e!r}\n"
+              f"{traceback.format_exc()}", flush=True)
         return json.dumps({"error": str(e), "result_id": result_id}, ensure_ascii=False)
 
     out["ref"] = ref

@@ -229,12 +229,16 @@ def _domain_system_prompt(thread_id: Optional[str] = None) -> str:
         for fn in (common_context, domain_overview):
             try:
                 text = (fn() or "").strip()
-            except Exception:
+            except Exception as e:
+                print(f"[hermes] 도메인 컨텍스트 조각 실패(건너뜀) "
+                      f"{getattr(fn, '__name__', fn)}: {e!r}", flush=True)
                 text = ""
             if text:
                 parts.append(text)
-    except Exception:
-        pass  # 도메인 컨텍스트 없이도 동작
+    except Exception as e:
+        # 도메인 컨텍스트 없이도 동작한다. 다만 통째로 빠지면 답변 품질이
+        # 떨어지는데 화면에는 표시가 없다 — 로그가 유일한 단서다.
+        print(f"[hermes] 도메인 컨텍스트 없이 진행: {e!r}", flush=True)
     if thread_id:
         parts.append(_thread_id_instruction(thread_id))
     parts.append(_RESULT_REF_INSTRUCTION)
@@ -247,7 +251,10 @@ def _ground_question(text: str) -> str:
     try:
         from qai_utils.domain_context import apply_grounding
         return apply_grounding(text) or text
-    except Exception:
+    except Exception as e:
+        # 원문으로 넘기는 건 맞다(질문이 막히면 안 된다). 다만 용어 치환이
+        # 통째로 안 먹는데 화면에는 표시가 없어, 로그가 유일한 단서다.
+        print(f"[hermes] 용어집 적용 실패(원문 사용): {e!r}", flush=True)
         return text
 
 
@@ -440,8 +447,9 @@ async def stream_agent(
                         from hermes_bridge.fine_progress import drop_fine_queue, pop_artifacts
                         artifacts = pop_artifacts(thread_id)
                         drop_fine_queue(thread_id)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        print(f"[hermes] 카드 회수/정리 실패(무시) "
+                              f"thread={thread_id!r}: {e!r}", flush=True)
     except httpx.HTTPError as e:
         yield _done(f"Hermes 연결 오류: {e}", label="Q:AI · Error",
                     detail=str(e), model=model, last_node=last_node_box["v"])

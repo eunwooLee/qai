@@ -54,8 +54,11 @@ def glossary_map() -> dict:
             if " " in code or "/" in code or len(code) > 24:
                 continue
             mapping[term] = code
-    except Exception:
-        pass
+    except Exception as e:
+        # 삼키되 조용하면 안 된다 — 여기서 깨지면 **부분 매핑**만 남고, LLM 이
+        # 용어를 못 알아듣는데 아무도 이유를 모른다.
+        print(f"[domain] 용어 매핑 파싱 실패(부분만 사용, {len(mapping)}건): {e!r}",
+              flush=True)
     return mapping
 
 
@@ -89,8 +92,9 @@ def column_alias_map() -> dict:
                 t = t.strip().casefold()
                 if t:
                     mapping[t] = col
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[domain] 컬럼 매핑 파싱 실패(부분만 사용, {len(mapping)}건): {e!r}",
+              flush=True)
     return mapping
 
 
@@ -125,7 +129,10 @@ def domain_overview() -> str:
     try:
         t = _DOMAIN_FILE.read_text(encoding="utf-8").strip()
         return f"{_DOMAIN_CAVEAT}\n{t}" if t else ""
-    except Exception:
+    except Exception as e:
+        # 도메인 배경지식이 통째로 빠지면 답변 품질이 눈에 띄게 떨어지는데
+        # 화면에는 아무 표시가 없다 — 로그가 유일한 단서다.
+        print(f"[domain] domain.md 읽기 실패(배경지식 없이 진행): {e!r}", flush=True)
         return ""
 
 
@@ -140,8 +147,8 @@ def load_capabilities() -> str:
             body = p.read_text(encoding="utf-8").strip()
             if body:
                 parts.append(body)
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[domain] {name} 읽기 실패(안내 문서 일부 누락): {e!r}", flush=True)
     if not parts:
         return ""
     return "[Q:AI 기능·사용법·가능한 데이터 안내]\n" + "\n\n".join(parts)
