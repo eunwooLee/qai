@@ -105,15 +105,44 @@ import json
 import traceback
 
 
+def _log_trapped(tool_name: str, exc: BaseException) -> None:
+    """가둔 예외를 로그에 남긴다. **여기서 어떤 예외도 밖으로 안 나간다.**
+
+    왜 한 줄로 모으나
+    ───────────────────────────────────────────────────────────────────────────
+    원래는 traceback.print_exc()(stderr, flush 없음) 와 요약 print(stdout,
+    flush 있음)로 나뉘어 있었다. 스트림이 다르고 flush 정책이 달라
+    · stderr 가 버퍼링되면 traceback 이 안 보이거나 한참 뒤에 나오고
+    · 첫 줄이 인코딩으로 터지면 요약 줄까지 안 찍힌다
+    실제로 "예전엔 터미널에 에러가 보였는데 지금은 안 보인다" 는 얘기가 나왔다.
+    stdout 한 곳에 flush 로 모은다.
+
+    왜 실패를 삼키나
+    ───────────────────────────────────────────────────────────────────────────
+    이 함수가 터지면 그 예외가 가드의 except 블록을 뚫고 나가 **가드 자체가
+    무력화**된다. 로깅이 본 기능을 깨뜨리면 안 된다. 그래서 인코딩 문제(cp949
+    콘솔 등)까지 대비해 ASCII 폴백을 둔다.
+    """
+    try:
+        print(f"[MCP] ⚠️ 툴 예외를 가둠: {tool_name} — "
+              f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}", flush=True)
+        return
+    except Exception:
+        pass
+    try:
+        safe = f"[MCP] tool exception trapped: {tool_name} ({type(exc).__name__})"
+        print(safe.encode("ascii", "replace").decode("ascii"), flush=True)
+    except Exception:
+        pass                            # 로그조차 못 남겨도 가드는 계속 산다
+
+
 def _bug_result(tool_name: str, exc: BaseException) -> str:
     """툴이 던진 예외를 **정상 결과**로 바꾼다(서킷브레이커를 안 건드리게).
 
     LLM 에게 주는 메시지가 중요하다 — "결과가 없다" 로 읽히면 사용자에게 오답이
     나간다. 코드 결함임을 명시하고, 같은 인자로 재시도하지 말라고 못 박는다.
     """
-    traceback.print_exc()
-    print(f"[MCP] ⚠️ 툴 예외를 가둠: {tool_name} — {type(exc).__name__}: {exc}",
-          flush=True)
+    _log_trapped(tool_name, exc)
     return json.dumps({
         "error": f"{type(exc).__name__}: {exc}",
         "tool": tool_name,

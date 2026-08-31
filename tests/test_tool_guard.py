@@ -131,6 +131,48 @@ def test_bug_is_distinguishable_from_no_data():
     assert "다시 호출하지 마세요" in retry, f"재시도를 막지 않는다: {retry!r}"
 
 
+def test_trapped_exception_is_logged(capsys=None):
+    """가드가 조용하면 안 된다 — 버그가 로그에서 사라진다.
+
+    실제로 "예전엔 터미널에 에러가 보였는데 지금은 안 보인다" 는 보고가 있었다.
+    traceback 과 요약이 **같은 스트림에 flush 로** 나가야 한다.
+    """
+    import io
+    import contextlib
+
+    async def boom() -> str:
+        raise TypeError("무언가 터졌다")
+
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        _call(T._guard(boom, "loud_tool"))
+    text = out.getvalue()
+    assert "loud_tool" in text, f"툴 이름이 안 남는다: {text!r}"
+    assert "TypeError" in text, f"예외 종류가 안 남는다: {text!r}"
+    assert "Traceback" in text, f"traceback 이 안 남는다 — 어느 줄인지 모른다: {text!r}"
+
+
+def test_logging_failure_does_not_break_the_guard():
+    """로깅이 터지면 그 예외가 가드의 except 를 뚫고 나가 **가드가 무력화**된다.
+    (cp949 콘솔에서 한글 traceback 을 찍다 UnicodeEncodeError 가 나는 경우)"""
+    import builtins
+
+    async def boom() -> str:
+        raise TypeError("한글 예외 메시지")
+
+    real_print = builtins.print
+
+    def exploding_print(*a, **kw):
+        raise UnicodeEncodeError("cp949", "가", 0, 1, "인코딩 실패")
+
+    builtins.print = exploding_print
+    try:
+        out = json.loads(_call(T._guard(boom, "t")))
+    finally:
+        builtins.print = real_print
+    assert out.get("bug") is True, "로깅 실패가 가드를 깨뜨렸다"
+
+
 def test_healthy_tool_is_untouched():
     async def fine(a: int, b: int) -> str:
         return json.dumps({"sum": a + b})
