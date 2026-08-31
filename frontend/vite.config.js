@@ -30,6 +30,11 @@ export default defineConfig({
       "/mcp": {
         target: "http://127.0.0.1:8001",
         changeOrigin: true,
+        // ⚠️ xfwd 가 있어야 X-Forwarded-For 가 붙는다(기본은 false).
+        //    이게 없으면 app_server 입장에서 client host 가 127.0.0.1 이고
+        //    프록시 헤더도 없어서 **루프백 통과**에 걸린다 — 외부 요청이
+        //    토큰 없이 들어온다(qai_utils/mcp_auth.py 의 _via_proxy 참고).
+        xfwd: true,
         // SSE 스트림이 오래 열려 있어도 끊지 않는다(/api 와 같은 이유).
         timeout: 0,
         proxyTimeout: 0,
