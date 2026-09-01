@@ -42,6 +42,9 @@ TOOL_DISPLAY_NAME = "process_flow,pro_id"
 TOOL_DESCRIPTION = (
     "E-SPEC API 를 통해 제품 (PRCGROUP) 의 공정흐름도를 조회한다. "
     "라인 ID 를 직접 지정하거나, 자동으로 라인을 찾을 수 있다. "
+    "prcgroup 은 공정(process_group_name)이다 — 사용자가 공법이나 스텝만 말했다면 "
+    "먼저 resolve_process_group 으로 공정을 찾아 그 값을 넣는다. "
+    "공법을 그대로 넣으면 '라인 정보를 찾을 수 없습니다' 로 실패한다. "
     "수율·불량률 같은 측정 데이터는 여기 없다 — 그건 query_quality_data 를 쓴다."
 )
 
@@ -94,7 +97,13 @@ def _shape(process_data, prcgroup, line_id: str):
 class ProcessFlowArgs(BaseModel):
     # ⚠️ prcgroup 은 항상 있어야 하는 필수값이다 — Field(None, ...) 로 두면
     # str 타입인데 None 기본값을 허용해 생략 가능해진다. required 로 되돌린다.
-    prcgroup: str = Field(..., description="제품 ID")
+    prcgroup: str = Field(
+        ...,
+        description=(
+            "제품/공정 ID(PRCGROUP = process_group_name). 공법(process_id)이나 스텝(step_seq)이 "
+            "아니다 — 공법·스텝만 안다면 resolve_process_group 으로 먼저 공정을 찾아 그 값을 넣는다."
+        ),
+    )
     line_id: Optional[str] = Field(
         None, description="라인 ID. None 이면 자동으로 라인 탐색(시간 소요)."
     )

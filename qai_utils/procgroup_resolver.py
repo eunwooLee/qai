@@ -87,6 +87,10 @@ def _norm(value: Any) -> str:
     return str(value).strip().upper()
 
 
+# 툴 계층도 같은 규칙으로 비교해야 한다 — 규칙이 갈리면 이 모듈의 존재 이유가 없어진다.
+norm = _norm
+
+
 def step_prefix(step_seq: Any) -> str:
     """스텝명에서 앞 2자리를 뽑는다. 2자리가 안 되면 빈 문자열.
 
@@ -226,6 +230,40 @@ def clear_cache() -> None:
 
 
 # ── 공개 API ─────────────────────────────────────────────────────────────────
+
+def _unique_norm(table: pd.DataFrame | None, column: str) -> list[str]:
+    """한 컬럼의 값을 정규화해 순서 유지·중복 제거로 모은다. 없으면 빈 목록."""
+    if table is None or table.empty or column not in table.columns:
+        return []
+    out: list[str] = []
+    for value in table[column]:
+        if value is None or (isinstance(value, float) and pd.isna(value)):
+            continue
+        text = _norm(value)
+        if text and text not in out:
+            out.append(text)
+    return out
+
+
+def known_process_groups(table: pd.DataFrame | None = None) -> list[str]:
+    """기준표에 있는 **공정** 이름 전부.
+
+    왜 필요한가 — 사용자가 이미 공정을 준 경우("LN0M 공정에서 …")를 알아보기 위해서다.
+    `resolve_process_group()` 은 공법·스텝만 찾으므로 공정을 그대로 주면 unmatched 로
+    떨어지는데, 그걸 "없는 값"으로 읽으면 오답이 나간다. 그 구분을 여기서 만든다.
+    """
+    return _unique_norm(table if table is not None else _load(), COL_GROUP)
+
+
+def known_process_ids(table: pd.DataFrame | None = None) -> list[str]:
+    """기준표에 있는 **공법** 이름 전부.
+
+    왜 필요한가 — 공법도 접두사도 2자리라, 공법을 step_seqs 로 잘못 넣으면
+    `step_prefix()` 를 그대로 통과해 **우연히 다른 공정에 걸릴 수 있다**. 그때
+    조용히 틀리지 않도록 호출부가 "이 값은 공법이기도 하다"고 경고할 수 있어야 한다.
+    """
+    return _unique_norm(table if table is not None else _load(), COL_PROCESS)
+
 
 def resolve_process_group(
     *,
