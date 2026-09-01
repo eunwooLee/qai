@@ -6,9 +6,12 @@
                         있으면 동작하므로 도메인에 두지 않고 여기 둔다.
     source_finder.py    qai_find_sources — 이전 QAI 결과의 data_ref 후보를 찾는다.
                         metadata 만 읽고 rawdata 는 안 읽는다. 역시 도메인을 안 가린다.
-    procgroup.py        resolve_process_group — 공법·스텝 → 공정(process_group_name).
+    procgroup_resolver.py
+                        resolve_process_group — 공법·스텝 → 공정(process_group_name).
                         espec(prcgroup) 과 quality/metro(process_group_names) 가 똑같이
                         공정을 받으므로 한쪽 도메인에 두면 다른 쪽이 못 쓴다. 여기 둔다.
+                        규칙(정규화·판정·기준표 캐시)과 툴 계약이 한 파일에 계층으로
+                        쌓여 있어, 다른 모듈은 필요한 층만 import 해 쓴다.
 
 analyze_result 와 qai_find_sources 의 차이
 ───────────────────────────────────────────────────────────────────────────────
@@ -21,6 +24,6 @@ from __future__ import annotations
 
 
 def register(server) -> None:
-    from . import analyze_result, calculator, procgroup, source_finder
-    for mod in (calculator, analyze_result, source_finder, procgroup):
+    from . import analyze_result, calculator, procgroup_resolver, source_finder
+    for mod in (calculator, analyze_result, source_finder, procgroup_resolver):
         mod.register(server)

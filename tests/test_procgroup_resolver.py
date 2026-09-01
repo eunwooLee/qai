@@ -1,4 +1,7 @@
-"""공법·스텝으로 공정을 찾는 규칙이 맞는가.
+"""공법·스텝으로 공정을 찾는 규칙이 맞는가 (mcp_server/tools/common/procgroup_resolver.py).
+
+대상은 그 파일의 **계층 0~2**(정규화 · 판정 · 기준표)다. 계층 3~4(주석·MCP 계약)는
+test_procgroup_tool.py 가 본다.
 
 무엇을 지키나
 ───────────────────────────────────────────────────────────────────────────────
@@ -22,6 +25,8 @@ lot 은 계약통일, sql 은 try/except, metro 는 아무것도 안 함).
   · 하나로 안 좁혀져도 전부 돌려준다(임의로 고르지 않는다)
   · 문자열 하나든 리스트든 받는다 — 문자열을 순회해 글자로 쪼개지 않는다
   · **예외를 던지지 않는다** — 툴 예외는 Hermes 서킷브레이커를 건드린다
+  · **계층이 유지된다** — 다른 모듈이 필요한 층만 골라 쓸 수 있어야 하고,
+    판정 층은 DB 를 건드리지 않아야 한다
 
 마지막 둘이 진짜 회귀 지점이다. 앞의 것이 다 맞아도 문자열을 쪼개거나 예외를
 던지면 오늘 겪은 사고가 그대로 재현된다.
@@ -51,7 +56,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from qai_utils import procgroup_resolver as R  # noqa: E402
+from mcp_server.tools.common import procgroup_resolver as R  # noqa: E402
 
 # 실제 기준표 모양 — 공정이 같으면 접두사도 같다.
 TABLE = pd.DataFrame([
@@ -252,18 +257,18 @@ def test_table_is_read_once_within_ttl():
         calls["n"] += 1
         return TABLE
 
-    saved = R._load
-    R._load = fake_load
+    saved = R.load_table
+    R.load_table = fake_load
     try:
         R.resolve_process_group(process_ids=["T1"])
         R.resolve_process_group(process_ids=["T2"])
     finally:
-        R._load = saved
+        R.load_table = saved
         R.clear_cache()
-    # _load 자체가 캐시를 들고 있으므로 호출 횟수는 2 — 진짜 확인은 아래.
+    # load_table 자체가 캐시를 들고 있으므로 호출 횟수는 2 — 진짜 확인은 아래.
     assert calls["n"] == 2
 
-    # 캐시 동작은 _load 안에 있다: 같은 TTL 안에서는 DB 를 다시 안 읽는다.
+    # 캐시 동작은 load_table 안에 있다: 같은 TTL 안에서는 DB 를 다시 안 읽는다.
     R.clear_cache()
     reads = {"n": 0}
 
@@ -281,6 +286,48 @@ def test_table_is_read_once_within_ttl():
     finally:
         sys.modules.pop("db_connect", None)
         R.clear_cache()
+
+
+# ── 계층 ─────────────────────────────────────────────────────────────────────
+
+def test_each_layer_is_callable_from_elsewhere():
+    """다른 모듈이 필요한 층만 골라 import 할 수 있어야 한다.
+
+    이름을 사유화(_ 붙이기)하거나 층을 합치면 호출부가 조용히 끊긴다 —
+    그 자리를 여기서 못 박는다(파일 상단 계층 표와 같은 순서).
+    """
+    layers = {
+        "0 정규화": ("norm", "step_prefix", "as_list", "split_prefixes"),
+        "1 판정":   ("resolve_in_table", "known_process_groups", "known_process_ids"),
+        "2 기준표": ("load_table", "clear_cache"),
+        "3 해석":   ("resolve_process_group", "annotate", "resolve_with_context"),
+        "4 MCP":    ("ResolveProcessGroupArgs", "resolve_process_group_mcp",
+                     "register", "TOOL_NAME"),
+    }
+    for layer, names in layers.items():
+        for name in names:
+            assert hasattr(R, name), f"계층 {layer} 의 공개 이름이 사라졌다: {name}"
+
+
+def test_judgement_layer_does_not_touch_db():
+    """계층 1 은 DataFrame 만 받는다 — 여기서 DB 를 읽으면 표를 들고 있는
+    호출부(다른 툴·테스트)가 쓸데없이 DB 에 묶인다."""
+    R.clear_cache()
+    import builtins
+    real_import = builtins.__import__
+
+    def boom(name, *a, **kw):
+        if name == "db_connect":
+            raise AssertionError("판정 층이 DB 를 건드렸다")
+        return real_import(name, *a, **kw)
+
+    builtins.__import__ = boom
+    try:
+        out = R.resolve_in_table(TABLE, process_ids=["T1"])
+        assert R.known_process_groups(TABLE) == ["A", "B", "C"], R.known_process_groups(TABLE)
+    finally:
+        builtins.__import__ = real_import
+    assert out["process_group_names"] == ["A"], out
 
 
 def main() -> int:

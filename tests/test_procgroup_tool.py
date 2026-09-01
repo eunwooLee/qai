@@ -42,7 +42,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import pandas as pd  # noqa: E402
 
-from mcp_server.tools.common import procgroup as P  # noqa: E402
+from mcp_server.tools.common import procgroup_resolver as P  # noqa: E402
 
 # 실제 기준표 모양 — 공정이 같으면 접두사도 같다.
 TABLE = pd.DataFrame([
@@ -54,7 +54,7 @@ TABLE = pd.DataFrame([
 
 
 def _r(process_ids=None, step_seqs=None, table=None):
-    return P._resolve_sync(
+    return P.resolve_with_context(
         list(process_ids or []),
         list(step_seqs or []),
         TABLE if table is None else table,
@@ -171,13 +171,13 @@ def test_missing_columns_reason_is_passed_through():
 
 def test_mcp_returns_json_string():
     args = P.ResolveProcessGroupArgs(process_ids=["T1"])
-    saved = P._resolve_sync
+    saved = P.resolve_with_context
     # 원본을 부르되 기준표만 갈아 끼운다 — _r 를 부르면 패치된 자기 자신을 다시 부른다.
-    P._resolve_sync = lambda pids, steps, table=None: saved(pids, steps, TABLE)
+    P.resolve_with_context = lambda pids, steps, table=None: saved(pids, steps, TABLE)
     try:
         raw = asyncio.run(P.resolve_process_group_mcp(args))
     finally:
-        P._resolve_sync = saved
+        P.resolve_with_context = saved
     assert isinstance(raw, str), type(raw)
     assert json.loads(raw)["process_group_names"] == ["A"], raw
 
