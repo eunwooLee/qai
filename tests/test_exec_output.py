@@ -592,7 +592,14 @@ def test_isolated_run_cannot_smuggle_a_host_file_out():
 
 # ── 플러그인 배선 — 수거 훅이 실제로 붙어 있는가 ────────────────────────────
 def _collect(out: Path, task_id: str, result: str = "실행 결과"):
-    """플러그인의 수거 훅을 카드 전송 없이 돌린다. 반환 (모듈, 반환값)."""
+    """플러그인의 수거 훅을 카드 전송 없이 돌린다. 반환 (모듈, 반환값, 보낸 카드).
+
+    ⚠️ 이 경로는 save_result 를 타서 qai_result 에 **진짜 파일을 남긴다.** 거긴
+       청소하는 코드가 없어서(운영 결과가 쌓이는 곳이다) 테스트가 안 치우면 그대로
+       쌓인다 — 실제로 28개를 흘려 놓고서야 알아챘다. 만든 것은 돌려주기 전에 지운다.
+    """
+    from qai_utils.common import RESULT_DIR
+
     plugin = _plugin()
     sent: list[tuple] = []
     plugin._post_artifact_background = lambda t, a, art: sent.append((t, a, art)) or True
@@ -604,6 +611,10 @@ def _collect(out: Path, task_id: str, result: str = "실행 결과"):
                                                        {}, task_id), sent
     finally:
         exec_handoff.clear()
+        for _thread, _ref, artifact in sent:
+            rid = (artifact or {}).get("result_id")
+            if rid:
+                (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
 
 
 def test_plugin_collects_and_tells_the_llm():
