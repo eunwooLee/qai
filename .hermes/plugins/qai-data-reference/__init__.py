@@ -258,8 +258,8 @@ def _execute_code_output_context() -> str:
         "사용자가 사내 메일로 보낼 본문을 요청하면 같은 폴더에 .html 로 저장하세요. 화면에 "
         "**렌더된 모습**으로 미리보기가 떠서, 보내기 전에 확인할 수 있습니다.\n"
         "  open(os.path.join(out, '주간_품질요약.html'), 'w', encoding='utf-8').write(body)\n"
-        "  · **1,024바이트 미만**으로 만드세요 — 사내 메일 API 본문 제한입니다. 수거 후 실제 "
-        "바이트 수를 알려주니, 넘었으면 줄여서 다시 저장하세요.\n"
+        "  · **1MB(1,048,576바이트) 미만**으로 만드세요 — 사내 메일 API 본문 제한입니다. "
+        "수거 후 실제 크기를 알려주니, 넘었으면 줄여서 다시 저장하세요.\n"
         "  · 스타일은 **인라인 style 속성**만 쓰세요. <style> 블록·외부 CSS·<script> 는 "
         "메일 클라이언트가 대부분 지웁니다(미리보기에서도 스크립트는 실행되지 않습니다).\n"
         "  · 이미지·외부 링크를 넣지 마세요. 사내 데이터가 바깥으로 새는 경로가 됩니다.\n"
@@ -779,11 +779,18 @@ def _collect_execute_code_output(result: str, task_id: str | None,
                          "답변에 행을 다시 나열하지 말고 해석과 결론만 쓰세요.")
         if docs:
             lines.append(f"HTML {len(docs)}개를 메일 본문 미리보기로 띄웠습니다:")
+            # 제한값은 exec_output 한 곳에서 온다 — 여기 숫자를 또 박으면 한쪽만
+            # 고쳐지는 사고가 난다(실제로 1KB→1MB 로 바뀌었다).
+            try:
+                from qai_utils.exec_output import MAIL_BODY_LIMIT
+            except Exception:                                    # noqa: BLE001
+                MAIL_BODY_LIMIT = 1024 * 1024
             for doc in docs:
                 size = int(doc.get("bytes") or 0)
-                # 크기를 **바이트로** 알려준다 — 메일 본문 1KB 제한이 있어서, 넘었으면
+                # 크기를 **바이트로** 알려준다 — 메일 본문 제한이 있어서, 넘었으면
                 # LLM 이 스스로 줄여 다시 만들 수 있어야 한다.
-                over = " ⚠️ 1KB 초과 — 더 줄이세요" if size >= 1024 else ""
+                over = (f" ⚠️ 제한({MAIL_BODY_LIMIT:,}바이트) 초과 — 더 줄이세요"
+                        if size >= MAIL_BODY_LIMIT else "")
                 lines.append(f"- {doc.get('title')} ({size:,}바이트){over}")
             lines.append("사용자가 화면에서 렌더된 모습을 확인합니다. "
                          "답변에 HTML 소스를 다시 붙이지 마세요.")

@@ -59,10 +59,15 @@ TABLE_SUFFIXES = (".csv", ".json")
 HTML_SUFFIXES = (".html", ".htm")
 ALLOWED_SUFFIXES = TABLE_SUFFIXES + HTML_SUFFIXES
 
-# 메일 본문은 1KB 미만이 목표지만 여기서 막지는 않는다 — 넘으면 **크기를 알려주고**
-# 사용자가 판단한다. 자르면 미리보기가 실제 메일과 달라져 미리보기의 의미가 없다.
+# 사내 메일 API 의 본문 제한. 이 값을 넘으면 **거절당한다** — 여기서 막지는 않고
+# 크기를 알려서 LLM 과 사용자가 판단하게 한다(자르면 미리보기가 실제 메일과 달라져
+# 미리보기의 의미가 없다).
+MAIL_BODY_LIMIT = 1024 * 1024
+
 MAX_HTML_DOCS = 3
-MAX_HTML_BYTES = 64 * 1024
+# 전송 상한은 메일 제한보다 넉넉해야 한다 — 같은 값으로 두면 "제한을 넘었다" 를
+# 알려주기도 전에 우리가 먼저 걸러내서, LLM 이 얼마나 넘었는지 모른 채 헤맨다.
+MAX_HTML_BYTES = 2 * MAIL_BODY_LIMIT
 
 # 회수하지 못한 폴더가 쌓이지 않게 한다(훅은 돌았는데 결과 훅이 안 오는 경우).
 TTL_SECONDS = 6 * 3600
@@ -323,8 +328,8 @@ def _html_from_file(path: Path, title: str) -> dict[str, Any]:
     우리가 정리하거나 다듬으면 화면 미리보기와 실제 메일이 달라져서, 미리보기를
     보는 목적 자체가 없어진다.
 
-    bytes 를 같이 실어 준다 — 메일 본문 1KB 제한이 있어서 "무엇이 담겼나" 만큼
-    "얼마나 큰가" 가 중요하다.
+    bytes 를 같이 실어 준다 — 메일 본문 크기 제한(MAIL_BODY_LIMIT)이 있어서
+    "무엇이 담겼나" 만큼 "얼마나 큰가" 가 중요하다.
     """
     raw = path.read_bytes()
     return {
@@ -367,8 +372,8 @@ def collect(out_dir: str | os.PathLike) -> dict[str, Any]:
                     continue
                 if doc["bytes"] > MAX_HTML_BYTES:
                     report["skipped"].append(
-                        f"{rel} — HTML 이 상한({MAX_HTML_BYTES // 1024}KB)보다 큽니다"
-                        f"({doc['bytes'] / 1024:.1f}KB).")
+                        f"{rel} — HTML 이 상한({MAX_HTML_BYTES // 1024 // 1024}MB)보다 큽니다"
+                        f"({doc['bytes'] / 1024 / 1024:.1f}MB).")
                     continue
                 report["html"].append(doc)
                 report["files"].append(rel)

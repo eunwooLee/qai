@@ -141,6 +141,27 @@ def test_optional_result_is_initialised_before_use():
         "process_flow_data 를 None 검사 없이 쓰고 있다"
 
 
+def test_tool_description_mentions_every_argument():
+    """LLM 은 **설명에 적힌 것만** 쓸 수 있다.
+
+    실제로 겪은 일: process_id(공법단위) 인자를 붙였는데 설명에는 안 적어서,
+    LLM 이 "공법은 공정으로 바꾸고 버려라" 라는 옛 지침만 보고 KU→LNPU 로 바꾼 뒤
+    공법을 통째로 버렸다. 기능은 있는데 아무도 쓸 수 없었다.
+    """
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    desc = next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "TOOL_DESCRIPTION")
+    model = next(n for n in ast.walk(tree)
+                 if isinstance(n, ast.ClassDef) and n.name == "ProcessFlowArgs")
+    fields = [s.target.id for s in model.body if isinstance(s, ast.AnnAssign)]
+
+    missing = [f for f in fields if f not in desc]
+    assert not missing, (
+        f"TOOL_DESCRIPTION 에 안 적힌 인자: {missing} — LLM 이 존재를 모른다.\n"
+        f"  설명: {desc[:120]}...")
+
+
 def main() -> int:
     print(f"  파이썬: {sys.version.split()[0]}")
     print(f"  대상:   {len(_repo_sources())}개 파일")

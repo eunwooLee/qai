@@ -2271,13 +2271,25 @@ return (
  *     allow-scripts 와 allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox
  *     속성을 지울 수 있어 격리가 통째로 무너진다 — 둘 다 주지 않는다.
  *
- *  1KB 는 사내 메일 API 의 본문 제한이라 크기를 눈에 띄게 보여준다.
+ *  사내 메일 API 의 본문 제한(1MB)을 넘었는지 눈에 띄게 보여준다 — 넘으면 메일이
+ *  거절당하므로, 보내기 전에 알아야 하는 값이다.
+ *  ⚠️ 이 값은 qai_utils/exec_output.MAIL_BODY_LIMIT 과 같아야 한다(파이썬을 여기서
+ *     import 할 수 없어 어쩔 수 없이 두 벌이다. 한쪽을 바꾸면 다른 쪽도 바꿀 것).
  */
+const MAIL_BODY_LIMIT = 1024 * 1024;
+
+/** 사람이 읽는 크기. 1MB 짜리를 "1,048,576바이트" 로 쓰면 눈에 안 들어온다. */
+function formatBytes(n) {
+  if (n < 1024) return `${n}바이트`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
+  return `${(n / 1024 / 1024).toFixed(2)}MB`;
+}
+
 function HtmlPreviewCard({ docs }) {
   if (!docs?.length) return null;
   return docs.map((doc, i) => {
     const bytes = Number(doc?.bytes ?? 0);
-    const over = bytes >= 1024;
+    const over = bytes >= MAIL_BODY_LIMIT;
     return (
       <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
         <div className="card-top-accent"></div>
@@ -2285,8 +2297,8 @@ function HtmlPreviewCard({ docs }) {
           <span className="material-symbols-outlined">mail</span>
           <span className="html-preview-title">{doc?.title || "메일 본문"}</span>
           <span className={over ? "html-preview-size over" : "html-preview-size"}>
-            {bytes.toLocaleString()}바이트
-            {over ? " · 1KB 초과" : ""}
+            {formatBytes(bytes)}
+            {over ? " · 1MB 초과" : ""}
           </span>
         </div>
         <iframe

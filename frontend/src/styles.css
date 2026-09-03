@@ -1578,7 +1578,7 @@ tbody tr:last-child td {
   white-space: nowrap;
 }
 
-/* 사내 메일 API 본문이 1KB 제한이라 크기가 곧 판단 재료다 — 눈에 띄게 둔다. */
+/* 사내 메일 API 본문이 1MB 제한이라 크기가 곧 판단 재료다 — 눈에 띄게 둔다. */
 .html-preview-size {
   margin-left: auto;
   flex: none;

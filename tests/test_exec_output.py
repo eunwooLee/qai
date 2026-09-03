@@ -209,7 +209,7 @@ def test_html_is_kept_verbatim():
 
 
 def test_html_reports_byte_size():
-    """사내 메일 본문이 1KB 제한이라, 크기를 알려주지 않으면 LLM 이 줄일 수가 없다."""
+    """사내 메일 본문에 크기 제한이 있어, 알려주지 않으면 LLM 이 줄일 수가 없다."""
     with _Tmp() as out:
         (out / "본문.html").write_text("가" * 100, encoding="utf-8")   # UTF-8 로 300바이트
 
@@ -929,15 +929,19 @@ def test_plugin_sends_html_in_the_artifact():
         exec_output.discard(out)
 
 
-def test_plugin_warns_the_llm_over_1kb():
-    """넘긴 채로 넘어가면 메일 API 가 거절한다 — LLM 이 줄여 다시 만들 수 있어야 한다."""
+def test_plugin_warns_the_llm_over_the_mail_limit():
+    """넘긴 채로 넘어가면 메일 API 가 거절한다 — LLM 이 줄여 다시 만들 수 있어야 한다.
+
+    ⚠️ 제한값을 여기 숫자로 박지 않는다. 실제로 1KB → 1MB 로 바뀐 적이 있고,
+       테스트가 옛 숫자를 들고 있으면 바뀐 걸 알려주는 대신 그냥 깨진다."""
+    limit = exec_output.MAIL_BODY_LIMIT
     out = exec_output.make_output_dir("PLUG_HTML_BIG")
     try:
-        (out / "본문.html").write_text("<b>" + "x" * 1100 + "</b>", encoding="utf-8")
+        (out / "본문.html").write_text("x" * (limit + 10), encoding="utf-8")
 
         _, transformed, _sent = _collect(out, "PLUG_HTML_BIG")
 
-        assert "1KB 초과" in transformed, transformed
+        assert "초과" in transformed and f"{limit:,}" in transformed, transformed[-300:]
     finally:
         exec_output.discard(out)
 
@@ -946,7 +950,7 @@ def test_plugin_html_guidance_covers_the_mail_constraints():
     plugin = _plugin()
     guide = plugin._execute_code_output_context()
     assert ".html" in guide, guide
-    assert "1,024바이트" in guide, "1KB 제한을 안 알려주면 LLM 이 지킬 수가 없다"
+    assert "1,048,576바이트" in guide, "본문 크기 제한을 안 알려주면 LLM 이 지킬 수가 없다"
     assert "인라인 style" in guide, "메일 클라이언트는 <style> 블록을 지운다"
 
 

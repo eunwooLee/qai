@@ -43,10 +43,14 @@ TOOL_DISPLAY_NAME = "process_flow,pro_id"
 # LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다.
 TOOL_DESCRIPTION = (
     "E-SPEC API 를 통해 제품 (PRCGROUP) 의 공정흐름도를 조회한다. "
-    "라인 ID 를 직접 지정하거나, 자동으로 라인을 찾을 수 있다. "
-    "prcgroup 은 공정(process_group_name)이다 — 사용자가 공법이나 스텝만 말했다면 "
-    "먼저 resolve_process_group 으로 공정을 찾아 그 값을 넣는다. "
-    "공법을 그대로 넣으면 '라인 정보를 찾을 수 없습니다' 로 실패한다. "
+    "line_id 로 라인을 직접 지정하거나, 비워 두면 자동으로 찾는다(시간이 더 걸린다). "
+    "prcgroup 은 공정(process_group_name)이고, process_id 는 공법이다 — 둘은 다른 값이다. "
+    "사용자가 공법이나 스텝만 말했다면 먼저 resolve_process_group 으로 공정을 찾은 뒤, "
+    "그 공정을 prcgroup 에 넣고 **원래 말한 공법은 process_id 에 그대로 넣는다**. "
+    "예: '\"KU\" 공법 공정흐름도' → resolve_process_group(process_ids=['KU']) 로 공정 'LNPU' 를 "
+    "얻었다면 prcgroup='LNPU', process_id=['KU'] 로 호출한다. "
+    "공법을 prcgroup 에 넣으면 '라인 정보를 찾을 수 없습니다' 로 실패하고, "
+    "process_id 를 비우면 공법 구분 없는 공정단위 표만 나온다. "
     "수율·불량률 같은 측정 데이터는 여기 없다 — 그건 query_quality_data 를 쓴다."
 )
 
