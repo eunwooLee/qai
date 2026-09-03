@@ -748,6 +748,76 @@ def test_plugin_survives_a_broken_collector():
         exec_output.discard(out)
 
 
+def test_kill_switch_turns_the_whole_thing_off():
+    """갓 붙인 기능이라 '이것 때문인가' 를 재배포 없이 갈라야 한다.
+
+    ⚠️ 반쯤 끄면 더 나쁘다 — 안내만 꺼지고 폴더 생성이 남으면 폴더만 쌓이고,
+       폴더 생성만 꺼지고 안내가 남으면 LLM 이 없는 곳에 결과를 쓰고 "표를 띄웠다"
+       고 답한다. 두 곳이 **같은 스위치**를 봐야 한다.
+    """
+    plugin = _plugin()
+    saved = os.environ.get("QAI_EXEC_OUTPUT")
+    exec_handoff.clear()
+    try:
+        os.environ["QAI_EXEC_OUTPUT"] = "off"
+        assert plugin._output_enabled() is False
+
+        assert plugin._execute_code_output_context() == "", "안내가 여전히 나간다"
+
+        record = plugin._prepare_output_dir("KILL_TASK", "sess-1", "sess-1+REF")
+        assert record["output_dir"] is False, record
+        assert record.get("output_disabled") is True, "끈 것을 고장으로 기록했다"
+        assert "output_error" not in record, record
+        assert exec_handoff.get_output_dir("KILL_TASK") is None, "실행기에 경로가 넘어갔다"
+    finally:
+        if saved is None:
+            os.environ.pop("QAI_EXEC_OUTPUT", None)
+        else:
+            os.environ["QAI_EXEC_OUTPUT"] = saved
+        exec_handoff.clear()
+
+
+def test_kill_switch_is_off_by_default():
+    plugin = _plugin()
+    saved = os.environ.get("QAI_EXEC_OUTPUT")
+    try:
+        os.environ.pop("QAI_EXEC_OUTPUT", None)
+        assert plugin._output_enabled() is True
+        assert "[QAI_EXECUTE_CODE_OUTPUT]" in plugin._execute_code_output_context()
+    finally:
+        if saved is not None:
+            os.environ["QAI_EXEC_OUTPUT"] = saved
+
+
+def test_in_flight_work_is_still_collected_after_switching_off():
+    """턴 도중에 끄면, 이미 만들어진 폴더는 수거하고 치워야 한다 — 안 그러면
+    파일이 남고 사용자는 계산 결과를 영영 못 본다."""
+    plugin = _plugin()
+    out = exec_output.make_output_dir("KILL_INFLIGHT")
+    saved = os.environ.get("QAI_EXEC_OUTPUT")
+    try:
+        (out / "결과.csv").write_text("A\n1\n", encoding="utf-8")
+        exec_handoff.set_output_dir("KILL_INFLIGHT", str(out), session_id="s")
+        os.environ["QAI_EXEC_OUTPUT"] = "off"          # 실행 중에 껐다
+
+        plugin._post_artifact_background = lambda *a: True
+        transformed = plugin.on_transform_tool_result("execute_code", "완료", {},
+                                                      "KILL_INFLIGHT")
+
+        assert transformed is not None, "이미 만든 결과를 버렸다"
+        assert not out.exists(), "폴더가 남았다"
+    finally:
+        if saved is None:
+            os.environ.pop("QAI_EXEC_OUTPUT", None)
+        else:
+            os.environ["QAI_EXEC_OUTPUT"] = saved
+        exec_handoff.clear()
+        exec_output.discard(out)
+        from qai_utils.common import RESULT_DIR
+        for stray in RESULT_DIR.glob("execute_code_*.json"):
+            stray.unlink(missing_ok=True)
+
+
 def test_plugin_tells_the_llm_how_to_export():
     """안내가 빠지면 LLM 은 /output 이 있는 줄도 모른다 — 기능이 통째로 안 쓰인다."""
     plugin = _plugin()

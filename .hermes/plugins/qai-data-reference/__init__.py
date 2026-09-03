@@ -232,6 +232,8 @@ def _execute_code_output_context() -> str:
     여기서는 호스트 경로를 알 수도 없다. 자식 프로세스의 환경변수가 그 시점의
     정답이므로 그것만 보게 한다(sandbox_exec.wrap 이 두 경우 모두 넣어 준다).
     """
+    if not _output_enabled():
+        return ""            # 꺼 놓고 안내만 나가면 LLM 이 안 뜨는 표를 띄웠다고 답한다
     return (
         "\n[QAI_EXECUTE_CODE_OUTPUT]\n"
         "execute_code 의 계산 결과를 사용자 화면에 **표**로 띄우려면 환경변수 "
@@ -442,6 +444,22 @@ def _is_execute_code(tool_name: str) -> bool:
     return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
 
 
+def _output_enabled() -> bool:
+    """/output 결과 회수를 켤 것인가. QAI_EXEC_OUTPUT=off 면 끈다.
+
+    왜 스위치가 필요한가 — 이분법으로 가르기 위해서다
+    ───────────────────────────────────────────────────────────────────────────
+    갓 붙인 기능이라, 이상이 생겼을 때 "이것 때문인가" 를 **재배포 없이** 확인할
+    수단이 있어야 한다. off 로 두면 안내 주입·폴더 생성·수거가 전부 빠져서
+    execute_code 가 이 기능이 붙기 전과 똑같이 동작한다. 그 상태에서도 증상이
+    남으면 원인은 다른 데 있다.
+
+    끄면 표 카드가 안 뜬다(print 로 요약만 나온다) — 진단용이지 상시 설정이 아니다.
+    """
+    return str(os.getenv("QAI_EXEC_OUTPUT", "") or "").strip().lower() not in {
+        "off", "0", "false", "no"}
+
+
 def _execute_code_isolation_block() -> dict[str, Any] | None:
     """격리가 깨졌으면 execute_code 만 막는다. 막지 않으면 None.
 
@@ -488,6 +506,30 @@ def _execute_code_isolation_block() -> dict[str, Any] | None:
     }
 
 
+def _prepare_output_dir(task_id: str, session_id: str, reference_id: str) -> dict[str, Any]:
+    """실행 결과를 꺼내올 폴더를 만들고 실행기에 넘긴다. 반환은 진단 기록 조각.
+
+    ⚠️ 예외를 밖으로 내보내지 않는다 — 폴더를 못 만들면 결과 회수만 없어지고
+       execute_code 자체는 그대로 돌아야 한다.
+    """
+    if not _output_enabled():
+        # 끈 것은 고장이 아니다 — output_error 로 남기면 로그에서 진짜 실패와 섞인다.
+        return {"output_dir": False, "output_disabled": True}
+    try:
+        from qai_utils.exec_handoff import set_output_dir
+        from qai_utils.exec_output import make_output_dir
+
+        out_dir = make_output_dir(str(task_id or ""))
+        # session_id/reference_id 를 같이 실어 둔다 — 수거 훅은 이 값을 못 받을 수
+        # 있는데, 카드를 어느 대화로 보낼지는 그것으로만 알 수 있다.
+        set_output_dir(str(task_id or ""), str(out_dir),
+                       session_id=session_id, reference_id=reference_id)
+        return {"output_dir": True}
+    except Exception as e:                                       # noqa: BLE001
+        return {"output_dir": False,
+                "output_error": f"{type(e).__name__}: {e}"[:200]}
+
+
 def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
                                   kwargs: dict[str, Any]) -> None:
     """execute_code 가 읽을 데이터를 실행 **전에** 파일로 꺼내 둔다.
@@ -524,20 +566,7 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
     # ── /output — 결과를 꺼내올 폴더 ────────────────────────────────────────
     # 스테이징(입력)과 **독립**이다. 조회 결과가 하나도 없어도 코드는 계산을 하고
     # 표를 내보낼 수 있으므로, active 가 없다고 건너뛰면 안 된다.
-    try:
-        from qai_utils.exec_handoff import set_output_dir
-        from qai_utils.exec_output import make_output_dir
-
-        out_dir = make_output_dir(str(task_id or ""))
-        # session_id/reference_id 를 같이 실어 둔다 — 수거 훅은 이 값을 못 받을 수
-        # 있는데, 카드를 어느 대화로 보낼지는 그것으로만 알 수 있다.
-        set_output_dir(str(task_id or ""), str(out_dir),
-                       session_id=session_id, reference_id=active)
-        record["output_dir"] = True
-    except Exception as e:                                       # noqa: BLE001
-        # 못 만들면 결과 회수만 없어진다 — 실행은 그대로 된다.
-        record["output_dir"] = False
-        record["output_error"] = f"{type(e).__name__}: {e}"[:200]
+    record.update(_prepare_output_dir(task_id, session_id, active))
 
     if not active:
         # pre_llm_call 이 안 돌았다는 뜻 — 스테이징할 질문 자체가 없다.
