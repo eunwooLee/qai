@@ -297,6 +297,36 @@ def test_nan_literal_in_handwritten_json_is_scrubbed():
         assert tabs[0]["rows"] == [{"A": None}, {"A": None}], tabs[0]
 
 
+def test_json_orient_table_keeps_identifier_types():
+    """LOT_ID '007' 이 숫자 7 이 되면 화면에 **틀린 식별자**가 뜬다 — fmt_float 이
+    문자열을 저장해 비교가 사전순이 됐던 것과 같은 종류의 사고다. orient='table' 은
+    스키마를 같이 실어서 이걸 막는다. 안내가 이쪽을 권하는 근거."""
+    import pandas as pd
+    with _Tmp() as out:
+        frame = pd.DataFrame({"LOT_ID": ["007", "012"], "STEP": ["01", "02"]})
+        frame.to_json(out / "식별자.json", orient="table")
+
+        row = exec_output.collect_tabs(out)["tabs"][0]["rows"][0]
+
+        assert row["LOT_ID"] == "007", row
+        assert row["STEP"] == "01", row
+
+
+def test_dates_reach_the_card_as_iso_strings():
+    """Timestamp 는 표준 json 이 못 싣는다. 저장 경로는 SafeEncoder 가 받아 주지만
+    카드 폴백 경로는 표준 json 이라 하나만 있어도 통째로 죽는다."""
+    import pandas as pd
+    with _Tmp() as out:
+        frame = pd.DataFrame({"MEAS_DATE": pd.to_datetime(["2026-01-02", None])})
+        frame.to_json(out / "날짜.json", orient="table")
+
+        tabs = exec_output.collect_tabs(out)["tabs"]
+        json.dumps(tabs, allow_nan=False)          # default= 없이 통과해야 한다
+
+        assert tabs[0]["rows"][0]["MEAS_DATE"] == "2026-01-02T00:00:00", tabs[0]["rows"]
+        assert tabs[0]["rows"][1]["MEAS_DATE"] is None, tabs[0]["rows"]
+
+
 def test_broken_file_is_reported_not_raised():
     with _Tmp() as out:
         (out / "broken.json").write_text("{not json", encoding="utf-8")
@@ -661,6 +691,8 @@ def test_plugin_tells_the_llm_how_to_export():
     guide = plugin._execute_code_output_context()
     assert "QAI_OUTPUT_DIR" in guide, guide
     assert ".csv" in guide, guide
+    # CSV 는 식별자 타입을 잃는다 — 권하는 쪽은 orient='table' 이어야 한다.
+    assert "orient='table'" in guide, guide
     # 경로를 문자열로 박으면 격리 여부에 따라 틀린다 — 환경변수만 보게 해야 한다.
     assert "/output" not in guide, "안내에 경로를 박지 마세요(환경변수가 정답이다)"
 

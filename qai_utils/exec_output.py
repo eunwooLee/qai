@@ -214,12 +214,20 @@ def _df_to_tab(title: str, df) -> dict:
         을 걸면 dtype 이 float 이라 None 이 다시 NaN 이 된다(pandas 3 에서 실측).
         NaN 은 JSON 표준이 아니라서, 그대로 카드로 보내면 프론트의 JSON.parse 가
         통째로 죽는다 — 표가 안 뜨는 게 아니라 응답이 깨진다.
+      · 날짜를 여기서 문자열로 바꾼다. save_result 는 SafeEncoder 가 isoformat 으로
+        바꿔 주지만, 저장에 실패해 tabs 를 카드에 직접 실어 보내는 폴백 경로는
+        표준 json 이라 Timestamp 하나에 통째로 죽는다. 두 경로가 같은 값을 내도록
+        미리 맞춘다(프론트가 이미 ISO 문자열을 받고 있다).
     """
     import pandas as pd
 
     from qai_utils.common import fmt_float, is_spec_column
 
     clean = df.replace({float("inf"): None, float("-inf"): None})
+    for column in clean.columns:
+        if pd.api.types.is_datetime64_any_dtype(clean[column]):
+            clean[column] = clean[column].map(
+                lambda v: None if pd.isna(v) else v.isoformat())
     clean = clean.astype(object).where(pd.notna(clean), None)
     for column in clean.columns:
         if is_spec_column(column):
