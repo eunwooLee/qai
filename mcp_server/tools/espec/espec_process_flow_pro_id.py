@@ -26,6 +26,8 @@ from ._espec_utils import (
     convert_line_code_to_nm,
     split_line_plus_col,
     merge_split_rows,
+    remove_duplicated_send_row,
+    split_process_id,
     get_espec_line_id,
     get_layer_info,
     LINE_MAP,
@@ -60,7 +62,6 @@ def _shape(process_data, prcgroup, line_id: str):
     # PIMS 라인인 경우 중복 행 병합
     col_dict = {}
     if line_id == 'PIMS':
-        col_dict = {}
         split_col_list = ['UPP_STEP_ID', 'UPP_STEP_NM', 'EQP_TYPE_ID', 'PRO_TIME', 'STEP_GBN', 'DC_SPEC_ID']
         for tmp_col in split_col_list:
             process_data, col_dict[f"COL_{tmp_col}"] = split_line_plus_col(
@@ -70,7 +71,8 @@ def _shape(process_data, prcgroup, line_id: str):
         process_data = merge_split_rows(process_data, key_col="STEP_ID", line_col="LINE_COL", split_columns=all_split_columns)
 
     # 컬럼 정리 — PIMS 여부와 무관하게 항상 돈다.
-    process_data = get_layer_info(pro_id_flow=process_data, tmp_prcgroup=prcgroup)
+    process_data = get_layer_info(pro_id_flow=process_data, tmp_prcgroup=prcgroup,
+                                  LAYER_ID='LAYER_ID')
     process_data = process_data.rename(columns={'LAG_FLAG': 'LAG_BASE', 'LAG_BASE_TIME_MIN': 'LAG_BASE', 'LAG_BASE_MIN_TIME': 'LAG_BASE'})
     process_data = process_data.rename(columns={'LAYER_NAME': 'LAYER'})
 
@@ -91,7 +93,46 @@ def _shape(process_data, prcgroup, line_id: str):
 
     process_data = process_data[col_idx]
 
-    return process_data
+    # col_dict 는 PIMS 에서 쪼개진 컬럼 이름들이다 — 공법단위 표(_shape_proplan_id)가
+    # 같은 이름으로 열을 골라야 해서 함께 돌려준다. PIMS 가 아니면 빈 dict 다.
+    return process_data, col_dict
+
+
+def _shape_proplan_id(process_flow_data, process_data, prcgroup, line_id: str,
+                      process_id: list, col_dict: dict):
+    """공법(PROCESS_ID)단위 응답 → 화면에 낼 표. 동기 pandas 작업이라 스레드로 돌린다."""
+    process_flow_data, line_process_list = split_process_id(process_flow_data, line_id, process_id)
+
+    # 공법 별 분리
+    group_cols = ['STEP_ID']
+    process_flow_data = process_flow_data.dropna(subset=line_process_list, how='all').drop_duplicates().reset_index(
+        drop=True)
+    process_flow_data = remove_duplicated_send_row(process_flow_data, group_cols, line_process_list)
+    process_flow_data = process_flow_data.merge(process_data, on='STEP_ID', how='left')
+
+    # 컬럼 정리
+    process_flow_data = get_layer_info(pro_id_flow=process_flow_data, tmp_prcgroup=prcgroup,
+                                       LAYER_ID='LAYER')
+    process_flow_data = process_flow_data.rename(
+        columns={'LAG_FLAG': 'LAG_BASE', 'LAG_BASE_TIME_MIN': 'LAG_BASE', 'LAG_BASE_MIN_TIME': 'LAG_BASE'})
+    process_flow_data = process_flow_data.rename(columns={'LAYER_NAME': 'LAYER'})
+
+    if line_id == 'PIMS':
+        col_idx = ((['STEP_ID', 'STEP_NM', 'STEP_NM_ENG'] + col_dict[
+            'COL_UPP_STEP_ID'] + ['PPID'] + col_dict['COL_UPP_STEP_NM'] + col_dict['COL_EQP_TYPE_ID'])
+                   + line_process_list + ['RPT_DOC_ID'])
+    else:
+        col_idx = ['STEP_ID', 'STEP_NM', 'STEP_NM_ENG', 'STEP_NM_B2B', 'UPP_STEP_ID', 'UPP_STEP_NM', 'PPID',
+                   'EQP_TYPE_ID', 'DELAY_TYPE', 'DELAY_START_STEP', 'ALPS_LIMIT_MIN', 'SCRAP_LIMIT_MIN',
+                   'N2_DELAY_TIME_MIN',
+                   'N2_LIMIT_TIME_MIN', 'LAG_TIME_MIN', 'LAG_BASE',
+                   'REWORK_TYPE', 'PARTIAL_REWORK_TYPE', 'PRO_TIME', 'STEP_GBN', 'UNIT_PRO_ID', 'LAYER',
+                   'DC_SPEC_ID',
+                   'DC_FLAG', 'RETICLE_YN', 'AUTO_SEND', 'RPT_DOC_ID'] + line_process_list
+
+    process_flow_data = process_flow_data[col_idx]
+
+    return process_flow_data
 
 
 class ProcessFlowArgs(BaseModel):
@@ -104,8 +145,19 @@ class ProcessFlowArgs(BaseModel):
             "아니다 — 공법·스텝만 안다면 resolve_process_group 으로 먼저 공정을 찾아 그 값을 넣는다."
         ),
     )
+    # ⚠️ 여기 끝에 쉼표를 찍지 말 것. `= Field(...),` 로 쓰면 기본값이 FieldInfo 가
+    #    아니라 **1-튜플** `(FieldInfo,)` 이 되고, pydantic 은 그걸 그냥 평범한
+    #    기본값으로 받아들인다(클래스 정의는 통과한다 — 그래서 안 들킨다).
+    #    그러면 line_id 를 생략했을 때 None 이 아니라 비어 있지 않은 튜플이 들어와서
+    #    아래 `if not line_id:` 가 False 가 되고 **라인 자동탐색이 통째로 건너뛰어진다.**
     line_id: Optional[str] = Field(
         None, description="라인 ID. None 이면 자동으로 라인 탐색(시간 소요)."
+    )
+    # 가변 기본값은 default_factory 로 준다 — Field([]) 도 pydantic 이 복사해 주긴
+    # 하지만, 의도가 드러나고 다른 모델과 규칙이 같아진다.
+    process_id: Optional[list[str]] = Field(
+        default_factory=list,
+        description="PROCESS_ID(공법) 목록. 비우면 공정단위 결과만 제공한다.",
     )
 
 
@@ -121,7 +173,10 @@ async def espec_process_flow_pro_id_service(
     """
     line_id = args.line_id
     prcgroup = args.prcgroup
+    # None 이 올 수도 있다(Optional). 아래에서 len()·join() 을 쓰므로 리스트로 굳힌다.
+    process_id = [str(p) for p in (args.process_id or [])]
 
+    # ── 공정단위 공정흐름도 ──────────────────────────────────────────────────
     try:
         # 로그인
         await post_stage(thread_id, "espec_login")
@@ -131,7 +186,7 @@ async def espec_process_flow_pro_id_service(
         # (사용자가 라인을 지정했는데도 무조건 재탐색으로 덮어쓰면, 재탐색이
         #  실패하는 제품에서 지정해도 매번 같은 에러가 난다.)
         if not line_id:
-            line_id, doc_id = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
+            line_id = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
             print(f"\n[1] 공정흐름도 데이터 조회 (Line: {line_id}, Product: {prcgroup})")
 
             if not line_id:
@@ -152,17 +207,59 @@ async def espec_process_flow_pro_id_service(
                 "line_id": line_id,
             }
 
-        process_data = await asyncio.to_thread(_shape, process_data, prcgroup, line_id)
+        process_data, col_dict = await asyncio.to_thread(_shape, process_data, prcgroup, line_id)
 
     except Exception as e:
         return {"error": str(e), "prcgroup": prcgroup, "line_id": line_id}
 
-    # 결과 요약
-    title = f"{prcgroup} 공정흐름도"
+    # ── 공법(PROCESS_ID)단위 공정흐름도 — 요청했을 때만 ──────────────────────
+    # ⚠️ 실패해도 공정단위 결과는 살린다. 대신 **반드시 None 으로 초기화**한다 —
+    #    예전엔 except 에서 print 만 하고 넘어가서, 아래 tabs 를 만들 때
+    #    `NameError: name 'process_flow_data' is not defined` 로 죽었다.
+    #    진짜 원인(토큰 만료 등)은 print 로 흘러가고 사용자와 LLM 은 엉뚱한
+    #    이름 오류를 받는다 — 증상이 원인을 가리는, 이 파일이 경고하는 그 패턴이다.
+    process_flow_data = None
+    if process_id:
+        try:
+            await post_stage(thread_id, "espec_login")
+            token, domain_url = await asyncio.to_thread(get_token, "prod")
 
-    tabs = await _to_tabs({title: process_data})
+            process_flow_data = await asyncio.to_thread(
+                get_process_flow_data, token, domain_url, line_id, prcgroup, object="proplan_id"
+            )
+            process_flow_data = await asyncio.to_thread(
+                _shape_proplan_id, process_flow_data, process_data, prcgroup, line_id,
+                process_id, col_dict
+            )
+        except Exception as e:
+            process_flow_data = None
+            print(f"[espec] 공법단위 조회 실패 — 공정단위 결과만 제공합니다 "
+                  f"(prcgroup={prcgroup!r} line_id={line_id!r} process_id={process_id!r}): {e!r}",
+                  flush=True)
+
+    # ── 결과 요약 ────────────────────────────────────────────────────────────
+    # ⚠️ f-string 안에서 바깥과 **같은 따옴표**를 다시 쓰지 말 것. 3.12 부터는 되지만
+    #    (PEP 701) 로컬·운영이 3.11 이라 import 시점에 SyntaxError 로 죽는다:
+    #        f"{",".join(process_id)} ..."  →  SyntaxError: f-string: expecting '}'
+    #    모듈이 통째로 로드 실패해서 이 툴이 등록조차 안 된다. 미리 만들어 두고 쓴다.
+    joined = ", ".join(process_id)
+    if process_flow_data is not None:
+        title = f"{prcgroup} / {joined} 공정흐름도"
+        tabs = await _to_tabs({
+            f"{prcgroup} 공정흐름도": process_data,
+            f"{joined} 공정흐름도": process_flow_data,
+        })
+        message = f"""**{title} 추출 완료** eSPEC API 활용 - 공정흐름도(공정/공법단위)"""
+    else:
+        title = f"{prcgroup} 공정흐름도"
+        tabs = await _to_tabs({title: process_data})
+        message = f"""**{title} 추출 완료** eSPEC API 활용 - 공정흐름도(공정단위)"""
+        if process_id:
+            # 공법을 요청했는데 못 준 것은 **말해야 한다.** 조용히 공정단위만 주면
+            # LLM 이 "공법별 결과" 라고 답한다.
+            message += f"\n\n(공법 {joined} 단위 조회는 실패해 공정단위만 포함됩니다.)"
+
     result_id = save_result(tabs, node="espec")  # node 는 도메인 이름으로(진단 도구가 이 접두로 분류한다)
-    message = f"""**{title} 추출 완료** eSPEC API 활용 - 공정흐름도(공정단위)"""
 
     return {
         "content": message,
