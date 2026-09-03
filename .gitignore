@@ -31,3 +31,6 @@ frontend/dist/
 # VSCode
 .vscode/
 qai_staging/
+
+# execute_code 가 /output 으로 내보낸 결과 — 수거 후 지워지지만 도중 죽으면 남는다
+qai_exec_output/

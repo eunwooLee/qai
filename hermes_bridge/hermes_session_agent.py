@@ -76,6 +76,7 @@ _TOOL_STAGE = {
     "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
     "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
     "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
+    "resolve_process_group":        ("account_tree",         "공정 확인 중"),
     # metro/anomaly 등록명은 tests/test_tool_names.py 가 사내 모듈이 있는 환경에서
     # 실제로 긁어낸 값이다(이 저장소에는 그 모듈이 없어 여기서는 확인되지 않는다).
     "quality_metro_extract_cpk_ppk":        ("rule",         "공정능력(Cpk/Ppk) 계산 중"),

@@ -219,6 +219,40 @@ def _execute_code_context(reference_id: str) -> str:
     )
 
 
+def _execute_code_output_context() -> str:
+    """계산 **결과**를 밖으로 꺼내는 법 — /output.
+
+    왜 알려줘야 하나: print 는 64KB 에서 잘리고 /work 는 실행이 끝나면 사라진다.
+    그래서 LLM 이 1,000행짜리 계산을 해놓고 앞 몇 줄만 답변에 옮겨 적는 일이 난다.
+    파일로 내보내면 QAI 조회 결과와 **같은 표 카드**로 떠서 전체보기·엑셀 내려받기가
+    그대로 붙는다.
+
+    경로를 문자열로 박지 않는다 — 격리 여부에 따라 /output 이기도 하고 호스트
+    경로이기도 한데, 폴더는 이 안내문이 나간 **뒤**(pre_tool_call)에 만들어져서
+    여기서는 호스트 경로를 알 수도 없다. 자식 프로세스의 환경변수가 그 시점의
+    정답이므로 그것만 보게 한다(sandbox_exec.wrap 이 두 경우 모두 넣어 준다).
+    """
+    return (
+        "\n[QAI_EXECUTE_CODE_OUTPUT]\n"
+        "execute_code 의 계산 결과를 사용자 화면에 **표**로 띄우려면 환경변수 "
+        "QAI_OUTPUT_DIR 폴더에 파일로 저장하세요. print 는 64KB 에서 잘리고 작업 폴더는 "
+        "실행이 끝나면 사라지므로, 행이 몇십 줄만 넘어가도 반드시 파일로 내보내야 합니다.\n"
+        "  import os\n"
+        "  out = os.environ.get('QAI_OUTPUT_DIR')\n"
+        "  if out:\n"
+        "      df.to_csv(os.path.join(out, 'UCL초과_LOT.csv'), index=False, encoding='utf-8-sig')\n"
+        "**파일 이름(확장자 제외)이 표 제목**이 되므로 내용을 알 수 있게 지으세요.\n"
+        "규칙:\n"
+        "  · .csv 와 .json 만 표로 수거됩니다(그 외 확장자·심볼릭 링크·하위 폴더 링크는 무시).\n"
+        "  · 최대 20개 파일, 파일당 32MB, 표당 10만 행까지입니다.\n"
+        "  · 결과가 0행이어도 파일로 내보내세요 — \"해당 없음\" 도 답입니다.\n"
+        "  · QAI_OUTPUT_DIR 이 없으면(구버전 배포) 내보내기를 건너뛰고 print 로 요약만 하세요.\n"
+        "수거되면 툴 응답 끝에 [QAI_EXECUTE_CODE_OUTPUT_RESULT] 로 알려 줍니다. 그때는 표가 이미 "
+        "화면에 떠 있으므로 답변에 행을 다시 나열하지 말고 해석만 쓰세요.\n"
+        "[/QAI_EXECUTE_CODE_OUTPUT]\n"
+    )
+
+
 def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     """
     매 사용자 turn마다 새 reference_id만 발급/등록합니다.
@@ -285,7 +319,11 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
         "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
         "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
-        + _execute_code_context(reference_id) +
+        # ⚠️ 두 안내는 서로 독립이다. _execute_code_context 는 저장소(exec_staging)가
+        #    없으면 ""를 돌려주는데, 결과를 **내보내는** 길은 저장소와 무관하므로
+        #    그 경우에도 살아 있어야 한다. 안에서 이어 붙이면 같이 사라진다.
+        + _execute_code_context(reference_id)
+        + _execute_code_output_context() +
         f"오늘 날짜(최근 날짜 조회시 활용) = `{today}`\n"
         "[/QAI_REFERENCE_CONTEXT]\n"
     )
@@ -316,6 +354,11 @@ def on_transform_tool_result(
     cross-turn 데이터 재사용은 모델이 실제 raw data 필요성을 판단한 뒤
     qai_find_sources(scope='session')를 명시적으로 호출했을 때만 시작됩니다.
     """
+    # execute_code 는 QAI 툴이 아니지만(접두가 없다) 우리가 /output 을 붙여 줬으므로
+    # 결과를 걷어 오는 것도 우리 일이다. 여기가 실행 후 우리에게 돌아오는 유일한 지점이다.
+    if _is_execute_code(tool_name):
+        return _collect_execute_code_output(result, task_id, kwargs)
+
     del task_id, kwargs
     if not _is_qai_tool(tool_name):
         return None
@@ -475,6 +518,24 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
         "kwargs_keys": sorted(kwargs.keys()),
     }
 
+    # ── /output — 결과를 꺼내올 폴더 ────────────────────────────────────────
+    # 스테이징(입력)과 **독립**이다. 조회 결과가 하나도 없어도 코드는 계산을 하고
+    # 표를 내보낼 수 있으므로, active 가 없다고 건너뛰면 안 된다.
+    try:
+        from qai_utils.exec_handoff import set_output_dir
+        from qai_utils.exec_output import make_output_dir
+
+        out_dir = make_output_dir(str(task_id or ""))
+        # session_id/reference_id 를 같이 실어 둔다 — 수거 훅은 이 값을 못 받을 수
+        # 있는데, 카드를 어느 대화로 보낼지는 그것으로만 알 수 있다.
+        set_output_dir(str(task_id or ""), str(out_dir),
+                       session_id=session_id, reference_id=active)
+        record["output_dir"] = True
+    except Exception as e:                                       # noqa: BLE001
+        # 못 만들면 결과 회수만 없어진다 — 실행은 그대로 된다.
+        record["output_dir"] = False
+        record["output_error"] = f"{type(e).__name__}: {e}"[:200]
+
     if not active:
         # pre_llm_call 이 안 돌았다는 뜻 — 스테이징할 질문 자체가 없다.
         record["staged"] = False
@@ -514,6 +575,164 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
         record["stage_error"] = f"{type(e).__name__}: {e}"[:200]
 
     _debug_log("PRE_TOOL_EXEC_CODE", **record)
+
+
+def _artifact_ref(result_id: str) -> str:
+    """아티팩트 슬롯 키(8자리 hex). mcp_server._shared.make_ref 와 같은 규칙.
+
+    여기서 복제하는 이유는 quality_plugin._make_ref 와 같다 — 이 플러그인은 게이트웨이
+    프로세스에서 로드되고 qai 모듈이 없는 체크아웃에서도 죽지 않아야 한다.
+    """
+    import re
+    import uuid
+    if result_id:
+        head = str(result_id).rsplit("_", 1)[-1].split("-", 1)[0].lower()
+        if re.fullmatch(r"[0-9a-f]{8}", head):
+            return head
+    return uuid.uuid4().hex[:8]
+
+
+def _post_artifact_background(thread_id: str, artifact_id: str, artifact: dict) -> bool:
+    """표 카드를 FastAPI(fine_progress)로 되쏜다. 반환: 보내기를 **시도**했는가.
+
+    별도 스레드로 던지는 이유 — 이 훅은 동기 함수이고 게이트웨이의 이벤트루프에서
+    불린다. 여기서 동기 HTTP 를 때리면 최대 타임아웃만큼 루프가 멈춘다(스트리밍
+    중인 다른 대화까지 함께). 카드가 조금 늦게 떠도 상관없지만 답변이 멈추면 안 된다.
+    """
+    progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
+    if not progress_url or not thread_id or not artifact:
+        return False
+
+    def _send() -> None:
+        try:
+            import httpx
+            headers = {}
+            token = os.getenv("QAI_PROGRESS_TOKEN", "")
+            if token:
+                headers["X-Progress-Token"] = token
+            with httpx.Client(timeout=5) as client:
+                client.post(progress_url, headers=headers,
+                            json={"thread_id": thread_id, "artifact": artifact,
+                                  "artifact_id": artifact_id})
+        except Exception as e:                                   # noqa: BLE001
+            # 삼키되 조용하지 않게 — "계산은 됐다는데 표가 안 보여요" 의 유일한 단서다.
+            print(f"[qai-data-reference] 표 카드 전송 실패(무시) thread={thread_id!r}: {e!r}",
+                  file=sys.stderr, flush=True)
+
+    threading.Thread(target=_send, name="qai-exec-output-card", daemon=True).start()
+    return True
+
+
+def _collect_execute_code_output(result: str, task_id: str | None,
+                                 kwargs: dict[str, Any]) -> str | None:
+    """샌드박스가 /output 에 쓴 표를 걷어 화면 카드로 띄우고, LLM 에게 알린다.
+
+    반환은 transform_tool_result 의 규약 그대로 — 바꿀 게 없으면 None(원본 유지),
+    있으면 새 결과 문자열.
+
+    ⚠️ 예외를 밖으로 내보내지 않는다. 여기서 터지면 execute_code 의 **결과 자체가**
+       사라진다. 수거는 덤이지 실행의 전제가 아니다.
+    """
+    path = ""
+    try:
+        from qai_utils.exec_handoff import pop_output_context
+        from qai_utils.exec_output import collect_tabs
+
+        context = pop_output_context(str(task_id or ""))
+        if not context:
+            return None                    # 폴더를 못 만들었거나 우리가 붙이지 않은 호출
+        path = str(context.get("path") or "")
+        if not path:
+            return None
+
+        report = collect_tabs(path)
+        tabs = report.get("tabs") or []
+        skipped = report.get("skipped") or []
+
+        record: dict[str, Any] = {
+            "task_id": str(task_id or ""),
+            "tabs": len(tabs),
+            "files": report.get("files"),
+            "skipped": skipped[:10],
+            "truncated": bool(report.get("truncated")),
+        }
+
+        if not tabs:
+            _debug_log("EXEC_CODE_OUTPUT", **record)
+            if not skipped:
+                return None                # 아무것도 안 내보냈다 — 정상이다(할 말 없음)
+            # 내보내긴 했는데 하나도 못 읽었다. 조용히 넘기면 LLM 이 "표를 띄웠다" 고
+            # 답하고 사용자는 빈 화면을 본다.
+            return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
+                    "내보낸 파일을 표로 수거하지 못했습니다:\n"
+                    + "\n".join(f"- {s}" for s in skipped[:10])
+                    + "\n표로 띄우려면 .csv 또는 .json 으로 저장하세요.\n"
+                      "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
+
+        # ── 표를 QAI 결과와 **같은 경로**로 올린다 ─────────────────────────
+        # save_result 가 qai_result/{result_id}.json 을 만들고, 프론트는 그 id 로
+        # 전체보기·엑셀 내려받기를 붙인다. 조회 툴 결과와 구분이 없다.
+        result_id = ""
+        try:
+            from qai_utils.common import save_result
+            result_id = save_result(tabs, node="execute_code")
+        except Exception as e:                                   # noqa: BLE001
+            record["save_error"] = f"{type(e).__name__}: {e}"[:200]
+
+        thread_id = str(context.get("session_id") or "")
+        if not thread_id:
+            # 넘겨받지 못했으면 훅 인자에서라도 찾는다(버전에 따라 온다).
+            thread_id = str(kwargs.get("session_id") or "").strip()
+        if not thread_id:
+            thread_id = str(context.get("reference_id") or "").split("+")[0]
+
+        titles = [str(t.get("title")) for t in tabs]
+        summary = "코드 실행 결과: " + ", ".join(titles[:5])
+        artifact: dict[str, Any] = {"summary": summary}
+        if result_id:
+            artifact["result_id"] = result_id
+        else:
+            # 파일로 못 남겼으면 표를 카드에 직접 실어 보낸다 — 전체보기·엑셀은 안
+            # 붙지만, 사용자가 결과를 아예 못 보는 것보다 낫다.
+            artifact["tabs"] = tabs
+        record["posted"] = _post_artifact_background(
+            thread_id, _artifact_ref(result_id), artifact)
+        record["result_id"] = result_id
+        record["thread_id"] = thread_id
+        _debug_log("EXEC_CODE_OUTPUT", **record)
+
+        lines = [str(result), "", "[QAI_EXECUTE_CODE_OUTPUT_RESULT]",
+                 f"내보낸 표 {len(tabs)}개를 사용자 화면에 카드로 띄웠습니다:"]
+        for tab in tabs:
+            lines.append(f"- {tab.get('title')} ({len(tab.get('rows') or []):,}행, "
+                         f"컬럼 {len(tab.get('columns') or [])}개)")
+        if result_id:
+            lines.append(f"result_id={result_id}")
+        if report.get("truncated"):
+            lines.append("⚠️ 행 상한에 걸려 일부만 실었습니다 — 그 사실을 답변에 밝히세요.")
+        for item in skipped[:10]:
+            lines.append(f"(무시) {item}")
+        lines += [
+            "사용자는 이 표를 화면에서 보고 엑셀로 내려받을 수 있습니다. "
+            "답변에 행을 다시 나열하지 말고 해석과 결론만 쓰세요.",
+            "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]",
+        ]
+        return "\n".join(lines)
+
+    except Exception as e:                                       # noqa: BLE001
+        _debug_log("EXEC_CODE_OUTPUT_ERROR", error=f"{type(e).__name__}: {e}")
+        print(f"[qai-data-reference] /output 수거 실패(무시): {e!r}",
+              file=sys.stderr, flush=True)
+        return None
+    finally:
+        # 수거했든 실패했든 폴더는 남기지 않는다 — 다음 실행이 남은 파일을 자기
+        # 결과로 착각하고, 안 지우면 계속 쌓인다.
+        if path:
+            try:
+                from qai_utils.exec_output import discard as _discard
+                _discard(path)
+            except Exception:
+                pass
 
 
 def on_pre_tool_call(
