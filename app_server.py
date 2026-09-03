@@ -231,16 +231,27 @@ async def _lifespan(_app):
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
     asyncio.create_task(_diag_monitor())
 
+    # 보관기간이 지난 결과 파일 정리. qai_result 는 지금까지 지우는 코드가 사용자의
+    # 메시지 삭제 한 군데뿐이라 무한히 쌓였다(실측 최대 0.57GB/파일).
+    # ⚠️ 게이트웨이도 같은 폴더에 쓰지만 파일시스템을 공유하므로 스위퍼는 여기 하나면 된다.
+    from qai_utils import retention as _retention
+    _retention_task = asyncio.create_task(_retention.run_forever())
+
     # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야 동작한다
     # — 없으면 요청이 500. 서버가 둘이라 AsyncExitStack 으로 겹쳐 연다
     # (None 인 서버는 mcp_server.lifespan 이 알아서 no-op 이라 분기가 필요 없다).
     from mcp_server import lifespan as _mcp_lifespan
-    async with _contextlib.AsyncExitStack() as _stack:
-        for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
-            await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
-            if _srv is not None:
-                print(f"[MCP] 활성 — POST {_label}", flush=True)
-        yield
+    try:
+        async with _contextlib.AsyncExitStack() as _stack:
+            for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
+                await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
+                if _srv is not None:
+                    print(f"[MCP] 활성 — POST {_label}", flush=True)
+            yield
+    finally:
+        # 종료할 때 정리 태스크를 세운다 — 안 세우면 "Task was destroyed but it is
+        # pending" 경고가 뜨고, 재시작이 잦은 배포에서 그 줄이 로그를 덮는다.
+        _retention_task.cancel()
 
 
 app = FastAPI(title="Q:AI", lifespan=_lifespan)
