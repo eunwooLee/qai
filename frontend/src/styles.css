@@ -1561,6 +1561,50 @@ tbody tr:last-child td {
   padding: 22px 24px 20px;
 }
 
+/* 메일 본문 HTML 미리보기 (HtmlPreviewCard) */
+.html-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.html-preview-title {
+  font-size: 13px;
+  font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 사내 메일 API 본문이 1KB 제한이라 크기가 곧 판단 재료다 — 눈에 띄게 둔다. */
+.html-preview-size {
+  margin-left: auto;
+  flex: none;
+  font-size: 12px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.html-preview-size.over {
+  color: var(--danger);
+  font-weight: 700;
+}
+
+/* ⚠️ 배경을 흰색으로 **고정**한다. 메일 클라이언트 본문은 흰 바탕이라,
+   여기서 우리 테마색을 깔면 미리보기와 실제 메일이 달라 보인다.
+   높이는 고정 + 스크롤이다 — sandbox="" 라 프레임 안에서 스크립트가 못 돌아
+   내용 높이에 맞춰 자동으로 늘릴 방법이 없다(그 대가로 격리를 얻는다). */
+.html-preview-frame {
+  display: block;
+  width: 100%;
+  height: 260px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: #ffffff;
+}
+
 .insight-row {
   display: flex;
   align-items: flex-start;

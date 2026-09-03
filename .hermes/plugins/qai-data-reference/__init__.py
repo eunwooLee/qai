@@ -254,6 +254,17 @@ def _execute_code_output_context() -> str:
         "  · QAI_OUTPUT_DIR 이 없으면(구버전 배포) 내보내기를 건너뛰고 print 로 요약만 하세요.\n"
         "수거되면 툴 응답 끝에 [QAI_EXECUTE_CODE_OUTPUT_RESULT] 로 알려 줍니다. 그때는 표가 이미 "
         "화면에 떠 있으므로 답변에 행을 다시 나열하지 말고 해석만 쓰세요.\n"
+        "\n메일 본문(HTML)을 만들 때\n"
+        "사용자가 사내 메일로 보낼 본문을 요청하면 같은 폴더에 .html 로 저장하세요. 화면에 "
+        "**렌더된 모습**으로 미리보기가 떠서, 보내기 전에 확인할 수 있습니다.\n"
+        "  open(os.path.join(out, '주간_품질요약.html'), 'w', encoding='utf-8').write(body)\n"
+        "  · **1,024바이트 미만**으로 만드세요 — 사내 메일 API 본문 제한입니다. 수거 후 실제 "
+        "바이트 수를 알려주니, 넘었으면 줄여서 다시 저장하세요.\n"
+        "  · 스타일은 **인라인 style 속성**만 쓰세요. <style> 블록·외부 CSS·<script> 는 "
+        "메일 클라이언트가 대부분 지웁니다(미리보기에서도 스크립트는 실행되지 않습니다).\n"
+        "  · 이미지·외부 링크를 넣지 마세요. 사내 데이터가 바깥으로 새는 경로가 됩니다.\n"
+        "  · 표는 <table> 에 border/padding 을 인라인으로 주세요. flex·grid 는 메일에서 깨집니다.\n"
+        "  · 상세 데이터는 본문에 넣지 말고 표로 따로 내보내세요(첨부용). 본문은 요약만입니다.\n"
         "[/QAI_EXECUTE_CODE_OUTPUT]\n"
     )
 
@@ -668,7 +679,7 @@ def _collect_execute_code_output(result: str, task_id: str | None,
     path = ""
     try:
         from qai_utils.exec_handoff import pop_output_context
-        from qai_utils.exec_output import collect_tabs
+        from qai_utils.exec_output import collect
 
         context = pop_output_context(str(task_id or ""))
         if not context:
@@ -677,19 +688,21 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         if not path:
             return None
 
-        report = collect_tabs(path)
+        report = collect(path)
         tabs = report.get("tabs") or []
+        docs = report.get("html") or []
         skipped = report.get("skipped") or []
 
         record: dict[str, Any] = {
             "task_id": str(task_id or ""),
             "tabs": len(tabs),
+            "html": len(docs),
             "files": report.get("files"),
             "skipped": skipped[:10],
             "truncated": bool(report.get("truncated")),
         }
 
-        if not tabs:
+        if not tabs and not docs:
             _debug_log("EXEC_CODE_OUTPUT", **record)
             if not skipped:
                 return None                # 아무것도 안 내보냈다 — 정상이다(할 말 없음)
@@ -701,20 +714,25 @@ def _collect_execute_code_output(result: str, task_id: str | None,
             # 내보내긴 했는데 하나도 못 읽었다. 조용히 넘기면 LLM 이 "표를 띄웠다" 고
             # 답하고 사용자는 빈 화면을 본다.
             return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
-                    "내보낸 파일을 표로 수거하지 못했습니다:\n"
+                    "내보낸 파일을 수거하지 못했습니다:\n"
                     + "\n".join(f"- {s}" for s in skipped[:10])
-                    + "\n표로 띄우려면 .csv 또는 .json 으로 저장하세요.\n"
+                    + "\n표는 .csv/.json, 메일 본문 미리보기는 .html 로 저장하세요.\n"
                       "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
 
         # ── 표를 QAI 결과와 **같은 경로**로 올린다 ─────────────────────────
         # save_result 가 qai_result/{result_id}.json 을 만들고, 프론트는 그 id 로
         # 전체보기·엑셀 내려받기를 붙인다. 조회 툴 결과와 구분이 없다.
+        #
+        # ⚠️ HTML 은 여기 태우지 않는다. 표가 아니라 메일 본문 조각이라 result_id
+        #    경로(전체보기·엑셀)가 의미 없고, 아티팩트에 직접 실어 보내면 저장된
+        #    메시지에 그대로 남아 보관기간 삭제와도 무관해진다.
         result_id = ""
-        try:
-            from qai_utils.common import save_result
-            result_id = save_result(tabs, node="execute_code")
-        except Exception as e:                                   # noqa: BLE001
-            record["save_error"] = f"{type(e).__name__}: {e}"[:200]
+        if tabs:
+            try:
+                from qai_utils.common import save_result
+                result_id = save_result(tabs, node="execute_code")
+            except Exception as e:                               # noqa: BLE001
+                record["save_error"] = f"{type(e).__name__}: {e}"[:200]
 
         thread_id = str(context.get("session_id") or "")
         if not thread_id:
@@ -723,15 +741,17 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         if not thread_id:
             thread_id = str(context.get("reference_id") or "").split("+")[0]
 
-        titles = [str(t.get("title")) for t in tabs]
+        titles = [str(t.get("title")) for t in tabs] + [str(d.get("title")) for d in docs]
         summary = "코드 실행 결과: " + ", ".join(titles[:5])
         artifact: dict[str, Any] = {"summary": summary}
         if result_id:
             artifact["result_id"] = result_id
-        else:
+        elif tabs:
             # 파일로 못 남겼으면 표를 카드에 직접 실어 보낸다 — 전체보기·엑셀은 안
             # 붙지만, 사용자가 결과를 아예 못 보는 것보다 낫다.
             artifact["tabs"] = tabs
+        if docs:
+            artifact["html"] = docs
         record["posted"] = _post_artifact_background(
             thread_id, _artifact_ref(result_id), artifact)
         record["result_id"] = result_id
@@ -740,27 +760,36 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         # 성공도 한 줄 남긴다. 이게 없으면 카드가 안 보일 때 "LLM 이 안 내보낸 건지,
         # 수거가 안 된 건지, 전송이 실패한 건지" 를 로그로 가릴 수가 없다 —
         # _TOOL_STAGE 라벨이 안 맞는 걸 오래 못 들켰던 것과 같은 종류의 사각지대다.
-        print(f"[qai-data-reference] /output 수거 {len(tabs)}개 "
-              f"({', '.join(titles[:3])}) → result_id={result_id or '(저장실패)'} "
+        print(f"[qai-data-reference] /output 수거 표 {len(tabs)}개 HTML {len(docs)}개 "
+              f"({', '.join(titles[:3])}) → result_id={result_id or '(없음)'} "
               f"카드전송={'예' if record['posted'] else '아니오(QAI_PROGRESS_URL 확인)'}",
               flush=True)
 
-        lines = [str(result), "", "[QAI_EXECUTE_CODE_OUTPUT_RESULT]",
-                 f"내보낸 표 {len(tabs)}개를 사용자 화면에 카드로 띄웠습니다:"]
-        for tab in tabs:
-            lines.append(f"- {tab.get('title')} ({len(tab.get('rows') or []):,}행, "
-                         f"컬럼 {len(tab.get('columns') or [])}개)")
-        if result_id:
-            lines.append(f"result_id={result_id}")
-        if report.get("truncated"):
-            lines.append("⚠️ 행 상한에 걸려 일부만 실었습니다 — 그 사실을 답변에 밝히세요.")
+        lines = [str(result), "", "[QAI_EXECUTE_CODE_OUTPUT_RESULT]"]
+        if tabs:
+            lines.append(f"내보낸 표 {len(tabs)}개를 사용자 화면에 카드로 띄웠습니다:")
+            for tab in tabs:
+                lines.append(f"- {tab.get('title')} ({len(tab.get('rows') or []):,}행, "
+                             f"컬럼 {len(tab.get('columns') or [])}개)")
+            if result_id:
+                lines.append(f"result_id={result_id}")
+            if report.get("truncated"):
+                lines.append("⚠️ 행 상한에 걸려 일부만 실었습니다 — 그 사실을 답변에 밝히세요.")
+            lines.append("사용자는 이 표를 화면에서 보고 엑셀로 내려받을 수 있습니다. "
+                         "답변에 행을 다시 나열하지 말고 해석과 결론만 쓰세요.")
+        if docs:
+            lines.append(f"HTML {len(docs)}개를 메일 본문 미리보기로 띄웠습니다:")
+            for doc in docs:
+                size = int(doc.get("bytes") or 0)
+                # 크기를 **바이트로** 알려준다 — 메일 본문 1KB 제한이 있어서, 넘었으면
+                # LLM 이 스스로 줄여 다시 만들 수 있어야 한다.
+                over = " ⚠️ 1KB 초과 — 더 줄이세요" if size >= 1024 else ""
+                lines.append(f"- {doc.get('title')} ({size:,}바이트){over}")
+            lines.append("사용자가 화면에서 렌더된 모습을 확인합니다. "
+                         "답변에 HTML 소스를 다시 붙이지 마세요.")
         for item in skipped[:10]:
             lines.append(f"(무시) {item}")
-        lines += [
-            "사용자는 이 표를 화면에서 보고 엑셀로 내려받을 수 있습니다. "
-            "답변에 행을 다시 나열하지 말고 해석과 결론만 쓰세요.",
-            "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]",
-        ]
+        lines.append("[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
         return "\n".join(lines)
 
     except Exception as e:                                       # noqa: BLE001

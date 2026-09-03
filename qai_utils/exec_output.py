@@ -52,8 +52,17 @@ MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 MAX_ROWS_PER_TABLE = 100_000
 
-# 표만 받는다. HTML 미리보기는 별건이라 여기 섞지 않는다.
-ALLOWED_SUFFIXES = (".csv", ".json")
+TABLE_SUFFIXES = (".csv", ".json")
+
+# HTML 은 표가 아니다 — 사내 메일 API 의 **본문**으로 쓸 조각이라, 표로 파싱하지 않고
+# 원문 그대로 꺼내 화면에 미리보기로 띄운다(프론트에서 격리된 iframe).
+HTML_SUFFIXES = (".html", ".htm")
+ALLOWED_SUFFIXES = TABLE_SUFFIXES + HTML_SUFFIXES
+
+# 메일 본문은 1KB 미만이 목표지만 여기서 막지는 않는다 — 넘으면 **크기를 알려주고**
+# 사용자가 판단한다. 자르면 미리보기가 실제 메일과 달라져 미리보기의 의미가 없다.
+MAX_HTML_DOCS = 3
+MAX_HTML_BYTES = 64 * 1024
 
 # 회수하지 못한 폴더가 쌓이지 않게 한다(훅은 돌았는데 결과 훅이 안 오는 경우).
 TTL_SECONDS = 6 * 3600
@@ -307,15 +316,34 @@ def _clip(tabs: list[dict]) -> tuple[list[dict], bool]:
     return tabs, clipped
 
 
-def collect_tabs(out_dir: str | os.PathLike) -> dict[str, Any]:
-    """/output 폴더를 훑어 tabs 로 만든다. **예외를 밖으로 내지 않는다.**
+def _html_from_file(path: Path, title: str) -> dict[str, Any]:
+    """HTML 파일 하나 → 미리보기 조각. **파싱하지 않고 원문 그대로** 싣는다.
 
-    반환 {"tabs": [...], "files": [파일명...], "skipped": [사유...], "truncated": bool}
+    손대면 안 되는 이유: 이건 사내 메일 API 의 본문으로 그대로 나갈 조각이다.
+    우리가 정리하거나 다듬으면 화면 미리보기와 실제 메일이 달라져서, 미리보기를
+    보는 목적 자체가 없어진다.
+
+    bytes 를 같이 실어 준다 — 메일 본문 1KB 제한이 있어서 "무엇이 담겼나" 만큼
+    "얼마나 큰가" 가 중요하다.
+    """
+    raw = path.read_bytes()
+    return {
+        "title": title,
+        "html": raw.decode("utf-8", "replace"),
+        "bytes": len(raw),
+    }
+
+
+def collect(out_dir: str | os.PathLike) -> dict[str, Any]:
+    """/output 폴더를 훑어 표와 HTML 을 꺼낸다. **예외를 밖으로 내지 않는다.**
+
+    반환 {"tabs": [...], "html": [...], "files": [...], "skipped": [...], "truncated": bool}
 
     여기서 터지면 execute_code 의 결과 자체가 사라진다 — 수거는 덤이지 실행의
     전제가 아니다(_prepare_execute_code_staging 과 같은 원칙).
     """
-    report: dict[str, Any] = {"tabs": [], "files": [], "skipped": [], "truncated": False}
+    report: dict[str, Any] = {"tabs": [], "html": [], "files": [], "skipped": [],
+                              "truncated": False}
     try:
         base = Path(str(out_dir))
         if not base.is_dir():
@@ -325,6 +353,27 @@ def collect_tabs(out_dir: str | os.PathLike) -> dict[str, Any]:
         for path in files:
             rel = os.path.relpath(str(path), str(base))
             title = path.stem or rel
+
+            if path.suffix.lower() in HTML_SUFFIXES:
+                if len(report["html"]) >= MAX_HTML_DOCS:
+                    report["skipped"].append(
+                        f"{rel} — HTML 은 {MAX_HTML_DOCS}개까지만 미리보기합니다.")
+                    continue
+                try:
+                    doc = _html_from_file(path, title)
+                except Exception as e:                            # noqa: BLE001
+                    report["skipped"].append(
+                        f"{rel} — HTML 을 읽지 못했습니다: {type(e).__name__}: {e}")
+                    continue
+                if doc["bytes"] > MAX_HTML_BYTES:
+                    report["skipped"].append(
+                        f"{rel} — HTML 이 상한({MAX_HTML_BYTES // 1024}KB)보다 큽니다"
+                        f"({doc['bytes'] / 1024:.1f}KB).")
+                    continue
+                report["html"].append(doc)
+                report["files"].append(rel)
+                continue
+
             try:
                 tabs, clipped = _tabs_from_file(path, title)
             except Exception as e:                                # noqa: BLE001
@@ -336,3 +385,8 @@ def collect_tabs(out_dir: str | os.PathLike) -> dict[str, Any]:
     except Exception as e:                                        # noqa: BLE001
         report["skipped"].append(f"수거 중 오류: {type(e).__name__}: {e}")
     return report
+
+
+def collect_tabs(out_dir: str | os.PathLike) -> dict[str, Any]:
+    """collect() 의 옛 이름. HTML 이 붙기 전 호출부가 남아 있을 수 있어 남겨 둔다."""
+    return collect(out_dir)

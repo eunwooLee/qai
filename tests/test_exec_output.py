@@ -95,7 +95,7 @@ def test_symlink_to_host_file_is_not_collected():
         secret.write_text("KNOX_ID,KNOX_PASSWORD\nadmin,hunter2\n", encoding="utf-8")
         (out / "innocent.csv").symlink_to(secret)
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["tabs"] == [], report
         assert report["files"] == [], report
@@ -115,7 +115,7 @@ def test_symlinked_directory_is_not_walked():
         (outside / "leak.csv").write_text("a\n1\n", encoding="utf-8")
         (out / "sub").symlink_to(outside, target_is_directory=True)
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["tabs"] == [], report
         assert any("링크" in s for s in report["skipped"]), report
@@ -129,7 +129,7 @@ def test_fifo_is_not_opened():
     with _Tmp() as out:
         os.mkfifo(str(out / "trap.csv"))
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["tabs"] == [], report
         assert any("정규 파일" in s for s in report["skipped"]), report
@@ -137,11 +137,11 @@ def test_fifo_is_not_opened():
 
 def test_other_extensions_are_ignored():
     with _Tmp() as out:
-        (out / "report.html").write_text("<b>hi</b>", encoding="utf-8")
         (out / "notes.txt").write_text("hello", encoding="utf-8")
+        (out / "그림.png").write_bytes(b"\x89PNG\r\n")
         (out / "good.csv").write_text("a,b\n1,2\n", encoding="utf-8")
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["files"] == ["good.csv"], report
         assert len(report["skipped"]) == 2, report
@@ -152,7 +152,7 @@ def test_file_count_cap():
         for i in range(5):
             (out / f"t{i}.csv").write_text("a\n1\n", encoding="utf-8")
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert len(report["tabs"]) == 2, report
         assert any("개수 상한" in s for s in report["skipped"]), report
@@ -162,7 +162,7 @@ def test_oversized_file_is_skipped():
     with _Tmp() as out, _Caps(MAX_FILE_BYTES=10):
         (out / "big.csv").write_text("a,b\n" + "1,2\n" * 100, encoding="utf-8")
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["tabs"] == [], report
         assert any("보다 큽니다" in s for s in report["skipped"]), report
@@ -173,7 +173,7 @@ def test_total_size_cap():
         for i in range(4):
             (out / f"t{i}.csv").write_text("aaaa\n1111\n", encoding="utf-8")   # 10바이트
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert len(report["tabs"]) < 4, report
         assert any("총 크기 상한" in s for s in report["skipped"]), report
@@ -185,11 +185,104 @@ def test_row_cap_marks_the_title():
         (out / "many.csv").write_text("a\n" + "".join(f"{i}\n" for i in range(10)),
                                       encoding="utf-8")
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["truncated"] is True, report
         assert len(report["tabs"][0]["rows"]) == 3, report
         assert "상위" in report["tabs"][0]["title"], report
+
+
+# ── HTML — 메일 본문 미리보기 ───────────────────────────────────────────────
+def test_html_is_kept_verbatim():
+    """손대면 안 된다 — 이건 사내 메일 API 본문으로 **그대로** 나갈 조각이다.
+    우리가 다듬으면 화면 미리보기와 실제 메일이 달라져 미리보기의 의미가 없어진다."""
+    body = '<div style="font-family:sans-serif"><b>주간 요약</b><br>초과 3건</div>'
+    with _Tmp() as out:
+        (out / "주간_품질요약.html").write_text(body, encoding="utf-8")
+
+        report = exec_output.collect(out)
+
+        assert report["tabs"] == [], "HTML 을 표로 파싱하려 들었다"
+        assert len(report["html"]) == 1, report
+        assert report["html"][0]["html"] == body, report["html"][0]
+        assert report["html"][0]["title"] == "주간_품질요약", report["html"][0]
+
+
+def test_html_reports_byte_size():
+    """사내 메일 본문이 1KB 제한이라, 크기를 알려주지 않으면 LLM 이 줄일 수가 없다."""
+    with _Tmp() as out:
+        (out / "본문.html").write_text("가" * 100, encoding="utf-8")   # UTF-8 로 300바이트
+
+        doc = exec_output.collect(out)["html"][0]
+
+        assert doc["bytes"] == 300, doc["bytes"]      # 글자수가 아니라 **바이트**다
+
+
+def test_htm_extension_also_works():
+    with _Tmp() as out:
+        (out / "본문.htm").write_text("<p>x</p>", encoding="utf-8")
+        assert len(exec_output.collect(out)["html"]) == 1
+
+
+def test_html_and_tables_come_back_together():
+    """메일 한 통 = 본문(HTML) + 첨부(표). 한 번의 실행에서 둘 다 나온다."""
+    with _Tmp() as out:
+        (out / "본문.html").write_text("<b>요약</b>", encoding="utf-8")
+        (out / "상세.csv").write_text("LOT\nA1\n", encoding="utf-8")
+
+        report = exec_output.collect(out)
+
+        assert len(report["html"]) == 1 and len(report["tabs"]) == 1, report
+        assert sorted(report["files"]) == ["본문.html", "상세.csv"], report["files"]
+
+
+def test_html_document_count_cap():
+    with _Tmp() as out, _Caps(MAX_HTML_DOCS=1):
+        for i in range(3):
+            (out / f"본문{i}.html").write_text("<b>x</b>", encoding="utf-8")
+
+        report = exec_output.collect(out)
+
+        assert len(report["html"]) == 1, report
+        assert any("미리보기합니다" in s for s in report["skipped"]), report
+
+
+def test_oversized_html_is_skipped_with_its_size():
+    """상한을 넘겨도 **자르지는 않는다** — 잘린 미리보기는 실제 메일과 달라 쓸모가 없다."""
+    with _Tmp() as out, _Caps(MAX_HTML_BYTES=50):
+        (out / "본문.html").write_text("<b>" + "x" * 200 + "</b>", encoding="utf-8")
+
+        report = exec_output.collect(out)
+
+        assert report["html"] == [], report
+        assert any("보다 큽니다" in s for s in report["skipped"]), report
+
+
+def test_broken_encoding_does_not_raise():
+    """샌드박스가 만든 파일이라 인코딩을 믿을 수 없다."""
+    with _Tmp() as out:
+        (out / "본문.html").write_bytes(b"<b>\xff\xfe\x00</b>")
+
+        report = exec_output.collect(out)
+
+        assert len(report["html"]) == 1, report
+        assert "<b>" in report["html"][0]["html"], report["html"][0]
+
+
+def test_html_symlink_is_not_collected():
+    """표 쪽과 같은 가드가 HTML 경로에도 걸려야 한다 — 여기만 뚫리면 의미가 없다."""
+    if not HAVE_SYMLINK:
+        print("       (심볼릭 링크 없음 — 건너뜀)")
+        return
+    with _Tmp() as out:
+        secret = out.parent / "secret.html"
+        secret.write_text("KNOX_PASSWORD=hunter2", encoding="utf-8")
+        (out / "본문.html").symlink_to(secret)
+
+        report = exec_output.collect(out)
+
+        assert report["html"] == [], report
+        assert "hunter2" not in json.dumps(report, ensure_ascii=False)
 
 
 # ── 변환 ────────────────────────────────────────────────────────────────────
@@ -198,7 +291,7 @@ def test_csv_becomes_a_tab_titled_by_filename():
         (out / "UCL초과_LOT.csv").write_text("LOT_ID,VALUE\nA1,10.5\nA2,20.25\n",
                                              encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         assert len(tabs) == 1, tabs
         assert tabs[0]["title"] == "UCL초과_LOT", tabs[0]["title"]
@@ -211,7 +304,7 @@ def test_empty_result_still_produces_a_table():
     with _Tmp() as out:
         (out / "초과없음.csv").write_text("LOT_ID,VALUE\n", encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         assert len(tabs) == 1, tabs
         assert tabs[0]["rows"] == [], tabs[0]
@@ -224,7 +317,7 @@ def test_json_records_become_a_tab():
             json.dumps([{"STEP": "S1", "N": 3}, {"STEP": "S2", "N": 4}]),
             encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         assert tabs[0]["title"] == "요약", tabs[0]["title"]
         assert tabs[0]["rows"] == [{"STEP": "S1", "N": 3}, {"STEP": "S2", "N": 4}], tabs[0]
@@ -237,7 +330,7 @@ def test_pandas_orient_table_json_is_understood():
         frame = pd.DataFrame({"STEP": ["S1", "S2"], "N": [3, 4]})
         (out / "t.json").write_text(frame.to_json(orient="table"), encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         fields = [c["field"] for c in tabs[0]["columns"]]
         assert "STEP" in fields and "N" in fields, fields
@@ -251,7 +344,7 @@ def test_our_tabs_format_passes_through():
              "rows": [{"A": 1}]},
         ]}, ensure_ascii=False), encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         assert tabs[0]["title"] == "직접 만든 표", tabs[0]["title"]
         assert tabs[0]["rows"] == [{"A": 1}], tabs[0]
@@ -262,7 +355,7 @@ def test_nan_never_reaches_the_card():
     with _Tmp() as out:
         (out / "t.csv").write_text("A,B\n1,\n2,3\n", encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
         body = json.dumps(tabs, default=str)
 
         assert "NaN" not in body, body
@@ -275,7 +368,7 @@ def test_tabs_are_plain_json_serializable():
     with _Tmp() as out:
         (out / "t.csv").write_text("I,F,S,B\n1,2.5,x,True\n3,,y,False\n", encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
         json.dumps(tabs, ensure_ascii=False, allow_nan=False)   # default= 없이 통과해야 한다
 
         row = tabs[0]["rows"][0]
@@ -291,7 +384,7 @@ def test_nan_literal_in_handwritten_json_is_scrubbed():
             '{"tabs": [{"title": "T", "columns": [{"field": "A"}], '
             '"rows": [{"A": NaN}, {"A": Infinity}]}]}', encoding="utf-8")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
 
         json.dumps(tabs, allow_nan=False)          # 여기서 죽으면 프론트에서도 죽는다
         assert tabs[0]["rows"] == [{"A": None}, {"A": None}], tabs[0]
@@ -306,7 +399,7 @@ def test_json_orient_table_keeps_identifier_types():
         frame = pd.DataFrame({"LOT_ID": ["007", "012"], "STEP": ["01", "02"]})
         frame.to_json(out / "식별자.json", orient="table")
 
-        row = exec_output.collect_tabs(out)["tabs"][0]["rows"][0]
+        row = exec_output.collect(out)["tabs"][0]["rows"][0]
 
         assert row["LOT_ID"] == "007", row
         assert row["STEP"] == "01", row
@@ -320,7 +413,7 @@ def test_dates_reach_the_card_as_iso_strings():
         frame = pd.DataFrame({"MEAS_DATE": pd.to_datetime(["2026-01-02", None])})
         frame.to_json(out / "날짜.json", orient="table")
 
-        tabs = exec_output.collect_tabs(out)["tabs"]
+        tabs = exec_output.collect(out)["tabs"]
         json.dumps(tabs, allow_nan=False)          # default= 없이 통과해야 한다
 
         assert tabs[0]["rows"][0]["MEAS_DATE"] == "2026-01-02T00:00:00", tabs[0]["rows"]
@@ -332,7 +425,7 @@ def test_broken_file_is_reported_not_raised():
         (out / "broken.json").write_text("{not json", encoding="utf-8")
         (out / "ok.csv").write_text("a\n1\n", encoding="utf-8")
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
 
         assert report["files"] == ["ok.csv"], report      # 하나 깨져도 나머지는 산다
         assert any("broken.json" in s for s in report["skipped"]), report
@@ -340,14 +433,15 @@ def test_broken_file_is_reported_not_raised():
 
 def test_missing_directory_is_not_an_error():
     with _Tmp() as out:
-        report = exec_output.collect_tabs(out / "없는폴더")
-        assert report == {"tabs": [], "files": [], "skipped": [], "truncated": False}, report
+        report = exec_output.collect(out / "없는폴더")
+        assert report == {"tabs": [], "html": [], "files": [], "skipped": [],
+                          "truncated": False}, report
 
 
 def test_nothing_exported_says_nothing():
     """아무것도 안 내보낸 게 정상인 실행도 많다 — 그때 잔소리를 만들면 안 된다."""
     with _Tmp() as out:
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
         assert report["tabs"] == [] and report["skipped"] == [], report
 
 
@@ -559,7 +653,7 @@ def test_isolated_run_writes_a_table_we_can_read():
         assert done.returncode == 0, done.stderr[-800:]
         assert "done" in done.stdout, done.stdout
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
         assert [t["title"] for t in report["tabs"]] == ["UCL초과"], report
         assert report["tabs"][0]["rows"] == [{"LOT_ID": "A1", "VALUE": 10.5}], report["tabs"][0]
     finally:
@@ -583,7 +677,7 @@ def test_isolated_run_cannot_smuggle_a_host_file_out():
         # 링크는 실제로 만들어졌다 — 막는 건 bwrap 이 아니라 수거 쪽 가드다.
         assert (out / "result.csv").is_symlink(), "링크가 안 만들어져 가드를 시험하지 못했다"
 
-        report = exec_output.collect_tabs(out)
+        report = exec_output.collect(out)
         assert report["tabs"] == [], report
         assert "root:" not in json.dumps(report, ensure_ascii=False), report
     finally:
@@ -644,7 +738,7 @@ def test_unreadable_export_is_logged_too():
 
     out = exec_output.make_output_dir("PLUG_LOG_BAD")
     try:
-        (out / "결과.html").write_text("<b>표</b>", encoding="utf-8")
+        (out / "결과.txt").write_text("표가 아닌 것", encoding="utf-8")
         buffer = io.StringIO()
         with redirect_stdout(buffer):
             _collect(out, "PLUG_LOG_BAD")
@@ -712,7 +806,7 @@ def test_plugin_reports_unreadable_exports():
     사용자는 빈 화면을 본다."""
     out = exec_output.make_output_dir("PLUG_BAD")
     try:
-        (out / "결과.html").write_text("<b>표</b>", encoding="utf-8")
+        (out / "결과.txt").write_text("표가 아닌 것", encoding="utf-8")
 
         _, transformed, sent = _collect(out, "PLUG_BAD")
 
@@ -736,12 +830,12 @@ def test_plugin_survives_a_broken_collector():
     try:
         exec_handoff.set_output_dir("PLUG_BOOM", str(out), session_id="s")
         broken = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("펑"))
-        saved, exec_output.collect_tabs = exec_output.collect_tabs, broken
+        saved, exec_output.collect_tabs = exec_output.collect, broken
         try:
             assert plugin.on_transform_tool_result("execute_code", "결과", {},
                                                    "PLUG_BOOM") is None
         finally:
-            exec_output.collect_tabs = saved
+            exec_output.collect = saved
         assert not out.exists(), "실패해도 폴더는 치워야 한다"
     finally:
         exec_handoff.clear()
@@ -816,6 +910,74 @@ def test_in_flight_work_is_still_collected_after_switching_off():
         from qai_utils.common import RESULT_DIR
         for stray in RESULT_DIR.glob("execute_code_*.json"):
             stray.unlink(missing_ok=True)
+
+
+def test_plugin_sends_html_in_the_artifact():
+    """HTML 은 result_id 를 안 탄다 — 표가 아니라 메일 본문 조각이라 전체보기·엑셀이
+    의미 없고, 아티팩트에 직접 실으면 저장된 메시지에 남아 보관기간과도 무관해진다."""
+    out = exec_output.make_output_dir("PLUG_HTML")
+    try:
+        (out / "주간요약.html").write_text("<b>초과 3건</b>", encoding="utf-8")
+
+        _, transformed, sent = _collect(out, "PLUG_HTML")
+
+        artifact = sent[0][2]
+        assert artifact["html"][0]["html"] == "<b>초과 3건</b>", artifact
+        assert "result_id" not in artifact, "HTML 만 있는데 빈 결과를 저장했다"
+        assert "바이트" in transformed, transformed
+    finally:
+        exec_output.discard(out)
+
+
+def test_plugin_warns_the_llm_over_1kb():
+    """넘긴 채로 넘어가면 메일 API 가 거절한다 — LLM 이 줄여 다시 만들 수 있어야 한다."""
+    out = exec_output.make_output_dir("PLUG_HTML_BIG")
+    try:
+        (out / "본문.html").write_text("<b>" + "x" * 1100 + "</b>", encoding="utf-8")
+
+        _, transformed, _sent = _collect(out, "PLUG_HTML_BIG")
+
+        assert "1KB 초과" in transformed, transformed
+    finally:
+        exec_output.discard(out)
+
+
+def test_plugin_html_guidance_covers_the_mail_constraints():
+    plugin = _plugin()
+    guide = plugin._execute_code_output_context()
+    assert ".html" in guide, guide
+    assert "1,024바이트" in guide, "1KB 제한을 안 알려주면 LLM 이 지킬 수가 없다"
+    assert "인라인 style" in guide, "메일 클라이언트는 <style> 블록을 지운다"
+
+
+def test_frontend_renders_html_in_a_locked_iframe():
+    """srcDoc 을 우리 페이지에 직접 심으면(dangerouslySetInnerHTML) LLM 이 만든
+    HTML 의 스크립트가 우리 origin 에서 돈다. 그리고 allow-scripts 와
+    allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox 를 지울 수 있다."""
+    import re
+
+    source = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    # ⚠️ 주석을 먼저 걷어낸다. 이 파일의 주석이 sandbox="" 와 allow-scripts 를
+    #    **설명하느라 그대로 적고 있어서**, 안 걷어내면 코드가 어떻든 검사가 통과한다
+    #    (변이 시험에서 실제로 그래서 안 잡혔다).
+    body = "\n".join(line for line in source.splitlines()
+                     if not line.strip().startswith(("*", "//", "/*")))
+
+    # 사용부(<HtmlPreviewCard ...)와 정의부(function HtmlPreviewCard)는 다르다 —
+    # 이름만 찾으면 배선을 지워도 정의가 남아 통과한다.
+    assert "<HtmlPreviewCard" in body, "카드가 렌더 트리에 배선되지 않았다"
+
+    frame = re.search(r"<iframe\b[^>]*/>", body, re.S)
+    assert frame, "미리보기가 iframe 이 아니다 — 우리 페이지에 직접 심으면 안 된다"
+    attrs = frame.group(0)
+    assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
+    # 이 둘을 함께 주면 프레임이 자기 sandbox 속성을 지울 수 있어 격리가 무너진다.
+    assert "allow-same-origin" not in attrs, f"allow-same-origin 이 있다: {attrs}"
+    assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
+    assert "srcDoc" in attrs, f"srcDoc 이 아니다: {attrs}"
+
+    # 아티팩트 판정에 html 이 없으면 HTML 만 있는 결과는 카드가 통째로 안 뜬다.
+    assert "a.html?.length" in body, "hasArtifactContent 가 html 을 안 본다"
 
 
 def test_plugin_tells_the_llm_how_to_export():

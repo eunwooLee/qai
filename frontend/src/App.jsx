@@ -2256,6 +2256,51 @@ return (
   );
 }
 
+/** 메일 본문 HTML 미리보기.
+ *
+ *  왜 iframe 인가 — 두 가지를 동시에 해결한다
+ *  ────────────────────────────────────────────────────────────────────────
+ *  ① 격리: 이 HTML 은 LLM 이 만든 것이라 우리 페이지에 직접 심으면 안 된다.
+ *     dangerouslySetInnerHTML 로 넣으면 우리 CSS·DOM 과 섞이고 스크립트도 돈다.
+ *  ② 충실도: 사용자가 확인하려는 것은 "메일에서 어떻게 보이나" 다. iframe 은
+ *     우리 페이지 스타일이 상속되지 않아 메일 클라이언트와 같은 조건이 된다.
+ *     같은 HTML 을 우리 카드 안에 심으면 우리 CSS 가 먹어서 실제와 달라 보인다.
+ *
+ *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업·
+ *     top 이동이 전부 막히고 origin 이 불투명해진다.
+ *     allow-scripts 와 allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox
+ *     속성을 지울 수 있어 격리가 통째로 무너진다 — 둘 다 주지 않는다.
+ *
+ *  1KB 는 사내 메일 API 의 본문 제한이라 크기를 눈에 띄게 보여준다.
+ */
+function HtmlPreviewCard({ docs }) {
+  if (!docs?.length) return null;
+  return docs.map((doc, i) => {
+    const bytes = Number(doc?.bytes ?? 0);
+    const over = bytes >= 1024;
+    return (
+      <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
+        <div className="card-top-accent"></div>
+        <div className="html-preview-head">
+          <span className="material-symbols-outlined">mail</span>
+          <span className="html-preview-title">{doc?.title || "메일 본문"}</span>
+          <span className={over ? "html-preview-size over" : "html-preview-size"}>
+            {bytes.toLocaleString()}바이트
+            {over ? " · 1KB 초과" : ""}
+          </span>
+        </div>
+        <iframe
+          className="html-preview-frame"
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={doc?.html || ""}
+          title={doc?.title || "메일 본문 미리보기"}
+        />
+      </section>
+    );
+  });
+}
+
 function InsightCard({ insights }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
@@ -2424,7 +2469,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -2462,6 +2507,7 @@ function ArtifactCards({ artifacts, token }) {
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
+      <HtmlPreviewCard docs={a.html} />
     </Fragment>
   ));
 }
