@@ -617,6 +617,58 @@ def _collect(out: Path, task_id: str, result: str = "실행 결과"):
                 (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
 
 
+def test_collection_is_logged_to_the_terminal():
+    """운영 서버는 셸이 없어 _debug_log 파일을 못 읽는다. 카드가 안 보일 때
+    'LLM 이 안 내보냈다 / 수거가 안 됐다 / 전송이 실패했다' 를 가릴 유일한 단서다."""
+    import io
+    from contextlib import redirect_stdout
+
+    out = exec_output.make_output_dir("PLUG_LOG")
+    try:
+        (out / "결과표.csv").write_text("A\n1\n", encoding="utf-8")
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            _collect(out, "PLUG_LOG")
+        printed = buffer.getvalue()
+
+        assert "[qai-data-reference]" in printed, printed
+        assert "결과표" in printed and "카드전송" in printed, printed
+    finally:
+        exec_output.discard(out)
+
+
+def test_unreadable_export_is_logged_too():
+    """내보냈는데 못 읽은 경우 — 사용자에겐 '표가 안 뜬다' 로만 보인다."""
+    import io
+    from contextlib import redirect_stdout
+
+    out = exec_output.make_output_dir("PLUG_LOG_BAD")
+    try:
+        (out / "결과.html").write_text("<b>표</b>", encoding="utf-8")
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            _collect(out, "PLUG_LOG_BAD")
+
+        assert "수거 0건" in buffer.getvalue(), buffer.getvalue()
+    finally:
+        exec_output.discard(out)
+
+
+def test_silence_when_nothing_was_exported():
+    """대부분의 execute_code 는 아무것도 안 내보낸다 — 매번 로그를 찍으면 신호가 묻힌다."""
+    import io
+    from contextlib import redirect_stdout
+
+    out = exec_output.make_output_dir("PLUG_LOG_QUIET")
+    try:
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            _collect(out, "PLUG_LOG_QUIET")
+        assert buffer.getvalue() == "", buffer.getvalue()
+    finally:
+        exec_output.discard(out)
+
+
 def test_plugin_collects_and_tells_the_llm():
     out = exec_output.make_output_dir("PLUG_OK")
     try:

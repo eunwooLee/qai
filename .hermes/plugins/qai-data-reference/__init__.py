@@ -664,6 +664,11 @@ def _collect_execute_code_output(result: str, task_id: str | None,
             _debug_log("EXEC_CODE_OUTPUT", **record)
             if not skipped:
                 return None                # 아무것도 안 내보냈다 — 정상이다(할 말 없음)
+            # ⚠️ 이건 터미널에 남겨야 한다. 내보내긴 했는데 하나도 못 읽은 상황이라,
+            #    사용자에게는 "표가 안 뜬다" 로만 보인다. 사유가 여기 말고는 없다
+            #    (_debug_log 는 파일로 가는데 운영 서버는 셸이 없어 못 읽는다).
+            print(f"[qai-data-reference] /output 수거 0건 — 내보낸 파일을 못 읽었습니다: "
+                  f"{'; '.join(skipped[:5])}", flush=True)
             # 내보내긴 했는데 하나도 못 읽었다. 조용히 넘기면 LLM 이 "표를 띄웠다" 고
             # 답하고 사용자는 빈 화면을 본다.
             return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
@@ -703,6 +708,13 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         record["result_id"] = result_id
         record["thread_id"] = thread_id
         _debug_log("EXEC_CODE_OUTPUT", **record)
+        # 성공도 한 줄 남긴다. 이게 없으면 카드가 안 보일 때 "LLM 이 안 내보낸 건지,
+        # 수거가 안 된 건지, 전송이 실패한 건지" 를 로그로 가릴 수가 없다 —
+        # _TOOL_STAGE 라벨이 안 맞는 걸 오래 못 들켰던 것과 같은 종류의 사각지대다.
+        print(f"[qai-data-reference] /output 수거 {len(tabs)}개 "
+              f"({', '.join(titles[:3])}) → result_id={result_id or '(저장실패)'} "
+              f"카드전송={'예' if record['posted'] else '아니오(QAI_PROGRESS_URL 확인)'}",
+              flush=True)
 
         lines = [str(result), "", "[QAI_EXECUTE_CODE_OUTPUT_RESULT]",
                  f"내보낸 표 {len(tabs)}개를 사용자 화면에 카드로 띄웠습니다:"]
