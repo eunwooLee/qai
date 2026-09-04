@@ -230,6 +230,38 @@ def test_mutable_default_is_not_shared():
     assert second.process_id == [], second.process_id
 
 
+def test_failures_are_not_silent():
+    """예외를 스스로 잡아 dict 로 돌려주면 **중앙 가드가 못 본다.**
+
+    tools/__init__.py 의 _guard 는 밖으로 나온 예외만 잡아 traceback 을 찍는다.
+    여기처럼 함수가 직접 잡아 `return {"error": ...}` 하면 터미널에 아무것도 안 남고,
+    LLM 은 str(e) 한 줄만 본다. 실측: LLM 이 원인을 지어내며 인자 모양을 바꿔 같은
+    호출을 반복했다(null → 빈 문자열 → 생략 → 배열 → 단일 문자열 …).
+    """
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    func = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef)
+                and n.name == "espec_process_flow_pro_id_service")
+
+    for handler in [n for n in ast.walk(func) if isinstance(n, ast.ExceptHandler)]:
+        body = ast.unparse(handler)
+        assert "traceback" in body or "_failure" in body, (
+            f"except 절이 traceback 을 안 남긴다 — 터미널에 단서가 없다:\n{body[:200]}")
+
+
+def test_failure_tells_the_llm_not_to_permute_arguments():
+    """사유 없이 실패만 돌려주면 LLM 은 자기 호출이 틀렸다고 보고 인자를 바꿔 본다.
+    중앙 가드(_bug_result)와 같은 규약으로 '재시도 말라' 를 실어야 한다."""
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    func = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef) and n.name == "_failure")
+    body = ast.unparse(func)
+    assert '"retry"' in body or "'retry'" in body, "재시도 지침이 없다"
+    assert "재시도하지 마세요" in body, "재시도를 말리는 문구가 없다"
+    # 예외 **종류**가 있어야 한다 — str(e) 만으로는 KeyError 인지 TypeError 인지 모른다.
+    assert "type(exc).__name__" in body, "예외 종류를 안 알려준다"
+
+
 def main() -> int:
     print(f"  파이썬: {sys.version.split()[0]}")
     print(f"  대상:   {len(_repo_sources())}개 파일")

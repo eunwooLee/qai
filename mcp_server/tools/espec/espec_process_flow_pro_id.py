@@ -13,6 +13,7 @@ reference_id 선검사 → 진행표시 중계 → 결과 저장(result_id) → 
 from __future__ import annotations
 import asyncio
 import json
+import traceback
 from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
@@ -139,6 +140,43 @@ def _shape_proplan_id(process_flow_data, process_data, prcgroup, line_id: str,
     return process_flow_data
 
 
+def _failure(exc: Exception, *, stage: str, prcgroup: str, line_id, process_id) -> dict:
+    """실패를 **읽을 수 있게** 만든다 — 터미널에는 전문, LLM 에게는 종류와 조언.
+
+    왜 필요한가 — 조용한 실패가 LLM 을 헤매게 한다
+    ───────────────────────────────────────────────────────────────────────────
+    예전엔 `return {"error": str(e), ...}` 뿐이었다. 함수가 예외를 **스스로 잡아
+    dict 로 돌려주니** 중앙 가드(tools/__init__.py)는 볼 일이 없고, 터미널에도 아무
+    것도 안 남는다. 그러면:
+
+      · 운영자는 줄 로그가 없어서 원인을 못 짚는다(셸 없는 서버라 더 그렇다)
+      · LLM 은 `str(e)` 한 줄만 보고 원인을 **지어낸다.** 실측으로, 인자 모양을
+        바꿔 가며 같은 호출을 반복했다 — null → 빈 문자열 → 생략 → 다른 라인값 →
+        배열 → 단일 문자열 … 그때마다 "직렬화 문제", "API 가 배열을 기대" 같은
+        틀린 자가진단을 붙였다.
+
+    그래서 두 방향으로 연다. 터미널에는 traceback 전문(원인을 짚을 유일한 자료),
+    LLM 에게는 **예외 종류**와 "인자 모양을 바꿔 재시도하지 말라" 는 지시.
+    중앙 가드의 _bug_result 와 같은 규약이다.
+    """
+    print(f"[espec] ❌ {stage} 실패 — prcgroup={prcgroup!r} line_id={line_id!r} "
+          f"process_id={process_id!r}\n{traceback.format_exc()}", flush=True)
+    return {
+        "error": f"{type(exc).__name__}: {exc}",
+        "stage": stage,
+        "prcgroup": prcgroup,
+        "line_id": line_id,
+        "process_id": process_id,
+        "retry": (
+            "인자 모양(line_id 를 null/빈문자열/생략, process_id 를 배열/문자열)을 바꿔 "
+            "재시도하지 마세요 — 스키마 문제가 아닙니다. 이 실패는 E-SPEC API 호출 "
+            "또는 응답 가공에서 났습니다. 같은 값으로 한 번 더 부르는 것도 소용없습니다. "
+            "prcgroup 이 공정(process_group_name)이 맞는지 확인하고, 아니면 사용자에게 "
+            "실패 사실과 위 error 를 그대로 알리세요."
+        ),
+    }
+
+
 class ProcessFlowArgs(BaseModel):
     """⚠️ 선택 인자에 Optional 을 쓰지 않는다 — LLM 이 보는 스키마가 달라진다.
 
@@ -245,7 +283,8 @@ async def espec_process_flow_pro_id_service(
         process_data, col_dict = await asyncio.to_thread(_shape, process_data, prcgroup, line_id)
 
     except Exception as e:
-        return {"error": str(e), "prcgroup": prcgroup, "line_id": line_id}
+        return _failure(e, stage="공정단위 조회", prcgroup=prcgroup, line_id=line_id,
+                        process_id=process_id)
 
     # ── 공법(PROCESS_ID)단위 공정흐름도 — 요청했을 때만 ──────────────────────
     # ⚠️ 실패해도 공정단위 결과는 살린다. 대신 **반드시 None 으로 초기화**한다 —
@@ -254,6 +293,7 @@ async def espec_process_flow_pro_id_service(
     #    진짜 원인(토큰 만료 등)은 print 로 흘러가고 사용자와 LLM 은 엉뚱한
     #    이름 오류를 받는다 — 증상이 원인을 가리는, 이 파일이 경고하는 그 패턴이다.
     process_flow_data = None
+    proplan_error = ""          # ← 초기화를 빼면 아래에서 NameError. 위 경고 그대로다.
     if process_id:
         try:
             await post_stage(thread_id, "espec_login")
@@ -268,9 +308,12 @@ async def espec_process_flow_pro_id_service(
             )
         except Exception as e:
             process_flow_data = None
-            print(f"[espec] 공법단위 조회 실패 — 공정단위 결과만 제공합니다 "
-                  f"(prcgroup={prcgroup!r} line_id={line_id!r} process_id={process_id!r}): {e!r}",
-                  flush=True)
+            # 여기는 치명적이지 않다(공정단위는 살아 있다). 그래도 traceback 은
+            # 남긴다 — 왜 공법 표가 없는지 물어볼 때 이 줄 말고는 단서가 없다.
+            print(f"[espec] ⚠️ 공법단위 조회 실패 — 공정단위 결과만 제공합니다 "
+                  f"(prcgroup={prcgroup!r} line_id={line_id!r} process_id={process_id!r})\n"
+                  f"{traceback.format_exc()}", flush=True)
+            proplan_error = f"{type(e).__name__}: {e}"
 
     # ── 결과 요약 ────────────────────────────────────────────────────────────
     # ⚠️ f-string 안에서 바깥과 **같은 따옴표**를 다시 쓰지 말 것. 3.12 부터는 되지만
@@ -291,8 +334,11 @@ async def espec_process_flow_pro_id_service(
         message = f"""**{title} 추출 완료** eSPEC API 활용 - 공정흐름도(공정단위)"""
         if process_id:
             # 공법을 요청했는데 못 준 것은 **말해야 한다.** 조용히 공정단위만 주면
-            # LLM 이 "공법별 결과" 라고 답한다.
-            message += f"\n\n(공법 {joined} 단위 조회는 실패해 공정단위만 포함됩니다.)"
+            # LLM 이 "공법별 결과" 라고 답한다. 사유까지 실어야 인자를 바꿔 가며
+            # 재시도하지 않는다 — 사유가 없으면 자기 호출이 잘못된 줄 안다.
+            message += (f"\n\n(공법 {joined} 단위 조회는 실패해 공정단위만 포함됩니다"
+                        + (f": {proplan_error}" if proplan_error else "")
+                        + ". 인자를 바꿔 재시도하지 마세요 — 같은 결과입니다.)")
 
     result_id = save_result(tabs, node="espec")  # node 는 도메인 이름으로(진단 도구가 이 접두로 분류한다)
 
