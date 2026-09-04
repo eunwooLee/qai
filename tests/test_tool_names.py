@@ -130,6 +130,23 @@ def test_registered_tools_have_a_progress_label():
         + "\n  ".join(missing))
 
 
+def test_platform_tools_have_a_progress_label():
+    """execute_code 는 우리 MCP 툴이 아니라 위 검사(_tools())가 못 본다.
+
+    그래서 라벨이 빠진 채로 오래 갔다 — 전수 계산이 도는 내내 화면에 "Tool 실행 중"
+    만 떴다. 사용자는 뭘 하는 중인지 모르고, SQL·LOT 조회는 라벨이 뜨니 더 이상해
+    보인다. 자동 검사가 닿지 않는 자리라 여기서 이름을 박아 지킨다.
+    """
+    from hermes_bridge.hermes_session_agent import _DEFAULT_TOOL_STAGE, _TOOL_STAGE
+
+    for name in ("execute_code", "code_execution"):
+        assert name in _TOOL_STAGE, f"{name} 라벨 없음 — 'Tool 실행 중' 으로 뜬다"
+        assert _TOOL_STAGE[name] != _DEFAULT_TOOL_STAGE, f"{name} 이 기본값과 같다"
+        # 게이트웨이가 접두를 붙이는 배포도 있다.
+        for prefix in ("mcp__qai__", "mcp__qaisql__"):
+            assert f"{prefix}{name}" in _TOOL_STAGE, f"{prefix}{name} 매핑 없음"
+
+
 def test_progress_labels_are_prefixed_for_both_servers():
     """MCP 서버가 qai/qaisql 둘이라 접두도 둘이다 — 양쪽 다 매핑돼야 한다."""
     from hermes_bridge.hermes_session_agent import _TOOL_STAGE

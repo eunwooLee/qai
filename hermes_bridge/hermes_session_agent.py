@@ -94,6 +94,19 @@ _TOOL_STAGE = {
 for _p in ("mcp__qai__", "mcp__qaisql__"):
     _TOOL_STAGE.update({f"{_p}{k}": v for k, v in list(_TOOL_STAGE.items())
                         if not k.startswith("mcp__")})
+
+# ── 플랫폼 툴(우리 MCP 서버 것이 아니다) ─────────────────────────────────────
+# execute_code 는 Hermes 가 제공하는 툴이라 mcp__qai__ 접두가 붙지 않는다. 그래서
+# 위 반복문 **뒤에** 넣는다 — 앞에 두면 붙을 일 없는 접두 변형만 두 개 늘어난다.
+# 게이트웨이 버전에 따라 접두가 붙는 경우도 있어 그 형태까지 함께 깔아 둔다
+# (.hermes/plugins/qai-data-reference 의 _is_execute_code 와 같은 판정 규칙이다 —
+#  프로세스가 달라 상수를 공유할 수 없다. 한쪽을 고치면 다른 쪽도 볼 것).
+_EXEC_TOOL_STAGE = ("terminal", "코드 실행 중")
+for _name in ("execute_code", "code_execution"):
+    _TOOL_STAGE[_name] = _EXEC_TOOL_STAGE
+    for _p in ("mcp__qai__", "mcp__qaisql__"):
+        _TOOL_STAGE[f"{_p}{_name}"] = _EXEC_TOOL_STAGE
+
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
 
