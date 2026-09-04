@@ -276,6 +276,57 @@ def test_service_does_not_use_the_raw_return():
         "반환값을 line_id 에 직접 대입하고 있다 — 튜플이 그대로 API 로 나간다"
 
 
+def test_espec_is_called_first_not_after_a_lookup():
+    """"LN0PM 공정흐름도좀" 이 예전엔 바로 나왔는데 표 조회부터 하게 됐다.
+
+    원인은 툴 설명이었다. resolve_process_group 이 생기면서 espec 설명에 "공법이나
+    스텝만 말했다면 먼저 공정을 찾아라" 가 붙었는데, **LLM 은 'LN0PM' 이 공정인지
+    공법인지 값만 봐서는 알 수 없다.** 게다가 "공법을 넣으면 실패한다" 는 경고까지
+    있으니 안전하게 매번 조회부터 했다 — 합리적인 행동이다.
+
+    그래서 판단 규칙을 실행 가능한 것으로 바꿨다: **일단 넣어 보고, 틀리면 그때 찾는다.**
+    이 검사는 그 방향이 뒤집히지 않게 지킨다.
+    """
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    desc = next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "TOOL_DESCRIPTION")
+
+    assert "그대로 prcgroup 에 넣어 바로 호출" in desc, \
+        "먼저 호출하라는 지시가 없다 — LLM 이 조회부터 한다"
+    assert "먼저 부르지 마세요" in desc or "먼저 알아내려고 다른 도구를 먼저 부르지 마세요" in desc \
+        or "미리 알아내려고" in desc, "선행 조회를 말리는 문구가 없다"
+
+
+def test_espec_failure_points_at_the_resolver():
+    """"일단 넣어 보라" 고 시켰으면 틀렸을 때 **다음 수**를 알려줘야 한다.
+    안내가 없으면 LLM 은 막다른 길에서 인자만 바꿔 재시도한다."""
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    func = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef)
+                and n.name == "espec_process_flow_pro_id_service")
+    body = ast.unparse(func)
+
+    assert "라인 정보를 찾을 수 없습니다" in body, "실패 문구가 바뀌었다 — 이 검사를 갱신할 것"
+    # 그 실패 경로에 resolver 안내가 함께 실려야 한다.
+    line_fail = body[body.index("라인 정보를 찾을 수 없습니다"):][:900]
+    assert "resolve_process_group" in line_fail, \
+        "라인 못 찾음 응답이 다음 수(resolve_process_group)를 안 알려준다"
+
+
+def test_resolver_does_not_demand_to_go_first():
+    """양쪽 설명이 서로 먼저 부르라고 하면 LLM 은 매번 두 번 왕복한다."""
+    resolver = REPO_ROOT / "mcp_server" / "tools" / "common" / "procgroup_resolver.py"
+    tree = ast.parse(resolver.read_text(encoding="utf-8"), filename=str(resolver))
+    desc = next(ast.literal_eval(n.value) for n in tree.body
+                if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "id", "") == "TOOL_DESCRIPTION")
+
+    assert "그 도구를 부르기 전에 이 도구를 먼저 부른다" not in desc, \
+        "resolver 가 무조건 선행하라고 시킨다 — espec 설명과 충돌한다"
+    assert "부르지 마세요" in desc, "언제 부르지 말아야 하는지가 없다"
+
+
 def test_failures_are_not_silent():
     """예외를 스스로 잡아 dict 로 돌려주면 **중앙 가드가 못 본다.**
 

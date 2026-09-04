@@ -44,14 +44,15 @@ TOOL_DISPLAY_NAME = "process_flow,pro_id"
 # LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다.
 TOOL_DESCRIPTION = (
     "E-SPEC API 를 통해 제품 (PRCGROUP) 의 공정흐름도를 조회한다. "
-    "line_id 로 라인을 직접 지정하거나, 비워 두면 자동으로 찾는다(시간이 더 걸린다). "
-    "prcgroup 은 공정(process_group_name)이고, process_id 는 공법이다 — 둘은 다른 값이다. "
-    "사용자가 공법이나 스텝만 말했다면 먼저 resolve_process_group 으로 공정을 찾은 뒤, "
-    "그 공정을 prcgroup 에 넣고 **원래 말한 공법은 process_id 에 그대로 넣는다**. "
-    "예: '\"KU\" 공법 공정흐름도' → resolve_process_group(process_ids=['KU']) 로 공정 'LNPU' 를 "
-    "얻었다면 prcgroup='LNPU', process_id=['KU'] 로 호출한다. "
-    "공법을 prcgroup 에 넣으면 '라인 정보를 찾을 수 없습니다' 로 실패하고, "
+    "사용자가 말한 코드를 **그대로 prcgroup 에 넣어 바로 호출한다** — 그게 공정인지 "
+    "공법인지 미리 알아내려고 다른 도구를 먼저 부르지 마세요. 대부분 공정이고, "
+    "아니면 이 도구가 응답으로 알려준다(그때 resolve_process_group 으로 공정을 찾아 "
+    "다시 부르면 된다). 예: 'LN0PM 공정흐름도' → prcgroup='LN0PM' 으로 곧장 호출. "
+    "사용자가 **'공법'이라고 명시**했을 때만 다르다 — 그 값은 process_id 에 넣고, "
+    "prcgroup 에는 resolve_process_group 으로 찾은 공정을 넣는다. "
+    "예: 'KU 공법의 공정흐름도' → prcgroup='LNPU', process_id=['KU']. "
     "process_id 를 비우면 공법 구분 없는 공정단위 표만 나온다. "
+    "line_id 로 라인을 직접 지정하거나, 비워 두면 자동으로 찾는다(시간이 더 걸린다). "
     "수율·불량률 같은 측정 데이터는 여기 없다 — 그건 query_quality_data 를 쓴다."
 )
 
@@ -305,9 +306,21 @@ async def espec_process_flow_pro_id_service(
                   f"(Line: {line_id!r}, Doc: {doc_id!r}, Product: {prcgroup})")
 
             if not line_id:
+                # ⚠️ 여기가 "일단 넣어보고 실패하면 안내" 전략의 **안내 지점**이다.
+                #    툴 설명이 "공정인지 공법인지 미리 알아내려 하지 말고 그대로 넣어라"
+                #    라고 시키므로, 틀렸을 때 다음 수를 여기서 알려줘야 한다.
+                #    이 안내가 없으면 LLM 은 막다른 길에 서서 인자만 바꿔 재시도한다.
                 return {
                     "error": f"제품 {prcgroup} 에 대한 라인 정보를 찾을 수 없습니다.",
                     "prcgroup": prcgroup,
+                    "retry": (
+                        f"'{prcgroup}' 이 공정(process_group_name)이 아니라 **공법(process_id)**"
+                        f"이거나 스텝일 수 있습니다. resolve_process_group 으로 '{prcgroup}' 의 "
+                        f"공정을 찾은 뒤, 그 공정을 prcgroup 에, '{prcgroup}' 은 process_id 에 "
+                        f"넣어 다시 호출하세요. "
+                        f"resolve_process_group 도 못 찾으면 존재하지 않는 코드이니 "
+                        f"사용자에게 확인을 요청하세요 — 같은 값으로 재시도하지 마세요."
+                    ),
                 }
 
         # 공정흐름도 조회
