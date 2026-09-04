@@ -140,6 +140,43 @@ def _shape_proplan_id(process_flow_data, process_data, prcgroup, line_id: str,
     return process_flow_data
 
 
+def _scalar_line_id(found) -> tuple[str, str]:
+    """자동탐색 결과 → (라인 ID, 문서번호). 무엇이 오든 **문자열**로 만든다.
+
+    왜 필요한가 — 실측으로 잡은 사고
+    ───────────────────────────────────────────────────────────────────────────
+    get_espec_line_id 는 `('PIMS', 'KPC07688')` 처럼 (라인, 문서번호) 2-튜플을
+    돌려준다. 그걸 언팩하지 않고 그대로 line_id 에 담아 API 로 보내면, 튜플이 JSON
+    **배열**로 직렬화돼 서버가 이렇게 거절한다:
+
+        Cannot deserialize value of type `java.lang.String` from Array value
+        (through reference chain: DocumentRequestDto["line_id"])
+
+    이 실패가 특히 나빴던 이유는 **원인이 인자 모양처럼 보인다**는 것이다. LLM 은
+    자기가 보낸 line_id 가 잘못됐다고 판단해 null → 빈 문자열 → 생략 → 다른 라인값
+    으로 바꿔가며 몇 번이고 다시 불렀다. 정작 그 값은 우리가 덮어쓴 것이었다.
+
+    두 번째 값(문서번호)이 곧 API 가 말하는 std_doc_no 다 — 라인만 넘기고 이걸
+    버리면 "No necessary information provided std_doc_no" 로 실패한다. 지금 호출부는
+    문서번호를 넘기지 않지만(get_process_flow_data 가 안 받는다) 진단에 필요하므로
+    함께 돌려준다.
+
+    ⚠️ 문자열/튜플 어느 쪽이 와도 받는다 — _espec_utils 는 이 저장소 밖이라 언제
+       계약이 바뀌어도 여기서 터지지 않아야 한다.
+    """
+    doc_id = ""
+    if isinstance(found, (tuple, list)):
+        parts = list(found)
+        line_id = parts[0] if parts else ""
+        doc_id = parts[1] if len(parts) > 1 else ""
+    else:
+        line_id = found
+    # None 은 "못 찾았다" 라 빈 문자열로 만든다. 그 외에는 문자열로 굳힌다 —
+    # 여기서 str() 을 안 하면 다시 배열/객체가 API 로 나갈 수 있다.
+    return ("" if line_id is None else str(line_id),
+            "" if doc_id is None else str(doc_id))
+
+
 def _failure(exc: Exception, *, stage: str, prcgroup: str, line_id, process_id) -> dict:
     """실패를 **읽을 수 있게** 만든다 — 터미널에는 전문, LLM 에게는 종류와 조언.
 
@@ -259,8 +296,13 @@ async def espec_process_flow_pro_id_service(
         # (사용자가 라인을 지정했는데도 무조건 재탐색으로 덮어쓰면, 재탐색이
         #  실패하는 제품에서 지정해도 매번 같은 에러가 난다.)
         if not line_id:
-            line_id = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
-            print(f"\n[1] 공정흐름도 데이터 조회 (Line: {line_id}, Product: {prcgroup})")
+            found = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
+            # ⚠️ 반환값을 그대로 쓰지 말 것 — (라인, 문서번호) 2-튜플이 온다.
+            #    그대로 API 에 보내면 JSON 배열이 돼 서버가 거절하고, 그 실패가
+            #    LLM 에게는 "내가 보낸 인자가 틀렸다" 로 보여 재시도 루프가 된다.
+            line_id, doc_id = _scalar_line_id(found)
+            print(f"\n[1] 공정흐름도 데이터 조회 "
+                  f"(Line: {line_id!r}, Doc: {doc_id!r}, Product: {prcgroup})")
 
             if not line_id:
                 return {

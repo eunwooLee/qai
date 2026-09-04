@@ -230,6 +230,52 @@ def test_mutable_default_is_not_shared():
     assert second.process_id == [], second.process_id
 
 
+def _espec_func(name: str):
+    """_espec_utils 없이 순수 함수 하나만 떼어내 실행한다."""
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    func = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.FunctionDef) and n.name == name)
+    namespace: dict = {}
+    exec("from __future__ import annotations\n" + ast.unparse(func), namespace)
+    return namespace[name]
+
+
+def test_auto_detected_line_id_is_always_a_string():
+    """실측으로 잡은 사고 — get_espec_line_id 는 ('PIMS', 'KPC07688') 2-튜플을 준다.
+
+    언팩하지 않고 그대로 보내면 JSON **배열**로 직렬화돼 서버가 거절한다:
+        Cannot deserialize value of type `java.lang.String` from Array value
+        (through reference chain: DocumentRequestDto["line_id"])
+    그리고 그 실패가 LLM 에게는 "내가 보낸 인자가 틀렸다" 로 보여, 인자 모양을
+    바꿔가며 몇 번이고 다시 부르는 루프가 된다.
+    """
+    scalar = _espec_func("_scalar_line_id")
+    cases = [
+        (("PIMS", "KPC07688"), ("PIMS", "KPC07688")),   # 실제 반환 형태
+        (["PIMS", "KPC07688"], ("PIMS", "KPC07688")),   # 리스트로 바뀌어도
+        ("PIMS", ("PIMS", "")),                          # 단일 문자열로 바뀌어도
+        (None, ("", "")),                                # 못 찾은 경우
+        ((), ("", "")),
+        (("PIMS",), ("PIMS", "")),
+    ]
+    for found, expected in cases:
+        got = scalar(found)
+        assert got == expected, f"{found!r} → {got!r} (기대 {expected!r})"
+        assert isinstance(got[0], str), f"{found!r} → line_id 가 문자열이 아니다: {got[0]!r}"
+
+
+def test_service_does_not_use_the_raw_return():
+    """정규화 함수를 만들어 놓고 안 쓰면 아무 의미가 없다."""
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    func = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef)
+                and n.name == "espec_process_flow_pro_id_service")
+    body = ast.unparse(func)
+    assert "_scalar_line_id(" in body, "자동탐색 결과를 정규화하지 않고 그대로 쓴다"
+    assert "line_id = await asyncio.to_thread(get_espec_line_id" not in body, \
+        "반환값을 line_id 에 직접 대입하고 있다 — 튜플이 그대로 API 로 나간다"
+
+
 def test_failures_are_not_silent():
     """예외를 스스로 잡아 dict 로 돌려주면 **중앙 가드가 못 본다.**
 
