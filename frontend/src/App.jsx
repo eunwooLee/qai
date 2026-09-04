@@ -2285,7 +2285,64 @@ function formatBytes(n) {
   return `${(n / 1024 / 1024).toFixed(2)}MB`;
 }
 
+/** 메일 본문을 크게 본다. 표의 TableModal 과 같은 껍데기(modal-backdrop)를 쓴다.
+ *
+ *  ⚠️ 카드의 iframe 과 **같은 sandbox="" 여야 한다.** 크게 보여주자고 격리를 풀면
+ *     여기가 구멍이 된다 — 확대 보기는 더 안전할 이유가 아니라 화면만 넓은 것이다.
+ */
+function HtmlPreviewModal({ doc, onClose }) {
+  useEffect(() => {
+    // 표 모달과 같은 규칙 — Esc 로 닫힌다. 없으면 배경을 정확히 눌러야만 닫혀서
+    // 전체화면에 갇힌 것처럼 느껴진다.
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (!doc) return null;
+  const bytes = Number(doc?.bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          <div>
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">mail</span>
+              <span>메일 본문 미리보기</span>
+            </div>
+            <h1>{doc?.title || "메일 본문"}</h1>
+          </div>
+          <div className="explorer-actions">
+            <span className={over ? "html-preview-size over" : "html-preview-size"}>
+              {formatBytes(bytes)}
+              {over ? " · 1MB 초과" : ""}
+            </span>
+            <button type="button" className="explorer-btn" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              닫기
+            </button>
+          </div>
+        </header>
+        <iframe
+          className="html-preview-frame is-full"
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={doc?.html || ""}
+          title={doc?.title || "메일 본문 미리보기"}
+        />
+      </div>
+    </div>
+  );
+}
+
 function HtmlPreviewCard({ docs }) {
+  // ⚠️ 훅은 조기 반환보다 **먼저** 부른다. docs 가 없다고 위에서 return 하면
+  //    렌더마다 훅 개수가 달라져 React 가 터진다.
+  const [openIndex, setOpenIndex] = useState(null);
   if (!docs?.length) return null;
   return docs.map((doc, i) => {
     const bytes = Number(doc?.bytes ?? 0);
@@ -2300,6 +2357,13 @@ function HtmlPreviewCard({ docs }) {
             {formatBytes(bytes)}
             {over ? " · 1MB 초과" : ""}
           </span>
+          <button
+            type="button"
+            className="secondary-button html-preview-expand"
+            onClick={() => setOpenIndex(i)}
+          >
+            Fullscreen
+          </button>
         </div>
         <iframe
           className="html-preview-frame"
@@ -2308,6 +2372,9 @@ function HtmlPreviewCard({ docs }) {
           srcDoc={doc?.html || ""}
           title={doc?.title || "메일 본문 미리보기"}
         />
+        {openIndex === i ? (
+          <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
+        ) : null}
       </section>
     );
   });

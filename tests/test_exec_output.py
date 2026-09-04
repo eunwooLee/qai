@@ -971,14 +971,38 @@ def test_frontend_renders_html_in_a_locked_iframe():
     # 이름만 찾으면 배선을 지워도 정의가 남아 통과한다.
     assert "<HtmlPreviewCard" in body, "카드가 렌더 트리에 배선되지 않았다"
 
-    frame = re.search(r"<iframe\b[^>]*/>", body, re.S)
-    assert frame, "미리보기가 iframe 이 아니다 — 우리 페이지에 직접 심으면 안 된다"
-    attrs = frame.group(0)
-    assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
-    # 이 둘을 함께 주면 프레임이 자기 sandbox 속성을 지울 수 있어 격리가 무너진다.
-    assert "allow-same-origin" not in attrs, f"allow-same-origin 이 있다: {attrs}"
-    assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
-    assert "srcDoc" in attrs, f"srcDoc 이 아니다: {attrs}"
+    # ⚠️ **모든** iframe 을 본다. 예전엔 re.search 로 첫 개만 봤는데, 전체화면
+    #    미리보기가 붙으면서 두 개가 됐다 — 그때 뒤엣것이 검사 밖에 있었다.
+    #    "크게 보여주자" 며 격리를 푸는 것이 정확히 이 기능의 위험한 실수다.
+    frames = re.findall(r"<iframe\b[^>]*/>", body, re.S)
+    assert frames, "미리보기가 iframe 이 아니다 — 우리 페이지에 직접 심으면 안 된다"
+    for attrs in frames:
+        assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
+        # 이 둘을 함께 주면 프레임이 자기 sandbox 속성을 지울 수 있어 격리가 무너진다.
+        assert "allow-same-origin" not in attrs, f"allow-same-origin 이 있다: {attrs}"
+        assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
+        assert "srcDoc" in attrs, f"srcDoc 이 아니다: {attrs}"
+
+
+def test_html_preview_can_be_opened_fullscreen():
+    """카드 안 260px 로는 메일 본문을 다 못 본다 — 표 카드와 같은 전체화면을 준다."""
+    source = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    body = "\n".join(line for line in source.splitlines()
+                     if not line.strip().startswith(("*", "//", "/*")))
+
+    assert "function HtmlPreviewModal" in body, "전체화면 모달이 없다"
+    assert "<HtmlPreviewModal" in body, "모달이 카드에 배선되지 않았다"
+
+    # ⚠️ 검사를 **그 함수 안으로** 좁힌다. 파일 전체에서 "Escape" 를 찾으면 다른
+    #    모달들의 핸들러에 걸려 이 모달이 어떻든 통과한다(변이 시험에서 실제로 그랬다).
+    start = body.index("function HtmlPreviewModal")
+    modal = body[start:body.index("function HtmlPreviewCard", start)]
+
+    # 표 모달과 같은 껍데기를 써야 화면이 따로 놀지 않는다.
+    assert "modal-backdrop" in modal, "표 모달과 다른 껍데기를 쓴다"
+    # 배경을 정확히 눌러야만 닫히면 전체화면에 갇힌 것처럼 느껴진다.
+    assert '"Escape"' in modal, "Esc 로 닫히지 않는다"
+    assert "onClose()" in modal, "닫는 길이 없다"
 
     # 아티팩트 판정에 html 이 없으면 HTML 만 있는 결과는 카드가 통째로 안 뜬다.
     assert "a.html?.length" in body, "hasArtifactContent 가 html 을 안 본다"

@@ -1605,6 +1605,21 @@ tbody tr:last-child td {
   background: #ffffff;
 }
 
+/* 전체화면 — 카드 안에서는 260px 로 잘리지만 여기서는 남는 높이를 다 쓴다.
+   explorer-modal 이 flex column 이라 flex:1 로 늘어난다. */
+.html-preview-frame.is-full {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+}
+
+.html-preview-expand {
+  flex: none;
+  margin-left: 10px;
+}
+
 .insight-row {
   display: flex;
   align-items: flex-start;
