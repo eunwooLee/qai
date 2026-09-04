@@ -13,9 +13,9 @@ reference_id 선검사 → 진행표시 중계 → 결과 저장(result_id) → 
 from __future__ import annotations
 import asyncio
 import json
-from typing import Annotated, Optional
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from ... import _cancel
 from ..._shared import post_stage
@@ -140,6 +140,22 @@ def _shape_proplan_id(process_flow_data, process_data, prcgroup, line_id: str,
 
 
 class ProcessFlowArgs(BaseModel):
+    """⚠️ 선택 인자에 Optional 을 쓰지 않는다 — LLM 이 보는 스키마가 달라진다.
+
+    `Optional[str]` 은 JSON Schema 에서 `anyOf: [string, null]` 이 된다. 그러면 LLM 이
+    "비우려면 null 을 넣어야 하나" 를 고민하기 시작하고, 실제로 운영에서 line_id=null
+    을 넣었다가 실패하자 **null 직렬화 문제라고 스스로 오진하며** 같은 호출을 형태만
+    바꿔 반복했다(빈 문자열 → 생략 → 다른 라인값 …). 타입이 그냥 string 이면 그런
+    고민 자체가 생기지 않는다.
+
+    `default_factory` 도 쓰지 않는다 — 스키마에 `default` 키가 아예 안 실려서
+    ("default": [] 이 사라진다) LLM 이 "생략해도 되는 값" 임을 알 수 없다.
+    가변 기본값이지만 pydantic 이 인스턴스마다 복사하므로 공유 사고는 안 난다.
+
+    그래도 null 이 들어오면 받아준다(아래 validator) — 스키마에 광고하지 않을 뿐,
+    옛 대화 기록이나 다른 클라이언트가 보낼 수 있다. 여기서 튕기면 그 호출만 죽는다.
+    """
+
     # ⚠️ prcgroup 은 항상 있어야 하는 필수값이다 — Field(None, ...) 로 두면
     # str 타입인데 None 기본값을 허용해 생략 가능해진다. required 로 되돌린다.
     prcgroup: str = Field(
@@ -149,20 +165,34 @@ class ProcessFlowArgs(BaseModel):
             "아니다 — 공법·스텝만 안다면 resolve_process_group 으로 먼저 공정을 찾아 그 값을 넣는다."
         ),
     )
-    # ⚠️ 여기 끝에 쉼표를 찍지 말 것. `= Field(...),` 로 쓰면 기본값이 FieldInfo 가
-    #    아니라 **1-튜플** `(FieldInfo,)` 이 되고, pydantic 은 그걸 그냥 평범한
-    #    기본값으로 받아들인다(클래스 정의는 통과한다 — 그래서 안 들킨다).
-    #    그러면 line_id 를 생략했을 때 None 이 아니라 비어 있지 않은 튜플이 들어와서
-    #    아래 `if not line_id:` 가 False 가 되고 **라인 자동탐색이 통째로 건너뛰어진다.**
-    line_id: Optional[str] = Field(
-        None, description="라인 ID. None 이면 자동으로 라인 탐색(시간 소요)."
+    # ⚠️ 끝에 쉼표를 찍지 말 것. `= Field(...),` 로 쓰면 기본값이 FieldInfo 가 아니라
+    #    **1-튜플** `(FieldInfo,)` 이 되고, pydantic 은 그걸 평범한 기본값으로 받아들인다
+    #    (클래스 정의는 통과한다 — 그래서 안 들킨다). 그러면 생략했을 때 빈 값이 아니라
+    #    비어 있지 않은 튜플이 들어와 `if not line_id:` 가 False 로 뒤집힌다.
+    line_id: str = Field(
+        "", description="라인 ID(예: PIMS). **비우면(생략하거나 빈 문자열) 자동 탐색**한다.",
     )
-    # 가변 기본값은 default_factory 로 준다 — Field([]) 도 pydantic 이 복사해 주긴
-    # 하지만, 의도가 드러나고 다른 모델과 규칙이 같아진다.
-    process_id: Optional[list[str]] = Field(
-        default_factory=list,
-        description="PROCESS_ID(공법) 목록. 비우면 공정단위 결과만 제공한다.",
+    process_id: list[str] = Field(
+        [],
+        description=(
+            "PROCESS_ID(공법) 목록. 예: [\"KU\", \"KJ\"]. "
+            "비우면(생략) 공법 구분 없는 공정단위 표만 제공한다."
+        ),
     )
+
+    @field_validator("line_id", mode="before")
+    @classmethod
+    def _blank_when_absent(cls, value):
+        return "" if value is None else value
+
+    @field_validator("process_id", mode="before")
+    @classmethod
+    def _listify(cls, value):
+        if value is None:
+            return []
+        # 공법 하나를 문자열로 보내는 실수가 흔하다. 튕기지 말고 감싼다 —
+        # 문자열을 그대로 두면 list[str] 검증에서 글자 단위로 쪼개진다.
+        return [value] if isinstance(value, str) else value
 
 
 async def espec_process_flow_pro_id_service(
@@ -177,7 +207,8 @@ async def espec_process_flow_pro_id_service(
     """
     line_id = args.line_id
     prcgroup = args.prcgroup
-    # None 이 올 수도 있다(Optional). 아래에서 len()·join() 을 쓰므로 리스트로 굳힌다.
+    # validator 가 이미 리스트로 굳혔지만, 원소 타입까지는 보장 못 한다
+    # (숫자 공법이 오면 join 이 죽는다).
     process_id = [str(p) for p in (args.process_id or [])]
 
     # ── 공정단위 공정흐름도 ──────────────────────────────────────────────────

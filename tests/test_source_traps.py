@@ -162,6 +162,74 @@ def test_tool_description_mentions_every_argument():
         f"  설명: {desc[:120]}...")
 
 
+def _espec_args_model():
+    """_espec_utils 없이 ProcessFlowArgs 만 떼어내 실행한다(그 모듈은 사내용이라 없다)."""
+    tree = ast.parse(ESPEC.read_text(encoding="utf-8"), filename=str(ESPEC))
+    cls = next(n for n in ast.walk(tree)
+               if isinstance(n, ast.ClassDef) and n.name == "ProcessFlowArgs")
+    namespace: dict = {}
+    exec("from __future__ import annotations\n"
+         "from pydantic import BaseModel, Field, field_validator\n"
+         + ast.unparse(cls), namespace)
+    return namespace["ProcessFlowArgs"]
+
+
+def test_optional_args_do_not_advertise_null():
+    """LLM 이 보는 스키마에 null 이 있으면 null 을 넣어 보기 시작한다.
+
+    운영에서 실제로 그랬다: line_id 가 `anyOf: [string, null]` 이라 LLM 이 null 을
+    넣었고, 실패하자 **"null 직렬화 문제" 라고 스스로 오진하며** 같은 호출을 형태만
+    바꿔 반복했다(빈 문자열 → 생략 → 다른 라인값 …). 타입이 그냥 string 이면 그
+    고민 자체가 없다.
+
+    `default` 도 반드시 실려야 한다 — default_factory 를 쓰면 스키마에서 사라져
+    LLM 이 "생략해도 되는 값" 임을 알 수 없다.
+    """
+    schema = _espec_args_model().model_json_schema()
+    required = set(schema.get("required") or [])
+
+    for name, spec in schema["properties"].items():
+        if name in required:
+            continue
+        assert "anyOf" not in spec, (
+            f"{name} 스키마에 anyOf 가 있다(대개 Optional[...] 탓) — "
+            f"LLM 이 null 을 넣어 본다: {spec}")
+        assert "default" in spec, (
+            f"{name} 에 default 가 없다(대개 default_factory 탓) — "
+            f"LLM 이 생략 가능한지 모른다: {spec}")
+
+
+def test_optional_args_still_accept_null():
+    """스키마에 광고하지 않을 뿐, 실제로 오면 받아야 한다 — 옛 대화 기록이나 다른
+    클라이언트가 null 을 보낸다. 여기서 튕기면 그 호출만 통째로 죽는다."""
+    model = _espec_args_model()
+    cases = [
+        ({"prcgroup": "LNPU"}, "", []),
+        ({"prcgroup": "LNPU", "line_id": None}, "", []),
+        ({"prcgroup": "LNPU", "line_id": ""}, "", []),
+        ({"prcgroup": "LNPU", "process_id": None}, "", []),
+        # 공법 하나를 문자열로 보내는 실수 — 그대로 두면 글자 단위로 쪼개진다.
+        ({"prcgroup": "LNPU", "process_id": "KU"}, "", ["KU"]),
+        ({"prcgroup": "LNPU", "line_id": "PIMS", "process_id": ["KJ", "KU"]},
+         "PIMS", ["KJ", "KU"]),
+    ]
+    for payload, line_id, process_id in cases:
+        got = model(**payload)
+        assert got.line_id == line_id, f"{payload} → line_id={got.line_id!r}"
+        assert got.process_id == process_id, f"{payload} → process_id={got.process_id!r}"
+        # 빈 값이 "자동 탐색" 으로 읽혀야 한다(서비스 함수의 `if not line_id:`).
+        assert bool(got.line_id) == bool(line_id)
+
+
+def test_mutable_default_is_not_shared():
+    """Field([]) 는 가변 기본값이지만 pydantic 이 인스턴스마다 복사한다 —
+    그 전제가 깨지면 한 호출의 공법이 다음 호출로 샌다."""
+    model = _espec_args_model()
+    first, second = model(prcgroup="A"), model(prcgroup="B")
+    first.process_id.append("오염")
+    assert second.process_id == [], second.process_id
+
+
 def main() -> int:
     print(f"  파이썬: {sys.version.split()[0]}")
     print(f"  대상:   {len(_repo_sources())}개 파일")
