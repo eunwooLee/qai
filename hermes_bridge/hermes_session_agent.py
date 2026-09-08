@@ -84,6 +84,9 @@ _TOOL_STAGE = {
     "quality_metro_spc_integrated_setting": ("tune",         "SPC 설정 조회 중"),
     "quality_anomaly_detect_iqr":           ("troubleshoot", "이상치 탐지 중(IQR)"),
     "quality_anomaly_detect_zscore":        ("troubleshoot", "이상치 탐지 중(Z-score)"),
+    # 라벨이 "발송 중" 이면 안 된다 — 이 툴은 보내지 않는다. 확인 카드를 띄울 뿐이고
+    # 실제 발송은 사용자가 [보내기] 를 누른 뒤 app_server 가 한다.
+    "qai_prepare_mail":             ("outgoing_mail",        "메일 준비 중"),
     # 아직 등록된 툴이 없는 이름들 — quality/__init__ 의 _PENDING 도메인이
     # 들어오면 살아난다. 등록명을 확인할 방법이 없어 그대로 둔다.
     "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),

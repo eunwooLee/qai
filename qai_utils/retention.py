@@ -83,9 +83,19 @@ def _repo_root() -> Path:
 
 
 def targets() -> list[Path]:
-    """쓸어낼 폴더 — **순서가 계약이다.** 메타(qai_reference)가 결과보다 먼저다."""
+    """쓸어낼 폴더 — **순서가 계약이다.** 메타(qai_reference)가 결과보다 먼저다.
+
+    메일 폴더도 여기 든다. qai_mailbody 는 사용자가 쓴 **메일 본문 원문**이고
+    qai_mailpending 은 수신자 주소가 든 발송 대기 건이라, 조회 결과와 같은 이유로
+    무한히 쌓이면 안 된다. 대기 건에는 따로 TTL(기본 24시간)이 있어 그 뒤로는
+    눌러도 발송되지 않지만, TTL 은 **발송을 막을 뿐 파일을 지우지 않는다** —
+    지우는 것은 여기다.
+    """
     root = _repo_root()
-    return [root / "qai_reference", root / "qai_result"]
+    # 메타 → 데이터 순. qai_mailpending 은 body_id 와 result_id 를 **가리키는** 쪽이라
+    # 가리켜지는 qai_mailbody·qai_result 보다 먼저 지운다(qai_reference 와 같은 이유).
+    return [root / "qai_reference", root / "qai_mailpending",
+            root / "qai_result", root / "qai_mailbody"]
 
 
 def _expired_files(root: Path, cutoff: float) -> list[Path]:

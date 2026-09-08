@@ -1,0 +1,411 @@
+"""Samsung Knox Mail API 클라이언트
+- 일반 메일 발신 (내부/외부 수신인)
+- 첨부 파일 지원 (multipart/form-data)
+- 예약 발신 지원
+- 발신함 저장
+
+API: POST /mail/api/v2.0/mails/send?userId={knoxId}
+인증: Authorization(Bearer) + System-ID Header
+
+DSDN 참고:
+  - https://dsdn.samsungds.net/question/1632675151487176704
+  - https://dsdn.samsungds.net/question/1643082363028115456
+  - https://dsdn.samsungds.net/question/1647452947153424384
+
+환경변수:
+  KNOX_MAIL_API_URL    — API base URL (기본: https://openapi.samsung.net)
+  KNOX_SYSTEM_ID       — 연계 시스템 아이디 (Header System-ID, 필수)
+  KNOX_AUTH_TOKEN      — 인증 토큰 (Header Authorization: Bearer ..., 필수)
+  KNOX_USER_ID         — 발신자 Knox 아이디 (Query userId, 필수)
+  KNOX_SENDER_EMAIL    — 발신자 이메일 (기본: {userId}@samsung.com)
+  KNOX_MAIL_VERIFY     — SSL verify (기본: false, 직접 연결 환경에서 true 설정)
+  HTTP_PROXY           — HTTP 프록시 (선택)
+  HTTPS_PROXY          — HTTPS 프록시 (선택, Samsung 프록시 환경에서 필요)
+  KNOX_MAIL_TIMEOUT    — 기본 HTTP 타임아웃 초 (기본: 60)
+  KNOX_MAIL_MAX_RETRIES — 연결 실패 시 최대 재시도 횟수 (기본: 3)
+"""
+import os
+import json
+import mimetypes
+import requests
+import time
+import ssl
+from typing import Optional, Union, List
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# ── 설정 ──
+API_URL = os.environ.get("KNOX_MAIL_API_URL", "https://openapi.samsung.net").strip()
+SYSTEM_ID = os.environ.get("KNOX_SYSTEM_ID", "").strip()
+AUTH_TOKEN = os.environ.get("KNOX_AUTH_TOKEN", "").strip()
+DEFAULT_USER_ID = os.environ.get("KNOX_USER_ID", "").strip()
+DEFAULT_SENDER_EMAIL = os.environ.get("KNOX_SENDER_EMAIL", "").strip()
+SSL_VERIFY = os.environ.get("KNOX_MAIL_VERIFY", "false").strip().lower() == "true"
+DEFAULT_TIMEOUT = int(os.environ.get("KNOX_MAIL_TIMEOUT", "60").strip())
+MAX_RETRIES = int(os.environ.get("KNOX_MAIL_MAX_RETRIES", "3").strip())
+
+# ── 프록시 설정 ──
+# 환경변수 HTTP_PROXY/HTTPS_PROXY 를 읽어서 requests 에 전달
+# Samsung 내부망 프록시(12.26.204.100:8080) 등에서 필요
+_PROXIES = {}
+_http_proxy = os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")
+_https_proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+if _http_proxy:
+    _PROXIES["http"] = _http_proxy
+if _https_proxy:
+    _PROXIES["https"] = _https_proxy
+
+# API 경로
+MAIL_SEND_PATH = "/mail/api/v2.0/mails/send"
+
+# 허용값
+DOC_SECU_TYPES = ("PERSONAL", "OFFICIAL")
+CONTENT_TYPES = ("TEXT", "MIME", "HTML")
+RECIPIENT_TYPES = ("TO", "CC", "BCC")
+
+
+def _headers() -> dict:
+    """API 호출용 헤더 구성.
+
+    DSDN 예시 기준:
+        Content-Type: application/json
+        Authorization: Bearer {token}
+        System-ID: {system_id}
+        Accept: application/json
+    """
+    if not SYSTEM_ID:
+        raise ValueError("KNOX_SYSTEM_ID 환경변수가 설정되지 않았습니다.")
+    if not AUTH_TOKEN:
+        raise ValueError("KNOX_AUTH_TOKEN 환경변수가 설정되지 않았습니다.")
+
+    # Bearer 접두어가 없으면 붙여줌
+    token = AUTH_TOKEN
+    if not token.startswith("Bearer "):
+        token = f"Bearer {token}"
+
+    return {
+        "Content-Type": "application/json",
+        "Authorization": token,
+        "System-ID": SYSTEM_ID,
+        "Accept": "application/json",
+    }
+
+
+def _build_recipients(
+    to_emails: Union[str, List[str]],
+    cc_emails: Optional[Union[str, List[str]]] = None,
+    bcc_emails: Optional[Union[str, List[str]]] = None,
+) -> list:
+    """이메일 주소 리스트 → recipients 객체 리스트 변환."""
+    def _normalize(emails) -> list:
+        if emails is None:
+            return []
+        if isinstance(emails, str):
+            return [emails]
+        return list(emails)
+
+    recipients = []
+    for email in _normalize(to_emails):
+        recipients.append({"emailAddress": email, "recipientType": "TO"})
+    for email in _normalize(cc_emails):
+        recipients.append({"emailAddress": email, "recipientType": "CC"})
+    for email in _normalize(bcc_emails):
+        recipients.append({"emailAddress": email, "recipientType": "BCC"})
+    return recipients
+
+
+def send_mail(
+    subject: str,
+    contents: str,
+    recipients: list,
+    *,
+    user_id: str = "",
+    doc_secu_type: str = "PERSONAL",
+    content_type: str = "TEXT",
+    sender_email: str = "",
+    attachments: Optional[list] = None,
+    reserved_time: Optional[str] = None,
+    timeout: int = 0,
+) -> dict:
+    """일반 메일 발신.
+
+    Args:
+        subject:           메일 제목 (최대 300 bytes)
+        contents:          메일 본문 (최대 1MB)
+        recipients:        수신인 리스트 — [{"emailAddress": "...", "recipientType": "TO|CC|BCC"}, ...] (최대 100명)
+        user_id:           Knox 아이디 (Query userId). 미지정 시 KNOX_USER_ID 환경변수 사용.
+        doc_secu_type:     문서 타입 — "PERSONAL"(개인) | "OFFICIAL"(공문)
+        content_type:      컨텐츠 타입 — "TEXT" | "MIME" | "HTML"
+        sender_email:      발신인 이메일. 미지정 시 KNOX_SENDER_EMAIL 또는 {userId}@samsung.com 사용.
+        attachments:       첨부 파일 경로 리스트 — ["/path/to/file.pdf", ...]
+        reserved_time:     예약 발신 — "yyyy-MM-dd HH:mm" (10분 단위)
+        timeout:           HTTP 타임아웃 (초). 0이면 DEFAULT_TIMEOUT 사용.
+
+    Returns:
+        {"result": "success", "mailId": "..."} 또는 에러 시 {{"result": "error", ...}
+
+    Raises:
+        ValueError: 필수값 누락 또는 값 검증 실패
+        requests.HTTPError: HTTP 오류
+    """
+    # ── 필수값 검증 ──
+    uid = (user_id or DEFAULT_USER_ID).strip()
+    if not uid:
+        raise ValueError("userId 가 필요합니다 (user_id 인자 또는 KNOX_USER_ID 환경변수).")
+
+    if not subject:
+        raise ValueError("subject(메일 제목)는 필수입니다.")
+    if len(subject.encode("utf-8")) > 300:
+        raise ValueError("메일 제목이 300 bytes를 초과했습니다.")
+
+    if doc_secu_type not in DOC_SECU_TYPES:
+        raise ValueError(f"doc_secu_type 은 {DOC_SECU_TYPES} 중 하나여야 합니다.")
+
+    if content_type not in CONTENT_TYPES:
+        raise ValueError(f"content_type 은 {CONTENT_TYPES} 중 하나여야 합니다.")
+
+    if not recipients:
+        raise ValueError("recipients(수신인)는 최소 1명 이상 필요합니다.")
+    if len(recipients) > 100:
+        raise ValueError("수신인은 최대 100명까지 가능합니다.")
+
+    for r in recipients:
+        if r.get("recipientType", "TO") not in RECIPIENT_TYPES:
+            raise ValueError(f"recipientType 은 {RECIPIENT_TYPES} 중 하나여야 합니다.")
+
+    sender_addr = (sender_email or DEFAULT_SENDER_EMAIL or f"{uid}@samsung.com").strip()
+
+    timeout = timeout or DEFAULT_TIMEOUT
+
+    # ── mail JSON 구성 (DSDN 예시 기준) ──
+    mail_body = {
+        "subject": subject,
+        "contents": contents,
+        "contentType": content_type,
+        "docSecuType": doc_secu_type,
+        "sender": {"emailAddress": sender_addr},
+        "recipients": recipients,
+    }
+    if reserved_time:
+        mail_body["reservedTime"] = reserved_time
+
+    url = f"{API_URL}{MAIL_SEND_PATH}?userId={uid}"
+
+    # ── 첨부 파일이 없는 경우: 단순 JSON POST (DSDN 표준 방식) ──
+    if not attachments:
+        return _post_json(url, mail_body, timeout)
+
+    # ── 첨부 파일이 있는 경우: multipart/form-data ──
+    files: list = [("mail", (None, json.dumps(mail_body, ensure_ascii=False), "application/json"))]
+    for att_path in attachments:
+        att_path = os.path.abspath(att_path)
+        if not os.path.exists(att_path):
+            raise FileNotFoundError(f"첨부 파일 없음: {att_path}")
+        file_name = os.path.basename(att_path)
+        mime = mimetypes.guess_type(att_path)[0] or "application/octet-stream"
+        with open(att_path, "rb") as f:
+            file_content = f.read()
+        files.append(("attachments", (file_name, file_content, mime)))
+
+    # multipart 전송 시에는 Content-Type을 requests가 자동 설정하도록 헤더에서 제외
+    multipart_headers = {k: v for k, v in _headers().items() if k != "Content-Type"}
+    return _post_files(url, multipart_headers, files, timeout)
+
+
+def _post_json(url: str, body: dict, timeout: int) -> dict:
+    """단순 JSON POST 전송 (재시도 포함). DSDN 표준 방식."""
+    headers = _headers()
+    last_error: Optional[Exception] = None
+    r = None
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            r = requests.post(
+                url,
+                headers=headers,
+                data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                timeout=timeout,
+                verify=SSL_VERIFY,
+                proxies=_PROXIES,
+            )
+            break
+        except requests.exceptions.SSLError as e:
+            raise RuntimeError(
+                f"SSL 오류 — 프록시/SSL 인터셉션 환경일 수 있습니다. "
+                f"KNOX_MAIL_VERIFY=false 로 시도. 상세: {e}"
+            )
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as e:
+            last_error = e
+            if attempt < MAX_RETRIES:
+                backoff = 2 ** (attempt - 1)
+                time.sleep(backoff)
+            continue
+    else:
+        raise ConnectionError(
+            f"연결 실패 (최대 {MAX_RETRIES}회 재시도 후). 마지막 오류: {last_error}"
+        )
+
+    return _parse_response(r)
+
+
+def _post_files(url: str, headers: dict, files: list, timeout: int) -> dict:
+    """multipart/form-data POST 전송 (재시도 포함). 첨부 파일 있을 때 사용."""
+    last_error: Optional[Exception] = None
+    r = None
+
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            r = requests.post(
+                url,
+                headers=headers,
+                files=files,
+                timeout=timeout,
+                verify=SSL_VERIFY,
+                proxies=_PROXIES,
+            )
+            break
+        except requests.exceptions.SSLError as e:
+            raise RuntimeError(
+                f"SSL 오류 — 프록시/SSL 인터셉션 환경일 수 있습니다. "
+                f"KNOX_MAIL_VERIFY=false 로 시도. 상세: {e}"
+            )
+        except (
+            requests.exceptions.ConnectionError,
+            requests.exceptions.Timeout,
+        ) as e:
+            last_error = e
+            if attempt < MAX_RETRIES:
+                backoff = 2 ** (attempt - 1)
+                time.sleep(backoff)
+            continue
+    else:
+        raise ConnectionError(
+            f"연결 실패 (최대 {MAX_RETRIES}회 재시도 후). 마지막 오류: {last_error}"
+        )
+
+    return _parse_response(r)
+
+
+def _parse_response(r: requests.Response) -> dict:
+    """API 응답 파싱."""
+    if r.status_code == 200:
+        try:
+            data = r.json()
+            return {
+                "result": data.get("result", "success"),
+                "mailId": data.get("mailId", ""),
+                "raw": data,
+            }
+        except (ValueError, KeyError):
+            return {"result": "success", "raw": r.text}
+    else:
+        error_info = {"result": "error", "status_code": r.status_code}
+        try:
+            err_json = r.json()
+            error_info["error_code"] = err_json.get("errorCode", "")
+            error_info["error_message"] = err_json.get("errorMessage", "")
+            error_info["raw"] = err_json
+        except (ValueError, KeyError):
+            error_info["error_message"] = r.text
+        return error_info
+
+
+def send_simple_mail(
+    subject: str,
+    contents: str,
+    to_emails: Union[str, List[str]],
+    *,
+    cc_emails: Optional[Union[str, List[str]]] = None,
+    bcc_emails: Optional[Union[str, List[str]]] = None,
+    **kwargs,
+) -> dict:
+    """간편 발신 — 이메일 주소 리스트만으로 수신/참조/비밀참조 구성.
+
+    Args:
+        subject:    메일 제목
+        contents:   메일 본문
+        to_emails:  수신인 이메일 (단일 문자열 또는 리스트)
+        cc_emails:  참조 이메일 (선택)
+        bcc_emails: 비밀참조 이메일 (선택)
+        **kwargs:   send_mail() 의 추가 파라미터 (user_id, attachments, reserved_time 등)
+
+    Returns:
+        send_mail() 과 동일
+    """
+    recipients = _build_recipients(to_emails, cc_emails, bcc_emails)
+    return send_mail(subject, contents, recipients, **kwargs)
+
+
+# ── CLI (테스트용) ──
+if __name__ == "__main__":
+    import sys
+
+    # Windows 콘솔 UTF-8 설정
+    if sys.platform == "win32":
+        try:
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stderr.reconfigure(encoding="utf-8")
+        except Exception:
+            pass
+
+    # .env 파일 수동 로드 (python-dotenv 없이)
+    env_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "config",
+        ".env",
+    )
+    if os.path.exists(env_path):
+        with open(env_path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, _, val = line.partition("=")
+                    key = key.strip()
+                    val = val.strip()
+                    # 따옴표 제거
+                    if val and val[0] in ('"', "'") and val[-1] == val[0]:
+                        val = val[1:-1]
+                    os.environ.setdefault(key, val)
+        # 환경변수 재로드
+        globals().update({
+            "API_URL": os.environ.get("KNOX_MAIL_API_URL", API_URL).strip(),
+            "SYSTEM_ID": os.environ.get("KNOX_SYSTEM_ID", SYSTEM_ID).strip(),
+            "AUTH_TOKEN": os.environ.get("KNOX_AUTH_TOKEN", AUTH_TOKEN).strip(),
+            "DEFAULT_USER_ID": os.environ.get("KNOX_USER_ID", DEFAULT_USER_ID).strip(),
+            "DEFAULT_SENDER_EMAIL": os.environ.get("KNOX_SENDER_EMAIL", DEFAULT_SENDER_EMAIL).strip(),
+            "SSL_VERIFY": os.environ.get("KNOX_MAIL_VERIFY", "false").strip().lower() == "true",
+        })
+
+    # 인자 파싱
+    import argparse
+    parser = argparse.ArgumentParser(description="Knox Mail API 테스트")
+    parser.add_argument("--to", default="eunwooo.lee@samsung.com", help="수신자 이메일")
+    parser.add_argument("--subject", default="[TEST] Knox Mail API 테스트", help="메일 제목")
+    parser.add_argument("--body", default="Knox Mail API를 통한 테스트 메일입니다.", help="메일 본문")
+    parser.add_argument("--html", action="store_true", help="HTML 형식으로 발송")
+    args = parser.parse_args()
+
+    content_type = "HTML" if args.html else "TEXT"
+
+    print(f"[Knox Mail] API URL: {API_URL}")
+    print(f"[Knox Mail] System-ID: {SYSTEM_ID}")
+    print(f"[Knox Mail] User-ID: {DEFAULT_USER_ID}")
+    print(f"[Knox Mail] Sender: {DEFAULT_SENDER_EMAIL or DEFAULT_USER_ID + '@samsung.com'}")
+    print(f"[Knox Mail] Auth Token: {'설정됨' if AUTH_TOKEN else '미설정'}")
+    print(f"[Knox Mail] SSL Verify: {SSL_VERIFY}")
+    print(f"[Knox Mail] Proxy: {_PROXIES or '없음'}")
+    print(f"[Knox Mail] 수신자: {args.to}")
+    print(f"[Knox Mail] 제목: {args.subject}")
+    print()
+
+    result = send_simple_mail(
+        subject=args.subject,
+        contents=args.body,
+        to_emails=args.to,
+        content_type=content_type,
+    )
+    print(f"[결과] {json.dumps(result, ensure_ascii=False, indent=2)}")

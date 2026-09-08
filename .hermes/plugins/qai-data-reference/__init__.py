@@ -741,6 +741,24 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         if not thread_id:
             thread_id = str(context.get("reference_id") or "").split("+")[0]
 
+        # ── 본문 HTML 에 손잡이(body_id)를 붙인다 ──────────────────────────
+        # 표는 result_id 로 되찾을 수 있는데 본문 HTML 은 카드에만 실려 있어서,
+        # 발송 툴이 "그 본문" 을 집을 방법이 없었다. 표와 같은 방식으로 파일에
+        # 남기고 id 를 준다 — LLM 은 id 만 들고 다니면 되므로 1MB 짜리 본문이
+        # 컨텍스트를 두 번 지나가지 않는다.
+        #
+        # ⚠️ 저장에 실패해도 미리보기는 그대로 띄운다. 손잡이가 없으면 발송을 못 할
+        #    뿐이고, 여기서 막으면 보이던 카드까지 사라진다.
+        for doc in docs:
+            try:
+                from qai_utils.mail_store import save_body
+                saved = save_body(doc.get("html") or "",
+                                  title=str(doc.get("title") or ""))
+                doc["body_id"] = saved["body_id"]
+            except Exception as e:                               # noqa: BLE001
+                record.setdefault("body_save_errors", []).append(
+                    f"{doc.get('title')}: {type(e).__name__}: {e}"[:200])
+
         titles = [str(t.get("title")) for t in tabs] + [str(d.get("title")) for d in docs]
         summary = "코드 실행 결과: " + ", ".join(titles[:5])
         artifact: dict[str, Any] = {"summary": summary}
@@ -791,9 +809,15 @@ def _collect_execute_code_output(result: str, task_id: str | None,
                 # LLM 이 스스로 줄여 다시 만들 수 있어야 한다.
                 over = (f" ⚠️ 제한({MAIL_BODY_LIMIT:,}바이트) 초과 — 더 줄이세요"
                         if size >= MAIL_BODY_LIMIT else "")
-                lines.append(f"- {doc.get('title')} ({size:,}바이트){over}")
+                # body_id 를 같이 준다 — 이 본문으로 메일을 보내려면 qai_prepare_mail
+                # 에 이 id 를 넘긴다. 본문을 다시 적어 보낼 필요가 없다.
+                handle = f" body_id={doc['body_id']}" if doc.get("body_id") else ""
+                lines.append(f"- {doc.get('title')} ({size:,}바이트){over}{handle}")
             lines.append("사용자가 화면에서 렌더된 모습을 확인합니다. "
                          "답변에 HTML 소스를 다시 붙이지 마세요.")
+            if any(d.get("body_id") for d in docs):
+                lines.append("이 본문으로 메일을 보내려면 qai_prepare_mail 에 위 body_id 를 "
+                             "넘기세요. 본문 HTML 을 인자로 다시 적지 마세요.")
         for item in skipped[:10]:
             lines.append(f"(무시) {item}")
         lines.append("[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")

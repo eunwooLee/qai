@@ -323,10 +323,26 @@ def test_app_server_starts_the_sweeper():
 
 
 def test_targets_point_at_the_real_directories():
+    # 순서가 계약이다 — **가리키는 쪽(메타)이 가리켜지는 쪽(데이터)보다 먼저.**
+    # 반대로 두면 데이터가 먼저 사라져서, 남은 메타가 없는 파일을 가리키는 구간이
+    # 생긴다. qai_mailpending 은 body_id·result_id 를 들고 있으므로 메타 쪽이다.
     names = [t.name for t in retention.targets()]
-    assert names == ["qai_reference", "qai_result"], names
+    assert names == ["qai_reference", "qai_mailpending",
+                     "qai_result", "qai_mailbody"], names
     for path in retention.targets():
         assert path.parent == REPO_ROOT, path
+
+
+def test_mail_directories_are_swept():
+    """메일 본문·발송 대기도 보관기간 대상이다.
+
+    본문에는 사용자가 쓴 메일 원문이, 대기 건에는 수신자 주소가 들어 있다.
+    대기 건에 TTL(기본 24시간)이 따로 있지만 그것은 **발송을 막을 뿐 파일을
+    지우지 않는다** — 지우는 것은 여기다. 빠뜨리면 사내 데이터가 무한히 쌓인다.
+    """
+    names = {t.name for t in retention.targets()}
+    assert "qai_mailbody" in names, "메일 본문이 보관기간 대상에서 빠졌다"
+    assert "qai_mailpending" in names, "발송 대기 건이 보관기간 대상에서 빠졌다"
 
 
 def main() -> int:

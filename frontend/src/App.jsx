@@ -2380,6 +2380,140 @@ function HtmlPreviewCard({ docs }) {
   });
 }
 
+/** 메일 발송 확인 카드 — **여기가 유일한 발송 버튼**이다.
+ *
+ *  왜 버튼이 화면에 있나: 메일 발송은 되돌릴 수 없는데, MCP 툴에 confirm 인자를
+ *  두면 그 값을 채우는 건 LLM 이라 사용자가 확인했다는 보장이 없다. 발송은 세션
+ *  토큰이 실린 이 요청으로만 일어나므로 "사람이 눌렀다" 가 인증으로 증명된다.
+ *
+ *  ⚠️ 본문은 미리보기와 **같은 바이트**여야 한다. 여기서 다듬거나 감싸지 말 것 —
+ *     서버는 body_id 로 저장된 원문을 그대로 보낸다.
+ */
+function MailCard({ mail, token }) {
+  const [state, setState] = useState({ status: mail?.status || "pending" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(false);
+
+  if (!mail) return null;
+
+  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const sent = state.status === "sent";
+  const external = mail.external || [];
+  const attachments = mail.attachments || [];
+
+  const send = async () => {
+    // 두 번 눌림 방지. 서버도 already_sent 로 막지만, 여기서 먼저 막아야
+    // 사용자가 "안 눌렸나" 하고 연타하지 않는다.
+    if (busy || sent) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api(token, `/api/mail/${mail.pending_id}/send`, { method: "POST" });
+      setState({ status: "sent", mailId: res.mail_id, sender: res.sender });
+    } catch (e) {
+      setError(e.message || "발송에 실패했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="insight-card card mail-card">
+      <div className="card-top-accent"></div>
+      <div className="mail-head">
+        <span className="material-symbols-outlined">outgoing_mail</span>
+        <span className="mail-title">{sent ? "메일을 보냈습니다" : "이 메일을 보낼까요?"}</span>
+        <span className={over ? "html-preview-size over" : "html-preview-size"}>
+          {formatBytes(bytes)}
+          {over ? " · 1MB 초과" : ""}
+        </span>
+      </div>
+
+      <dl className="mail-fields">
+        <dt>보내는 사람</dt>
+        <dd>{state.sender || mail.sender}</dd>
+        <dt>제목</dt>
+        <dd>{mail.subject}</dd>
+        <dt>받는 사람</dt>
+        <dd>{(mail.to || []).join(", ")}</dd>
+        {mail.cc?.length ? (<><dt>참조</dt><dd>{mail.cc.join(", ")}</dd></>) : null}
+        {mail.bcc?.length ? (<><dt>숨은참조</dt><dd>{mail.bcc.join(", ")}</dd></>) : null}
+        {attachments.length ? (
+          <>
+            <dt>첨부</dt>
+            <dd>
+              {attachments.map((f, i) => (
+                <span className="mail-attach" key={i}>
+                  <span className="material-symbols-outlined">description</span>
+                  {f.filename}
+                  <em>{f.tables}개 표 · {Number(f.rows || 0).toLocaleString()}행</em>
+                </span>
+              ))}
+            </dd>
+          </>
+        ) : null}
+        {mail.doc_secu_type === "OFFICIAL" ? (
+          <><dt>등급</dt><dd>공문(OFFICIAL)</dd></>
+        ) : null}
+      </dl>
+
+      {/* 사외 주소는 잘못 나가면 가장 크게 다친다 — 눌리기 전에 눈에 띄게 알린다. */}
+      {external.length && !sent ? (
+        <p className="mail-warn">
+          <span className="material-symbols-outlined">warning</span>
+          사외 주소가 있습니다: {external.join(", ")}
+        </p>
+      ) : null}
+
+      <div className="mail-preview-wrap">
+        <div className="mail-preview-label">본문 미리보기</div>
+        <iframe
+          className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={mail.body_html || ""}
+          title="메일 본문 미리보기"
+        />
+      </div>
+
+      {error ? (
+        <p className="mail-error">
+          <span className="material-symbols-outlined">error</span>
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mail-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? "본문 접기" : "본문 크게 보기"}
+        </button>
+        {sent ? (
+          <span className="mail-sent">
+            <span className="material-symbols-outlined">check_circle</span>
+            발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="primary-button mail-send"
+            onClick={send}
+            disabled={busy || over}
+            title={over ? "본문이 1MB 제한을 넘어 발송할 수 없습니다." : ""}
+          >
+            {busy ? "보내는 중…" : "보내기"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function InsightCard({ insights }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
@@ -2548,7 +2682,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -2587,6 +2721,7 @@ function ArtifactCards({ artifacts, token }) {
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
       <HtmlPreviewCard docs={a.html} />
+      <MailCard mail={a.mail} token={token} />
     </Fragment>
   ));
 }
