@@ -2506,7 +2506,7 @@ function MailCard({ mail, token }) {
         ) : (
           <button
             type="button"
-            className="primary-button mail-send"
+            className="mail-send"
             onClick={send}
             disabled={busy || over}
             title={over ? "본문이 1MB 제한을 넘어 발송할 수 없습니다." : ""}
@@ -2721,11 +2721,23 @@ function mergeArtifact(list, incoming) {
 }
 
 function ArtifactCards({ artifacts, token }) {
-  return (artifacts || []).map((a, i) => (
+  const list = artifacts || [];
+
+  // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
+  // 카드를 또 띄우면 사용자가 같은 HTML 을 두 번 본다. body_id 로 짝지어 접는다.
+  //
+  // ⚠️ 카드 두 장은 **다른 아티팩트 슬롯**에서 온다(미리보기는 execute_code 수거
+  //    시점, 메일은 qai_prepare_mail 시점). 그래서 슬롯 하나만 봐서는 못 지우고,
+  //    메시지 전체를 훑어 body_id 를 모아야 한다.
+  const claimed = new Set(
+    list.map((a) => a?.mail?.body_id).filter(Boolean)
+  );
+
+  return list.map((a, i) => (
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
-      <HtmlPreviewCard docs={a.html} />
+      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} />
       <MailCard mail={a.mail} token={token} />
     </Fragment>
   ));

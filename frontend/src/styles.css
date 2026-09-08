@@ -4144,6 +4144,16 @@ tbody tr:last-child td {
 .mail-warn .material-symbols-outlined,
 .mail-error .material-symbols-outlined { font-size: 17px; flex: none; }
 
+/* 읽기만 하는 결과 카드와 달리 **동작이 달린** 카드다. 태두리를 조금 세워
+   "여기서 뭔가 일어난다" 를 알린다(그 동작이 되돌릴 수 없는 발송이라 더 그렇다). */
+.mail-card {
+  border-color: var(--primary-soft);
+}
+
+.mail-preview-wrap {
+  margin-top: 4px;
+}
+
 .mail-preview-label {
   font-size: 12px;
   color: var(--text-soft);
@@ -4161,11 +4171,34 @@ tbody tr:last-child td {
   margin-top: 14px;
 }
 
-.mail-send { margin-left: auto; }
+/* 카드의 주 동작이라 유일하게 채워진 버튼이다.
+   ⚠️ 원래 .primary-button 을 붙였는데 이 저장소에 그런 클래스가 **없어서**
+      브라우저 기본 버튼(회색 네이티브)으로 떨어져 있었다. 강조 색은 이 앱이
+      곳곳에서 쓰는 그라디언트(brand-mark 등 7곳)와 같은 것으로 맞춘다.
+   치수는 .secondary-button(1499행)과 같게 둔다 — 나란히 놓이는 버튼이라
+   높이가 어긋나면 바로 보인다. */
+.mail-send {
+  margin-left: auto;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 76, 202, 0.18);
+  transition: filter 0.15s, box-shadow 0.15s;
+}
+
+.mail-send:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 6px 16px rgba(0, 76, 202, 0.26);
+}
 
 .mail-send:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .mail-sent {

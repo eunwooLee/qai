@@ -288,6 +288,10 @@ async def prepare_mail_mcp(
     await post_artifact(thread_id, f"mail::{pending_id}", {
         "mail": {
             "pending_id": pending_id,
+            # 어느 본문을 쓴 메일인지 화면이 알아야 한다 — execute_code 가 띄운
+            # "메일 본문 미리보기" 카드와 **같은 본문**이면 그쪽을 접는다.
+            # 안 그러면 사용자가 같은 HTML 을 두 번 본다.
+            "body_id": args.body_id,
             "status": "pending",
             "sender": sender_email,
             "subject": subject,
