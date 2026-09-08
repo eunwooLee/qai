@@ -1002,8 +1002,8 @@ select:focus-visible,
   color: var(--primary);
   font-size: 11px;
   font-weight: 800;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 .hero-heading h1 {
@@ -2040,7 +2040,7 @@ tbody tr:last-child td {
   font-weight: 500;
   outline: none;
   line-height: 1.6;
-  padding: 0;
+  padding: 0 0 0 6px;
   margin: 0;
   box-sizing: border-box;
   display: block;
