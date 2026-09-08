@@ -12,6 +12,9 @@
                         공정을 받으므로 한쪽 도메인에 두면 다른 쪽이 못 쓴다. 여기 둔다.
                         규칙(정규화·판정·기준표 캐시)과 툴 계약이 한 파일에 계층으로
                         쌓여 있어, 다른 모듈은 필요한 층만 import 해 쓴다.
+    prepare_mail.py     qai_prepare_mail — 결과를 메일로 보낼 준비를 한다(보내지는
+                        않는다). LOT 이력이든 SQL 집계든 result_id 만 있으면 첨부할 수
+                        있어 도메인을 안 가린다 — analyze_result 와 같은 이유로 여기 둔다.
 
 analyze_result 와 qai_find_sources 의 차이
 ───────────────────────────────────────────────────────────────────────────────
@@ -24,6 +27,9 @@ from __future__ import annotations
 
 
 def register(server) -> None:
-    from . import analyze_result, calculator, procgroup_resolver, source_finder
-    for mod in (calculator, analyze_result, source_finder, procgroup_resolver):
+    from . import (
+        analyze_result, calculator, prepare_mail, procgroup_resolver, source_finder,
+    )
+    for mod in (calculator, analyze_result, source_finder, procgroup_resolver,
+                prepare_mail):
         mod.register(server)

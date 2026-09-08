@@ -24,7 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from mcp_server.tools.mail import prepare_mail as pm
+from mcp_server.tools.common import prepare_mail as pm
 from qai_utils.common import RESULT_DIR
 from qai_utils.mail_store import load_pending, save_body
 

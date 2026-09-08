@@ -249,9 +249,9 @@ def register_all(server) -> None:
        Hermes 는 MCP 서버당 동시성 예산을 하나 두므로, 수 분짜리 SQL 을 같은 서버에
        두면 짧은 조회들이 그 뒤에서 기다린다(mcp_server/__init__.py 상단 설명).
     """
-    from . import common, espec, mail, quality
+    from . import common, espec, quality
 
-    _register(server, (common, quality, espec, mail))
+    _register(server, (common, quality, espec))
 
 
 def register_sql(server) -> None:

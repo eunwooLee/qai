@@ -324,7 +324,7 @@ def register(server) -> None:
         _cancel.cancellable(prepare_mail_mcp),
         name=TOOL_NAME,
         description=TOOL_DESCRIPTION,
-        tags={"mail", "prepare"},
+        tags={"common", "mail"},
         annotations={
             "title": TOOL_DISPLAY_NAME,
             # 메일을 보내지 않으므로 읽기전용은 아니지만 파괴적이지도 않다 —
