@@ -1298,6 +1298,25 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
             detail="로그인 계정에 Knox 아이디가 없어 발신자를 정할 수 없습니다.",
         )
 
+    # ── 지금은 본인에게만 보낸다 ───────────────────────────────────────────
+    # 준비 단계(qai_prepare_mail)에서 이미 본인으로 고정하지만, 여기서 **다시**
+    # 본다. 대기 파일은 디스크에 있고 이 검사는 발송 직전이라, 예전 버전이 만든
+    # 건이나 파일이 손대진 경우까지 여기서 걸린다. 제한을 풀 때는 준비 쪽과 이
+    # 블록을 **함께** 푼다(한쪽만 풀면 준비는 되는데 여기서 막힌다).
+    own = f"{loginid}@samsung.com".lower()
+    others = sorted({
+        str(r.get("emailAddress") or "").strip()
+        for r in (record.get("recipients") or [])
+        if str(r.get("emailAddress") or "").strip().lower() != own
+    })
+    if others or not record.get("recipients"):
+        print(f"[mail] 본인 외 수신자 거절 pending={pending_id} 대상={others}", flush=True)
+        raise HTTPException(
+            status_code=403,
+            detail="지금은 로그인한 본인에게만 보낼 수 있습니다"
+                   + (f" (본인 외: {', '.join(others[:3])})" if others else ""),
+        )
+
     # ⚠️ 여기부터는 **한 번만** 지나갈 수 있다. 위의 status 검사만으로는 탭 두 개가
     #    거의 동시에 누를 때 둘 다 통과한다(검사와 발송 사이에 틈이 있다).
     if not claim_pending(pending_id):

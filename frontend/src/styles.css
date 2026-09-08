@@ -4179,3 +4179,15 @@ tbody tr:last-child td {
 }
 
 .mail-sent .material-symbols-outlined { font-size: 18px; }
+
+/* "본인에게만 발송" — 받는 사람을 왜 못 고르는지 화면에서 바로 보이게. */
+.mail-self-note {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-soft);
+  vertical-align: 1px;
+}

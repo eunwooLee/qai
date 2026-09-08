@@ -32,6 +32,22 @@ LLM 은 그 id 만 넘긴다 — 최대 1MB 짜리 본문이 컨텍스트를 두
 AGENTS.md 가 파일시스템 접근을 금지한다. 첨부는 조회 결과 손잡이(result_id)로만
 지정하고, 엑셀 변환은 우리가 한다 — 화면의 "Export Excel" 과 같은 함수를 쓰므로
 사용자가 받는 파일과 메일에 붙는 파일이 같다.
+
+지금은 **본인에게만** 보낸다 (SELF_ONLY)
+───────────────────────────────────────────────────────────────────────────────
+수신자는 이 체계에서 가장 약한 고리였다. 사내 주소록을 조회할 방법이 없어서 우리가
+확인할 수 있는 건 `뭔가@뭔가.뭔가` 라는 **형식뿐**이고, 그 주소가 실제로 있는지도
+맞는 사람인지도 모른다. LLM 이 "김책임님께" 를 그럴듯한 주소로 지어내면 걸러낼
+수단이 없다 — 그리고 잘못 나간 메일은 되돌릴 수 없다.
+
+그래서 당분간 수신자를 **로그인 계정 본인으로 고정**한다. 인자를 검증해서 막는
+대신 인자 자체를 없앴다 — 없는 인자는 LLM 이 틀리게 채울 수 없다.
+
+되살릴 때 할 일(순서대로):
+  1. 사내 주소록 조회를 붙인다(이름 → 주소). 이게 없으면 되살리지 말 것.
+  2. 여기에 to/cc/bcc 를 다시 넣고, 주소록으로 검증한다.
+  3. app_server 의 발송 경로에도 같은 제한(_assert_self_only)이 있다 — 함께 푼다.
+     한쪽만 풀면 준비는 되는데 발송에서 막힌다.
 """
 
 from __future__ import annotations
@@ -49,22 +65,24 @@ from ..._shared import post_artifact
 TOOL_NAME = "qai_prepare_mail"
 TOOL_DISPLAY_NAME = "메일 발송 준비"
 TOOL_DESCRIPTION = (
-    "작성한 HTML 본문과 조회 결과를 붙여 **메일 발송을 준비**한다. "
-    "이 도구는 메일을 보내지 않는다 — 수신자·제목·본문·첨부를 확인 카드로 띄우고, "
+    "작성한 HTML 본문과 조회 결과를 붙여 **본인에게 보낼 메일을 준비**한다. "
+    "이 도구는 메일을 보내지 않는다 — 제목·본문·첨부를 확인 카드로 띄우고, "
     "사용자가 화면에서 [보내기] 를 눌러야 실제로 발송된다. "
     "본문은 execute_code 로 /output 에 HTML 을 저장하면 받는 body_id 를 넘긴다"
     "(본문 HTML 을 인자로 다시 적지 말 것). "
     "첨부는 조회 결과의 result_id 로 지정하면 엑셀로 변환해 붙는다. "
-    "발신자는 로그인 계정으로 자동 지정되므로 지정하지 않는다."
+    "⚠️ 지금은 **로그인한 본인에게만** 보낼 수 있다. 발신자도 수신자도 로그인 계정으로 "
+    "자동 지정되므로 받는 사람을 묻거나 지정하지 않는다. 사용자가 다른 사람에게 "
+    "보내달라고 하면, 지금은 본인에게만 보낼 수 있다고 알리고 받은 메일을 "
+    "전달(forward)하시라고 안내한다."
 )
 
-# 최소한의 형식 검사. 사내 주소록을 우리가 갖고 있지 않으므로 존재 여부는 못 본다
-# — 그래서 확인 카드에 수신자를 그대로 보여주고 사람이 최종 판단한다.
+# loginid 로 만든 주소가 멀쩡한지 보는 최소 검사. 계정에 이상한 값이 들어 있으면
+# From 이 깨진 채로 나가거나 API 가 통째로 거절한다 — 준비 단계에서 잡는다.
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 _INTERNAL_DOMAIN = "samsung.com"
 
-MAX_RECIPIENTS = 100
 MAX_SUBJECT_BYTES = 300
 MAX_ATTACHMENTS = 10
 
@@ -89,11 +107,8 @@ class PrepareMailArgs(BaseModel):
         description="본문 HTML 의 손잡이. execute_code 로 /output 에 .html 을 저장하면 "
                     "결과에 body_id=... 로 나온다. 본문 HTML 자체를 넣지 말 것.",
     )
-    to: list[str] = Field(
-        ..., description="수신자 이메일 목록. 최소 1명."
-    )
-    cc: list[str] = Field(default_factory=list, description="참조 이메일 목록.")
-    bcc: list[str] = Field(default_factory=list, description="숨은참조 이메일 목록.")
+    # ⚠️ 수신자 인자는 **일부러 없다.** 아래 "지금은 본인에게만 보낸다" 참고.
+    #    되살릴 때는 사내 주소록 조회를 먼저 붙이고, app_server 쪽 검사도 함께 푼다.
     attachments: list[Attachment] = Field(
         default_factory=list,
         description=f"첨부할 조회 결과 목록. 최대 {MAX_ATTACHMENTS}개. "
@@ -116,20 +131,6 @@ def _err(message: str, **extra: Any) -> str:
     return json.dumps({"error": message, "sent": False, **extra}, ensure_ascii=False)
 
 
-def _clean_emails(values: list[str]) -> tuple[list[str], list[str]]:
-    """(정상 주소, 형식이 틀린 값). 중복은 입력 순서를 지키며 제거한다."""
-    ok: list[str] = []
-    bad: list[str] = []
-    for raw in values or []:
-        addr = str(raw or "").strip()
-        if not addr:
-            continue
-        if _EMAIL_RE.fullmatch(addr):
-            if addr.lower() not in {a.lower() for a in ok}:
-                ok.append(addr)
-        else:
-            bad.append(addr)
-    return ok, bad
 
 
 async def prepare_mail_mcp(
@@ -174,6 +175,12 @@ async def prepare_mail_mcp(
                   "관리자 확인이 필요하다고 알리세요.",
         )
     sender_email = f"{loginid}@{_INTERNAL_DOMAIN}"
+    if not _EMAIL_RE.fullmatch(sender_email):
+        return _err(
+            f"로그인 계정으로 만든 주소가 이메일 형식이 아닙니다: {sender_email}",
+            retry="인자 문제가 아닙니다. 재시도하지 말고 사용자에게 계정 정보 확인이 "
+                  "필요하다고 알리세요.",
+        )
 
     # ── 본문 ──────────────────────────────────────────────────────────────
     from qai_utils.mail_store import (
@@ -207,25 +214,17 @@ async def prepare_mail_mcp(
             retry="제목을 줄여 다시 호출하세요.",
         )
 
-    # ── 수신자 ────────────────────────────────────────────────────────────
-    to, bad_to = _clean_emails(args.to)
-    cc, bad_cc = _clean_emails(args.cc)
-    bcc, bad_bcc = _clean_emails(args.bcc)
-    bad = bad_to + bad_cc + bad_bcc
-    if bad:
-        return _err(
-            f"이메일 형식이 아닌 값이 있습니다: {', '.join(bad[:5])}",
-            retry="주소를 고쳐 다시 호출하세요. 모르면 지어내지 말고 사용자에게 물으세요.",
-        )
-    if not to:
-        return _err("수신자(to)가 없습니다.", retry="받는 사람을 지정해 다시 호출하세요.")
-    if len(to) + len(cc) + len(bcc) > MAX_RECIPIENTS:
-        return _err(f"수신자가 {MAX_RECIPIENTS}명을 넘었습니다.")
+    # ── 수신자: 본인 고정 ─────────────────────────────────────────────────
+    # LLM 에게 묻지 않는다. 모듈 상단 "지금은 본인에게만 보낸다" 참고.
+    to = [sender_email]
+    cc: list[str] = []
+    bcc: list[str] = []
 
     if args.doc_secu_type not in ("PERSONAL", "OFFICIAL"):
         return _err("doc_secu_type 은 'PERSONAL' 또는 'OFFICIAL' 이어야 합니다.")
 
-    # 사외 주소는 눈에 띄게 표시한다 — 잘못 나가면 가장 크게 다치는 경우다.
+    # 본인 고정이라 지금은 항상 빈 목록이다. 수신자를 되살리면 다시 살아난다 —
+    # 사외 주소는 잘못 나가면 가장 크게 다치므로 그때 경고가 필요하다.
     external = [a for a in to + cc + bcc
                 if not a.lower().endswith("@" + _INTERNAL_DOMAIN)]
 

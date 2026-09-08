@@ -82,8 +82,7 @@ def _call(**kwargs) -> dict:
     args_fields = {
         "subject": "8월 부적합 현황",
         "body_id": kwargs.pop("body_id", ""),
-        "to": ["a@samsung.com"],
-        "cc": [], "bcc": [], "attachments": [], "doc_secu_type": "PERSONAL",
+        "attachments": [], "doc_secu_type": "PERSONAL",
     }
     args_fields.update({k: v for k, v in kwargs.items() if k != "reference_id"})
     args = pm.PrepareMailArgs(**args_fields)
@@ -132,24 +131,70 @@ def test_발신자는_로그인계정에서만_온다():
 def test_카드에_본문과_수신자가_실린다():
     posted = _setup()
     body = save_body("<h1>확인용</h1>")
-    res = _call(body_id=body["body_id"], to=["a@samsung.com"], cc=["b@samsung.com"])
+    res = _call(body_id=body["body_id"])
 
     assert posted, "확인 카드를 안 띄웠다 — 사용자가 볼 방법이 없다"
     mail = posted[-1][2]["mail"]
     assert mail["pending_id"] == res["pending_id"]
     assert mail["body_html"] == "<h1>확인용</h1>", "미리보기 본문이 원문과 다르다"
-    assert mail["to"] == ["a@samsung.com"] and mail["cc"] == ["b@samsung.com"]
+    assert mail["to"] == ["eunwooo.lee@samsung.com"], "수신자가 본인이 아니다"
+    assert not mail["cc"] and not mail["bcc"]
     assert mail["sender"] == "eunwooo.lee@samsung.com"
 
 
-def test_사외주소를_표시한다():
-    """사외로 잘못 나가면 가장 크게 다친다 — 누르기 전에 보여야 한다."""
-    posted = _setup()
+
+# ── 지금은 본인에게만 보낸다 ─────────────────────────────────────────────────
+
+def test_수신자_인자가_아예_없다():
+    """검증으로 막는 대신 **인자를 없앴다** — 없는 인자는 틀리게 채울 수 없다.
+
+    사내 주소록이 없어서 우리가 볼 수 있는 건 형식뿐이고, LLM 이 그럴듯한 주소를
+    지어내면 걸러낼 수단이 없다. 잘못 나간 메일은 되돌릴 수 없으므로 당분간 막는다.
+    """
+    for field in ("to", "cc", "bcc", "recipients", "recipient"):
+        assert field not in pm.PrepareMailArgs.model_fields, \
+            f"수신자 인자({field})가 열려 있다 — LLM 이 주소를 지어낼 수 있다"
+
+
+def test_수신자는_항상_로그인계정_본인이다():
+    _setup()
     body = save_body("<p>x</p>")
-    res = _call(body_id=body["body_id"],
-                to=["a@samsung.com", "outside@gmail.com"])
-    assert res["external_recipients"] == ["outside@gmail.com"]
-    assert posted[-1][2]["mail"]["external"] == ["outside@gmail.com"]
+    res = _call(body_id=body["body_id"])
+
+    assert res["to"] == ["eunwooo.lee@samsung.com"]
+    assert res["cc"] == [] and res["bcc"] == []
+    rec = load_pending(res["pending_id"])
+    assert rec["recipients"] == [
+        {"emailAddress": "eunwooo.lee@samsung.com", "recipientType": "TO"}
+    ], rec["recipients"]
+
+
+def test_계정이_다르면_수신자도_따라간다():
+    """수신자가 하드코딩이 아니라 로그인 계정에서 나오는지."""
+    _setup(monkey_owner={"user_id": "u-9", "loginid": "hong.gildong",
+                         "username": "홍길동"})
+    body = save_body("<p>x</p>")
+    res = _call(body_id=body["body_id"])
+    assert res["to"] == ["hong.gildong@samsung.com"]
+    assert res["sender"] == "hong.gildong@samsung.com"
+
+
+def test_발송경로도_본인만_허용한다():
+    """준비 쪽만 막으면 부족하다 — 디스크의 대기 파일은 나중에 바뀔 수 있다.
+
+    제한을 풀 때 준비 쪽만 풀고 여기를 잊으면 "준비는 되는데 발송에서 막히는"
+    상태가 된다. 두 곳이 함께 있다는 사실 자체를 테스트로 남긴다.
+    """
+    src = (Path(__file__).resolve().parent.parent / "app_server.py").read_text(
+        encoding="utf-8")
+    start = src.index("def send_pending_mail")
+    body = src[start:src.index("def download_excel", start)]
+
+    assert "본인에게만" in body, "발송 경로에 본인 전용 제한이 없다"
+    # 권리를 잡기(claim) **전에** 걸러야 한다. 뒤에 두면 거절된 건이 락만 잡고
+    # 남아서, 제한을 푼 뒤에도 그 건은 영영 못 보낸다.
+    assert body.index("본인에게만") < body.index("claim_pending("), \
+        "본인 검사가 claim_pending 뒤에 있다 — 거절된 건이 락을 잡은 채 남는다"
 
 
 # ── 막아야 하는 입력 ─────────────────────────────────────────────────────────
@@ -176,19 +221,6 @@ def test_지어낸_result_id_를_막는다():
     assert "error" in res and res["sent"] is False
 
 
-def test_이메일_형식을_막는다():
-    _setup()
-    body = save_body("<p>x</p>")
-    res = _call(body_id=body["body_id"], to=["이은우 책임"])
-    assert "error" in res and res["sent"] is False
-    assert "지어내지" in res.get("retry", ""), "주소를 지어내지 말라고 해야 한다"
-
-
-def test_수신자가_없으면_막는다():
-    _setup()
-    body = save_body("<p>x</p>")
-    res = _call(body_id=body["body_id"], to=[])
-    assert "error" in res and res["sent"] is False
 
 
 def test_제목_300바이트_초과를_막는다():
@@ -218,7 +250,7 @@ def test_실패는_예외가_아니라_값으로_돌아온다():
     """raise 하면 Hermes 가 서버 장애로 세어 3회에 서킷브레이커가 열린다."""
     _setup()
     for bad in [{"body_id": "없음"}, {"body_id": "../x"},
-                {"body_id": "mailbody_1", "to": ["엉망"]}]:
+                {"body_id": "mailbody_1"}]:
         try:
             res = _call(**bad)
         except Exception as e:                                    # noqa: BLE001

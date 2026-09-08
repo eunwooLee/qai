@@ -2437,7 +2437,12 @@ function MailCard({ mail, token }) {
         <dt>제목</dt>
         <dd>{mail.subject}</dd>
         <dt>받는 사람</dt>
-        <dd>{(mail.to || []).join(", ")}</dd>
+        <dd>
+          {(mail.to || []).join(", ")}
+          {/* 지금은 본인에게만 보낸다. 왜 받는 사람을 못 고르는지 화면에서
+              바로 알 수 있어야 문의가 줄어든다. */}
+          <span className="mail-self-note">본인에게만 발송</span>
+        </dd>
         {mail.cc?.length ? (<><dt>참조</dt><dd>{mail.cc.join(", ")}</dd></>) : null}
         {mail.bcc?.length ? (<><dt>숨은참조</dt><dd>{mail.bcc.join(", ")}</dd></>) : null}
         {attachments.length ? (
