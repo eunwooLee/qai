@@ -31,3 +31,10 @@ frontend/dist/
 # VSCode
 .vscode/
 qai_staging/
+
+# execute_code 가 /output 으로 내보낸 결과 — 수거 후 지워지지만 도중 죽으면 남는다
+qai_exec_output/
+
+# 메일 본문 원문과 발송 대기 건 — 사내 데이터다(수신자 주소 포함)
+qai_mailbody/
+qai_mailpending/

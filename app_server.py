@@ -35,6 +35,7 @@ from qai_store import (
     list_threads,
     update_thread,
     upsert_feedback,
+    utc_now,
 )
 from qai_store import authenticate_user as verify_user
 from qai_store import upsert_sso_user
@@ -231,16 +232,27 @@ async def _lifespan(_app):
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
     asyncio.create_task(_diag_monitor())
 
+    # 보관기간이 지난 결과 파일 정리. qai_result 는 지금까지 지우는 코드가 사용자의
+    # 메시지 삭제 한 군데뿐이라 무한히 쌓였다(실측 최대 0.57GB/파일).
+    # ⚠️ 게이트웨이도 같은 폴더에 쓰지만 파일시스템을 공유하므로 스위퍼는 여기 하나면 된다.
+    from qai_utils import retention as _retention
+    _retention_task = asyncio.create_task(_retention.run_forever())
+
     # MCP 세션을 살아있게 한다. streamable HTTP 는 세션이 떠 있어야 동작한다
     # — 없으면 요청이 500. 서버가 둘이라 AsyncExitStack 으로 겹쳐 연다
     # (None 인 서버는 mcp_server.lifespan 이 알아서 no-op 이라 분기가 필요 없다).
     from mcp_server import lifespan as _mcp_lifespan
-    async with _contextlib.AsyncExitStack() as _stack:
-        for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
-            await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
-            if _srv is not None:
-                print(f"[MCP] 활성 — POST {_label}", flush=True)
-        yield
+    try:
+        async with _contextlib.AsyncExitStack() as _stack:
+            for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
+                await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
+                if _srv is not None:
+                    print(f"[MCP] 활성 — POST {_label}", flush=True)
+            yield
+    finally:
+        # 종료할 때 정리 태스크를 세운다 — 안 세우면 "Task was destroyed but it is
+        # pending" 경고가 뜨고, 재시작이 잦은 배포에서 그 줄이 로그를 덮는다.
+        _retention_task.cancel()
 
 
 app = FastAPI(title="Q:AI", lifespan=_lifespan)
@@ -253,6 +265,47 @@ app.add_middleware(
 )
 if FRONTEND_ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=FRONTEND_ASSETS_DIR), name="assets")
+
+
+# ── /mcp 접근 통제 ───────────────────────────────────────────────────────────
+# 루프백(게이트웨이)은 통과, 외부는 SSO. 판정은 qai_utils/mcp_auth.py 에 있다
+# (거기 상단에 왜 그냥 인증을 걸면 안 되는지 적어 뒀다 — 게이트웨이가 기동 시
+#  토큰 없이 붙으므로 막으면 툴이 통째로 사라진다).
+from qai_utils import mcp_auth as _mcp_auth
+
+_MCP_PATHS = ("/mcp", "/mcp-sql")
+
+
+@app.middleware("http")
+async def _mcp_access_control(request, call_next):
+    path = request.url.path
+    if not path.startswith(_MCP_PATHS):
+        return await call_next(request)
+
+    client_host = request.client.host if request.client else None
+    allowed, reason = _mcp_auth.decide(
+        client_host=client_host,
+        headers=request.headers,
+    )
+    if not allowed:
+        # 거부는 **반드시** 남긴다 — 게이트웨이가 루프백이 아닌 경로로 붙는
+        # 배포라면 이 줄이 유일한 단서다(셸이 없어 확인할 방법이 없다).
+        print(f"[mcp-auth] 거부 path={path} host={client_host!r} 이유={reason}",
+              flush=True)
+        # ⚠️ 401 이 아니라 403 이다. MCP 클라이언트는 401 을 받으면 규격대로
+        #    OAuth 협상을 시작한다(/.well-known/oauth-authorization-server 탐색).
+        #    우리는 OAuth 를 안 쓰므로 그 경로는 404 로 끝나고, 사용자에게는
+        #    "토큰이 틀렸다" 대신 이런 게 보인다(실측):
+        #        HTTP 404: Invalid OAuth error response: SyntaxError: ...
+        #    403 은 "협상할 것 없이 거부" 라 클라이언트가 우리 메시지를 그대로
+        #    보여준다.
+        return JSONResponse(status_code=403,
+                            content={"error": "forbidden", "reason": reason})
+    return await call_next(request)
+
+
+print(f"[mcp-auth] {'켜짐' if _mcp_auth.auth_enabled() else '꺼짐(QAI_MCP_AUTH)'} — "
+      f"통과 호스트: {sorted(_mcp_auth.trusted_hosts())}", flush=True)
 
 # SQL 세부 진행(fine) 수신 라우터.
 # (게이트웨이 플러그인 → POST /internal/hermes/progress → stream_agent 가 병합)
@@ -1169,6 +1222,203 @@ def get_result_rows(
     return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
 
 
+@app.get("/api/mail/{pending_id}")
+def get_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """발송 대기 건의 현재 상태. 새로고침 후에도 카드가 상태를 되찾게 한다."""
+    user = current_user(x_session_token)
+    from qai_utils.mail_store import is_expired, load_pending
+
+    try:
+        record = load_pending(pending_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="발송 대기 건을 찾을 수 없습니다.")
+
+    if str(record.get("user_id") or "") != str(user["id"]):
+        raise HTTPException(status_code=403, detail="본인이 준비한 메일만 볼 수 있습니다.")
+
+    return JSONResponse({
+        "pending_id": record.get("id"),
+        "status": record.get("status"),
+        "expired": is_expired(record) and record.get("status") == "pending",
+        "subject": record.get("subject"),
+        "sent_at": record.get("sent_at"),
+        "mail_id": record.get("mail_id"),
+        "error": record.get("error"),
+    })
+
+
+@app.post("/api/mail/{pending_id}/send")
+def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """준비된 메일을 **실제로** 발송한다. 여기가 유일한 발송 경로다.
+
+    왜 툴이 아니라 여기인가
+    ───────────────────────────────────────────────────────────────────────────
+    메일 발송은 되돌릴 수 없다. MCP 툴에 confirm 인자를 두면 그 값을 채우는 건
+    LLM 이라, 사용자가 확인했다는 보장이 없다. 이 경로는 **브라우저의 세션 토큰**을
+    요구하므로 사람이 눌렀다는 사실이 인증으로 증명된다.
+
+    ⚠️ 발신자는 저장된 값이 아니라 **지금 세션의 사용자**에서 다시 만든다.
+       준비 단계에서 적어 둔 loginid 를 그대로 쓰면, 그 값이 어떤 경로로든 잘못
+       들어갔을 때 남의 이름으로 나간다. 믿는 값을 한 겹 더 줄인다.
+    """
+    user = current_user(x_session_token)
+
+    from qai_utils.mail_store import (
+        claim_pending, is_expired, load_pending, release_pending, update_pending,
+    )
+
+    try:
+        record = load_pending(pending_id)
+    except (FileNotFoundError, ValueError):
+        raise HTTPException(status_code=404, detail="발송 대기 건을 찾을 수 없습니다.")
+
+    # 소유자 확인 — 남이 준비한 메일을 누를 수 없다.
+    if str(record.get("user_id") or "") != str(user["id"]):
+        raise HTTPException(status_code=403, detail="본인이 준비한 메일만 보낼 수 있습니다.")
+
+    # 이미 보낸 건 다시 보내지 않는다(두 번 눌림·새로고침 대비).
+    if record.get("status") == "sent":
+        return JSONResponse({
+            "result": "already_sent",
+            "mail_id": record.get("mail_id", ""),
+            "sent_at": record.get("sent_at", ""),
+        })
+
+    if is_expired(record):
+        update_pending(pending_id, status="expired")
+        raise HTTPException(
+            status_code=410,
+            detail="준비한 지 오래되어 만료됐습니다. 메일을 다시 준비해 주세요.",
+        )
+
+    loginid = str(user.get("loginid") or "").strip()
+    if not loginid:
+        raise HTTPException(
+            status_code=400,
+            detail="로그인 계정에 Knox 아이디가 없어 발신자를 정할 수 없습니다.",
+        )
+
+    # ── 지금은 본인에게만 보낸다 ───────────────────────────────────────────
+    # 준비 단계(qai_prepare_mail)에서 이미 본인으로 고정하지만, 여기서 **다시**
+    # 본다. 대기 파일은 디스크에 있고 이 검사는 발송 직전이라, 예전 버전이 만든
+    # 건이나 파일이 손대진 경우까지 여기서 걸린다. 제한을 풀 때는 준비 쪽과 이
+    # 블록을 **함께** 푼다(한쪽만 풀면 준비는 되는데 여기서 막힌다).
+    own = f"{loginid}@samsung.com".lower()
+    others = sorted({
+        str(r.get("emailAddress") or "").strip()
+        for r in (record.get("recipients") or [])
+        if str(r.get("emailAddress") or "").strip().lower() != own
+    })
+    if others or not record.get("recipients"):
+        print(f"[mail] 본인 외 수신자 거절 pending={pending_id} 대상={others}", flush=True)
+        raise HTTPException(
+            status_code=403,
+            detail="지금은 로그인한 본인에게만 보낼 수 있습니다"
+                   + (f" (본인 외: {', '.join(others[:3])})" if others else ""),
+        )
+
+    # ⚠️ 여기부터는 **한 번만** 지나갈 수 있다. 위의 status 검사만으로는 탭 두 개가
+    #    거의 동시에 누를 때 둘 다 통과한다(검사와 발송 사이에 틈이 있다).
+    if not claim_pending(pending_id):
+        raise HTTPException(
+            status_code=409,
+            detail="이미 발송이 진행 중입니다. 잠시 후 상태를 확인해 주세요.",
+        )
+
+    import tempfile
+    from pathlib import Path as _Path
+
+    from qai_utils.excel import tabs_to_xlsx_bytes
+    from qai_utils.mail_store import load_body
+
+    try:
+        body_html = load_body(str(record.get("body_id") or ""))
+    except (FileNotFoundError, ValueError):
+        # 발송 전이라 아무것도 안 나갔다 — 권리를 돌려줘 다시 시도할 수 있게 한다.
+        release_pending(pending_id)
+        raise HTTPException(status_code=404, detail="메일 본문을 찾을 수 없습니다.")
+
+    # 첨부는 발송 직전에 만들고, 끝나면 지운다. 사내 데이터가 임시 파일로 남지
+    # 않게 TemporaryDirectory 안에서만 존재한다(Knox 클라이언트가 경로를 받는다).
+    try:
+        with tempfile.TemporaryDirectory(prefix="qai_mail_") as tmp:
+            paths: list[str] = []
+            for att in record.get("attachments") or []:
+                rid = str(att.get("result_id") or "")
+                src = _result_path(rid)                     # 형식 검증 + 존재 확인
+                tabs = _read_tabs(src)
+                if not tabs:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"첨부할 표가 비었습니다: {att.get('filename') or rid}",
+                    )
+                out = _Path(tmp) / str(att.get("filename") or f"{rid}.xlsx")
+                out.write_bytes(tabs_to_xlsx_bytes(tabs))
+                paths.append(str(out))
+
+            from qai_utils.knox_mail_api import send_mail
+
+            result = send_mail(
+                subject=str(record.get("subject") or ""),
+                contents=body_html,
+                recipients=list(record.get("recipients") or []),
+                user_id=loginid,
+                sender_email=f"{loginid}@samsung.com",
+                content_type="HTML",
+                doc_secu_type=str(record.get("doc_secu_type") or "PERSONAL"),
+                attachments=paths or None,
+            )
+    except HTTPException:
+        # 첨부를 만들다 실패한 경우 — 아직 API 를 부르기 전이다.
+        release_pending(pending_id)
+        raise
+    except (ValueError, FileNotFoundError) as e:
+        # send_mail 이 인자를 검증하다 거절했다(제목 길이·수신자 형식 등).
+        # HTTP 요청 전이므로 아무것도 안 나갔다 — 권리를 돌려준다.
+        release_pending(pending_id)
+        update_pending(pending_id, status="failed", error=f"{type(e).__name__}: {e}"[:500])
+        print(f"[mail] 발송 전 검증 실패 pending={pending_id} {type(e).__name__}: {e}", flush=True)
+        raise HTTPException(status_code=400, detail=f"메일 발송 실패: {e}")
+    except Exception as e:
+        # ⚠️ 여기서는 권리를 **돌려주지 않는다.** 연결이 끊긴 뒤라 요청이 Knox 에
+        #    닿았는지 알 수 없다 — 풀어 주면 다시 눌러서 두 번 나갈 수 있다.
+        #    다시 보내야 하면 메일을 새로 준비하는 쪽이 안전하다.
+        update_pending(pending_id, status="failed", error=f"{type(e).__name__}: {e}"[:500])
+        print(f"[mail] 발송 실패(전송 여부 불명) pending={pending_id} "
+              f"{type(e).__name__}: {e}", flush=True)
+        raise HTTPException(
+            status_code=502,
+            detail=f"메일 발송에 실패했습니다. 실제로 발송됐는지 확실하지 않으니 "
+                   f"발신함을 확인해 주세요. ({e})",
+        )
+
+    if str(result.get("result", "")).lower() != "success":
+        # 서버가 **응답으로** 거절했다 — 나가지 않은 것이 확실하므로 재시도를 허용한다.
+        release_pending(pending_id)
+        update_pending(pending_id, status="failed", error=json.dumps(result, ensure_ascii=False)[:500])
+        detail = result.get("error_message") or result.get("result") or "알 수 없는 오류"
+        print(f"[mail] 발송 거절 pending={pending_id} {result}", flush=True)
+        raise HTTPException(status_code=502, detail=f"메일 발송 실패: {detail}")
+
+    update_pending(
+        pending_id,
+        status="sent",
+        sent_at=utc_now(),
+        mail_id=str(result.get("mailId") or ""),
+        sent_by=str(user["id"]),
+        sender_email=f"{loginid}@samsung.com",
+    )
+    print(f"[mail] 발송 성공 pending={pending_id} sender={loginid} "
+          f"수신 {len(record.get('recipients') or [])}명 "
+          f"첨부 {len(record.get('attachments') or [])}개", flush=True)
+
+    return JSONResponse({
+        "result": "success",
+        "mail_id": str(result.get("mailId") or ""),
+        "sender": f"{loginid}@samsung.com",
+    })
+
+
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
 
@@ -1179,38 +1429,14 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         raise HTTPException(status_code=404, detail="No data")
 
     try:
-        import openpyxl
-        from openpyxl.styles import Font, PatternFill
         from fastapi.responses import Response
-        import io
 
-        wb = openpyxl.Workbook()
-        for i, tab in enumerate(tabs):
-            if i == 0:
-                ws = wb.active
-                ws.title = (tab.get("title") or "결과")[:31]
-            else:
-                ws = wb.create_sheet(title=(tab.get("title") or f"결과{i+1}")[:31])
-            headers = [c["field"] for c in tab.get("columns", [])]
-            labels  = [c.get("label", c["field"]) for c in tab.get("columns", [])]
-
-            # 헤더
-            for col_idx, label in enumerate(labels, 1):
-                cell = ws.cell(row=1, column=col_idx, value=label)
-                cell.font = Font(bold=True, color="FFFFFF")
-                cell.fill = PatternFill("solid", fgColor="2563EB")
-
-            # 데이터
-            for row_idx, row in enumerate(tab.get("rows", []), 2):
-                for col_idx, field in enumerate(headers, 1):
-                    ws.cell(row=row_idx, column=col_idx, value=row.get(field))
-
-        buf = io.BytesIO()
-        wb.save(buf)
-        buf.seek(0)
+        # ⚠️ 메일 첨부와 **같은 함수**를 쓴다. 두 곳에 같은 변환을 적어 두면 한쪽만
+        #    고쳐져서, 화면에서 받은 엑셀과 메일에 붙은 엑셀이 달라진다.
+        from qai_utils.excel import tabs_to_xlsx_bytes
 
         return Response(
-            content=buf.read(),
+            content=tabs_to_xlsx_bytes(tabs),
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="{result_id}.xlsx"'},
         )

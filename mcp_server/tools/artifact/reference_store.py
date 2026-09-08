@@ -445,7 +445,11 @@ def _meta_has_result_sync(reference_id: str, result_id: str) -> bool:
             lock_path=_meta_lock_path(reference_id),
             root_key="executions",
         )
-    except Exception:
+    except Exception as e:
+        # "모르면 막지 않는다" 가 원칙이라 False(=근거 없음)로 넘긴다. 다만 meta
+        # 읽기가 계속 깨지면 소유권 검증이 통째로 무력해지므로 로그는 남긴다.
+        print(f"[MCP] meta 읽기 실패(소유권 판정 생략) reference_id={reference_id!r}: {e!r}",
+              flush=True)
         return False
     for execution in executions:
         if str(execution.get("result_id", "")) == result_id:

@@ -2256,6 +2256,269 @@ return (
   );
 }
 
+/** 메일 본문 HTML 미리보기.
+ *
+ *  왜 iframe 인가 — 두 가지를 동시에 해결한다
+ *  ────────────────────────────────────────────────────────────────────────
+ *  ① 격리: 이 HTML 은 LLM 이 만든 것이라 우리 페이지에 직접 심으면 안 된다.
+ *     dangerouslySetInnerHTML 로 넣으면 우리 CSS·DOM 과 섞이고 스크립트도 돈다.
+ *  ② 충실도: 사용자가 확인하려는 것은 "메일에서 어떻게 보이나" 다. iframe 은
+ *     우리 페이지 스타일이 상속되지 않아 메일 클라이언트와 같은 조건이 된다.
+ *     같은 HTML 을 우리 카드 안에 심으면 우리 CSS 가 먹어서 실제와 달라 보인다.
+ *
+ *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업·
+ *     top 이동이 전부 막히고 origin 이 불투명해진다.
+ *     allow-scripts 와 allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox
+ *     속성을 지울 수 있어 격리가 통째로 무너진다 — 둘 다 주지 않는다.
+ *
+ *  사내 메일 API 의 본문 제한(1MB)을 넘었는지 눈에 띄게 보여준다 — 넘으면 메일이
+ *  거절당하므로, 보내기 전에 알아야 하는 값이다.
+ *  ⚠️ 이 값은 qai_utils/exec_output.MAIL_BODY_LIMIT 과 같아야 한다(파이썬을 여기서
+ *     import 할 수 없어 어쩔 수 없이 두 벌이다. 한쪽을 바꾸면 다른 쪽도 바꿀 것).
+ */
+const MAIL_BODY_LIMIT = 1024 * 1024;
+
+/** 사람이 읽는 크기. 1MB 짜리를 "1,048,576바이트" 로 쓰면 눈에 안 들어온다. */
+function formatBytes(n) {
+  if (n < 1024) return `${n}바이트`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)}KB`;
+  return `${(n / 1024 / 1024).toFixed(2)}MB`;
+}
+
+/** 메일 본문을 크게 본다. 표의 TableModal 과 같은 껍데기(modal-backdrop)를 쓴다.
+ *
+ *  ⚠️ 카드의 iframe 과 **같은 sandbox="" 여야 한다.** 크게 보여주자고 격리를 풀면
+ *     여기가 구멍이 된다 — 확대 보기는 더 안전할 이유가 아니라 화면만 넓은 것이다.
+ */
+function HtmlPreviewModal({ doc, onClose }) {
+  useEffect(() => {
+    // 표 모달과 같은 규칙 — Esc 로 닫힌다. 없으면 배경을 정확히 눌러야만 닫혀서
+    // 전체화면에 갇힌 것처럼 느껴진다.
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  if (!doc) return null;
+  const bytes = Number(doc?.bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  return (
+    <div
+      className="modal-backdrop"
+      onClick={(event) => event.target === event.currentTarget && onClose()}
+    >
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          <div>
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">mail</span>
+              <span>메일 본문 미리보기</span>
+            </div>
+            <h1>{doc?.title || "메일 본문"}</h1>
+          </div>
+          <div className="explorer-actions">
+            <span className={over ? "html-preview-size over" : "html-preview-size"}>
+              {formatBytes(bytes)}
+              {over ? " · 1MB 초과" : ""}
+            </span>
+            <button type="button" className="explorer-btn" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              닫기
+            </button>
+          </div>
+        </header>
+        <iframe
+          className="html-preview-frame is-full"
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={doc?.html || ""}
+          title={doc?.title || "메일 본문 미리보기"}
+        />
+      </div>
+    </div>
+  );
+}
+
+function HtmlPreviewCard({ docs }) {
+  // ⚠️ 훅은 조기 반환보다 **먼저** 부른다. docs 가 없다고 위에서 return 하면
+  //    렌더마다 훅 개수가 달라져 React 가 터진다.
+  const [openIndex, setOpenIndex] = useState(null);
+  if (!docs?.length) return null;
+  return docs.map((doc, i) => {
+    const bytes = Number(doc?.bytes ?? 0);
+    const over = bytes >= MAIL_BODY_LIMIT;
+    return (
+      <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
+        <div className="card-top-accent"></div>
+        <div className="html-preview-head">
+          <span className="material-symbols-outlined">mail</span>
+          <span className="html-preview-title">{doc?.title || "메일 본문"}</span>
+          <span className={over ? "html-preview-size over" : "html-preview-size"}>
+            {formatBytes(bytes)}
+            {over ? " · 1MB 초과" : ""}
+          </span>
+          <button
+            type="button"
+            className="secondary-button html-preview-expand"
+            onClick={() => setOpenIndex(i)}
+          >
+            Fullscreen
+          </button>
+        </div>
+        <iframe
+          className="html-preview-frame"
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={doc?.html || ""}
+          title={doc?.title || "메일 본문 미리보기"}
+        />
+        {openIndex === i ? (
+          <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
+        ) : null}
+      </section>
+    );
+  });
+}
+
+/** 메일 발송 확인 카드 — **여기가 유일한 발송 버튼**이다.
+ *
+ *  왜 버튼이 화면에 있나: 메일 발송은 되돌릴 수 없는데, MCP 툴에 confirm 인자를
+ *  두면 그 값을 채우는 건 LLM 이라 사용자가 확인했다는 보장이 없다. 발송은 세션
+ *  토큰이 실린 이 요청으로만 일어나므로 "사람이 눌렀다" 가 인증으로 증명된다.
+ *
+ *  ⚠️ 본문은 미리보기와 **같은 바이트**여야 한다. 여기서 다듬거나 감싸지 말 것 —
+ *     서버는 body_id 로 저장된 원문을 그대로 보낸다.
+ */
+function MailCard({ mail, token }) {
+  const [state, setState] = useState({ status: mail?.status || "pending" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [expanded, setExpanded] = useState(false);
+
+  if (!mail) return null;
+
+  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const sent = state.status === "sent";
+  const external = mail.external || [];
+  const attachments = mail.attachments || [];
+
+  const send = async () => {
+    // 두 번 눌림 방지. 서버도 already_sent 로 막지만, 여기서 먼저 막아야
+    // 사용자가 "안 눌렸나" 하고 연타하지 않는다.
+    if (busy || sent) return;
+    setBusy(true);
+    setError("");
+    try {
+      const res = await api(token, `/api/mail/${mail.pending_id}/send`, { method: "POST" });
+      setState({ status: "sent", mailId: res.mail_id, sender: res.sender });
+    } catch (e) {
+      setError(e.message || "발송에 실패했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="insight-card card mail-card">
+      <div className="card-top-accent"></div>
+      <div className="mail-head">
+        <span className="material-symbols-outlined">outgoing_mail</span>
+        <span className="mail-title">{sent ? "메일을 보냈습니다" : "이 메일을 보낼까요?"}</span>
+        <span className={over ? "html-preview-size over" : "html-preview-size"}>
+          {formatBytes(bytes)}
+          {over ? " · 1MB 초과" : ""}
+        </span>
+      </div>
+
+      <dl className="mail-fields">
+        <dt>보내는 사람</dt>
+        <dd>{state.sender || mail.sender}</dd>
+        <dt>제목</dt>
+        <dd>{mail.subject}</dd>
+        <dt>받는 사람</dt>
+        <dd>
+          {(mail.to || []).join(", ")}
+          {/* 지금은 본인에게만 보낸다. 왜 받는 사람을 못 고르는지 화면에서
+              바로 알 수 있어야 문의가 줄어든다. */}
+          <span className="mail-self-note">본인에게만 발송</span>
+        </dd>
+        {mail.cc?.length ? (<><dt>참조</dt><dd>{mail.cc.join(", ")}</dd></>) : null}
+        {mail.bcc?.length ? (<><dt>숨은참조</dt><dd>{mail.bcc.join(", ")}</dd></>) : null}
+        {attachments.length ? (
+          <>
+            <dt>첨부</dt>
+            <dd>
+              {attachments.map((f, i) => (
+                <span className="mail-attach" key={i}>
+                  <span className="material-symbols-outlined">description</span>
+                  {f.filename}
+                  <em>{f.tables}개 표 · {Number(f.rows || 0).toLocaleString()}행</em>
+                </span>
+              ))}
+            </dd>
+          </>
+        ) : null}
+        {mail.doc_secu_type === "OFFICIAL" ? (
+          <><dt>등급</dt><dd>공문(OFFICIAL)</dd></>
+        ) : null}
+      </dl>
+
+      {/* 사외 주소는 잘못 나가면 가장 크게 다친다 — 눌리기 전에 눈에 띄게 알린다. */}
+      {external.length && !sent ? (
+        <p className="mail-warn">
+          <span className="material-symbols-outlined">warning</span>
+          사외 주소가 있습니다: {external.join(", ")}
+        </p>
+      ) : null}
+
+      <div className="mail-preview-wrap">
+        <div className="mail-preview-label">본문 미리보기</div>
+        <iframe
+          className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={mail.body_html || ""}
+          title="메일 본문 미리보기"
+        />
+      </div>
+
+      {error ? (
+        <p className="mail-error">
+          <span className="material-symbols-outlined">error</span>
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mail-actions">
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? "본문 접기" : "본문 크게 보기"}
+        </button>
+        {sent ? (
+          <span className="mail-sent">
+            <span className="material-symbols-outlined">check_circle</span>
+            발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="primary-button mail-send"
+            onClick={send}
+            disabled={busy || over}
+            title={over ? "본문이 1MB 제한을 넘어 발송할 수 없습니다." : ""}
+          >
+            {busy ? "보내는 중…" : "보내기"}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function InsightCard({ insights }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
@@ -2424,7 +2687,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -2462,6 +2725,8 @@ function ArtifactCards({ artifacts, token }) {
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
+      <HtmlPreviewCard docs={a.html} />
+      <MailCard mail={a.mail} token={token} />
     </Fragment>
   ));
 }

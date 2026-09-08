@@ -117,8 +117,12 @@ def has_table(result_id: str | None) -> bool:
         if path.stat().st_size > 4096:
             return True          # 이 크기면 표가 확실히 있다 — 열어볼 필요 없다
         return bool(json.loads(path.read_text(encoding="utf-8")).get("tabs"))
-    except Exception:
-        return True              # 판단 불가 → 카드를 띄운다(정상 결과를 잃는 쪽이 더 나쁘다)
+    except Exception as e:
+        # 판단 불가 → 카드를 띄운다(정상 결과를 잃는 쪽이 더 나쁘다). 다만 결과
+        # 파일이 깨져 있어도 이 폴백이 덮어버리므로 로그는 남긴다.
+        print(f"[MCP] 결과 파일 판독 실패(카드는 띄움) result_id={result_id!r}: {e!r}",
+              flush=True)
+        return True
 
 
 def _sink():
@@ -144,8 +148,11 @@ async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> Non
         if len(merged) <= 1:      # id 만 있고 실제 내용이 없으면 보내지 않는다
             return
         fp.get_fine_queue(thread_id).put_nowait({"event": "artifact", "artifact": merged})
-    except Exception:
-        pass
+    except Exception as e:
+        # 삼키는 건 맞다 — 카드가 못 떠도 답변은 나가야 한다. 다만 **조용하면 안 된다**:
+        # "조회는 됐다는데 표가 안 보여요" 의 유일한 단서가 이 줄이다.
+        print(f"[MCP] 카드 전송 실패(무시) thread={thread_id!r} ref={artifact_id!r}: {e!r}",
+              flush=True)
 
 
 async def post_stage(thread_id: str, node: str) -> None:
@@ -167,8 +174,9 @@ async def post_stage(thread_id: str, node: str) -> None:
         fp.get_fine_queue(thread_id).put_nowait({
             "event": "stage", "node": node, "icon": icon, "label": label, "fine": True,
         })
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[MCP] 진행표시 실패(무시) thread={thread_id!r} node={node!r}: {e!r}",
+              flush=True)
 
 
 async def relay_progress(thread_id: str, queue, stop_event) -> None:
@@ -196,5 +204,5 @@ async def relay_progress(thread_id: str, queue, stop_event) -> None:
             node = item.get("node") if isinstance(item, dict) else None
             if node:
                 await post_stage(thread_id, node)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"[MCP] 진행 중계 중단(무시) thread={thread_id!r}: {e!r}", flush=True)

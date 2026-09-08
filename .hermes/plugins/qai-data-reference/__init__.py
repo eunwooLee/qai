@@ -219,6 +219,56 @@ def _execute_code_context(reference_id: str) -> str:
     )
 
 
+def _execute_code_output_context() -> str:
+    """계산 **결과**를 밖으로 꺼내는 법 — /output.
+
+    왜 알려줘야 하나: print 는 64KB 에서 잘리고 /work 는 실행이 끝나면 사라진다.
+    그래서 LLM 이 1,000행짜리 계산을 해놓고 앞 몇 줄만 답변에 옮겨 적는 일이 난다.
+    파일로 내보내면 QAI 조회 결과와 **같은 표 카드**로 떠서 전체보기·엑셀 내려받기가
+    그대로 붙는다.
+
+    경로를 문자열로 박지 않는다 — 격리 여부에 따라 /output 이기도 하고 호스트
+    경로이기도 한데, 폴더는 이 안내문이 나간 **뒤**(pre_tool_call)에 만들어져서
+    여기서는 호스트 경로를 알 수도 없다. 자식 프로세스의 환경변수가 그 시점의
+    정답이므로 그것만 보게 한다(sandbox_exec.wrap 이 두 경우 모두 넣어 준다).
+    """
+    if not _output_enabled():
+        return ""            # 꺼 놓고 안내만 나가면 LLM 이 안 뜨는 표를 띄웠다고 답한다
+    return (
+        "\n[QAI_EXECUTE_CODE_OUTPUT]\n"
+        "execute_code 의 계산 결과를 사용자 화면에 **표**로 띄우려면 환경변수 "
+        "QAI_OUTPUT_DIR 폴더에 파일로 저장하세요. print 는 64KB 에서 잘리고 작업 폴더는 "
+        "실행이 끝나면 사라지므로, 행이 몇십 줄만 넘어가도 반드시 파일로 내보내야 합니다.\n"
+        "  import os\n"
+        "  out = os.environ.get('QAI_OUTPUT_DIR')\n"
+        "  if out:\n"
+        "      df.to_json(os.path.join(out, 'UCL초과_LOT.json'), orient='table')\n"
+        "**파일 이름(확장자 제외)이 표 제목**이 되므로 내용을 알 수 있게 지으세요.\n"
+        "규칙:\n"
+        "  · **to_json(orient='table') 을 쓰세요.** 스키마를 같이 실어서 타입이 보존됩니다.\n"
+        "  · to_csv 도 수거되지만 타입을 잃습니다 — LOT_ID '007' 이 숫자 7 이 되고 "
+        "STEP '01' 이 1 이 되어 화면에 **틀린 식별자**가 뜹니다. 식별자·날짜가 있으면 쓰지 마세요.\n"
+        "  · .csv 와 .json 만 표로 수거됩니다(그 외 확장자·심볼릭 링크·하위 폴더 링크는 무시).\n"
+        "  · 최대 20개 파일, 파일당 32MB, 표당 10만 행까지입니다.\n"
+        "  · 결과가 0행이어도 파일로 내보내세요 — \"해당 없음\" 도 답입니다.\n"
+        "  · QAI_OUTPUT_DIR 이 없으면(구버전 배포) 내보내기를 건너뛰고 print 로 요약만 하세요.\n"
+        "수거되면 툴 응답 끝에 [QAI_EXECUTE_CODE_OUTPUT_RESULT] 로 알려 줍니다. 그때는 표가 이미 "
+        "화면에 떠 있으므로 답변에 행을 다시 나열하지 말고 해석만 쓰세요.\n"
+        "\n메일 본문(HTML)을 만들 때\n"
+        "사용자가 사내 메일로 보낼 본문을 요청하면 같은 폴더에 .html 로 저장하세요. 화면에 "
+        "**렌더된 모습**으로 미리보기가 떠서, 보내기 전에 확인할 수 있습니다.\n"
+        "  open(os.path.join(out, '주간_품질요약.html'), 'w', encoding='utf-8').write(body)\n"
+        "  · **1MB(1,048,576바이트) 미만**으로 만드세요 — 사내 메일 API 본문 제한입니다. "
+        "수거 후 실제 크기를 알려주니, 넘었으면 줄여서 다시 저장하세요.\n"
+        "  · 스타일은 **인라인 style 속성**만 쓰세요. <style> 블록·외부 CSS·<script> 는 "
+        "메일 클라이언트가 대부분 지웁니다(미리보기에서도 스크립트는 실행되지 않습니다).\n"
+        "  · 이미지·외부 링크를 넣지 마세요. 사내 데이터가 바깥으로 새는 경로가 됩니다.\n"
+        "  · 표는 <table> 에 border/padding 을 인라인으로 주세요. flex·grid 는 메일에서 깨집니다.\n"
+        "  · 상세 데이터는 본문에 넣지 말고 표로 따로 내보내세요(첨부용). 본문은 요약만입니다.\n"
+        "[/QAI_EXECUTE_CODE_OUTPUT]\n"
+    )
+
+
 def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     """
     매 사용자 turn마다 새 reference_id만 발급/등록합니다.
@@ -285,7 +335,11 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
         "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
         "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
-        + _execute_code_context(reference_id) +
+        # ⚠️ 두 안내는 서로 독립이다. _execute_code_context 는 저장소(exec_staging)가
+        #    없으면 ""를 돌려주는데, 결과를 **내보내는** 길은 저장소와 무관하므로
+        #    그 경우에도 살아 있어야 한다. 안에서 이어 붙이면 같이 사라진다.
+        + _execute_code_context(reference_id)
+        + _execute_code_output_context() +
         f"오늘 날짜(최근 날짜 조회시 활용) = `{today}`\n"
         "[/QAI_REFERENCE_CONTEXT]\n"
     )
@@ -316,6 +370,11 @@ def on_transform_tool_result(
     cross-turn 데이터 재사용은 모델이 실제 raw data 필요성을 판단한 뒤
     qai_find_sources(scope='session')를 명시적으로 호출했을 때만 시작됩니다.
     """
+    # execute_code 는 QAI 툴이 아니지만(접두가 없다) 우리가 /output 을 붙여 줬으므로
+    # 결과를 걷어 오는 것도 우리 일이다. 여기가 실행 후 우리에게 돌아오는 유일한 지점이다.
+    if _is_execute_code(tool_name):
+        return _collect_execute_code_output(result, task_id, kwargs)
+
     del task_id, kwargs
     if not _is_qai_tool(tool_name):
         return None
@@ -396,6 +455,22 @@ def _is_execute_code(tool_name: str) -> bool:
     return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
 
 
+def _output_enabled() -> bool:
+    """/output 결과 회수를 켤 것인가. QAI_EXEC_OUTPUT=off 면 끈다.
+
+    왜 스위치가 필요한가 — 이분법으로 가르기 위해서다
+    ───────────────────────────────────────────────────────────────────────────
+    갓 붙인 기능이라, 이상이 생겼을 때 "이것 때문인가" 를 **재배포 없이** 확인할
+    수단이 있어야 한다. off 로 두면 안내 주입·폴더 생성·수거가 전부 빠져서
+    execute_code 가 이 기능이 붙기 전과 똑같이 동작한다. 그 상태에서도 증상이
+    남으면 원인은 다른 데 있다.
+
+    끄면 표 카드가 안 뜬다(print 로 요약만 나온다) — 진단용이지 상시 설정이 아니다.
+    """
+    return str(os.getenv("QAI_EXEC_OUTPUT", "") or "").strip().lower() not in {
+        "off", "0", "false", "no"}
+
+
 def _execute_code_isolation_block() -> dict[str, Any] | None:
     """격리가 깨졌으면 execute_code 만 막는다. 막지 않으면 None.
 
@@ -442,6 +517,30 @@ def _execute_code_isolation_block() -> dict[str, Any] | None:
     }
 
 
+def _prepare_output_dir(task_id: str, session_id: str, reference_id: str) -> dict[str, Any]:
+    """실행 결과를 꺼내올 폴더를 만들고 실행기에 넘긴다. 반환은 진단 기록 조각.
+
+    ⚠️ 예외를 밖으로 내보내지 않는다 — 폴더를 못 만들면 결과 회수만 없어지고
+       execute_code 자체는 그대로 돌아야 한다.
+    """
+    if not _output_enabled():
+        # 끈 것은 고장이 아니다 — output_error 로 남기면 로그에서 진짜 실패와 섞인다.
+        return {"output_dir": False, "output_disabled": True}
+    try:
+        from qai_utils.exec_handoff import set_output_dir
+        from qai_utils.exec_output import make_output_dir
+
+        out_dir = make_output_dir(str(task_id or ""))
+        # session_id/reference_id 를 같이 실어 둔다 — 수거 훅은 이 값을 못 받을 수
+        # 있는데, 카드를 어느 대화로 보낼지는 그것으로만 알 수 있다.
+        set_output_dir(str(task_id or ""), str(out_dir),
+                       session_id=session_id, reference_id=reference_id)
+        return {"output_dir": True}
+    except Exception as e:                                       # noqa: BLE001
+        return {"output_dir": False,
+                "output_error": f"{type(e).__name__}: {e}"[:200]}
+
+
 def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
                                   kwargs: dict[str, Any]) -> None:
     """execute_code 가 읽을 데이터를 실행 **전에** 파일로 꺼내 둔다.
@@ -474,6 +573,11 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
         "code_len": len(code) if isinstance(code, str) else None,
         "kwargs_keys": sorted(kwargs.keys()),
     }
+
+    # ── /output — 결과를 꺼내올 폴더 ────────────────────────────────────────
+    # 스테이징(입력)과 **독립**이다. 조회 결과가 하나도 없어도 코드는 계산을 하고
+    # 표를 내보낼 수 있으므로, active 가 없다고 건너뛰면 안 된다.
+    record.update(_prepare_output_dir(task_id, session_id, active))
 
     if not active:
         # pre_llm_call 이 안 돌았다는 뜻 — 스테이징할 질문 자체가 없다.
@@ -514,6 +618,225 @@ def _prepare_execute_code_staging(tool_name: str, args: dict, task_id: str,
         record["stage_error"] = f"{type(e).__name__}: {e}"[:200]
 
     _debug_log("PRE_TOOL_EXEC_CODE", **record)
+
+
+def _artifact_ref(result_id: str) -> str:
+    """아티팩트 슬롯 키(8자리 hex). mcp_server._shared.make_ref 와 같은 규칙.
+
+    여기서 복제하는 이유는 quality_plugin._make_ref 와 같다 — 이 플러그인은 게이트웨이
+    프로세스에서 로드되고 qai 모듈이 없는 체크아웃에서도 죽지 않아야 한다.
+    """
+    import re
+    import uuid
+    if result_id:
+        head = str(result_id).rsplit("_", 1)[-1].split("-", 1)[0].lower()
+        if re.fullmatch(r"[0-9a-f]{8}", head):
+            return head
+    return uuid.uuid4().hex[:8]
+
+
+def _post_artifact_background(thread_id: str, artifact_id: str, artifact: dict) -> bool:
+    """표 카드를 FastAPI(fine_progress)로 되쏜다. 반환: 보내기를 **시도**했는가.
+
+    별도 스레드로 던지는 이유 — 이 훅은 동기 함수이고 게이트웨이의 이벤트루프에서
+    불린다. 여기서 동기 HTTP 를 때리면 최대 타임아웃만큼 루프가 멈춘다(스트리밍
+    중인 다른 대화까지 함께). 카드가 조금 늦게 떠도 상관없지만 답변이 멈추면 안 된다.
+    """
+    progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
+    if not progress_url or not thread_id or not artifact:
+        return False
+
+    def _send() -> None:
+        try:
+            import httpx
+            headers = {}
+            token = os.getenv("QAI_PROGRESS_TOKEN", "")
+            if token:
+                headers["X-Progress-Token"] = token
+            with httpx.Client(timeout=5) as client:
+                client.post(progress_url, headers=headers,
+                            json={"thread_id": thread_id, "artifact": artifact,
+                                  "artifact_id": artifact_id})
+        except Exception as e:                                   # noqa: BLE001
+            # 삼키되 조용하지 않게 — "계산은 됐다는데 표가 안 보여요" 의 유일한 단서다.
+            print(f"[qai-data-reference] 표 카드 전송 실패(무시) thread={thread_id!r}: {e!r}",
+                  file=sys.stderr, flush=True)
+
+    threading.Thread(target=_send, name="qai-exec-output-card", daemon=True).start()
+    return True
+
+
+def _collect_execute_code_output(result: str, task_id: str | None,
+                                 kwargs: dict[str, Any]) -> str | None:
+    """샌드박스가 /output 에 쓴 표를 걷어 화면 카드로 띄우고, LLM 에게 알린다.
+
+    반환은 transform_tool_result 의 규약 그대로 — 바꿀 게 없으면 None(원본 유지),
+    있으면 새 결과 문자열.
+
+    ⚠️ 예외를 밖으로 내보내지 않는다. 여기서 터지면 execute_code 의 **결과 자체가**
+       사라진다. 수거는 덤이지 실행의 전제가 아니다.
+    """
+    path = ""
+    try:
+        from qai_utils.exec_handoff import pop_output_context
+        from qai_utils.exec_output import collect
+
+        context = pop_output_context(str(task_id or ""))
+        if not context:
+            return None                    # 폴더를 못 만들었거나 우리가 붙이지 않은 호출
+        path = str(context.get("path") or "")
+        if not path:
+            return None
+
+        report = collect(path)
+        tabs = report.get("tabs") or []
+        docs = report.get("html") or []
+        skipped = report.get("skipped") or []
+
+        record: dict[str, Any] = {
+            "task_id": str(task_id or ""),
+            "tabs": len(tabs),
+            "html": len(docs),
+            "files": report.get("files"),
+            "skipped": skipped[:10],
+            "truncated": bool(report.get("truncated")),
+        }
+
+        if not tabs and not docs:
+            _debug_log("EXEC_CODE_OUTPUT", **record)
+            if not skipped:
+                return None                # 아무것도 안 내보냈다 — 정상이다(할 말 없음)
+            # ⚠️ 이건 터미널에 남겨야 한다. 내보내긴 했는데 하나도 못 읽은 상황이라,
+            #    사용자에게는 "표가 안 뜬다" 로만 보인다. 사유가 여기 말고는 없다
+            #    (_debug_log 는 파일로 가는데 운영 서버는 셸이 없어 못 읽는다).
+            print(f"[qai-data-reference] /output 수거 0건 — 내보낸 파일을 못 읽었습니다: "
+                  f"{'; '.join(skipped[:5])}", flush=True)
+            # 내보내긴 했는데 하나도 못 읽었다. 조용히 넘기면 LLM 이 "표를 띄웠다" 고
+            # 답하고 사용자는 빈 화면을 본다.
+            return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
+                    "내보낸 파일을 수거하지 못했습니다:\n"
+                    + "\n".join(f"- {s}" for s in skipped[:10])
+                    + "\n표는 .csv/.json, 메일 본문 미리보기는 .html 로 저장하세요.\n"
+                      "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
+
+        # ── 표를 QAI 결과와 **같은 경로**로 올린다 ─────────────────────────
+        # save_result 가 qai_result/{result_id}.json 을 만들고, 프론트는 그 id 로
+        # 전체보기·엑셀 내려받기를 붙인다. 조회 툴 결과와 구분이 없다.
+        #
+        # ⚠️ HTML 은 여기 태우지 않는다. 표가 아니라 메일 본문 조각이라 result_id
+        #    경로(전체보기·엑셀)가 의미 없고, 아티팩트에 직접 실어 보내면 저장된
+        #    메시지에 그대로 남아 보관기간 삭제와도 무관해진다.
+        result_id = ""
+        if tabs:
+            try:
+                from qai_utils.common import save_result
+                result_id = save_result(tabs, node="execute_code")
+            except Exception as e:                               # noqa: BLE001
+                record["save_error"] = f"{type(e).__name__}: {e}"[:200]
+
+        thread_id = str(context.get("session_id") or "")
+        if not thread_id:
+            # 넘겨받지 못했으면 훅 인자에서라도 찾는다(버전에 따라 온다).
+            thread_id = str(kwargs.get("session_id") or "").strip()
+        if not thread_id:
+            thread_id = str(context.get("reference_id") or "").split("+")[0]
+
+        # ── 본문 HTML 에 손잡이(body_id)를 붙인다 ──────────────────────────
+        # 표는 result_id 로 되찾을 수 있는데 본문 HTML 은 카드에만 실려 있어서,
+        # 발송 툴이 "그 본문" 을 집을 방법이 없었다. 표와 같은 방식으로 파일에
+        # 남기고 id 를 준다 — LLM 은 id 만 들고 다니면 되므로 1MB 짜리 본문이
+        # 컨텍스트를 두 번 지나가지 않는다.
+        #
+        # ⚠️ 저장에 실패해도 미리보기는 그대로 띄운다. 손잡이가 없으면 발송을 못 할
+        #    뿐이고, 여기서 막으면 보이던 카드까지 사라진다.
+        for doc in docs:
+            try:
+                from qai_utils.mail_store import save_body
+                saved = save_body(doc.get("html") or "",
+                                  title=str(doc.get("title") or ""))
+                doc["body_id"] = saved["body_id"]
+            except Exception as e:                               # noqa: BLE001
+                record.setdefault("body_save_errors", []).append(
+                    f"{doc.get('title')}: {type(e).__name__}: {e}"[:200])
+
+        titles = [str(t.get("title")) for t in tabs] + [str(d.get("title")) for d in docs]
+        summary = "코드 실행 결과: " + ", ".join(titles[:5])
+        artifact: dict[str, Any] = {"summary": summary}
+        if result_id:
+            artifact["result_id"] = result_id
+        elif tabs:
+            # 파일로 못 남겼으면 표를 카드에 직접 실어 보낸다 — 전체보기·엑셀은 안
+            # 붙지만, 사용자가 결과를 아예 못 보는 것보다 낫다.
+            artifact["tabs"] = tabs
+        if docs:
+            artifact["html"] = docs
+        record["posted"] = _post_artifact_background(
+            thread_id, _artifact_ref(result_id), artifact)
+        record["result_id"] = result_id
+        record["thread_id"] = thread_id
+        _debug_log("EXEC_CODE_OUTPUT", **record)
+        # 성공도 한 줄 남긴다. 이게 없으면 카드가 안 보일 때 "LLM 이 안 내보낸 건지,
+        # 수거가 안 된 건지, 전송이 실패한 건지" 를 로그로 가릴 수가 없다 —
+        # _TOOL_STAGE 라벨이 안 맞는 걸 오래 못 들켰던 것과 같은 종류의 사각지대다.
+        print(f"[qai-data-reference] /output 수거 표 {len(tabs)}개 HTML {len(docs)}개 "
+              f"({', '.join(titles[:3])}) → result_id={result_id or '(없음)'} "
+              f"카드전송={'예' if record['posted'] else '아니오(QAI_PROGRESS_URL 확인)'}",
+              flush=True)
+
+        lines = [str(result), "", "[QAI_EXECUTE_CODE_OUTPUT_RESULT]"]
+        if tabs:
+            lines.append(f"내보낸 표 {len(tabs)}개를 사용자 화면에 카드로 띄웠습니다:")
+            for tab in tabs:
+                lines.append(f"- {tab.get('title')} ({len(tab.get('rows') or []):,}행, "
+                             f"컬럼 {len(tab.get('columns') or [])}개)")
+            if result_id:
+                lines.append(f"result_id={result_id}")
+            if report.get("truncated"):
+                lines.append("⚠️ 행 상한에 걸려 일부만 실었습니다 — 그 사실을 답변에 밝히세요.")
+            lines.append("사용자는 이 표를 화면에서 보고 엑셀로 내려받을 수 있습니다. "
+                         "답변에 행을 다시 나열하지 말고 해석과 결론만 쓰세요.")
+        if docs:
+            lines.append(f"HTML {len(docs)}개를 메일 본문 미리보기로 띄웠습니다:")
+            # 제한값은 exec_output 한 곳에서 온다 — 여기 숫자를 또 박으면 한쪽만
+            # 고쳐지는 사고가 난다(실제로 1KB→1MB 로 바뀌었다).
+            try:
+                from qai_utils.exec_output import MAIL_BODY_LIMIT
+            except Exception:                                    # noqa: BLE001
+                MAIL_BODY_LIMIT = 1024 * 1024
+            for doc in docs:
+                size = int(doc.get("bytes") or 0)
+                # 크기를 **바이트로** 알려준다 — 메일 본문 제한이 있어서, 넘었으면
+                # LLM 이 스스로 줄여 다시 만들 수 있어야 한다.
+                over = (f" ⚠️ 제한({MAIL_BODY_LIMIT:,}바이트) 초과 — 더 줄이세요"
+                        if size >= MAIL_BODY_LIMIT else "")
+                # body_id 를 같이 준다 — 이 본문으로 메일을 보내려면 qai_prepare_mail
+                # 에 이 id 를 넘긴다. 본문을 다시 적어 보낼 필요가 없다.
+                handle = f" body_id={doc['body_id']}" if doc.get("body_id") else ""
+                lines.append(f"- {doc.get('title')} ({size:,}바이트){over}{handle}")
+            lines.append("사용자가 화면에서 렌더된 모습을 확인합니다. "
+                         "답변에 HTML 소스를 다시 붙이지 마세요.")
+            if any(d.get("body_id") for d in docs):
+                lines.append("이 본문으로 메일을 보내려면 qai_prepare_mail 에 위 body_id 를 "
+                             "넘기세요. 본문 HTML 을 인자로 다시 적지 마세요.")
+        for item in skipped[:10]:
+            lines.append(f"(무시) {item}")
+        lines.append("[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
+        return "\n".join(lines)
+
+    except Exception as e:                                       # noqa: BLE001
+        _debug_log("EXEC_CODE_OUTPUT_ERROR", error=f"{type(e).__name__}: {e}")
+        print(f"[qai-data-reference] /output 수거 실패(무시): {e!r}",
+              file=sys.stderr, flush=True)
+        return None
+    finally:
+        # 수거했든 실패했든 폴더는 남기지 않는다 — 다음 실행이 남은 파일을 자기
+        # 결과로 착각하고, 안 지우면 계속 쌓인다.
+        if path:
+            try:
+                from qai_utils.exec_output import discard as _discard
+                _discard(path)
+            except Exception:
+                pass
 
 
 def on_pre_tool_call(

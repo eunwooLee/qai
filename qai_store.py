@@ -478,6 +478,28 @@ def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
     return result
 
 
+def get_thread_owner(thread_id: str) -> dict[str, Any] | None:
+    """thread_id 로 그 대화를 만든 **로그인 계정**을 찾는다.
+
+    get_thread 와 달리 user_id 를 받지 않는다 — 부르는 쪽(메일 발신자 결정)이
+    아직 사용자가 누구인지 모르는 상태이기 때문이다. 대화 소유자가 곧 발신자다.
+
+    ⚠️ 이 함수는 **권한 검사가 아니다.** 소유자가 누구인지 알려줄 뿐이라, 실제
+       발송처럼 권한이 필요한 자리에서는 세션 토큰으로 확인한 사용자와 여기서
+       나온 user_id 가 같은지 반드시 대조해야 한다.
+    """
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT user_id, username, loginid, sabun, deptname
+                FROM chat_threads
+                WHERE id = :tid
+            """),
+            {"tid": thread_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
     now = utc_now()
     if title:

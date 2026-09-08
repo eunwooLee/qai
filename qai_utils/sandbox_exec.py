@@ -18,6 +18,7 @@ bwrap 은 명령 앞에 붙이는 프로그램이다. 자식이 보는 파일시
 
     /runner   실행할 코드(script.py, hermes_tools.py)   읽기전용
     /input    스테이징한 데이터                          읽기전용
+    /output   계산 결과를 내보내는 곳                    읽기쓰기 ← 유일한 쓰기 통로
     /work     빈 tmpfs (CWD, HOME)
     /tmp      빈 tmpfs  ← Linux 는 RPC 소켓이 여기 있어 같이 사라진다
     /usr /lib …  파이썬 런타임                           읽기전용
@@ -66,6 +67,7 @@ MAX_FSIZE = int(os.getenv("QAI_SANDBOX_MAX_FSIZE", str(256 * 1024 * 1024)))
 # 샌드박스 안 경로(고정). 코드가 이 이름으로 데이터를 찾는다.
 RUNNER_DIR = "/runner"
 INPUT_DIR = "/input"
+OUTPUT_DIR = "/output"
 WORK_DIR = "/work"
 
 
@@ -176,7 +178,7 @@ def _python_binds(child_python: str) -> tuple[list[str], list[str]]:
         #    --tmpfs 가 가려서 그 모듈이 샌드박스 안에서 사라진다. 조용히 사라지면
         #    ImportError 원인을 찾기 어려우니 아예 후보에서 뺀다.
         if any(path == shadow or path.startswith(shadow + "/")
-               for shadow in ("/tmp", WORK_DIR, RUNNER_DIR, INPUT_DIR)):
+               for shadow in ("/tmp", WORK_DIR, RUNNER_DIR, INPUT_DIR, OUTPUT_DIR)):
             warns.append(f"tmpfs 로 덮이는 자리라 bind 하지 않습니다: {path} "
                          f"(이 경로의 모듈은 샌드박스 안에서 import 되지 않습니다)")
             continue
@@ -246,19 +248,17 @@ def _open_for_sandbox_uid(path: str) -> None:
                 pass
 
 
-def build_argv(*, child_python: str, script_path: str, runner_dir: str,
-               staging_dir: str | None, timeout_s: int) -> tuple[list[str], list[str]]:
-    """감쌀 명령 전체를 만든다. 반환 (argv, 경고들).
+def _drop_privs_decision(binds: list[str]) -> tuple[bool, list[str]]:
+    """setpriv 로 uid 를 **실제로** 떨어뜨릴 것인가. 반환 (drop, 경고들).
 
-    순서에 이유가 있다(sandbox_check.build_argv 참고):
-      timeout → setpriv(uid 강등) → prlimit → bwrap → env -i → python
-    setpriv 가 prlimit 뒤로 가면 uid 전환 시점에 이미 한도가 걸려 fork 가 0개부터
-    막힌다(실측: forked 0 of 200).
+    build_argv 와 wrap 이 **같은 답**을 봐야 한다 — /output 의 권한을 어떻게 열지가
+    여기에 달려 있기 때문이다(_open_for_sandbox_write 참고). 두 곳에서 따로 판단하면
+    엇갈리는 순간 코드가 결과를 못 쓰고 EACCES 로 죽는다.
     """
-    binds, warns = _python_binds(child_python)
     # os.geteuid 는 Windows 에 없다. 거기서는 argv 를 만들 일이 없지만(availability 가
     # 먼저 막는다) 검토·테스트용으로 부를 수 있어야 하므로 크래시하지 않게 둔다.
     drop = getattr(os, "geteuid", lambda: -1)() == 0   # 이미 비특권이면 setuid 자체가 불가
+    warns: list[str] = []
 
     # ⚠️ uid 를 떨어뜨리면 그 uid 로 bind 경로를 **지나갈 수 있어야** 한다.
     #    실측: site-packages 가 /root/.local/... 에 있으면 nobody 는 /root(0700)에서
@@ -279,6 +279,63 @@ def build_argv(*, child_python: str, script_path: str, runner_dir: str,
     elif drop:
         drop = False
         warns.append("QAI_SANDBOX_DROP_PRIVS=0 — uid 강등을 건너뜁니다.")
+    return drop, warns
+
+
+def _open_for_sandbox_write(path: str, *, drop_privs: bool) -> None:
+    """샌드박스가 **쓸 수 있게** 권한을 연다 — /output 전용(root 로 돌 때만 부른다).
+
+    _open_for_sandbox_uid 와 방향이 반대다(그쪽은 0444 로 잠근다).
+
+    ⚠️ 소유자를 언제 바꾸느냐가 전부다 — 반대로 하면 조용히 EACCES 가 난다
+    ───────────────────────────────────────────────────────────────────────────
+    bwrap 은 --unshare-user 로 유저네임스페이스를 만들고, **바깥의 실제 uid** 를
+    안쪽 65534 로 매핑한다. 그래서 "안쪽에서 내 것으로 보이는 파일" 은 바깥에서
+    실제 uid 가 소유한 파일이다.
+
+        강등한다(setpriv --reuid=65534)  바깥 uid = 65534
+            → 65534 소유로 chown 해야 안쪽에서 소유자가 된다.
+        강등 안 한다(root 그대로)         바깥 uid = 0
+            → **chown 하면 안 된다.** 0 이 매핑되는데 파일 주인을 65534 로 바꾸면
+              그 uid 는 매핑 밖이라 안쪽에서 소유자가 아닌 게 되고, other 비트
+              (0755 → r-x)로 떨어져 쓰기가 막힌다. 실측:
+                  PermissionError: [Errno 13] '/output/결과.csv'
+              root 소유 그대로 두면 소유자 비트(rwx)가 그대로 먹는다.
+
+    chmod 가 실패하면 마지막 수단으로 0777 을 시도한다 — 이 폴더에는 우리가 방금
+    만든 빈 디렉터리밖에 없어 노출될 내용이 없다.
+    """
+    if drop_privs:
+        try:
+            os.chown(path, _SANDBOX_UID, _SANDBOX_GID)
+            os.chmod(path, 0o755)
+            return
+        except (PermissionError, OSError):
+            pass
+        try:
+            os.chmod(path, 0o777)
+        except OSError:
+            pass
+        return
+    try:
+        os.chmod(path, 0o755)          # 소유자(root)가 쓴다 — 소유권은 건드리지 않는다
+    except OSError:
+        pass
+
+
+def build_argv(*, child_python: str, script_path: str, runner_dir: str,
+               staging_dir: str | None, timeout_s: int,
+               output_dir: str | None = None) -> tuple[list[str], list[str]]:
+    """감쌀 명령 전체를 만든다. 반환 (argv, 경고들).
+
+    순서에 이유가 있다(sandbox_check.build_argv 참고):
+      timeout → setpriv(uid 강등) → prlimit → bwrap → env -i → python
+    setpriv 가 prlimit 뒤로 가면 uid 전환 시점에 이미 한도가 걸려 fork 가 0개부터
+    막힌다(실측: forked 0 of 200).
+    """
+    binds, warns = _python_binds(child_python)
+    drop, drop_warns = _drop_privs_decision(binds)
+    warns += drop_warns
 
     argv = ["timeout", "--kill-after=5", str(int(timeout_s))]
     if drop:
@@ -313,6 +370,11 @@ def build_argv(*, child_python: str, script_path: str, runner_dir: str,
     ]
     if staging_dir and os.path.isdir(staging_dir):
         argv += ["--ro-bind", staging_dir, INPUT_DIR]
+    # ⚠️ 여기가 샌드박스에서 **쓸 수 있는 유일한 호스트 경로**다(나머지는 ro-bind
+    #    아니면 tmpfs). 그래서 이 안의 내용은 전부 샌드박스가 정한 것이고, 회수하는
+    #    쪽(qai_utils/exec_output.py)이 링크·특수파일·크기를 의심하며 읽는다.
+    if output_dir and os.path.isdir(output_dir):
+        argv += ["--bind", output_dir, OUTPUT_DIR]
     argv += ["--chdir", WORK_DIR]
 
     # 0.4.1 에는 --clearenv 가 없다 → env -i 로 비우고 필요한 것만 되넣는다.
@@ -329,6 +391,8 @@ def build_argv(*, child_python: str, script_path: str, runner_dir: str,
     child_env["PYTHONDONTWRITEBYTECODE"] = "1"  # /runner 는 읽기전용이라 .pyc 를 못 쓴다
     if staging_dir:
         child_env["QAI_INPUT_DIR"] = INPUT_DIR
+    if output_dir and os.path.isdir(output_dir):
+        child_env["QAI_OUTPUT_DIR"] = OUTPUT_DIR
 
     argv += ["/usr/bin/env", "-i"]
     argv += [f"{key}={value}" for key, value in child_env.items()]
@@ -342,9 +406,30 @@ def wrap(argv: list[str], cwd: str | None, env: dict, *,
 
     감싸지 않기로 하면 받은 것을 그대로 돌려준다 — 호출부는 분기를 몰라도 된다.
     """
+    from qai_utils.exec_handoff import get_output_dir
+
+    # ⚠️ **지우지 않고** 꺼낸다 — 수거(transform_tool_result)가 아직 이 경로를
+    #    봐야 한다. pop 이면 여기서 사라져 결과를 영영 못 찾는다.
+    output_dir = get_output_dir(task_id)
+    if output_dir and not os.path.isdir(output_dir):
+        output_dir = None
+
+    def _with_output(base_env: dict) -> dict:
+        """감싸지 않는 경로 — 안쪽/바깥쪽 경로가 같으므로 호스트 경로를 그대로 준다.
+
+        환경변수를 여기서도 넣어 주는 이유: 코드가 보는 값이 격리 여부와 상관없이
+        항상 맞아야 한다. 안내문(플러그인)이 will_wrap() 으로 고르는 경로와 실제
+        환경변수가 갈리면 코드가 없는 폴더에 결과를 쓰고 조용히 사라진다.
+        """
+        if not output_dir:
+            return base_env
+        merged = dict(base_env or {})
+        merged["QAI_OUTPUT_DIR"] = output_dir
+        return merged
+
     mode = policy()
     if mode == "off":
-        return argv, cwd, env
+        return argv, cwd, _with_output(env)
 
     ok, reason = availability()
     if not ok:
@@ -352,7 +437,7 @@ def wrap(argv: list[str], cwd: str | None, env: dict, *,
             raise SandboxUnavailable(
                 f"{POLICY_ENV}=require 인데 샌드박스를 쓸 수 없습니다: {reason}")
         print(f"[qai-sandbox] ⚠️ 격리 없이 실행합니다 — {reason}", file=sys.stderr, flush=True)
-        return argv, cwd, env
+        return argv, cwd, _with_output(env)
 
     # argv 는 [python, script] 형태다(code_execution_tool 의 Popen 참고).
     child_python, script_path = argv[0], argv[-1]
@@ -365,10 +450,17 @@ def wrap(argv: list[str], cwd: str | None, env: dict, *,
         _open_for_sandbox_uid(tmpdir)
         if staging_dir and os.path.isdir(staging_dir):
             _open_for_sandbox_uid(staging_dir)
+        if output_dir:
+            # ⚠️ 읽기용(_open_for_sandbox_uid)을 쓰면 0444 로 잠가서 정작 결과를
+            #    못 쓴다. /output 만 방향이 반대다. 그리고 강등 여부에 따라 여는
+            #    방법이 갈리므로 build_argv 와 **같은 판단**을 써야 한다.
+            _open_for_sandbox_write(
+                output_dir,
+                drop_privs=_drop_privs_decision(_python_binds(child_python)[0])[0])
 
     wrapped, warns = build_argv(
         child_python=child_python, script_path=script_path, runner_dir=tmpdir,
-        staging_dir=staging_dir, timeout_s=timeout_s)
+        staging_dir=staging_dir, timeout_s=timeout_s, output_dir=output_dir)
     for warn in warns:
         print(f"[qai-sandbox] ⚠️ {warn}", file=sys.stderr, flush=True)
 

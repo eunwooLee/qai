@@ -1,0 +1,337 @@
+"""qai_prepare_mail — 메일을 **준비**한다. 보내지는 않는다.
+
+이 툴이 발송하지 않는 이유
+───────────────────────────────────────────────────────────────────────────────
+메일 발송은 되돌릴 수 없다. 그런데 툴에 confirm=true 같은 인자를 두면 그 값을
+채우는 것은 **LLM 이다.** 사용자가 아니다. LLM 이 스스로 두 번째 호출을 하면
+확인 단계는 없는 것과 같다 — 이 저장소에서 이미 espec 툴이 인자를 바꿔가며
+재시도하는 것이 관측됐고, 그게 메일에서 나면 회수할 방법이 없다.
+
+그래서 역할을 나눈다:
+
+    qai_prepare_mail (여기)   검증 + 발송 대기 등록 + 화면에 카드
+    사용자가 [보내기] 클릭     app_server /api/mail/{id}/send 가 실제 발송
+
+LLM 은 Knox API 를 부를 수 있는 경로가 아예 없다. 발송은 세션 토큰이 실린
+브라우저 요청으로만 일어나므로 "누가 보냈는가" 가 확실하다.
+
+발신자를 인자로 받지 않는 이유
+───────────────────────────────────────────────────────────────────────────────
+발신자는 reference_id → thread_id → chat_threads.loginid 로 **우리가 정한다.**
+LLM 이 넣게 하면 남의 이름으로 보낼 수 있다. 여기서 정한 값조차 최종은 아니고,
+발송 시점에 app_server 가 세션 사용자로 다시 확인한다(믿는 값을 한 겹 더 줄인다).
+
+본문을 인자로 받지 않는 이유
+───────────────────────────────────────────────────────────────────────────────
+본문은 execute_code 가 /output 에 쓴 HTML 이고, 수거될 때 body_id 가 붙는다.
+LLM 은 그 id 만 넘긴다 — 최대 1MB 짜리 본문이 컨텍스트를 두 번 지나가지 않고,
+**화면에서 미리 본 그 바이트**가 그대로 나간다(다시 적게 하면 달라질 수 있다).
+
+첨부를 경로로 받지 않는 이유
+───────────────────────────────────────────────────────────────────────────────
+AGENTS.md 가 파일시스템 접근을 금지한다. 첨부는 조회 결과 손잡이(result_id)로만
+지정하고, 엑셀 변환은 우리가 한다 — 화면의 "Export Excel" 과 같은 함수를 쓰므로
+사용자가 받는 파일과 메일에 붙는 파일이 같다.
+
+지금은 **본인에게만** 보낸다 (SELF_ONLY)
+───────────────────────────────────────────────────────────────────────────────
+수신자는 이 체계에서 가장 약한 고리였다. 사내 주소록을 조회할 방법이 없어서 우리가
+확인할 수 있는 건 `뭔가@뭔가.뭔가` 라는 **형식뿐**이고, 그 주소가 실제로 있는지도
+맞는 사람인지도 모른다. LLM 이 "김책임님께" 를 그럴듯한 주소로 지어내면 걸러낼
+수단이 없다 — 그리고 잘못 나간 메일은 되돌릴 수 없다.
+
+그래서 당분간 수신자를 **로그인 계정 본인으로 고정**한다. 인자를 검증해서 막는
+대신 인자 자체를 없앴다 — 없는 인자는 LLM 이 틀리게 채울 수 없다.
+
+되살릴 때 할 일(순서대로):
+  1. 사내 주소록 조회를 붙인다(이름 → 주소). 이게 없으면 되살리지 말 것.
+  2. 여기에 to/cc/bcc 를 다시 넣고, 주소록으로 검증한다.
+  3. app_server 의 발송 경로에도 같은 제한(_assert_self_only)이 있다 — 함께 푼다.
+     한쪽만 풀면 준비는 되는데 발송에서 막힌다.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import traceback
+from typing import Annotated, Any
+
+from pydantic import BaseModel, Field
+
+from ... import _cancel
+from ..._shared import post_artifact
+
+TOOL_NAME = "qai_prepare_mail"
+TOOL_DISPLAY_NAME = "메일 발송 준비"
+TOOL_DESCRIPTION = (
+    "작성한 HTML 본문과 조회 결과를 붙여 **본인에게 보낼 메일을 준비**한다. "
+    "이 도구는 메일을 보내지 않는다 — 제목·본문·첨부를 확인 카드로 띄우고, "
+    "사용자가 화면에서 [보내기] 를 눌러야 실제로 발송된다. "
+    "본문은 execute_code 로 /output 에 HTML 을 저장하면 받는 body_id 를 넘긴다"
+    "(본문 HTML 을 인자로 다시 적지 말 것). "
+    "첨부는 조회 결과의 result_id 로 지정하면 엑셀로 변환해 붙는다. "
+    "⚠️ 지금은 **로그인한 본인에게만** 보낼 수 있다. 발신자도 수신자도 로그인 계정으로 "
+    "자동 지정되므로 받는 사람을 묻거나 지정하지 않는다. 사용자가 다른 사람에게 "
+    "보내달라고 하면, 지금은 본인에게만 보낼 수 있다고 알리고 받은 메일을 "
+    "전달(forward)하시라고 안내한다."
+)
+
+# loginid 로 만든 주소가 멀쩡한지 보는 최소 검사. 계정에 이상한 값이 들어 있으면
+# From 이 깨진 채로 나가거나 API 가 통째로 거절한다 — 준비 단계에서 잡는다.
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+_INTERNAL_DOMAIN = "samsung.com"
+
+MAX_SUBJECT_BYTES = 300
+MAX_ATTACHMENTS = 10
+
+
+class Attachment(BaseModel):
+    result_id: str = Field(
+        ...,
+        description="첨부할 조회 결과의 result_id. QAI Tool 응답이나 "
+                    "execute_code 결과에 나온 값을 그대로 쓴다.",
+    )
+    filename: str = Field(
+        default="",
+        description="첨부 파일명(확장자 제외). 비우면 표 제목에서 자동 생성한다. "
+                    "예: '8월_부적합_현황'",
+    )
+
+
+class PrepareMailArgs(BaseModel):
+    subject: str = Field(..., description=f"메일 제목. 최대 {MAX_SUBJECT_BYTES} bytes.")
+    body_id: str = Field(
+        ...,
+        description="본문 HTML 의 손잡이. execute_code 로 /output 에 .html 을 저장하면 "
+                    "결과에 body_id=... 로 나온다. 본문 HTML 자체를 넣지 말 것.",
+    )
+    # ⚠️ 수신자 인자는 **일부러 없다.** 아래 "지금은 본인에게만 보낸다" 참고.
+    #    되살릴 때는 사내 주소록 조회를 먼저 붙이고, app_server 쪽 검사도 함께 푼다.
+    attachments: list[Attachment] = Field(
+        default_factory=list,
+        description=f"첨부할 조회 결과 목록. 최대 {MAX_ATTACHMENTS}개. "
+                    "각 result_id 는 엑셀 파일 하나가 된다.",
+    )
+    doc_secu_type: str = Field(
+        default="PERSONAL",
+        description="문서 등급 — 'PERSONAL'(개인) 또는 'OFFICIAL'(공문). "
+                    "사용자가 공문이라고 명시하지 않으면 PERSONAL.",
+    )
+
+
+def _err(message: str, **extra: Any) -> str:
+    """LLM 에게 돌려줄 실패 결과. **예외로 던지지 않는다.**
+
+    툴이 던진 예외는 Hermes 가 MCP 서버 장애로 세어 3회면 서킷브레이커가 열린다
+    (tools/__init__.py 상단 참고). 인자를 고쳐 다시 부르라는 정상 안내조차 raise 로
+    하면 LLM 이 안내대로 재시도하다 3회를 채운다.
+    """
+    return json.dumps({"error": message, "sent": False, **extra}, ensure_ascii=False)
+
+
+
+
+async def prepare_mail_mcp(
+    args: PrepareMailArgs,
+    reference_id: Annotated[
+        str,
+        Field(
+            description=(
+                "현재 사용자 질문 단위의 QAI reference_id입니다. "
+                "QAI_REFERENCE_CONTEXT에서 제공된 값을 그대로 사용하고, "
+                "현재 질문의 모든 QAI Tool에 동일하게 전달합니다."
+            )
+        ),
+    ],
+) -> str:
+    """발송 대기 등록 + 확인 카드. 실제 발송은 app_server 가 한다.
+
+    ⚠️ 반환 타입은 str 이다 — fastmcp 가 애노테이션으로 output schema 를 만들기
+       때문에 dict 로 적으면 문자열에 .get() 을 시도하다 터진다.
+    """
+    if not reference_id:
+        return _err(
+            "reference_id 가 필요합니다.",
+            retry="QAI_REFERENCE_CONTEXT 의 reference_id 값을 그대로 넣어 다시 호출하세요. "
+                  "메일은 아직 준비되지 않았습니다.",
+        )
+
+    thread_id = reference_id.split("+")[0]
+
+    # ── 발신자: 로그인 계정에서 가져온다(LLM 이 못 정한다) ──────────────────
+    from qai_store import get_thread_owner
+
+    owner = get_thread_owner(thread_id)
+    loginid = str((owner or {}).get("loginid") or "").strip()
+    if not loginid:
+        import os
+        loginid = os.environ.get("KNOX_USER_ID", "").strip()
+    if not loginid:
+        return _err(
+            "발신자를 확인하지 못했습니다 — 로그인 계정에 Knox 아이디가 없습니다.",
+            retry="인자 문제가 아닙니다. 재시도하지 말고 사용자에게 "
+                  "관리자 확인이 필요하다고 알리세요.",
+        )
+    sender_email = f"{loginid}@{_INTERNAL_DOMAIN}"
+    if not _EMAIL_RE.fullmatch(sender_email):
+        return _err(
+            f"로그인 계정으로 만든 주소가 이메일 형식이 아닙니다: {sender_email}",
+            retry="인자 문제가 아닙니다. 재시도하지 말고 사용자에게 계정 정보 확인이 "
+                  "필요하다고 알리세요.",
+        )
+
+    # ── 본문 ──────────────────────────────────────────────────────────────
+    from qai_utils.mail_store import (
+        MAIL_BODY_LIMIT, body_title, load_body, save_pending,
+    )
+
+    try:
+        body_html = load_body(args.body_id)
+    except (FileNotFoundError, ValueError) as e:
+        return _err(
+            f"본문을 찾지 못했습니다: {e}",
+            retry="execute_code 로 /output 에 .html 을 저장하면 결과에 body_id 가 "
+                  "나옵니다. 그 값을 넘기세요. 본문 HTML 을 인자로 적지 마세요.",
+        )
+
+    body_bytes = len(body_html.encode("utf-8"))
+    if body_bytes > MAIL_BODY_LIMIT:
+        return _err(
+            f"본문이 사내 메일 제한을 넘었습니다 "
+            f"({body_bytes:,}바이트 > {MAIL_BODY_LIMIT:,}바이트).",
+            retry="본문을 줄여 다시 만들고, 새로 받은 body_id 로 호출하세요.",
+        )
+
+    # ── 제목 ──────────────────────────────────────────────────────────────
+    subject = str(args.subject or "").strip()
+    if not subject:
+        return _err("제목이 비어 있습니다.", retry="subject 를 채워 다시 호출하세요.")
+    if len(subject.encode("utf-8")) > MAX_SUBJECT_BYTES:
+        return _err(
+            f"제목이 {MAX_SUBJECT_BYTES} bytes 를 넘었습니다.",
+            retry="제목을 줄여 다시 호출하세요.",
+        )
+
+    # ── 수신자: 본인 고정 ─────────────────────────────────────────────────
+    # LLM 에게 묻지 않는다. 모듈 상단 "지금은 본인에게만 보낸다" 참고.
+    to = [sender_email]
+    cc: list[str] = []
+    bcc: list[str] = []
+
+    if args.doc_secu_type not in ("PERSONAL", "OFFICIAL"):
+        return _err("doc_secu_type 은 'PERSONAL' 또는 'OFFICIAL' 이어야 합니다.")
+
+    # 본인 고정이라 지금은 항상 빈 목록이다. 수신자를 되살리면 다시 살아난다 —
+    # 사외 주소는 잘못 나가면 가장 크게 다치므로 그때 경고가 필요하다.
+    external = [a for a in to + cc + bcc
+                if not a.lower().endswith("@" + _INTERNAL_DOMAIN)]
+
+    # ── 첨부: result_id 가 실제로 있는지 지금 확인한다 ──────────────────────
+    # 발송 시점에 없는 걸 알면 사용자는 [보내기] 를 누른 뒤에야 실패를 본다.
+    if len(args.attachments) > MAX_ATTACHMENTS:
+        return _err(f"첨부는 {MAX_ATTACHMENTS}개까지입니다.")
+
+    from qai_utils.common import RESULT_DIR
+
+    attachments: list[dict[str, Any]] = []
+    for att in args.attachments:
+        rid = str(att.result_id or "").strip()
+        path = RESULT_DIR / f"{rid}.json"
+        if not rid or ".." in rid or not path.is_file():
+            return _err(
+                f"첨부할 결과를 찾지 못했습니다: {rid}",
+                retry="result_id 는 QAI Tool 응답에 나온 값을 그대로 써야 합니다. "
+                      "지어내지 마세요.",
+            )
+        try:
+            tabs = json.loads(path.read_text(encoding="utf-8")).get("tabs") or []
+        except Exception as e:                                    # noqa: BLE001
+            return _err(f"첨부 결과를 읽지 못했습니다({rid}): {type(e).__name__}: {e}")
+        if not tabs:
+            return _err(f"첨부할 표가 비어 있습니다: {rid}")
+
+        name = str(att.filename or "").strip() or str(tabs[0].get("title") or rid)
+        # 파일명에 쓸 수 없는 문자를 걸러 낸다(첨부 단계에서 터지지 않게).
+        name = re.sub(r'[\\/:*?"<>|]', "_", name)[:80]
+        attachments.append({
+            "result_id": rid,
+            "filename": f"{name}.xlsx",
+            "tables": len(tabs),
+            "rows": sum(len(t.get("rows") or []) for t in tabs),
+        })
+
+    # ── 발송 대기 등록 ────────────────────────────────────────────────────
+    recipients = (
+        [{"emailAddress": a, "recipientType": "TO"} for a in to]
+        + [{"emailAddress": a, "recipientType": "CC"} for a in cc]
+        + [{"emailAddress": a, "recipientType": "BCC"} for a in bcc]
+    )
+    pending_id = save_pending({
+        "thread_id": thread_id,
+        "reference_id": reference_id,
+        # 발송 권한 검사의 기준. app_server 가 세션 사용자와 대조한다.
+        "user_id": str((owner or {}).get("user_id") or ""),
+        "loginid": loginid,
+        "sender_email": sender_email,
+        "subject": subject,
+        "recipients": recipients,
+        "body_id": args.body_id,
+        "body_bytes": body_bytes,
+        "attachments": attachments,
+        "doc_secu_type": args.doc_secu_type,
+    })
+
+    # ── 확인 카드 ─────────────────────────────────────────────────────────
+    await post_artifact(thread_id, f"mail::{pending_id}", {
+        "mail": {
+            "pending_id": pending_id,
+            "status": "pending",
+            "sender": sender_email,
+            "subject": subject,
+            "to": to,
+            "cc": cc,
+            "bcc": bcc,
+            "external": external,
+            "attachments": attachments,
+            "body_html": body_html,
+            "body_bytes": body_bytes,
+            "doc_secu_type": args.doc_secu_type,
+        },
+        "summary": f"메일 발송 준비: {subject}",
+    })
+
+    return json.dumps({
+        "sent": False,
+        "status": "pending",
+        "pending_id": pending_id,
+        "sender": sender_email,
+        "subject": subject,
+        "to": to, "cc": cc, "bcc": bcc,
+        "external_recipients": external,
+        "attachments": [a["filename"] for a in attachments],
+        "body_bytes": body_bytes,
+        "notice": "메일은 아직 발송되지 않았습니다. 확인 카드를 화면에 띄웠고, "
+                  "사용자가 [보내기] 를 눌러야 발송됩니다.",
+        "tell_user": "발신자·수신자·제목·첨부를 확인하고 보내달라고 안내하세요. "
+                     "이 도구를 다시 호출해도 발송되지 않습니다.",
+    }, ensure_ascii=False)
+
+
+def register(server) -> None:
+    server.tool(
+        _cancel.cancellable(prepare_mail_mcp),
+        name=TOOL_NAME,
+        description=TOOL_DESCRIPTION,
+        tags={"common", "mail"},
+        annotations={
+            "title": TOOL_DISPLAY_NAME,
+            # 메일을 보내지 않으므로 읽기전용은 아니지만 파괴적이지도 않다 —
+            # 발송 대기 한 건을 만들 뿐이고, 그것은 사용자가 눌러야 나간다.
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    )
