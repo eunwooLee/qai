@@ -52,7 +52,7 @@ TOOL_DESCRIPTION = (
     "prcgroup 에는 resolve_process_group 으로 찾은 공정을 넣는다. "
     "예: 'KU 공법의 공정흐름도' → prcgroup='LNPU', process_id=['KU']. "
     "process_id 를 비우면 공법 구분 없는 공정단위 표만 나온다. "
-    "line_id 로 라인을 직접 지정하거나, 비워 두면 자동으로 찾는다(시간이 더 걸린다). "
+    "라인은 제품으로 자동 결정되므로 지정하지 않는다. "
     "수율·불량률 같은 측정 데이터는 여기 없다 — 그건 query_quality_data 를 쓴다."
 )
 
@@ -206,9 +206,10 @@ def _failure(exc: Exception, *, stage: str, prcgroup: str, line_id, process_id) 
         "line_id": line_id,
         "process_id": process_id,
         "retry": (
-            "인자 모양(line_id 를 null/빈문자열/생략, process_id 를 배열/문자열)을 바꿔 "
-            "재시도하지 마세요 — 스키마 문제가 아닙니다. 이 실패는 E-SPEC API 호출 "
-            "또는 응답 가공에서 났습니다. 같은 값으로 한 번 더 부르는 것도 소용없습니다. "
+            "인자 모양(process_id 를 배열/문자열)을 바꿔 재시도하지 마세요 — 스키마 "
+            "문제가 아닙니다. 이 실패는 E-SPEC 로그인·API 호출 또는 응답 가공에서 "
+            "났습니다. 같은 값으로 한 번 더 부르는 것도 소용없습니다. "
+            "라인(line_id)은 인자가 아니라 제품으로 자동 결정되므로 지정할 수 없습니다. "
             "prcgroup 이 공정(process_group_name)이 맞는지 확인하고, 아니면 사용자에게 "
             "실패 사실과 위 error 를 그대로 알리세요."
         ),
@@ -219,10 +220,12 @@ class ProcessFlowArgs(BaseModel):
     """⚠️ 선택 인자에 Optional 을 쓰지 않는다 — LLM 이 보는 스키마가 달라진다.
 
     `Optional[str]` 은 JSON Schema 에서 `anyOf: [string, null]` 이 된다. 그러면 LLM 이
-    "비우려면 null 을 넣어야 하나" 를 고민하기 시작하고, 실제로 운영에서 line_id=null
-    을 넣었다가 실패하자 **null 직렬화 문제라고 스스로 오진하며** 같은 호출을 형태만
-    바꿔 반복했다(빈 문자열 → 생략 → 다른 라인값 …). 타입이 그냥 string 이면 그런
-    고민 자체가 생기지 않는다.
+    "비우려면 null 을 넣어야 하나" 를 고민하기 시작한다. 실측 사고가 있었다 — 지금은
+    없어진 line_id 인자에 null 을 넣었다가 실패하자 **null 직렬화 문제라고 스스로
+    오진하며** 같은 호출을 형태만 바꿔 반복했다(빈 문자열 → 생략 → 다른 라인값 …).
+    타입이 그냥 string 이면 그런 고민 자체가 생기지 않는다.
+    (line_id 는 그 뒤 인자에서 아예 뺐다. 라인은 제품으로 정해지므로 고를 값이 아니다 —
+     고를 수 없는 것을 인자로 열어 두면 LLM 은 결국 지어낸다.)
 
     `default_factory` 도 쓰지 않는다 — 스키마에 `default` 키가 아예 안 실려서
     ("default": [] 이 사라진다) LLM 이 "생략해도 되는 값" 임을 알 수 없다.
@@ -241,13 +244,13 @@ class ProcessFlowArgs(BaseModel):
             "아니다 — 공법·스텝만 안다면 resolve_process_group 으로 먼저 공정을 찾아 그 값을 넣는다."
         ),
     )
-    # ⚠️ 끝에 쉼표를 찍지 말 것. `= Field(...),` 로 쓰면 기본값이 FieldInfo 가 아니라
-    #    **1-튜플** `(FieldInfo,)` 이 되고, pydantic 은 그걸 평범한 기본값으로 받아들인다
-    #    (클래스 정의는 통과한다 — 그래서 안 들킨다). 그러면 생략했을 때 빈 값이 아니라
-    #    비어 있지 않은 튜플이 들어와 `if not line_id:` 가 False 로 뒤집힌다.
-    line_id: str = Field(
-        "", description="라인 ID(예: PIMS). **비우면(생략하거나 빈 문자열) 자동 탐색**한다.",
-    )
+    # ⚠️ line_id 는 **인자가 아니다.** 라인은 제품(prcgroup)이 정해지면 함께 정해지므로
+    #    고를 여지가 없고, 인자로 열어 두면 LLM 이 값을 지어내 조회가 통째로 빗나갔다.
+    #    항상 get_espec_line_id 로 찾는다(service 참고).
+    #
+    # ⚠️ 남은 필드에도 해당: 끝에 쉼표를 찍지 말 것. `= Field(...),` 로 쓰면 기본값이
+    #    FieldInfo 가 아니라 **1-튜플** `(FieldInfo,)` 이 되고, pydantic 은 그걸 평범한
+    #    기본값으로 받아들인다(클래스 정의는 통과한다 — 그래서 안 들킨다).
     process_id: list[str] = Field(
         [],
         description=(
@@ -255,11 +258,6 @@ class ProcessFlowArgs(BaseModel):
             "비우면(생략) 공법 구분 없는 공정단위 표만 제공한다."
         ),
     )
-
-    @field_validator("line_id", mode="before")
-    @classmethod
-    def _blank_when_absent(cls, value):
-        return "" if value is None else value
 
     @field_validator("process_id", mode="before")
     @classmethod
@@ -281,11 +279,20 @@ async def espec_process_flow_pro_id_service(
     'str' object has no attribute 'get' 로 죽는다(get_lot_info_mcp 에서 겪은 것과
     같은 버그 패턴).
     """
-    line_id = args.line_id
     prcgroup = args.prcgroup
     # validator 가 이미 리스트로 굳혔지만, 원소 타입까지는 보장 못 한다
     # (숫자 공법이 오면 join 이 죽는다).
     process_id = [str(p) for p in (args.process_id or [])]
+
+    # ⚠️ 아래 except 가 _failure 에 line_id 를 넘기는데, 그 값은 try **안에서**
+    #    탐색으로 만들어진다. 탐색까지 가지 못하고 터지면(로그인 실패, 망 문제 등)
+    #    이름이 없어서 UnboundLocalError 가 나고, **진짜 원인이 그 예외에 덮인다.**
+    #    실측 사고다 — 로컬은 로그인이 되니 except 에 들어가지 않아 안 보였고,
+    #    개발서버에서만 터지면서 원인 대신 UnboundLocalError 만 올라왔다.
+    #    except 에서 쓰는 이름은 반드시 try 밖에서 초기화한다.
+    #    (실패 로그에 line_id='' 로 찍히면 "라인 탐색 전에 죽었다" 는 신호다.)
+    line_id = ""
+    doc_id = ""
 
     # ── 공정단위 공정흐름도 ──────────────────────────────────────────────────
     try:
@@ -293,35 +300,34 @@ async def espec_process_flow_pro_id_service(
         await post_stage(thread_id, "espec_login")
         token, domain_url = await asyncio.to_thread(get_token, "prod")
 
-        # 라인 ID 자동 탐색 — line_id 가 이미 있으면 이 블록 전체를 건너뛴다.
-        # (사용자가 라인을 지정했는데도 무조건 재탐색으로 덮어쓰면, 재탐색이
-        #  실패하는 제품에서 지정해도 매번 같은 에러가 난다.)
-        if not line_id:
-            found = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
-            # ⚠️ 반환값을 그대로 쓰지 말 것 — (라인, 문서번호) 2-튜플이 온다.
-            #    그대로 API 에 보내면 JSON 배열이 돼 서버가 거절하고, 그 실패가
-            #    LLM 에게는 "내가 보낸 인자가 틀렸다" 로 보여 재시도 루프가 된다.
-            line_id, doc_id = _scalar_line_id(found)
-            print(f"\n[1] 공정흐름도 데이터 조회 "
-                  f"(Line: {line_id!r}, Doc: {doc_id!r}, Product: {prcgroup})")
+        # 라인 ID 는 **항상 여기서 찾는다** — 인자로 받지 않는다.
+        # (라인은 제품이 정해지면 함께 정해지므로 고를 여지가 없고, 인자로 열어 두면
+        #  LLM 이 값을 지어내 조회가 통째로 빗나갔다.)
+        found = await asyncio.to_thread(get_espec_line_id, prcgroup, "PCS")
+        # ⚠️ 반환값을 그대로 쓰지 말 것 — (라인, 문서번호) 2-튜플이 온다.
+        #    그대로 API 에 보내면 JSON 배열이 돼 서버가 거절하고, 그 실패가
+        #    LLM 에게는 "내가 보낸 인자가 틀렸다" 로 보여 재시도 루프가 된다.
+        line_id, doc_id = _scalar_line_id(found)
+        print(f"\n[1] 공정흐름도 데이터 조회 "
+              f"(Line: {line_id!r}, Doc: {doc_id!r}, Product: {prcgroup})")
 
-            if not line_id:
-                # ⚠️ 여기가 "일단 넣어보고 실패하면 안내" 전략의 **안내 지점**이다.
-                #    툴 설명이 "공정인지 공법인지 미리 알아내려 하지 말고 그대로 넣어라"
-                #    라고 시키므로, 틀렸을 때 다음 수를 여기서 알려줘야 한다.
-                #    이 안내가 없으면 LLM 은 막다른 길에 서서 인자만 바꿔 재시도한다.
-                return {
-                    "error": f"제품 {prcgroup} 에 대한 라인 정보를 찾을 수 없습니다.",
-                    "prcgroup": prcgroup,
-                    "retry": (
-                        f"'{prcgroup}' 이 공정(process_group_name)이 아니라 **공법(process_id)**"
-                        f"이거나 스텝일 수 있습니다. resolve_process_group 으로 '{prcgroup}' 의 "
-                        f"공정을 찾은 뒤, 그 공정을 prcgroup 에, '{prcgroup}' 은 process_id 에 "
-                        f"넣어 다시 호출하세요. "
-                        f"resolve_process_group 도 못 찾으면 존재하지 않는 코드이니 "
-                        f"사용자에게 확인을 요청하세요 — 같은 값으로 재시도하지 마세요."
-                    ),
-                }
+        if not line_id:
+            # ⚠️ 여기가 "일단 넣어보고 실패하면 안내" 전략의 **안내 지점**이다.
+            #    툴 설명이 "공정인지 공법인지 미리 알아내려 하지 말고 그대로 넣어라"
+            #    라고 시키므로, 틀렸을 때 다음 수를 여기서 알려줘야 한다.
+            #    이 안내가 없으면 LLM 은 막다른 길에 서서 인자만 바꿔 재시도한다.
+            return {
+                "error": f"제품 {prcgroup} 에 대한 라인 정보를 찾을 수 없습니다.",
+                "prcgroup": prcgroup,
+                "retry": (
+                    f"'{prcgroup}' 이 공정(process_group_name)이 아니라 **공법(process_id)**"
+                    f"이거나 스텝일 수 있습니다. resolve_process_group 으로 '{prcgroup}' 의 "
+                    f"공정을 찾은 뒤, 그 공정을 prcgroup 에, '{prcgroup}' 은 process_id 에 "
+                    f"넣어 다시 호출하세요. "
+                    f"resolve_process_group 도 못 찾으면 존재하지 않는 코드이니 "
+                    f"사용자에게 확인을 요청하세요 — 같은 값으로 재시도하지 마세요."
+                ),
+            }
 
         # 공정흐름도 조회
         process_data = await asyncio.to_thread(
