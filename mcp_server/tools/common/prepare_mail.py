@@ -165,9 +165,10 @@ async def prepare_mail_mcp(
 
     owner = get_thread_owner(thread_id)
     loginid = str((owner or {}).get("loginid") or "").strip()
-    if not loginid:
-        import os
-        loginid = os.environ.get("KNOX_USER_ID", "").strip()
+    # ⚠️ KNOX_USER_ID 로 폴백하지 않는다. 발송 경로는 **세션 사용자**로 발신자를
+    #    정하고 수신자가 그 사람인지 대조하는데, 여기서 env 의 고정 계정으로
+    #    채우면 두 값이 갈려 준비는 되고 누르면 403 이 나는 메일이 생긴다.
+    #    보낼 사람을 모르면 준비 자체를 거절하는 쪽이 맞다.
     if not loginid:
         return _err(
             "발신자를 확인하지 못했습니다 — 로그인 계정에 Knox 아이디가 없습니다.",

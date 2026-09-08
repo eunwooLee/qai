@@ -487,13 +487,24 @@ def get_thread_owner(thread_id: str) -> dict[str, Any] | None:
     ⚠️ 이 함수는 **권한 검사가 아니다.** 소유자가 누구인지 알려줄 뿐이라, 실제
        발송처럼 권한이 필요한 자리에서는 세션 토큰으로 확인한 사용자와 여기서
        나온 user_id 가 같은지 반드시 대조해야 한다.
+
+    ⚠️ loginid 는 **app_users 를 우선**한다. chat_threads 에도 같은 값이 복사돼 있지만
+       그 컬럼이 추가되기 전에 만들어진 스레드는 빈 문자열이다. 발송 경로
+       (app_server.send_pending_mail)는 세션 사용자, 즉 app_users.loginid 로 발신자를
+       정하므로, 여기서 chat_threads 쪽을 쓰면 오래된 스레드에서 두 값이 갈린다 —
+       준비는 되는데 누르면 "본인이 아니다" 로 거절되는 메일이 생긴다.
     """
     with get_conn() as conn:
         row = conn.execute(
             text("""
-                SELECT user_id, username, loginid, sabun, deptname
-                FROM chat_threads
-                WHERE id = :tid
+                SELECT t.user_id,
+                       COALESCE(NULLIF(u.loginid, ''), t.loginid)   AS loginid,
+                       COALESCE(NULLIF(u.username, ''), t.username) AS username,
+                       COALESCE(NULLIF(u.sabun, ''), t.sabun)       AS sabun,
+                       COALESCE(NULLIF(u.deptname, ''), t.deptname) AS deptname
+                FROM chat_threads t
+                LEFT JOIN app_users u ON u.id = t.user_id
+                WHERE t.id = :tid
             """),
             {"tid": thread_id},
         ).fetchone()
