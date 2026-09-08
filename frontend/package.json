@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "design-preview": "vite --mode design-preview --host 127.0.0.1 --port 5180 --strictPort",
     "build": "vite build",
     "preview": "vite preview"
   },

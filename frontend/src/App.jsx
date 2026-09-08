@@ -1,6 +1,8 @@
 import { forwardRef, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
+import { MOCK_ACTIVE_THREAD, MOCK_THREADS } from "./design-preview-data";
+const DESIGN_PREVIEW = import.meta.env.DEV && import.meta.env.MODE === "design-preview";
 import { createPortal } from "react-dom";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
@@ -83,7 +85,7 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
       }}
-      codeTagProps={{ style: { fontFamily: "Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
+      codeTagProps={{ style: { fontFamily: "'Fira Code', Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
     >
       {formatted}
     </SyntaxHighlighter>
@@ -166,6 +168,10 @@ const initialState = {
   activeThread: null,
 };
 
+// TEMP(UI 비교용, revert 예정): 백엔드 없이 대화 화면(SQL/테이블/인사이트 카드)을
+// 미리 볼 수 있도록 만든 목업 데이터.
+const MOCK_TOKEN = "mock-sso-token-test-12345"; // TEMP(UI 비교용, revert 예정)
+
 function api(token, path, options = {}) {
   return fetch(path, {
     ...options,
@@ -187,7 +193,7 @@ function api(token, path, options = {}) {
 
 function formatDate(value) {
   if (!value) return "";
-  return new Date(value).toLocaleString("en-US", {
+  return new Date(value).toLocaleString("ko-KR", {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -436,8 +442,10 @@ function hexToRgba(hex, alpha = 0.8) {
 
 function tryParseDate(val) {
   if (val == null || val === "") return null;
-  const s = String(val);
-  if (/^\d{1,8}$/.test(s)) return null; // 순수 숫자(ID 등) 제외
+  const s = String(val).trim();
+  // Date()는 SNM-2201 같은 식별자까지 연도로 해석한다.
+  // 연·월·일이 명시된 데이터만 날짜 축으로 분류한다.
+  if (!/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:$|[T\s])/.test(s)) return null;
   const d = new Date(s);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -1215,7 +1223,7 @@ return (
             <h2>Visualization Studio</h2>
           </div>
 
-          <StudioGroup icon="insert_chart" title="Chart Type">
+          <StudioGroup icon="insert_chart" title="차트 유형">
             <div className="chart-type-grid">
               {chartTypes.map((t) => (
                 <button
@@ -1231,7 +1239,7 @@ return (
             </div>
           </StudioGroup>
 
-          <StudioGroup icon="tune" title="Data">
+          <StudioGroup icon="tune" title="데이터">
             <div className="axis-row">
               <span className="axis-badge">X</span>
               <div className="x-field-pill">
@@ -1287,7 +1295,7 @@ return (
             )}
           </StudioGroup>
 
-          <StudioGroup icon="hub" title="Breakdown">
+          <StudioGroup icon="hub" title="그룹 비교">
             <div className="field-row">
               <span className="field-row-label">Color</span>
               <div className="x-field-pill">
@@ -1313,7 +1321,7 @@ return (
           </StudioGroup>
 
           {chartType !== "pie" && (
-            <StudioGroup icon="text_rotation_none" title="Axis Labels" collapsible defaultOpen={false}>
+            <StudioGroup icon="text_rotation_none" title="축 이름" collapsible defaultOpen={false}>
               <div className="x-label-rotate-row">
                 <span className="x-label-rotate-title">X축</span>
                 <div className="agg-mode-row">
@@ -1347,7 +1355,7 @@ return (
             </StudioGroup>
           )}
 
-          <StudioGroup icon="horizontal_rule" title="Reference Lines" collapsible defaultOpen={false} count={limits.length}>
+          <StudioGroup icon="horizontal_rule" title="기준선" collapsible defaultOpen={false} count={limits.length}>
             {limits.length ? (
               <div className="limit-list">
                 {limits.map((lim, i) => (
@@ -1742,7 +1750,7 @@ return (
           <div>
             <div className="explorer-eyebrow">
               <span className="material-symbols-outlined">table_chart</span>
-              <span>Explorer Mode</span>
+              <span>데이터 탐색</span>
             </div>
             <h1>{currentTable.title || (tabs?.length > 1 ? `결과 ${activeTab + 1}` : "Data Explorer")}</h1>
           </div>
@@ -1778,7 +1786,7 @@ return (
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              Exit View
+              닫기
             </button>
           </div>
         </header>
@@ -1802,7 +1810,7 @@ return (
             <span className="material-symbols-outlined">search</span>
             <input
               type="text"
-              placeholder="Search records, columns, or values..."
+              aria-label="결과 내 검색" placeholder="컬럼 또는 값으로 검색"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
@@ -2037,7 +2045,7 @@ function DocumentModal({ onClose }) {
         }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
             <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
+            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>사용 가이드</span>
             
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -2170,10 +2178,10 @@ return (
           </div>
           <div className="table-actions">
             <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
-              Fullscreen
+              전체 보기
             </button>
             <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
-              Chart
+              차트 보기
             </button>
             {onExcelDownload ? (
               <button
@@ -2182,7 +2190,7 @@ return (
                 onClick={onExcelDownload}
                 disabled={downloading}
               >
-                <span className="btn-label">Export Excel</span>
+                <span className="btn-label">엑셀 다운로드</span>
                 {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
             ) : null}
@@ -2424,7 +2432,7 @@ function MailCard({ mail, token }) {
       <div className="card-top-accent"></div>
       <div className="mail-head">
         <span className="material-symbols-outlined">outgoing_mail</span>
-        <span className="mail-title">{sent ? "메일을 보냈습니다" : "이 메일을 보낼까요?"}</span>
+        <span className="mail-title">{sent ? (DESIGN_PREVIEW ? "발송 동작을 확인했습니다" : "메일을 보냈습니다") : "메일 발송 준비"}</span>
         <span className={over ? "html-preview-size over" : "html-preview-size"}>
           {formatBytes(bytes)}
           {over ? " · 1MB 초과" : ""}
@@ -2501,7 +2509,7 @@ function MailCard({ mail, token }) {
         {sent ? (
           <span className="mail-sent">
             <span className="material-symbols-outlined">check_circle</span>
-            발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+            {DESIGN_PREVIEW ? "테스트 완료 · 실제 발송 없음" : "발송 완료"}{state.mailId ? ` · ${state.mailId}` : ""}
           </span>
         ) : (
           <button
@@ -2511,7 +2519,7 @@ function MailCard({ mail, token }) {
             disabled={busy || over}
             title={over ? "본문이 1MB 제한을 넘어 발송할 수 없습니다." : ""}
           >
-            {busy ? "보내는 중…" : "보내기"}
+            {busy ? "보내는 중…" : (DESIGN_PREVIEW ? "발송 동작 테스트" : "보내기")}
           </button>
         )}
       </div>
@@ -2669,7 +2677,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
           {open ? "expand_more" : "chevron_right"}
         </span>
         <span className="material-symbols-outlined reasoning-icon">psychology</span>
-        <span className="reasoning-title">Reasoning</span>
+        <span className="reasoning-title">분석 과정</span>
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
@@ -2863,6 +2871,8 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
       <button
         type="button"
         className="thread-item-main"
+        aria-label={thread.title}
+        title={thread.title}
         onClick={() => !renaming && onSelect(thread.id)}
       >
         <span className={`material-symbols-outlined thread-icon ${streaming ? "thread-icon-spin" : ""}`}>
@@ -2901,7 +2911,7 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
           e.stopPropagation();
           setMenuOpen((v) => !v);
         }}
-        aria-label="Thread actions"
+        aria-label="대화 관리"
       >
         <span className="material-symbols-outlined">more_vert</span>
       </button>
@@ -3111,6 +3121,7 @@ export default function App() {
   const abortControllersRef = useRef({});
   const ssoLogoutUrlRef = useRef("");
   const didInitAuthRef = useRef(false);
+  const noBackendMockRef = useRef(false); // TEMP(UI 비교용, revert 예정)
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -3341,7 +3352,21 @@ export default function App() {
           deptname: "IT개발팀",
         });
       }
-    }).catch(() => {});
+    }).catch(() => {
+      // TEMP(UI 비교용, revert 예정): 백엔드가 아예 안 떠 있으면 /api/config뿐 아니라
+      // ssoLogin()이 부르는 /api/sso/callback도 실패한다("Request failed." 에러 화면).
+      // 백엔드를 아예 거치지 않고 프론트에서만 가짜 세션을 채워 화면만 비교할 수 있게 한다.
+      if (session.token && session.token !== MOCK_TOKEN) return;
+      noBackendMockRef.current = true;
+      setToken(MOCK_TOKEN);
+      setSession((prev) => ({
+        ...prev,
+        user: { username: "홍길동", loginid: "hong.gd", sabun: "EMP001", deptname: "IT개발팀" },
+        threads: MOCK_THREADS,
+        activeThread: MOCK_ACTIVE_THREAD,
+      }));
+      setInitializing(false);
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -3463,6 +3488,15 @@ if (activeThread) {
           }
         }
       } catch (error) {
+        // TEMP(UI 비교용, revert 예정): 백엔드가 없어서 만든 가짜 세션이면
+        // /api/me 실패로 다시 로그아웃시키지 않고 화면 비교 상태를 유지한다.
+        // (새로고침 직후라 noBackendMockRef가 아직 안 세팅됐을 수 있어 토큰 값도 같이 본다.)
+        if (noBackendMockRef.current || token === MOCK_TOKEN) {
+          noBackendMockRef.current = true;
+          setSession((prev) => (prev.threads?.length ? prev : { ...prev, threads: MOCK_THREADS, activeThread: MOCK_ACTIVE_THREAD }));
+          setInitializing(false);
+          return;
+        }
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
         // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
@@ -3952,20 +3986,17 @@ const deleteThread = async (threadId) => {
 
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
-      <button type="button" className="attach-button">
-        <span className="material-symbols-outlined">attach_file</span>
-      </button>
       <div className="composer-input-wrap">
-        <label htmlFor="composerInput">Input</label>
         <textarea
           id="composerInput"
+          aria-label="분석 질문"
           ref={composerRef}
           rows="1"
           value={composerValue}
-          placeholder="Ask Q:AI anything 😊"
+          placeholder="무엇이든 물어보세요 😊"
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form.requestSubmit();
             }
@@ -3975,12 +4006,12 @@ const deleteThread = async (threadId) => {
 
 <div className="composer-actions">
         {isStreaming ? (
-          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="Stop">
+          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="답변 중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
         ) : (
-          <button type="submit" className="send-action" aria-label="Search" disabled={isStopping}>
-            <span className="material-symbols-outlined">send</span>
+          <button type="submit" className="send-action" aria-label="질문 보내기" disabled={isStopping || !composerValue.trim()}>
+            <span className="material-symbols-outlined" aria-hidden="true">send</span>
           </button>
         )}
       </div>
@@ -3998,13 +4029,14 @@ const deleteThread = async (threadId) => {
 
   return (
     <>
+      <a className="skip-link" href="#main-content">본문 바로가기</a>
       <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
         <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
           <div className="brand">
             {!sidebarCollapsed ? (
               <>
                 <div className="brand-mark" onClick={goNewChat} style={{ cursor: "pointer" }}>
-                  <Bot size={18} strokeWidth={2} />
+                  <Bot size={18} strokeWidth={2} aria-hidden="true" />
                 </div>
                 <div className="brand-text" onClick={goNewChat} style={{ cursor: "pointer" }}>
                   <h1>Q:AI</h1>
@@ -4015,21 +4047,21 @@ const deleteThread = async (threadId) => {
               type="button"
               className="sidebar-toggle"
               onClick={() => setSidebarCollapsed((v) => !v)}
-              aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={sidebarCollapsed ? "사이드바 펼치기" : "사이드바 접기"}
             >
-              <span className="material-symbols-outlined">
+              <span className="material-symbols-outlined" aria-hidden="true">
                 {sidebarCollapsed ? "left_panel_open" : "left_panel_close"}
               </span>
             </button>
           </div>
 
-          <button className="primary-nav" onClick={createThread}>
-            <span className="material-symbols-outlined">edit_square</span>
-            <span className="primary-nav-label">New Chat</span>
+          <button className="primary-nav" onClick={goNewChat} title="새 대화">
+            <span className="material-symbols-outlined" aria-hidden="true">edit_square</span>
+            <span className="primary-nav-label">새 대화</span>
           </button>
 
           <div className="sidebar-section">
-            <div className="sidebar-label">Recent</div>
+            <div className="sidebar-label">최근 대화</div>
             <ThreadList
               threads={session.threads}
               activeThreadId={session.activeThread?.id}
@@ -4043,9 +4075,9 @@ const deleteThread = async (threadId) => {
           </div>
 
           <div className="sidebar-footer">
-            <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
-              <span className="material-symbols-outlined">menu_book</span>
-              <span>Documentation</span>
+            <button className="meta-link" aria-label="사용 가이드" type="button" onClick={() => setDocOpen(true)}>
+              <span className="material-symbols-outlined" aria-hidden="true">menu_book</span>
+              <span>사용 가이드</span>
             </button>
           </div>
         </aside>
@@ -4057,6 +4089,8 @@ const deleteThread = async (threadId) => {
                 <button
                   type="button"
                   className="model-trigger"
+                  aria-expanded={modelMenuOpen}
+                  aria-label={`분석 모델: ${selectedModel}`}
                   onClick={() => setModelMenuOpen((v) => !v)}
                 >
                   <span className="model-value">{selectedModel}</span>
@@ -4090,6 +4124,8 @@ const deleteThread = async (threadId) => {
             <div className="topbar-right">
               <div
                 className="current-user"
+                role="button" tabIndex={0} aria-label="사용자 메뉴" aria-expanded={userMenuOpen}
+                onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setUserMenuOpen(o => !o); } }}
                 ref={userMenuRef}
                 onClick={() => setUserMenuOpen((o) => !o)}
                 style={{ cursor: "pointer", position: "relative" }}
@@ -4115,20 +4151,20 @@ const deleteThread = async (threadId) => {
             </div>
           </header>
 
-          <main className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>
+          <main id="main-content" className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>
             {!messages.length && !pendingUser && !initializing ? (
               <div className="hero-state">
                 <div className="hero-upper">
                   <div className="hero-heading">
+                    <span className="hero-eyebrow">Transforming Quality with AI Agents</span>
                     <h1>Q:AI</h1>
-                    <p>Conversational data intelligence for the Quality team</p>
                   </div>
                 </div>
                 <div className="hero-lower">
                   <div className="hero-composer-wrap">{composerForm}</div>
                   <div className="prompt-grid">
                     {[
-                      { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 일상 질문", icon: "chat", q: "안녕하세요 반갑습니다!" },
+                      { label: "Normal", title: "일반 대화", desc: "일반적인 대화 또는 일상 질문", icon: "chat", q: "안녕하세요 반갑습니다!" },
                       { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
                       { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변", icon: "build", q: "NXT12 랏 이력 검색해줘" },
                       { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
@@ -4142,10 +4178,12 @@ const deleteThread = async (threadId) => {
                           composerRef.current?.focus();
                         }}
                       >
-                        <span className="prompt-label">{item.label}</span>
+                        <div className="prompt-header-row">
+                          <span className="material-symbols-outlined prompt-icon" aria-hidden="true">{item.icon}</span>
+                          <span className="prompt-label">{item.label}</span>
+                        </div>
                         <h4>{item.title}</h4>
                         <p>{item.desc}</p>
-                        <span className="material-symbols-outlined prompt-icon">{item.icon}</span>
                       </button>
                     ))}
                   </div>
