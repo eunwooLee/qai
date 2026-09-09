@@ -118,7 +118,7 @@ async def search_quality_documents(
         n = 5
 
     try:
-        from qai_utils.rag_api_utils import Config, search_ragaas_docs
+        from .ragaas_api import Config, search_ragaas_docs
 
         # dep-ticket = 사내 CREDENTIAL_KEY (게이트웨이 .env 의 값 하나로 LLM 인증·RAG 공용).
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")

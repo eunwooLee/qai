@@ -39,11 +39,11 @@ def _patch_cfg(cfg):
 
 
 def _patch_rag(fn):
-    """qai_utils.rag_api_utils.search_ragaas_docs 를 갈아끼운다.
+    """ragaas_api.search_ragaas_docs 를 갈아끼운다.
 
     툴이 함수 **안에서** import 하므로 모듈 속성만 바꿔도 잡힌다.
     """
-    import qai_utils.rag_api_utils as m
+    from mcp_server.tools.rag import ragaas_api as m
     m.search_ragaas_docs = fn
 
 
@@ -205,6 +205,44 @@ def test_DB를_추가하면_설명도_따라온다():
     for key, entry in _TWO.items():
         assert key in desc, f"{key} 가 설명에 없다"
         assert entry["name"] in desc, f"{entry['name']} 이 설명에 없다"
+
+
+# ── 패키지가 자립하는가 ──────────────────────────────────────────────────────
+
+def test_RAG_클라이언트가_패키지_안에_있다():
+    """RAGaaS 클라이언트는 이 패키지 안에서 온다 — 공용 유틸을 되짚지 않는다.
+
+    원래 qai_utils/rag_api_utils.py 였다. RAG 가 전용 MCP 서버로 갈라지면서 같이
+    옮겼는데, 나중에 누가 편하다고 qai_utils 로 되돌리면 "이 모듈을 누가 쓰는지"
+    가 다시 흐려진다. 위치를 못박는다.
+    """
+    from mcp_server.tools.rag import ragaas_api
+    assert ragaas_api.__name__ == "mcp_server.tools.rag.ragaas_api"
+    for name in ("search_ragaas_docs", "Config"):
+        assert hasattr(ragaas_api, name), f"{name} 이 없다"
+
+    # 툴이 패키지 밖에서 클라이언트를 끌어오지 않는지 소스로 확인한다.
+    src = Path(sd.__file__).read_text(encoding="utf-8")
+    assert "from .ragaas_api import" in src, "툴이 패키지 안의 클라이언트를 쓰지 않는다"
+    assert "qai_utils.rag_api_utils" not in src, "옛 경로가 남아 있다"
+
+
+def test_옛_경로가_저장소에_남아_있지_않다():
+    """이관 후 옛 모듈이 되살아나면 두 벌이 생기고, 한쪽만 고쳐지는 사고가 난다."""
+    root = Path(__file__).resolve().parent.parent
+    assert not (root / "qai_utils" / "rag_api_utils.py").exists(), \
+        "qai_utils/rag_api_utils.py 가 다시 생겼다 — 클라이언트가 두 벌이 된다"
+
+    stale = []
+    for path in root.rglob("*.py"):
+        if "__pycache__" in str(path) or path.name == "test_rag_tool.py":
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for i, line in enumerate(text.splitlines(), 1):
+            # 주석·docstring 의 연혁 설명은 봐준다 — import 문만 본다.
+            if "qai_utils.rag_api_utils" in line and line.lstrip().startswith(("import", "from")):
+                stale.append(f"{path.relative_to(root)}:{i}")
+    assert not stale, f"옛 경로를 import 하는 곳이 남았다: {stale}"
 
 
 def main() -> int:

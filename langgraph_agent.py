@@ -33,7 +33,7 @@ from qai_tools.spc_grade_item import get_spc_grade_item_tool
 from qai_tools.spc_integrated_setting import get_spc_integrated_setting_tool
 from qai_tools.execute_bigdataquery import execute_bigdataquery_tool
 from qai_utils.csv_history import csv_manager
-from qai_utils.rag_api_utils import APIHubEmbeddings, Config, search_ragaas_docs
+from mcp_server.tools.rag.ragaas_api import APIHubEmbeddings, Config, search_ragaas_docs
 from sql_agent_graph import run_sql_agent_graph, get_progress_queue
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 from qai_utils.common import save_result as _save_result
