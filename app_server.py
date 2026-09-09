@@ -55,6 +55,15 @@ FRONTEND_ASSETS_DIR = FRONTEND_DIST_DIR / "assets"
 RESULT_DIR = Path(__file__).resolve().parent / "qai_result"
 RESULT_DIR.mkdir(exist_ok=True)
 
+# ⚠️ 기동하자마자 **무엇이 돌고 있는지** 찍는다. 운영·개발 서버는 셸이 없어
+#    `git rev-parse` 를 손으로 못 친다 — espec 사고 때 "로컬은 되는데" 를 좁히는 데
+#    오래 걸린 이유가 이 한 줄이 없어서였다. 자세한 내용: qai_utils/build_info.py
+try:
+    from qai_utils.build_info import log_line as _log_build
+    _log_build()
+except Exception as _e:                                          # noqa: BLE001
+    print(f'[BUILD] 지문 생략: {_e!r}', flush=True)
+
 mode_flag = os.getenv('stage', 'dev')
 print(f'mode_flag : {mode_flag}')
 if mode_flag == 'prod':
@@ -565,7 +574,15 @@ def diag_patches() -> dict:
     _diag_guard()
     def _run():
         from qai_utils.patch_probe import collect
-        return collect()
+        from qai_utils.patch_status import read as _gateway_patches
+        out = collect()
+        # ⚠️ 종류가 다른 두 패치를 한 화면에 모은다.
+        #    static  : site-packages 소스를 고친 것 — 파일을 읽어 확인한다(collect).
+        #    runtime : 게이트웨이가 메모리에서 갈아끼운 것 — 프로세스가 달라 여기서
+        #              직접 못 본다. 게이트웨이가 적어 둔 파일을 읽는다.
+        #    한쪽만 보고 "패치 정상" 이라 판단하면 나머지 절반이 조용히 빠진다.
+        out["gateway_runtime"] = _gateway_patches()
+        return out
     return _diag_safe("patches", _run)
 
 
