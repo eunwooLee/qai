@@ -60,7 +60,7 @@ def _headers() -> dict:
 
 
 # Hermes 툴 이름 → (material-symbol 아이콘, 한글 라벨).
-# MCP 툴은 게이트웨이가 mcp__qai__ 접두사를 붙여 보내므로 두 이름을 모두 매핑한다
+# MCP 툴은 게이트웨이가 mcp__{서버}__ 접두사를 붙여 보내므로 모든 형태를 매핑한다
 # (플러그인에 남아 있는 툴은 접두사 없이 온다).
 #
 # ⚠️ 키는 **등록명**(register 의 name=)과 글자 그대로 같아야 한다. 조회는
@@ -92,9 +92,12 @@ _TOOL_STAGE = {
     "audit_alarm":                  ("notifications_active", "알람 이력 조회 중"),
     "search_quality_documents":     ("auto_stories",         "문서 검색 중"),
 }
-# MCP 서버가 둘이라 접두사도 둘이다(qai=가벼운 툴 /mcp, qaisql=SQL /mcp-sql).
+# MCP 서버가 셋이라 접두사도 셋이다
+# (qai=가벼운 툴 /mcp, qaisql=SQL /mcp-sql, qairag=문서 검색 /mcp-rag).
 # 서버를 나눈 이유는 동시성 예산 분리다 — mcp_server/__init__.py 상단 참고.
-for _p in ("mcp__qai__", "mcp__qaisql__"):
+# ⚠️ 서버를 추가하면 이 목록에도 넣어야 한다. 안 넣으면 라벨이 조용히
+#    "Tool 실행 중" 으로 떨어진다(위 경고의 그 사각지대).
+for _p in ("mcp__qai__", "mcp__qaisql__", "mcp__qairag__"):
     _TOOL_STAGE.update({f"{_p}{k}": v for k, v in list(_TOOL_STAGE.items())
                         if not k.startswith("mcp__")})
 
@@ -107,7 +110,7 @@ for _p in ("mcp__qai__", "mcp__qaisql__"):
 _EXEC_TOOL_STAGE = ("terminal", "코드 실행 중")
 for _name in ("execute_code", "code_execution"):
     _TOOL_STAGE[_name] = _EXEC_TOOL_STAGE
-    for _p in ("mcp__qai__", "mcp__qaisql__"):
+    for _p in ("mcp__qai__", "mcp__qaisql__", "mcp__qairag__"):
         _TOOL_STAGE[f"{_p}{_name}"] = _EXEC_TOOL_STAGE
 
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")

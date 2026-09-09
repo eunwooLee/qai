@@ -109,13 +109,19 @@ def register(ctx: Any) -> None:
             is_async=True,
         )
 
-    # (sync) RAG — 실제 동작(mock)
-    ctx.register_tool(
-        name="search_quality_documents",
-        toolset="quality",
-        schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
-        handler=T.search_quality_documents_handler,
-    )
+    # RAG 는 MCP(/mcp-rag, qairag)로 이관됐다 — 여기서 등록하지 않는다.
+    #
+    # ⚠️ 둘 다 등록하면 LLM 이 호출할 때마다 아무거나 골라 **결과가 들쭉날쭉**해진다.
+    #    위 _keep_migrated 블록의 사고와 같은 종류다(한 답변 안에서 어떤 호출은 MCP,
+    #    어떤 호출은 플러그인이 걸렸다). 이관된 툴은 한쪽만 살린다.
+    #    되돌려야 하면 QAI_PLUGIN_KEEP_MIGRATED=1 로 아래를 살린다.
+    if _keep_migrated:
+        ctx.register_tool(
+            name="search_quality_documents",
+            toolset="quality",
+            schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
+            handler=T.search_quality_documents_handler,
+        )
 
     # (async) 아래는 기존 LangChain @tool 을 ainvoke 로 호출(동기/비동기 모두 안전).
     #          이 체크아웃에 함수가 없으면 "미연결" JSON 을 반환.

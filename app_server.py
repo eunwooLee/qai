@@ -217,6 +217,16 @@ except Exception as _e:
     print(f"[MCP] ⚠️ SQL 서버 초기화 실패 — query_quality_data 가 비활성된다: {_e!r}",
           flush=True)
 
+# 문서 검색(RAG) 전용 MCP 서버 (/mcp-rag). 나눈 이유는 메모리가 아니라 **대기시간**이다
+# — 사외 RAG 서버가 느려지면 그 호출이 슬롯을 오래 물고, 같은 서버에 있는 짧은 조회들이
+# 뒤에서 기다린다. 여기가 실패해도 /mcp 는 그대로 뜬다 — 문서 검색만 빠진다.
+_mcp_rag_server = None
+try:
+    _mcp_rag_server = _mcp_pkg.build_rag_server()
+except Exception as _e:
+    print(f"[MCP] ⚠️ RAG 서버 초기화 실패 — search_quality_documents 가 비활성된다: {_e!r}",
+          flush=True)
+
 
 @_contextlib.asynccontextmanager
 async def _lifespan(_app):
@@ -244,7 +254,8 @@ async def _lifespan(_app):
     from mcp_server import lifespan as _mcp_lifespan
     try:
         async with _contextlib.AsyncExitStack() as _stack:
-            for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql")):
+            for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql"),
+                                 (_mcp_rag_server, "/mcp-rag")):
                 await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
                 if _srv is not None:
                     print(f"[MCP] 활성 — POST {_label}", flush=True)
@@ -326,12 +337,13 @@ except Exception as _e:
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
-                        MCP_SQL_PATH as _MCP_SQL_PATH)
-if _mcp_server is None and _mcp_sql_server is None:
-    print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql 라우트 없음. 게이트웨이는 기동 시 한 번만 "
-          "접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
+                        MCP_SQL_PATH as _MCP_SQL_PATH, MCP_RAG_PATH as _MCP_RAG_PATH)
+if _mcp_server is None and _mcp_sql_server is None and _mcp_rag_server is None:
+    print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql, /mcp-rag 라우트 없음. 게이트웨이는 기동 시 "
+          "한 번만 접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
           flush=True)
-for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH)):
+for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH),
+                    (_mcp_rag_server, _MCP_RAG_PATH)):
     if _srv is None:
         continue
     if _attach_mcp(app, _srv):

@@ -69,6 +69,7 @@ platform_toolsets:
     - code_execution
     - mcp-qai
     - mcp-qaisql
+    - mcp-qairag
 mcp_servers:
   qai:                                        # 가볍고 짧은 툴 — espec/lot/analyze/calculator
     url: "http://127.0.0.1:8001/mcp"
@@ -84,6 +85,18 @@ mcp_servers:
     connect_timeout: 30
     supports_parallel_tool_calls: true
     max_parallel_tool_calls: 5   # 대형쿼리 1건 ≈0.57GB — 메모리 여유를 보고 조정할 것
+    sampling:    {enabled: false}
+    elicitation: {enabled: false}
+  qairag:                                     # 문서 검색(RAG) 전용
+    url: "http://127.0.0.1:8001/mcp-rag"
+    # 사외 RAG 서버가 느릴 때를 대비하되, SQL 만큼 길게 두지는 않는다 — 문서 검색이
+    # 분 단위로 걸리면 그건 장애다. 오래 매달리는 것보다 빨리 실패를 알리는 쪽이 낫다.
+    timeout: 180
+    connect_timeout: 30
+    supports_parallel_tool_calls: true
+    # 네트워크 대기가 대부분이라 메모리는 거의 안 쓴다. 여러 문서 DB를 동시에 뒤질 수
+    # 있게 넉넉히 두되, 사외 서버에 몰아치지 않을 정도로만.
+    max_parallel_tool_calls: 5
     sampling:    {enabled: false}
     elicitation: {enabled: false}
 skills:

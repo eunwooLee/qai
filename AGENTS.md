@@ -13,7 +13,7 @@
 - 데이터/문서 조회가 필요하면 등록된 quality 툴을 사용한다:
   - `query_quality_data` — 자연어로 품질 데이터 **분석·집계**(불량률/수율/추이 등, SQL 자동 생성)
   - `get_lot_info` — 특정 **LOT ID의 기본 정보 직접 조회**
-  - `search_quality_documents` — 표준/절차/OCAP 문서 검색(RAG)
+  - `search_quality_documents` — 표준/절차/OCAP 문서 검색(RAG). 문서 DB 가 여럿이면 `db_key` 로 고른다
   - `cpk_ppk_calculation` / `spc_grade_item` / `audit_alarm`
 - 필요한 값(예: LOT ID)이 없으면 추측하지 말고 되묻는다.
 - 조회 결과에 없는 내용을 지어내지 않는다.

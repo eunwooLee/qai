@@ -28,8 +28,9 @@ from __future__ import annotations
 
 import contextlib
 
-__all__ = ["build_server", "build_sql_server", "build_app", "attach_routes",
-           "lifespan", "MCP_AVAILABLE", "MCP_PATH", "MCP_SQL_PATH"]
+__all__ = ["build_server", "build_sql_server", "build_rag_server", "build_app",
+           "attach_routes", "lifespan", "MCP_AVAILABLE",
+           "MCP_PATH", "MCP_SQL_PATH", "MCP_RAG_PATH"]
 
 # 엔드포인트 경로. 게이트웨이 config 의 mcp_servers.<name>.url 과 반드시 일치해야 한다.
 #
@@ -39,15 +40,22 @@ __all__ = ["build_server", "build_sql_server", "build_app", "attach_routes",
 # 그래서 한 서버에 다 몰아넣으면 수 분짜리 SQL 조회가 슬롯을 물고 있는 동안
 # 2초짜리 espec 조회가 뒤에서 기다린다 — 대화(세션)가 서로 달라도 그렇다.
 #
-# 서버를 나누면 MCPServerTask 가 둘이 되어 **예산도 둘로 갈린다**:
+# 서버를 나누면 MCPServerTask 가 그만큼 생겨 **예산도 갈린다**:
 #   /mcp      가볍고 짧은 툴(espec/lot/analyze/calculator) — 넉넉히
 #   /mcp-sql  무겁고 긴 SQL 파이프라인                      — 메모리 기준으로 조임
+#   /mcp-rag  문서 검색(RAG)                                — 사외 RAG 서버 대기시간용
 # SQL 이 자기 예산을 다 써도 나머지 툴은 자기 예산으로 계속 돈다.
 #
+# RAG 를 따로 두는 이유는 메모리가 아니라 **대기시간과 장애 격리**다. RAG 는 사내
+# RAG 서버로 나가는 네트워크 호출이라 그쪽이 느려지거나 죽으면 호출이 슬롯을 오래
+# 문다. /mcp 에 같이 두면 그동안 LOT·espec 조회가 뒤에서 기다린다 — SQL 을 뺀 것과
+# 같은 이유다. 문서 DB 와 툴을 여기에 계속 붙일 예정이라 처음부터 나눠 둔다.
+#
 # ⚠️ 서버 이름에 '_' 를 쓰지 않는다. Hermes 툴 이름이 mcp_{서버}_{툴} 형식이라
-#    서버명에 '_' 가 있으면 경계가 모호해진다(mcp_tool.py 주석). 그래서 qaisql.
+#    서버명에 '_' 가 있으면 경계가 모호해진다(mcp_tool.py 주석). 그래서 qaisql/qairag.
 MCP_PATH = "/mcp"
 MCP_SQL_PATH = "/mcp-sql"
+MCP_RAG_PATH = "/mcp-rag"
 
 try:
     from fastmcp import FastMCP as _Server
@@ -93,6 +101,22 @@ def build_sql_server():
     from .tools import register_sql
     register_sql(server)
     _log_registered(server, "qaisql")
+    return server
+
+
+def build_rag_server():
+    """문서 검색(RAG) 전용 MCP 서버. fastmcp 가 없으면 None.
+
+    지금은 search_quality_documents 하나지만, 문서 DB 와 검색 툴이 여기에 계속
+    붙는다. 나눠 둔 이유는 모듈 상단 참고 — 요약하면 사외 RAG 서버가 느려질 때
+    그 대기가 LOT·espec 조회를 막지 않게 하기 위해서다.
+    """
+    if not MCP_AVAILABLE:
+        return None
+    server = _new("qairag", MCP_RAG_PATH)
+    from .tools import register_rag
+    register_rag(server)
+    _log_registered(server, "qairag")
     return server
 
 

@@ -262,3 +262,15 @@ def register_sql(server) -> None:
     from . import sql
 
     _register(server, (sql,))
+
+
+def register_rag(server) -> None:
+    """문서 검색(RAG)만 등록한다(mcp_server.build_rag_server 용).
+
+    사외 RAG 서버로 나가는 네트워크 호출이라, 그쪽이 느려지면 슬롯을 오래 문다.
+    같은 서버에 두면 그동안 짧은 조회들이 뒤에서 기다린다 — SQL 을 뺀 것과 같은
+    이유다(mcp_server/__init__.py 상단).
+    """
+    from . import rag
+
+    _register(server, (rag,))
