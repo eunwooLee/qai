@@ -2519,6 +2519,65 @@ function MailCard({ mail, token }) {
   );
 }
 
+/* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
+   기존(styles.css)과 새 디자인(styles-v2.css)을 오가는 스위치. 두 스타일시트가
+   항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
+
+   ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
+      PC 나 다른 사용자에게는 영향이 없다 — 취향을 남에게 강요하지 않는 쪽이 맞고,
+      계정 설정으로 올리려면 그때 서버에 넣으면 된다.
+   ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
+const UI_STORAGE_KEY = "qai-ui";
+const UI_VARIANTS = [
+  ["classic", "기존"],
+  ["v2", "새 디자인"],
+];
+
+function useUiVariant() {
+  const [ui, setUi] = useState(() => {
+    try {
+      return localStorage.getItem(UI_STORAGE_KEY) === "v2" ? "v2" : "classic";
+    } catch {
+      return "classic";
+    }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    // 기본값일 때는 속성을 **지운다**. "classic" 을 남겨 두면 나중에 기본을 바꿀 때
+    // 옛 선택이 화석처럼 남아 새 기본값을 덮는다.
+    if (ui === "v2") root.dataset.ui = "v2";
+    else delete root.dataset.ui;
+    try {
+      localStorage.setItem(UI_STORAGE_KEY, ui);
+    } catch {
+      // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
+    }
+  }, [ui]);
+
+  return [ui, setUi];
+}
+
+function UiVariantToggle() {
+  const [ui, setUi] = useUiVariant();
+  return (
+    <div className="ui-variant" role="group" aria-label="화면 디자인">
+      {UI_VARIANTS.map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          className={ui === value ? "ui-variant-btn is-active" : "ui-variant-btn"}
+          // 선택 상태를 색으로만 알리지 않는다 — 스크린리더가 읽을 수 있어야 한다.
+          aria-pressed={ui === value}
+          onClick={() => setUi(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function InsightCard({ insights }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
@@ -4055,6 +4114,7 @@ const deleteThread = async (threadId) => {
           </div>
 
           <div className="sidebar-footer">
+            <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
               <span>Documentation</span>
