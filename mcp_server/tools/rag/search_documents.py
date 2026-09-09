@@ -39,7 +39,7 @@ def _rag_config() -> dict[str, Any]:
        항목만 추가" 이므로, 캐시하면 추가해도 재기동 전까지 안 보인다.
     """
     try:
-        from qai_utils.rag_config import RAG_CONFIG
+        from .rag_config import RAG_CONFIG
         return dict(RAG_CONFIG or {})
     except Exception:                                            # noqa: BLE001
         return {}

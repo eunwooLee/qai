@@ -83,7 +83,14 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
       }}
-      codeTagProps={{ style: { fontFamily: "Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
+      // 코드 글꼴도 디자인을 따라간다. --font-mono 를 정의하지 않은 기존 디자인에서는
+      // var() 의 폴백이 그대로 쓰이므로, 한 줄로 두 디자인이 모두 맞는다.
+      codeTagProps={{
+        style: {
+          fontFamily:
+            "var(--font-mono, Consolas, Menlo, Monaco, 'Courier New', monospace)",
+        },
+      }}
     >
       {formatted}
     </SyntaxHighlighter>
@@ -187,7 +194,7 @@ function api(token, path, options = {}) {
 
 function formatDate(value) {
   if (!value) return "";
-  return new Date(value).toLocaleString("en-US", {
+  return new Date(value).toLocaleString("ko-KR", {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -436,8 +443,12 @@ function hexToRgba(hex, alpha = 0.8) {
 
 function tryParseDate(val) {
   if (val == null || val === "") return null;
-  const s = String(val);
-  if (/^\d{1,8}$/.test(s)) return null; // 순수 숫자(ID 등) 제외
+  const s = String(val).trim();
+  // ⚠️ Date() 는 관대해서 식별자까지 날짜로 읽는다 — 'SNM-2201' 을 2201년으로,
+  //    'KU-07' 을 7년으로 해석한다. 그러면 LOT ID·공법 컬럼이 날짜축으로 분류돼
+  //    차트가 통째로 엉뚱하게 그려진다. 숫자만 걸러내는 것으로는 못 막는다.
+  //    연·월·일이 **명시된** 값만 날짜로 본다.
+  if (!/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:$|[T\s])/.test(s)) return null;
   const d = new Date(s);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -1215,7 +1226,7 @@ return (
             <h2>Visualization Studio</h2>
           </div>
 
-          <StudioGroup icon="insert_chart" title="Chart Type">
+          <StudioGroup icon="insert_chart" title="차트 유형">
             <div className="chart-type-grid">
               {chartTypes.map((t) => (
                 <button
@@ -1231,7 +1242,7 @@ return (
             </div>
           </StudioGroup>
 
-          <StudioGroup icon="tune" title="Data">
+          <StudioGroup icon="tune" title="데이터">
             <div className="axis-row">
               <span className="axis-badge">X</span>
               <div className="x-field-pill">
@@ -1287,7 +1298,7 @@ return (
             )}
           </StudioGroup>
 
-          <StudioGroup icon="hub" title="Breakdown">
+          <StudioGroup icon="hub" title="그룹 비교">
             <div className="field-row">
               <span className="field-row-label">Color</span>
               <div className="x-field-pill">
@@ -1313,7 +1324,7 @@ return (
           </StudioGroup>
 
           {chartType !== "pie" && (
-            <StudioGroup icon="text_rotation_none" title="Axis Labels" collapsible defaultOpen={false}>
+            <StudioGroup icon="text_rotation_none" title="축 이름" collapsible defaultOpen={false}>
               <div className="x-label-rotate-row">
                 <span className="x-label-rotate-title">X축</span>
                 <div className="agg-mode-row">
@@ -1347,7 +1358,7 @@ return (
             </StudioGroup>
           )}
 
-          <StudioGroup icon="horizontal_rule" title="Reference Lines" collapsible defaultOpen={false} count={limits.length}>
+          <StudioGroup icon="horizontal_rule" title="기준선" collapsible defaultOpen={false} count={limits.length}>
             {limits.length ? (
               <div className="limit-list">
                 {limits.map((lim, i) => (
@@ -1742,7 +1753,7 @@ return (
           <div>
             <div className="explorer-eyebrow">
               <span className="material-symbols-outlined">table_chart</span>
-              <span>Explorer Mode</span>
+              <span>데이터 탐색</span>
             </div>
             <h1>{currentTable.title || (tabs?.length > 1 ? `결과 ${activeTab + 1}` : "Data Explorer")}</h1>
           </div>
@@ -1770,7 +1781,7 @@ return (
               >
                 <span className="btn-label">
                   <span className="material-symbols-outlined">file_download</span>
-                  Export Excel
+                  엑셀 다운로드
                 </span>
                 {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
@@ -1778,7 +1789,7 @@ return (
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              Exit View
+              닫기
             </button>
           </div>
         </header>
@@ -1802,7 +1813,7 @@ return (
             <span className="material-symbols-outlined">search</span>
             <input
               type="text"
-              placeholder="Search records, columns, or values..."
+              aria-label="결과 내 검색" placeholder="컬럼 또는 값으로 검색"
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
@@ -2037,7 +2048,7 @@ function DocumentModal({ onClose }) {
         }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
             <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
+            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>사용 가이드</span>
             
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -2170,7 +2181,7 @@ return (
           </div>
           <div className="table-actions">
             <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
-              Fullscreen
+              전체 보기
             </button>
             <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
               Chart
@@ -2182,7 +2193,7 @@ return (
                 onClick={onExcelDownload}
                 disabled={downloading}
               >
-                <span className="btn-label">Export Excel</span>
+                <span className="btn-label">엑셀 다운로드</span>
                 {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
             ) : null}
@@ -2362,7 +2373,7 @@ function HtmlPreviewCard({ docs }) {
             className="secondary-button html-preview-expand"
             onClick={() => setOpenIndex(i)}
           >
-            Fullscreen
+            전체 보기
           </button>
         </div>
         <iframe
@@ -2424,7 +2435,7 @@ function MailCard({ mail, token }) {
       <div className="card-top-accent"></div>
       <div className="mail-head">
         <span className="material-symbols-outlined">outgoing_mail</span>
-        <span className="mail-title">{sent ? "메일을 보냈습니다" : "이 메일을 보낼까요?"}</span>
+        <span className="mail-title">{sent ? "메일을 보냈습니다" : "메일 발송 준비"}</span>
         <span className={over ? "html-preview-size over" : "html-preview-size"}>
           {formatBytes(bytes)}
           {over ? " · 1MB 초과" : ""}
@@ -2529,23 +2540,24 @@ function MailCard({ mail, token }) {
    ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
 const UI_STORAGE_KEY = "qai-ui";
 const UI_VARIANTS = [
-  ["classic", "기존"],
   ["v2", "새 디자인"],
+  ["classic", "기존"],
 ];
 
 function useUiVariant() {
+  // 기본은 **새 디자인**이다. 저장된 값이 "classic" 일 때만 기존 화면으로 간다
+  // (index.html 이 이미 v2 로 시작해 두므로 여기 기본값도 그것과 같아야 한다 —
+  //  어긋나면 첫 렌더에서 스위치 표시와 실제 화면이 다르게 보인다).
   const [ui, setUi] = useState(() => {
     try {
-      return localStorage.getItem(UI_STORAGE_KEY) === "v2" ? "v2" : "classic";
+      return localStorage.getItem(UI_STORAGE_KEY) === "classic" ? "classic" : "v2";
     } catch {
-      return "classic";
+      return "v2";
     }
   });
 
   useEffect(() => {
     const root = document.documentElement;
-    // 기본값일 때는 속성을 **지운다**. "classic" 을 남겨 두면 나중에 기본을 바꿀 때
-    // 옛 선택이 화석처럼 남아 새 기본값을 덮는다.
     if (ui === "v2") root.dataset.ui = "v2";
     else delete root.dataset.ui;
     try {
@@ -2728,7 +2740,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
           {open ? "expand_more" : "chevron_right"}
         </span>
         <span className="material-symbols-outlined reasoning-icon">psychology</span>
-        <span className="reasoning-title">Reasoning</span>
+        <span className="reasoning-title">분석 과정</span>
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
@@ -4117,7 +4129,7 @@ const deleteThread = async (threadId) => {
             <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
-              <span>Documentation</span>
+              <span>사용 가이드</span>
             </button>
           </div>
         </aside>
@@ -4192,8 +4204,8 @@ const deleteThread = async (threadId) => {
               <div className="hero-state">
                 <div className="hero-upper">
                   <div className="hero-heading">
+                    <span className="hero-eyebrow">Transforming Quality with AI Agents</span>
                     <h1>Q:AI</h1>
-                    <p>Conversational data intelligence for the Quality team</p>
                   </div>
                 </div>
                 <div className="hero-lower">

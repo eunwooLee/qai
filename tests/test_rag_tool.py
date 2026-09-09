@@ -230,8 +230,9 @@ def test_RAG_클라이언트가_패키지_안에_있다():
 def test_옛_경로가_저장소에_남아_있지_않다():
     """이관 후 옛 모듈이 되살아나면 두 벌이 생기고, 한쪽만 고쳐지는 사고가 난다."""
     root = Path(__file__).resolve().parent.parent
-    assert not (root / "qai_utils" / "rag_api_utils.py").exists(), \
-        "qai_utils/rag_api_utils.py 가 다시 생겼다 — 클라이언트가 두 벌이 된다"
+    for gone in ("rag_api_utils.py", "rag_config.py"):
+        assert not (root / "qai_utils" / gone).exists(), \
+            f"qai_utils/{gone} 이 다시 생겼다 — RAG 가 두 벌이 된다"
 
     stale = []
     for path in root.rglob("*.py"):
@@ -240,9 +241,22 @@ def test_옛_경로가_저장소에_남아_있지_않다():
         text = path.read_text(encoding="utf-8", errors="ignore")
         for i, line in enumerate(text.splitlines(), 1):
             # 주석·docstring 의 연혁 설명은 봐준다 — import 문만 본다.
-            if "qai_utils.rag_api_utils" in line and line.lstrip().startswith(("import", "from")):
+            if not line.lstrip().startswith(("import", "from")):
+                continue
+            if "qai_utils.rag_api_utils" in line or "qai_utils.rag_config" in line:
                 stale.append(f"{path.relative_to(root)}:{i}")
     assert not stale, f"옛 경로를 import 하는 곳이 남았다: {stale}"
+
+
+def test_RAG_설정도_패키지_안에_있다():
+    """문서 DB 목록은 클라이언트·툴과 같은 폴더에 둔다 — RAG 는 여기서 자립한다."""
+    from mcp_server.tools.rag import rag_config
+    assert rag_config.__name__ == "mcp_server.tools.rag.rag_config"
+    assert isinstance(rag_config.RAG_CONFIG, dict)
+
+    src = Path(sd.__file__).read_text(encoding="utf-8")
+    assert "from .rag_config import RAG_CONFIG" in src, \
+        "툴이 패키지 안의 설정을 쓰지 않는다"
 
 
 def main() -> int:

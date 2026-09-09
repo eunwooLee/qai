@@ -7,14 +7,15 @@ import "./styles.css";
 // html[data-ui="v2"] 속성 하나로 켜고 끈다(파일 상단 설명 참고).
 import "./styles-v2.css";
 
-// ⚠️ 저장된 선택을 **렌더 전에** 적용한다. React 안에서 하면 기본 디자인이 한 번
-//    그려진 뒤 바뀌어 화면이 깜빡인다(다크모드에서 흔한 FOUC).
+// ⚠️ 기본값(v2)은 index.html 의 <html data-ui="v2"> 가 이미 적용해 뒀다. 여기서는
+//    사용자가 **기존 디자인을 고른 경우에만** 그 속성을 지운다. 반대로 짜면(여기서
+//    기본값을 켜면) 새 디자인이 한 박자 늦게 입혀져 화면이 깜빡인다.
 try {
-  if (localStorage.getItem("qai-ui") === "v2") {
-    document.documentElement.dataset.ui = "v2";
+  if (localStorage.getItem("qai-ui") === "classic") {
+    delete document.documentElement.dataset.ui;
   }
 } catch {
-  // 사생활 모드 등에서 localStorage 접근이 막힐 수 있다 — 기본 디자인으로 둔다.
+  // 사생활 모드 등에서 접근이 막힐 수 있다 — 기본값(새 디자인)으로 둔다.
 }
 
 ReactDOM.createRoot(document.getElementById("root")).render(

@@ -929,6 +929,23 @@ button {
   background-clip: text;
 }
 
+/* 히어로 상단 배지. 마크업이 두 디자인 공통이라 기본 스타일도 공통으로 둔다
+   (v2 는 styles-v2.css 에서 같은 선택자를 덧써 자기 팔레트로 바꾼다).
+   --radius-pill 은 v2 에만 있는 토큰이라 폴백을 준다. */
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .hero-heading p {
   margin: 14px 0 0;
   font-size: 15px;

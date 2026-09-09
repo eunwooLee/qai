@@ -66,7 +66,13 @@
   --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
   --shadow: var(--shadow-sm);
 
-  --font-sans: "Fira Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  /* ⚠️ Fira Sans 에는 **한글이 없다.** 원안은 여기서 끝나 있었는데, 그러면 한글이
+     스택 끝까지 떨어져 OS 기본 글꼴로 잡힌다 — 영문은 Fira, 한글은 제각각이 되어
+     같은 문장 안에서 글꼴이 갈린다. 한글 낱자를 받아 줄 글꼴을 뒤에 붙인다.
+     (Noto Sans KR 은 index.html 에서 같이 불러온다. Malgun Gothic 은 사내 Windows
+      기본 글꼴이라 폰트 서버가 막혀도 한글은 이걸로 받는다.) */
+  --font-sans: "Fira Sans", "Inter", "Noto Sans KR", "Malgun Gothic",
+               -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Fira Code", Consolas, Menlo, Monaco, "Courier New", monospace;
 }
 
@@ -806,4 +812,48 @@
       transition-duration: 0.001ms !important;
       scroll-behavior: auto !important;
     }
+}
+
+/* ── 어두운 사이드바의 스크롤바 ──────────────────────────────────────────────
+   기존 디자인은 사이드바가 흰 면이라 브라우저 기본 스크롤바가 자연스러웠다.
+   v2 는 사이드바만 어두운 면(--surface: #0f172a)이라, 기본 밝은 스크롤바가
+   그 위에 얹히면 밝은 막대가 그대로 튄다.
+
+   두 방식을 같이 쓴다 — Firefox 는 scrollbar-color 만, Chromium/Safari 는
+   ::-webkit-scrollbar 만 알아듣는다. 한쪽만 쓰면 다른 브라우저에서 그대로 튄다.
+
+   트랙은 투명하게 둔다(기존 화면에서 좋았던 그 느낌). 막대만 흐릿하게 얹어
+   있는 줄은 알되 시선을 끌지 않게 한다. */
+[data-ui="v2"] .sidebar,
+[data-ui="v2"] .thread-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+[data-ui="v2"] .sidebar::-webkit-scrollbar,
+[data-ui="v2"] .sidebar ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+[data-ui="v2"] .sidebar::-webkit-scrollbar-track,
+[data-ui="v2"] .sidebar ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+[data-ui="v2"] .sidebar::-webkit-scrollbar-thumb,
+[data-ui="v2"] .sidebar ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+[data-ui="v2"] .sidebar::-webkit-scrollbar-thumb:hover,
+[data-ui="v2"] .sidebar ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+/* 모서리(가로·세로가 만나는 칸)도 칠하지 않으면 흰 네모가 남는다. */
+[data-ui="v2"] .sidebar::-webkit-scrollbar-corner,
+[data-ui="v2"] .sidebar ::-webkit-scrollbar-corner {
+  background: transparent;
 }

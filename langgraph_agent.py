@@ -467,7 +467,7 @@ sql_graph.add_node("agent", sql_agent_wrapper).set_entry_point("agent").add_edge
 sql_app = sql_graph.compile()
 
 # ── 3. RAG Agent ───────────────────────────────────────────────────
-from qai_utils.rag_config import RAG_CONFIG
+from mcp_server.tools.rag.rag_config import RAG_CONFIG
 
 async def rag_agent(state):
     if not RAG_CONFIG:

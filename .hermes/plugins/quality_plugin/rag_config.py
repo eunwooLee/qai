@@ -8,6 +8,7 @@ _QAI_ROOT = Path(__file__).resolve().parents[3]
 if str(_QAI_ROOT) not in sys.path:
     sys.path.insert(0, str(_QAI_ROOT))
 
-from qai_utils.rag_config import RAG_CONFIG  # noqa: E402
+# RAG 는 MCP(/mcp-rag)로 이관됐다 — 설정도 거기로 옮겼다.
+from mcp_server.tools.rag.rag_config import RAG_CONFIG  # noqa: E402
 
 __all__ = ["RAG_CONFIG"]
