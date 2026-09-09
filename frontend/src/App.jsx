@@ -1223,7 +1223,7 @@ return (
         </div>
         <aside className="studio-sidebar">
           <div className="studio-sidebar-header">
-            <h2>Visualization Studio</h2>
+            <h2>차트 만들기</h2>
           </div>
 
           <StudioGroup icon="insert_chart" title="차트 유형">
@@ -1300,7 +1300,7 @@ return (
 
           <StudioGroup icon="hub" title="그룹 비교">
             <div className="field-row">
-              <span className="field-row-label">Color</span>
+              <span className="field-row-label">색 구분</span>
               <div className="x-field-pill">
                 <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
@@ -1311,7 +1311,7 @@ return (
               )}
             </div>
             <div className="field-row">
-              <span className="field-row-label">Split</span>
+              <span className="field-row-label">나누기</span>
               <div className="x-field-pill">
                 <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
@@ -1384,14 +1384,14 @@ return (
                   className={draftKind === "column" ? "active" : ""}
                   onClick={() => { setDraftKind("column"); setDraftValue(""); }}
                 >
-                  Column
+                  컬럼값
                 </button>
                 <button
                   type="button"
                   className={draftKind === "fixed" ? "active" : ""}
                   onClick={() => { setDraftKind("fixed"); setDraftValue(""); }}
                 >
-                  Fixed
+                  고정값
                 </button>
               </div>
               <div className="limit-input-row">
@@ -1421,8 +1421,8 @@ return (
 <main className="studio-canvas">
           <header className="studio-canvas-header">
             <div>
-              <span className="studio-eyebrow">Current Preview</span>
-              <h1>{table.title || "Chart"}</h1>
+              <span className="studio-eyebrow">미리보기</span>
+              <h1>{table.title || "차트"}</h1>
             </div>
           </header>
           <div className="studio-chart-shell">
@@ -1486,7 +1486,7 @@ function SqlCard({ sql }) {
     <section className={`sql-card card${isLong ? " sql-has-expand" : ""}`}>
       <div className="card-top-accent"></div>
       <div className="table-card-header sql-card-header">
-        <h3>Code</h3>
+        <h3>코드</h3>
         <button
           type="button"
           className="icon-button copy-icon"
@@ -1769,7 +1769,7 @@ return (
                 }}
               >
                 <span className="material-symbols-outlined">restart_alt</span>
-                Reset
+                초기화
               </button>
             ) : null}
             {onExcelDownload ? (
@@ -1965,7 +1965,7 @@ return (
 
         <footer className="explorer-footer">
           <span>
-            Showing <strong>{processed.length}</strong> of {totalRows} rows
+            전체 {totalRows}행 중 <strong>{processed.length}</strong>행
             {search ? ` · search "${search}"` : ""}
             {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
             {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
@@ -2184,7 +2184,7 @@ return (
               전체 보기
             </button>
             <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
-              Chart
+              차트 보기
             </button>
             {onExcelDownload ? (
               <button
@@ -2984,7 +2984,7 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
           e.stopPropagation();
           setMenuOpen((v) => !v);
         }}
-        aria-label="Thread actions"
+        aria-label="대화 메뉴"
       >
         <span className="material-symbols-outlined">more_vert</span>
       </button>
@@ -4039,13 +4039,13 @@ const deleteThread = async (threadId) => {
         <span className="material-symbols-outlined">attach_file</span>
       </button>
       <div className="composer-input-wrap">
-        <label htmlFor="composerInput">Input</label>
+        <label htmlFor="composerInput">질문 입력</label>
         <textarea
           id="composerInput"
           ref={composerRef}
           rows="1"
           value={composerValue}
-          placeholder="Ask Q:AI anything 😊"
+          placeholder="무엇이든 물어보세요 😊"
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -4058,11 +4058,11 @@ const deleteThread = async (threadId) => {
 
 <div className="composer-actions">
         {isStreaming ? (
-          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="Stop">
+          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
         ) : (
-          <button type="submit" className="send-action" aria-label="Search" disabled={isStopping}>
+          <button type="submit" className="send-action" aria-label="보내기" disabled={isStopping}>
             <span className="material-symbols-outlined">send</span>
           </button>
         )}
@@ -4108,11 +4108,11 @@ const deleteThread = async (threadId) => {
 
           <button className="primary-nav" onClick={createThread}>
             <span className="material-symbols-outlined">edit_square</span>
-            <span className="primary-nav-label">New Chat</span>
+            <span className="primary-nav-label">새 대화</span>
           </button>
 
           <div className="sidebar-section">
-            <div className="sidebar-label">Recent</div>
+            <div className="sidebar-label">최근 대화</div>
             <ThreadList
               threads={session.threads}
               activeThreadId={session.activeThread?.id}
