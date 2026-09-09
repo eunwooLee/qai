@@ -1223,10 +1223,10 @@ return (
         </div>
         <aside className="studio-sidebar">
           <div className="studio-sidebar-header">
-            <h2>차트 만들기</h2>
+            <h2>Visualization Studio</h2>
           </div>
 
-          <StudioGroup icon="insert_chart" title="차트 유형">
+          <StudioGroup icon="insert_chart" title="Chart Type">
             <div className="chart-type-grid">
               {chartTypes.map((t) => (
                 <button
@@ -1242,7 +1242,7 @@ return (
             </div>
           </StudioGroup>
 
-          <StudioGroup icon="tune" title="데이터">
+          <StudioGroup icon="tune" title="Data">
             <div className="axis-row">
               <span className="axis-badge">X</span>
               <div className="x-field-pill">
@@ -1298,9 +1298,9 @@ return (
             )}
           </StudioGroup>
 
-          <StudioGroup icon="hub" title="그룹 비교">
+          <StudioGroup icon="hub" title="Breakdown">
             <div className="field-row">
-              <span className="field-row-label">색 구분</span>
+              <span className="field-row-label">Color</span>
               <div className="x-field-pill">
                 <StudioSelect compact value={groupField} onChange={setGroupField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
@@ -1311,7 +1311,7 @@ return (
               )}
             </div>
             <div className="field-row">
-              <span className="field-row-label">나누기</span>
+              <span className="field-row-label">Split</span>
               <div className="x-field-pill">
                 <StudioSelect compact value={splitField} onChange={setSplitField} options={[{ value: "", label: "None", muted: true }, ...fieldOptions]} />
               </div>
@@ -1324,7 +1324,7 @@ return (
           </StudioGroup>
 
           {chartType !== "pie" && (
-            <StudioGroup icon="text_rotation_none" title="축 이름" collapsible defaultOpen={false}>
+            <StudioGroup icon="text_rotation_none" title="Axis Labels" collapsible defaultOpen={false}>
               <div className="x-label-rotate-row">
                 <span className="x-label-rotate-title">X축</span>
                 <div className="agg-mode-row">
@@ -1358,7 +1358,7 @@ return (
             </StudioGroup>
           )}
 
-          <StudioGroup icon="horizontal_rule" title="기준선" collapsible defaultOpen={false} count={limits.length}>
+          <StudioGroup icon="horizontal_rule" title="Reference Lines" collapsible defaultOpen={false} count={limits.length}>
             {limits.length ? (
               <div className="limit-list">
                 {limits.map((lim, i) => (
@@ -1384,14 +1384,14 @@ return (
                   className={draftKind === "column" ? "active" : ""}
                   onClick={() => { setDraftKind("column"); setDraftValue(""); }}
                 >
-                  컬럼값
+                  Column
                 </button>
                 <button
                   type="button"
                   className={draftKind === "fixed" ? "active" : ""}
                   onClick={() => { setDraftKind("fixed"); setDraftValue(""); }}
                 >
-                  고정값
+                  Fixed
                 </button>
               </div>
               <div className="limit-input-row">
@@ -1421,8 +1421,8 @@ return (
 <main className="studio-canvas">
           <header className="studio-canvas-header">
             <div>
-              <span className="studio-eyebrow">미리보기</span>
-              <h1>{table.title || "차트"}</h1>
+              <span className="studio-eyebrow">Current Preview</span>
+              <h1>{table.title || "Chart"}</h1>
             </div>
           </header>
           <div className="studio-chart-shell">
@@ -1486,7 +1486,7 @@ function SqlCard({ sql }) {
     <section className={`sql-card card${isLong ? " sql-has-expand" : ""}`}>
       <div className="card-top-accent"></div>
       <div className="table-card-header sql-card-header">
-        <h3>코드</h3>
+        <h3>Code</h3>
         <button
           type="button"
           className="icon-button copy-icon"
@@ -1753,7 +1753,7 @@ return (
           <div>
             <div className="explorer-eyebrow">
               <span className="material-symbols-outlined">table_chart</span>
-              <span>데이터 탐색</span>
+              <span>Explorer Mode</span>
             </div>
             <h1>{currentTable.title || (tabs?.length > 1 ? `결과 ${activeTab + 1}` : "Data Explorer")}</h1>
           </div>
@@ -1769,7 +1769,7 @@ return (
                 }}
               >
                 <span className="material-symbols-outlined">restart_alt</span>
-                초기화
+                Reset
               </button>
             ) : null}
             {onExcelDownload ? (
@@ -1781,7 +1781,7 @@ return (
               >
                 <span className="btn-label">
                   <span className="material-symbols-outlined">file_download</span>
-                  엑셀 다운로드
+                  Export Excel
                 </span>
                 {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
@@ -1789,7 +1789,7 @@ return (
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              닫기
+              Exit View
             </button>
           </div>
         </header>
@@ -1813,7 +1813,7 @@ return (
             <span className="material-symbols-outlined">search</span>
             <input
               type="text"
-              aria-label="결과 내 검색" placeholder="컬럼 또는 값으로 검색"
+              placeholder="Search records, columns, or values..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             />
@@ -1965,7 +1965,7 @@ return (
 
         <footer className="explorer-footer">
           <span>
-            전체 {totalRows}행 중 <strong>{processed.length}</strong>행
+            Showing <strong>{processed.length}</strong> of {totalRows} rows
             {search ? ` · search "${search}"` : ""}
             {activeFilters ? ` · ${activeFilters} column filter${activeFilters > 1 ? "s" : ""}` : ""}
             {sorts.length ? ` · sorted by ${sorts.map((s, i) => `${i + 1}. ${s.field} ${s.dir}`).join(", ")}` : ""}
@@ -2181,10 +2181,10 @@ return (
           </div>
           <div className="table-actions">
             <button type="button" className="secondary-button" onClick={() => setOpen(true)}>
-              전체 보기
+              Fullscreen
             </button>
             <button type="button" className="secondary-button" onClick={() => setChartOpen(true)}>
-              차트 보기
+              Chart
             </button>
             {onExcelDownload ? (
               <button
@@ -2193,7 +2193,7 @@ return (
                 onClick={onExcelDownload}
                 disabled={downloading}
               >
-                <span className="btn-label">엑셀 다운로드</span>
+                <span className="btn-label">Export Excel</span>
                 {downloading ? <span className="spinner spinner-sm" /> : null}
               </button>
             ) : null}
@@ -2373,7 +2373,7 @@ function HtmlPreviewCard({ docs }) {
             className="secondary-button html-preview-expand"
             onClick={() => setOpenIndex(i)}
           >
-            전체 보기
+            Fullscreen
           </button>
         </div>
         <iframe
@@ -2740,7 +2740,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
           {open ? "expand_more" : "chevron_right"}
         </span>
         <span className="material-symbols-outlined reasoning-icon">psychology</span>
-        <span className="reasoning-title">분석 과정</span>
+        <span className="reasoning-title">Reasoning</span>
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
