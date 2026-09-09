@@ -13,11 +13,26 @@ RAGaaS 는 1차 검색(BM25/벡터)만 한다. 1차 검색은 "단어가 겹치�
 리랭킹은 1차 검색 위에 얹는 2차 정렬이고, 하이브리드 검색을 깐 뒤 **단일 기법으로는
 가장 큰 개선**으로 보고된다. 방식은 크게 둘이다:
 
-    크로스인코더   전용 모델이 필요하다(BGE·MiniLM 등) — 빠르고 싸다
+    크로스인코더   전용 모델·API 가 필요하다(BGE·MiniLM, 사내 리랭커) — 빠르고 싸다
     LLM 리랭커     프롬프트만으로 된다 — 느리고 비싸지만 새 인프라가 필요 없다
 
-우리는 사내에 크로스인코더가 없고 LLM 은 이미 있다. 그래서 LLM 리랭커로 간다.
-나중에 크로스인코더가 생기면 이 파일만 갈아끼우면 된다(호출부 계약은 그대로).
+**둘 다 지원한다.** 전용 리랭커 API 가 있으면 그쪽이 낫다(문서 20개 줄 세우자고
+LLM 을 부르는 건 지연도 비용도 몇 배다). 없으면 LLM 으로 돈다.
+
+갈아끼우는 법 — .env 에 URL 하나
+───────────────────────────────────────────────────────────────────────────────
+    QAI_RAG_RERANK_URL=https://.../rerank      ← 이것만 넣으면 API 백엔드로 바뀐다
+
+코드를 고칠 필요가 없게 만들어 뒀다. 요청 형태는 흔한 규격(query/documents/top_n)을
+보내고, 응답은 Cohere·TEI·점수배열 등 흔한 모양을 자동으로 읽는다. 그래도 안 맞으면
+`_parse_api_order` **하나만** 고치면 된다 — 과다 인출·문서 유실 방지·fail-open 은
+백엔드 바깥(공용)에 있어서 백엔드가 뭐든 그대로 지켜진다.
+
+    QAI_RAG_RERANK_MODEL     모델 이름(요구하는 API 만)
+    QAI_RAG_RERANK_DOC_KEY   문서 필드 이름. 기본 documents (TEI 계열은 texts)
+    QAI_RAG_RERANK_TOKEN     Authorization: Bearer 값(선택)
+    QAI_RAG_RERANK_TIMEOUT   초. 기본 10
+    QAI_RAG_RERANK_BACKEND   api|llm 강제(진단용). 보통은 안 쓴다 — URL 유무로 갈린다
 
 왜 많이 가져와서 적게 주나
 ───────────────────────────────────────────────────────────────────────────────
@@ -158,12 +173,165 @@ def _llm():
     )
 
 
+# ── 백엔드 ② 전용 리랭커 API ────────────────────────────────────────────────
+#
+# 갈아끼우는 법 — **코드를 안 고쳐도 되는 게 목표다.** .env 에 URL 만 넣으면 켜진다.
+#
+#     QAI_RAG_RERANK_URL     리랭커 엔드포인트. **이것만 있으면 API 백엔드로 바뀐다.**
+#     QAI_RAG_RERANK_MODEL   모델 이름(요구하는 API 만. 없으면 안 보낸다)
+#     QAI_RAG_RERANK_DOC_KEY 문서 목록의 필드 이름. 기본 "documents"
+#                            (Cohere·Jina 계열=documents, TEI/HF 계열=texts)
+#     QAI_RAG_RERANK_TOKEN   Authorization: Bearer 값(선택)
+#                            안 주면 RAG 와 같은 CREDENTIAL_KEY 를 x-dep-ticket 으로 보낸다
+#
+# 응답은 흔한 세 모양을 **자동으로** 읽는다(_parse_api_order). 그래도 안 맞으면
+# 그 함수 하나만 고치면 된다 — 나머지(과다 인출·유실 방지·fail-open)는 공용이라
+# 백엔드가 뭐든 그대로 지켜진다.
+RERANK_TIMEOUT = int(os.getenv("QAI_RAG_RERANK_TIMEOUT", "10").strip() or "10")
+
+
+def api_url() -> str:
+    return os.getenv("QAI_RAG_RERANK_URL", "").strip()
+
+
+def backend() -> str:
+    """"api" | "llm". URL 이 있으면 전용 API 를 쓴다 — 그쪽이 빠르고 싸다.
+
+    LLM 리랭커는 전용 리랭커가 없을 때의 대안이지 기본이 아니다. 문서 20개를
+    줄 세우자고 LLM 을 부르는 건 지연도 비용도 몇 배다.
+    """
+    forced = os.getenv("QAI_RAG_RERANK_BACKEND", "").strip().lower()
+    if forced in ("api", "llm"):
+        return forced
+    return "api" if api_url() else "llm"
+
+
+def _parse_api_order(payload: Any, count: int) -> list[int]:
+    """리랭커 응답 → 문서 번호 목록(관련도 높은 순).
+
+    ⚠️ 사내 API 의 모양을 모르므로 흔한 것들을 다 받아 준다. 하나로 못박으면
+       이름이 조금만 달라도 조용히 리랭킹이 꺼진다(1차 순서 그대로 나가는데
+       아무도 모른다).
+
+           {"results": [{"index": 3, "relevance_score": 0.9}, ...]}   Cohere·Jina
+           [{"index": 3, "score": 0.9}, ...]                           TEI/HF
+           {"data": [{"corpus_id": 3, "score": 0.9}, ...]}             일부 사내 게이트웨이
+
+       점수만 순서대로 오는 경우({"scores": [0.1, 0.9, ...]})도 받는다.
+    """
+    items: Any = payload
+    if isinstance(payload, dict):
+        for k in ("results", "data", "rankings", "output"):
+            if isinstance(payload.get(k), list):
+                items = payload[k]
+                break
+        else:
+            scores = payload.get("scores")
+            if isinstance(scores, list) and len(scores) == count:
+                # 번호 없이 점수만 온 경우 — 순서대로 매칭해 내림차순 정렬한다.
+                return [i for i, _ in sorted(enumerate(scores),
+                                             key=lambda p: p[1], reverse=True)]
+            items = []
+
+    if not isinstance(items, list):
+        return []
+
+    ranked: list[tuple[int, float]] = []
+    for pos, it in enumerate(items):
+        if isinstance(it, (int, float)) and not isinstance(it, bool):
+            # 번호만 순서대로 온 경우: [3, 0, 7]
+            idx, score = int(it), -float(pos)
+        elif isinstance(it, dict):
+            idx = it.get("index", it.get("corpus_id", it.get("document_index", it.get("id"))))
+            if idx is None:
+                continue
+            raw = it.get("relevance_score", it.get("score", -float(pos)))
+            try:
+                idx, score = int(idx), float(raw)
+            except (TypeError, ValueError):
+                continue
+        else:
+            continue
+        if 0 <= idx < count:
+            ranked.append((idx, score))
+
+    # 응답이 이미 정렬돼 있어도 점수로 다시 세운다 — 정렬 보장이 없는 API 가 있다.
+    ranked.sort(key=lambda p: p[1], reverse=True)
+    out, seen = [], set()
+    for idx, _ in ranked:
+        if idx not in seen:
+            seen.add(idx)
+            out.append(idx)
+    return out
+
+
+def _call_api(query: str, snippets: list[str], keep: int) -> Any:
+    """리랭커 API 한 번 호출(동기). 호출부가 to_thread 로 넘긴다.
+
+    ⚠️ 받는 것은 **이미 잘린 조각**이다. 자르기를 여기 두면 전송 계층을 갈아끼울 때
+       (사내 API 규격에 맞추느라 이 함수를 고칠 때) 그 보장이 같이 사라진다 —
+       문서 20개 전문이 그대로 나가고, 요청이 폭발하고서야 알게 된다.
+    """
+    import requests
+
+    body: dict[str, Any] = {
+        "query": query,
+        os.getenv("QAI_RAG_RERANK_DOC_KEY", "documents").strip() or "documents": snippets,
+        "top_n": keep,
+    }
+    model = os.getenv("QAI_RAG_RERANK_MODEL", "").strip()
+    if model:
+        body["model"] = model
+
+    headers = {"Content-Type": "application/json"}
+    token = os.getenv("QAI_RAG_RERANK_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = token if token.startswith("Bearer ") else f"Bearer {token}"
+    # RAG 와 같은 사내 인증을 기본으로 함께 보낸다(무해하고, 대개 이게 필요하다).
+    if os.getenv("CREDENTIAL_KEY"):
+        headers["x-dep-ticket"] = os.environ["CREDENTIAL_KEY"]
+    if os.getenv("SEND_SYSTEM_NAME"):
+        headers["Send-System-Name"] = os.environ["SEND_SYSTEM_NAME"]
+    if os.getenv("USER_ID"):
+        headers["User-Id"] = os.environ["USER_ID"]
+
+    r = requests.post(api_url(), json=body, headers=headers, timeout=RERANK_TIMEOUT)
+    r.raise_for_status()
+    return r.json()
+
+
+async def _order_by_api(query: str, docs: list[str], keep: int) -> tuple[list[int], str]:
+    # ⚠️ requests 는 동기다 — 스레드로 넘기지 않으면 이벤트 루프가 막혀
+    #    다른 대화의 SSE 스트림까지 멈춘다(search_documents 와 같은 규칙).
+    # 판정은 조각으로 한다 — 전문 20개를 보내면 요청이 폭발한다.
+    # (고른 뒤에 돌려주는 것은 전문이다. 자르는 건 판정용이지 결과용이 아니다.)
+    snippets = [_snippet(d) for d in docs]
+    payload = await __import__("asyncio").to_thread(_call_api, query, snippets, keep)
+    order = _parse_api_order(payload, len(docs))
+    return order, ("" if order else "리랭커 응답을 번호로 읽지 못함")
+
+
+async def _order_by_llm(query: str, docs: list[str], keep: int) -> tuple[list[int], str]:
+    llm = _llm()
+    if llm is None:
+        return [], "LLM 설정 없음(API_BASE_URL/LLM_MODEL)"
+    out = await llm.ainvoke(_build_prompt(query, docs, keep))
+    order = _parse_order(getattr(out, "content", "") or "", len(docs))
+    return order, ("" if order else "LLM 출력을 번호로 읽지 못함")
+
+
+# ── 공용 계약 ────────────────────────────────────────────────────────────────
+
 async def rerank(query: str, docs: list[str], keep: int) -> tuple[list[str], dict]:
     """(재정렬된 문서 상위 keep개, 진단정보).
 
     **어떤 경우에도 예외를 던지지 않는다.** 실패하면 docs[:keep] 을 그대로 준다.
+
+    백엔드가 무엇이든(전용 API·LLM) 아래 보장은 똑같이 지켜진다 — 그래서 갈아끼울
+    때 순서를 얻는 함수 하나만 보면 되고, 안전장치를 다시 짤 필요가 없다.
     """
-    info: dict[str, Any] = {"applied": False, "candidates": len(docs)}
+    info: dict[str, Any] = {"applied": False, "candidates": len(docs),
+                            "backend": backend()}
 
     if not enabled():
         info["reason"] = "QAI_RAG_RERANK=off"
@@ -174,18 +342,13 @@ async def rerank(query: str, docs: list[str], keep: int) -> tuple[list[str], dic
         return docs[:keep], info
 
     try:
-        llm = _llm()
-        if llm is None:
-            info["reason"] = "LLM 설정 없음(API_BASE_URL/LLM_MODEL)"
-            return docs[:keep], info
-
-        out = await llm.ainvoke(_build_prompt(query, docs, keep))
-        order = _parse_order(getattr(out, "content", "") or "", len(docs))
+        fn = _order_by_api if info["backend"] == "api" else _order_by_llm
+        order, problem = await fn(query, docs, keep)
         if not order:
-            info["reason"] = "LLM 출력을 번호로 읽지 못함"
+            info["reason"] = problem or "순서를 얻지 못함"
             return docs[:keep], info
 
-        # 모델이 일부만 돌려줄 수 있다. 빠진 것은 원래 순서로 뒤에 붙여 **문서를
+        # 백엔드가 일부만 돌려줄 수 있다. 빠진 것은 원래 순서로 뒤에 붙여 **문서를
         # 잃지 않게** 한다 — 자르는 것은 아래 [:keep] 한 곳에서만 일어나야 한다.
         rest = [i for i in range(len(docs)) if i not in set(order)]
         ranked = [docs[i] for i in order + rest]
@@ -196,6 +359,6 @@ async def rerank(query: str, docs: list[str], keep: int) -> tuple[list[str], dic
     except Exception as e:                                        # noqa: BLE001
         # 리랭킹 실패로 검색이 죽으면 안 된다. 사유는 남기되 결과는 살린다.
         info["reason"] = f"{type(e).__name__}: {e}"[:200]
-        print(f"[rag] 리랭킹 실패 — 1차 검색 순서로 진행합니다: "
+        print(f"[rag] 리랭킹 실패({info['backend']}) — 1차 검색 순서로 진행합니다: "
               f"{type(e).__name__}: {e}", flush=True)
         return docs[:keep], info

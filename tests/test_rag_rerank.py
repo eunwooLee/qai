@@ -177,6 +177,137 @@ def test_판정용_조각은_잘라도_결과는_전문이다():
         "결과가 잘린 조각으로 나갔다"
 
 
+# ── 전용 리랭커 API 백엔드 ───────────────────────────────────────────────────
+# 사내 API 의 모양을 우리가 볼 수 없다. 그래서 흔한 규격들을 다 받아 주는지
+# 여기서 지킨다 — 하나로 못박으면 이름이 조금만 달라도 **조용히** 리랭킹이 꺼지고
+# (1차 순서 그대로 나가는데 아무도 모른다) 그게 이 기능의 최악 실패다.
+
+def _api_mode(url="https://internal/rerank"):
+    os.environ["QAI_RAG_RERANK_URL"] = url
+
+
+def _api_off():
+    for k in ("QAI_RAG_RERANK_URL", "QAI_RAG_RERANK_BACKEND",
+              "QAI_RAG_RERANK_DOC_KEY", "QAI_RAG_RERANK_MODEL"):
+        os.environ.pop(k, None)
+
+
+def _fake_api(payload, *, capture=None, raises=None):
+    def _call(query, docs, keep):
+        if capture is not None:
+            capture.update(query=query, docs=docs, keep=keep)
+        if raises:
+            raise raises
+        return payload
+    rr._call_api = _call
+
+
+def test_URL만_넣으면_API백엔드로_바뀐다():
+    """갈아끼우기가 .env 한 줄이어야 한다 — 코드를 고치게 하면 안 옮긴다."""
+    _api_off()
+    assert rr.backend() == "llm"
+    _api_mode()
+    try:
+        assert rr.backend() == "api"
+    finally:
+        _api_off()
+
+
+def test_Cohere_형식_응답을_읽는다():
+    _api_mode()
+    try:
+        _fake_api({"results": [{"index": 7, "relevance_score": 0.91},
+                               {"index": 2, "relevance_score": 0.55}]})
+        docs, info = _run(keep=2)
+        assert docs == ["문서7", "문서2"], docs
+        assert info["applied"] is True and info["backend"] == "api"
+    finally:
+        _api_off()
+
+
+def test_TEI_형식_응답을_읽는다():
+    _api_mode()
+    try:
+        _fake_api([{"index": 4, "score": 0.8}, {"index": 1, "score": 0.3}])
+        docs, _ = _run(keep=2)
+        assert docs == ["문서4", "문서1"], docs
+    finally:
+        _api_off()
+
+
+def test_corpus_id_와_data_래핑도_읽는다():
+    _api_mode()
+    try:
+        _fake_api({"data": [{"corpus_id": 5, "score": 0.9},
+                            {"corpus_id": 0, "score": 0.2}]})
+        docs, _ = _run(keep=2)
+        assert docs == ["문서5", "문서0"], docs
+    finally:
+        _api_off()
+
+
+def test_점수_배열만_와도_읽는다():
+    """번호 없이 문서 순서대로 점수만 주는 API 도 있다."""
+    _api_mode()
+    try:
+        _fake_api({"scores": [0.1, 0.9, 0.2, 0.05, 0.5, 0, 0, 0, 0, 0]})
+        docs, _ = _run(keep=3)
+        assert docs == ["문서1", "문서4", "문서2"], docs
+    finally:
+        _api_off()
+
+
+def test_정렬_안_된_응답도_점수로_다시_세운다():
+    """정렬을 보장하지 않는 API 가 있다. 순서를 그대로 믿으면 조용히 틀린다."""
+    _api_mode()
+    try:
+        _fake_api({"results": [{"index": 0, "relevance_score": 0.1},
+                               {"index": 6, "relevance_score": 0.95},
+                               {"index": 3, "relevance_score": 0.4}]})
+        docs, _ = _run(keep=3)
+        assert docs == ["문서6", "문서3", "문서0"], docs
+    finally:
+        _api_off()
+
+
+def test_API가_터져도_1차_순서로_나온다():
+    _api_mode()
+    try:
+        _fake_api(None, raises=RuntimeError("리랭커 500"))
+        docs, info = _run(keep=3)
+        assert docs == ["문서0", "문서1", "문서2"], "실패했는데 문서를 잃었다"
+        assert info["applied"] is False and "RuntimeError" in info["reason"]
+    finally:
+        _api_off()
+
+
+def test_모르는_응답이면_1차_순서로_나온다():
+    """규격이 안 맞아도 검색은 살아야 한다. 그리고 사유가 남아야 추적된다."""
+    _api_mode()
+    try:
+        _fake_api({"아무거나": "모르는 모양"})
+        docs, info = _run(keep=3)
+        assert docs == ["문서0", "문서1", "문서2"]
+        assert info["applied"] is False and "읽지 못함" in info["reason"]
+    finally:
+        _api_off()
+
+
+def test_API에_판정용_조각만_보낸다():
+    """긴 문서 전문을 20개 보내면 요청이 폭발한다. 판정은 조각으로 한다."""
+    _api_mode()
+    try:
+        seen = {}
+        _fake_api({"results": [{"index": 0, "score": 1}]}, capture=seen)
+        long_docs = [f"머리{i}" + "가" * 5000 for i in range(6)]
+        _run(docs=long_docs, keep=2)
+        assert all(len(d) <= rr.SNIPPET_CHARS for d in seen["docs"]), \
+            "전문을 그대로 보냈다"
+        assert seen["keep"] == 2
+    finally:
+        _api_off()
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
