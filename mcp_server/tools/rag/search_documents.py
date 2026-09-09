@@ -124,11 +124,17 @@ async def search_quality_documents(
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")
         api_key = os.getenv("RAG_API_KEY") or getattr(Config, "RAG_API_KEY", "")
 
+        # 리랭킹을 켜면 **더 많이** 가져온다. 재정렬은 후보가 많을수록 값어치가
+        # 있다 — n개만 받아 n개를 다시 줄 세우면 순서만 바뀌고 놓친 문서를 못 되찾는다.
+        # 끄면(QAI_RAG_RERANK=off) 예전처럼 n개만 요청한다.
+        from .rerank import overfetch_size
+        fetch_n = overfetch_size(n)
+
         # ⚠️ 위치 인자로 부른다 — 운영 RAG 함수의 파라미터 이름이 환경마다 달라서,
         #    키워드로 부르면 어떤 환경에서 TypeError 가 난다(기존 핸들러와 동일).
         # ⚠️ 동기 HTTP 다 — 스레드로 넘기지 않으면 이벤트 루프가 막힌다.
         raw = await asyncio.to_thread(
-            search_ragaas_docs, entry["index"], dep_ticket, api_key, query, n
+            search_ragaas_docs, entry["index"], dep_ticket, api_key, query, fetch_n
         )
     except Exception as e:                                        # noqa: BLE001
         return _err(
@@ -154,11 +160,21 @@ async def search_quality_documents(
                     "없는 내용을 지어내지 말고, 찾지 못했다고 알리세요.",
         }, ensure_ascii=False)
 
+    # ── 2차 정렬 ──────────────────────────────────────────────────────────
+    # 1차 검색(BM25/벡터)은 "단어가 겹치는가"를 볼 뿐 **답이 여기 있는가**를 못 본다.
+    # 질문에 맞게 다시 줄 세우고 상위 n개만 남긴다. 실패하면 1차 순서 그대로 간다
+    # (rerank.py 상단 fail-open 설명) — 리랭킹은 개선이지 전제가 아니다.
+    from .rerank import rerank
+    docs, rank_info = await rerank(query, docs, n)
+
     return json.dumps({
         "query": query,
         "db_key": key,
         "document_db": entry.get("name", key),
         "documents": docs,
+        # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
+        # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
+        "rerank": rank_info,
     }, ensure_ascii=False)
 
 

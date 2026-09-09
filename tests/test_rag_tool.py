@@ -149,7 +149,13 @@ def test_문서를_돌려준다():
     assert res["documents"] == ["첫째", "둘째"]
     assert res["document_db"] == "Foundry 표준문서"
     # 위치 인자로 부른다 — 운영 RAG 함수의 파라미터 이름이 환경마다 다르다.
-    assert seen["index"] == "idx_std" and seen["query"] == "세정 기준" and seen["n"] == 2
+    assert seen["index"] == "idx_std" and seen["query"] == "세정 기준"
+    # ⚠️ 1차 검색에는 n 보다 **많이** 요청한다(리랭킹용 후보). 예전 계약은 n 을
+    #    그대로 넘기는 것이었는데, 그러면 재정렬이 순서만 바꾸고 놓친 문서를
+    #    못 되찾는다. rerank.overfetch_size 참고.
+    from mcp_server.tools.rag.rerank import overfetch_size
+    assert seen["n"] == overfetch_size(2), \
+        f"1차 검색 요청 수가 과다 인출값과 다르다: {seen['n']}"
 
 
 def test_빈_문서는_걸러낸다():
