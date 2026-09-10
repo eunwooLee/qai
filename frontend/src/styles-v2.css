@@ -311,10 +311,10 @@
   pointer-events: none;
   backdrop-filter: blur(16px);
   background: linear-gradient(to bottom,
-              color-mix(in srgb, var(--bg) 88%, transparent),
+              color-mix(in srgb, var(--bg) 90%, transparent),
               transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0 50%, transparent 100%);
-          mask-image: linear-gradient(to bottom, #000 0 50%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0 80%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0 80%, transparent 100%);
 }
 
 [data-ui="v2"] .current-user {
