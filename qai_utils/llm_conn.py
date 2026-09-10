@@ -63,6 +63,28 @@ MODEL_ENV: dict[str, dict] = {
 DEFAULT_MODEL_NAME = "GaussO4.1"
 
 
+_WARNED: set = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    """같은 경고는 프로세스당 한 번만 찍는다.
+
+    initialize_sql_agent_graph 는 **질의마다** 불리고, 그 안에서 build_llm_kwargs 를
+    두 번(llm, validator_llm) 부른다. 그대로 두면 질의 하나에 같은 줄이 두 번 찍히고,
+    질의가 쌓이면 로그가 이 줄로 덮여 정작 봐야 할 것이 묻힌다. 설정이 비었다는
+    사실은 한 번만 알면 충분하다(고치려면 재기동해야 하므로 그때 다시 찍힌다).
+
+    key 에 변수 이름을 넣으므로 **다른** 문제는 따로 한 번씩 찍힌다.
+    """
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
+    try:
+        print(message, flush=True)
+    except Exception:                                             # noqa: BLE001
+        pass                                  # 로그가 본 기능을 깨뜨리면 안 된다
+
+
 _INSECURE_HTTP: dict = {}
 
 
@@ -107,7 +129,8 @@ def build_llm_kwargs(model_name: str) -> dict:
         # 비어 있으면 base_url=None 으로 ChatOpenAI 가 만들어져 사내 GW 가 아니라
         # api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
         need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
-        print(f"[llm] ⚠️ {name} 설정이 비어 있다 — .env 에 {need} 이 필요하다")
+        _warn_once(f"empty:{name}",
+                   f"[llm] ⚠️ {name} 설정이 비어 있다 — .env 에 {need} 이 필요하다")
 
     kwargs: dict = {
         "base_url": base_url or None,
@@ -126,9 +149,18 @@ def build_llm_kwargs(model_name: str) -> dict:
     if cfg["auth"] == "codellm":
         jwt = (os.getenv("JWT") or "").strip()
         xkey = (os.getenv("XKey") or "").strip()
+        # 두 값 다 .hermes/config.yaml 이 ${JWT} / ${XKey} 로 쓰는 것과 같은 변수다.
+        # 게이트웨이(웹 대화)와 여기(SQL·리랭킹)가 같은 .env 를 봐야 둘 다 붙는다.
         if not jwt:
-            print("[llm] ⚠️ JWT 가 비어 있다 — CodeLLM 게이트웨이가 401 을 준다. "
-                  "JWT 는 만료되므로 401 이 보이면 먼저 이걸 의심할 것")
+            _warn_once("empty:JWT",
+                       "[llm] ⚠️ JWT 가 비어 있다 — CodeLLM 게이트웨이가 401 을 준다. "
+                       ".env 에 `JWT=...` 를 넣을 것(.hermes/config.yaml 의 ${JWT} 와 같은 값). "
+                       "JWT 는 만료되므로 나중에 401 이 보이면 먼저 이걸 의심할 것")
+        if not xkey:
+            # JWT 만 보고 있다가 XKey 를 빠뜨리면 같은 401 을 놓고 토큰만 계속 의심하게 된다.
+            _warn_once("empty:XKey",
+                       "[llm] ⚠️ XKey 가 비어 있다 — X-Client-API-Key 헤더가 빈 채로 나간다. "
+                       ".env 에 `XKey=...` 를 넣을 것(.hermes/config.yaml 의 ${XKey} 와 같은 값)")
         # api_key 로 넘긴다(직접 Authorization 헤더를 넣지 않는다). 헤더로 넣으면
         # SDK 가 만드는 Authorization 과 둘이 겹쳐 어느 쪽이 이길지가 버전에 달린다.
         kwargs["api_key"] = jwt or "unset"
