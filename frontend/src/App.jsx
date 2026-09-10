@@ -4035,13 +4035,12 @@ const deleteThread = async (threadId) => {
 
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
-      <button type="button" className="attach-button">
-        <span className="material-symbols-outlined">attach_file</span>
-      </button>
       <div className="composer-input-wrap">
-        <label htmlFor="composerInput">질문 입력</label>
         <textarea
           id="composerInput"
+          // 눈에 보이는 label 을 지웠으니 이름을 여기서 준다 —
+          // 없으면 스크린리더가 이 입력창을 "편집" 이라고만 읽는다.
+          aria-label="분석 질문"
           ref={composerRef}
           rows="1"
           value={composerValue}
