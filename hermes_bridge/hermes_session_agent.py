@@ -178,8 +178,11 @@ def _dedup_reasoning(parts: list, answer: str) -> list:
 _MODEL_ALIAS = {
     "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
     "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4", "gauss": "gausso4",
-    "gemma4": "gemma4", "gemma": "gemma4",
-    "codellmmax": "codellmmax", "codellm-max": "codellmmax", "codellm": "codellmmax",
+    # CodeLLM 계열의 route 키는 **대문자 그대로**다(config.yaml 의 model_routes).
+    # 소문자로 낮춰서 보내면 route 를 못 찾아 조용히 기본 모델로 답한다.
+    "codellmmax": "CodeLLMMax", "codellm-max": "CodeLLMMax", "codellm": "CodeLLMMax",
+    "codellmpro": "CodeLLMPro", "codellm-pro": "CodeLLMPro",
+    "codellmfast": "CodeLLMFast", "codellm-fast": "CodeLLMFast",
 }
 
 
@@ -187,7 +190,10 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
     if not model or not isinstance(model, str) or not model.strip():
         return None
     key = model.strip().lower().replace(" ", "-")
-    return _MODEL_ALIAS.get(key, key)
+    # ⚠️ 모르는 이름은 **낮추지 않고 그대로** 돌려준다. route 키는 대소문자를 가리는데
+    #    예전엔 소문자로 낮춰서 내보내 CodeLLMMax 같은 이름이 영영 안 맞았다.
+    #    맞는 route 가 없으면 게이트웨이가 기본 모델을 쓰므로, 그대로 보내도 안전하다.
+    return _MODEL_ALIAS.get(key, model.strip())
 
 
 # ── 도메인 그라운딩 (langgraph_agent 에 있던 것을 세션 경로로 이식) ────────────

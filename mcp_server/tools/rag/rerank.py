@@ -150,8 +150,15 @@ def _llm():
     """
     import uuid
 
-    base_url = (os.getenv("API_BASE_URL_GPT_OSS") or os.getenv("API_BASE_URL") or "").strip()
-    model = (os.getenv("LLM_MODEL_GPT_OSS") or os.getenv("LLM_MODEL") or "").strip()
+    # 기본 모델(GaussO4.1)의 설정을 쓴다. 예전엔 GPT_OSS 를 봤는데 그 모델이 목록에서
+    # 빠지면서 변수도 사라졌고, 그러면 리랭킹이 **조용히 꺼진 채** 1차 순서로 나간다.
+    # 옛 이름도 뒤에 남겨 둔다 — .env 를 아직 안 고친 환경에서 갑자기 꺼지지 않게.
+    base_url = (os.getenv("API_BASE_URL_GAUSSO4.1")
+                or os.getenv("API_BASE_URL_GPT_OSS")
+                or os.getenv("API_BASE_URL") or "").strip()
+    model = (os.getenv("LLM_MODEL_GAUSSO4.1")
+             or os.getenv("LLM_MODEL_GPT_OSS")
+             or os.getenv("LLM_MODEL") or "").strip()
     if not base_url or not model:
         return None
 

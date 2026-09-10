@@ -86,23 +86,127 @@ WORKING_GUIDE_FILE_PATH = '.prompts/working_guide.md'
 MAX_TRIAL = 4
 MAX_EXECUTION_TIME = 180  # 3 minutes max per query
 
-# ── 모델 → .env 변수 ─────────────────────────────────────────────────────────
+# ── 모델 접속 설정 ───────────────────────────────────────────────────────────
 # 모델을 추가하려면 **여기 한 줄**만 넣는다. UI 목록(frontend/src/App.jsx 의 MODELS)과
 # 이름이 정확히 같아야 한다 — 다르면 아래 조회가 빗나가 기본 모델로 돈다.
 #
 # ⚠️ 게이트웨이(웹 대화)와 여기(SQL 툴)는 **설정이 따로다.** 이 표는 SQL 파이프라인이
 #    직접 띄우는 LLM 만 정한다. 웹 대화 쪽은 .hermes/config.yaml 의 custom_providers
 #    + model_routes 를 봐야 한다. 한쪽만 넣으면 UI 에서 골라도 한쪽만 바뀐다.
+#
+# auth 가 두 가지인 이유
+# ───────────────────────────────────────────────────────────────────────────
+#   apigw   : 사내 APIGW. x-dep-ticket 헤더로 인증한다(OPENAI_API_KEY 는 가짜).
+#   codellm : 별도 게이트웨이(llm-gateway). JWT 로 인증하고 X-Client-API-Key 를
+#             같이 보내며 **TLS 검증을 끈다**. x-dep-ticket 은 안 쓴다.
+#
+# 예전엔 접속 방식이 하나뿐이라 헤더를 그냥 박아 뒀는데, 그대로 CodeLLM 을 넣으면
+# 엉뚱한 인증 헤더를 들고 가서 401 을 받는다. 방식 자체를 표에 넣는다.
 MODEL_ENV = {
-    "GaussO4.1":  ("API_BASE_URL_GAUSSO4.1",  "LLM_MODEL_GAUSSO4.1"),
-    "Gemma4":     ("API_BASE_URL_Gemma4",     "LLM_MODEL_Gemma4"),
-    "CodeLLMMax": ("API_BASE_URL_CodeLLMMax", "LLM_MODEL_CodeLLMMax"),
-    "GPT-OSS":    ("API_BASE_URL_GPT_OSS",    "LLM_MODEL_GPT_OSS"),
+    "GaussO4.1": {
+        "auth": "apigw",
+        "base_url_env": "API_BASE_URL_GAUSSO4.1",
+        "model_env": "LLM_MODEL_GAUSSO4.1",
+    },
+    # CodeLLM 3종은 게이트웨이가 같고 모델 이름만 다르다. 모델 이름은 .env 에
+    # 또 적게 하지 않는다 — .hermes/config.yaml 의 model 값과 같은 글자다.
+    "CodeLLMMax": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMMax",
+    },
+    "CodeLLMPro": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMPro",
+    },
+    "CodeLLMFast": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMFast",
+    },
 }
 
 # 아무것도 안 골랐을 때 쓰는 모델. 웹(app_server.py)·게이트웨이(.hermes/config.yaml)와
 # 같아야 한다 — 다르면 "고르지 않았을 때" 웹과 SQL 이 서로 다른 모델로 답한다.
 DEFAULT_MODEL_NAME = "GaussO4.1"
+
+
+_INSECURE_HTTP: dict = {}
+
+
+def _insecure_http_clients():
+    """TLS 검증을 끈 httpx 클라이언트 한 쌍(프로세스당 하나).
+
+    ⚠️ 매번 새로 만들면 안 된다. initialize_sql_agent_graph 는 **질의마다** 불리고
+       여기서 만든 클라이언트는 아무도 닫지 않는다 — 커넥션 풀이 계속 쌓여 소켓과
+       파일 디스크립터가 샌다. 재사용해도 안전하다(상태가 없다).
+    """
+    if not _INSECURE_HTTP:
+        import httpx
+        _INSECURE_HTTP["sync"] = httpx.Client(verify=False)
+        _INSECURE_HTTP["async"] = httpx.AsyncClient(verify=False)
+    return _INSECURE_HTTP["sync"], _INSECURE_HTTP["async"]
+
+
+def build_llm_kwargs(model_name: str) -> dict:
+    """모델 이름 → ChatOpenAI(**kwargs). 모르는 이름이면 기본 모델로 돈다.
+
+    ⚠️ TLS 검증을 끄는 경우 http_client 와 http_async_client 를 **둘 다** 넘겨야 한다.
+       SQL 그래프는 async 로 도는데, sync 쪽만 주면 async 호출은 langchain 이 기본
+       클라이언트를 새로 만들어 검증을 켠 채로 나가 인증서 오류로 죽는다.
+    """
+    if model_name not in MODEL_ENV:
+        print(f"[sql] 모르는 모델 이름 {model_name!r} — {DEFAULT_MODEL_NAME} 으로 실행합니다. "
+              f"아는 이름: {', '.join(MODEL_ENV)}")
+        model_name = DEFAULT_MODEL_NAME
+
+    cfg = MODEL_ENV[model_name]
+    base_url = (os.getenv(cfg["base_url_env"]) or "").strip()
+    llm_model = (os.getenv(cfg["model_env"]) if cfg.get("model_env") else cfg.get("model")) or ""
+    llm_model = llm_model.strip()
+
+    if not base_url or not llm_model:
+        # 비어 있으면 base_url=None 으로 ChatOpenAI 가 만들어져 사내 GW 가 아니라
+        # api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
+        need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
+        print(f"[sql] ⚠️ {model_name} 설정이 비어 있다 — .env 에 {need} 이 필요하다")
+
+    kwargs = {
+        "base_url": base_url or None,
+        "model": llm_model,
+        "temperature": 0.0,
+        "callbacks": [llm_timing_handler],   # LLM 호출 소요시간 진단 로깅
+    }
+
+    if cfg["auth"] == "codellm":
+        jwt = (os.getenv("JWT") or "").strip()
+        xkey = (os.getenv("XKey") or "").strip()
+        if not jwt:
+            print("[sql] ⚠️ JWT 가 비어 있다 — CodeLLM 게이트웨이가 401 을 준다. "
+                  "JWT 는 만료되므로 401 이 보이면 먼저 이걸 의심할 것")
+        # api_key 로 넘긴다(직접 Authorization 헤더를 넣지 않는다). 헤더로 넣으면
+        # SDK 가 만드는 Authorization 과 둘이 겹쳐 어느 쪽이 이길지가 버전에 달린다.
+        kwargs["api_key"] = jwt or "unset"
+        kwargs["default_headers"] = {
+            "X-Client-API-Key": xkey,
+            "Prompt-Msg-Id": str(uuid.uuid4()),
+            "Completion-Msg-Id": str(uuid.uuid4()),
+        }
+        # config.yaml 의 ssl_verify: false 와 같은 뜻. ChatOpenAI 에는 그런 인자가
+        # 없어서 클라이언트를 직접 만들어 넘긴다.
+        kwargs["http_client"], kwargs["http_async_client"] = _insecure_http_clients()
+    else:
+        kwargs["default_headers"] = {
+            "x-dep-ticket": os.getenv("CREDENTIAL_KEY") or "",
+            "Send-System-Name": os.getenv("SEND_SYSTEM_NAME") or "",
+            "User-Id": os.getenv("USER_ID") or "",
+            "User-Type": os.getenv("USER_ID") or "",
+            "Prompt-Msg-Id": str(uuid.uuid4()),
+            "Completion-Msg-Id": str(uuid.uuid4()),
+        }
+
+    return kwargs
 
 # Core and Common table definitions from core_table_hierarchy.md
 CORE_TABLES = [
@@ -3588,52 +3692,14 @@ def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     # 모델을 추가할 곳은 MODEL_ENV(파일 상단) **한 곳**이다. 전에는 if/elif 사슬이라
     # 모델을 늘릴 때마다 분기를 손으로 붙여야 했고, 빠뜨리면 조용히 else 로 떨어져
     # **엉뚱한 모델로 답했다**(에러가 안 나서 아무도 모른다).
-    env_base, env_model = MODEL_ENV.get(model, MODEL_ENV[DEFAULT_MODEL_NAME])
-    if model not in MODEL_ENV:
-        # 모르는 이름이면 기본 모델로 돌지만, 조용히 넘기지 않는다.
-        print(f"[sql] 모르는 모델 이름 {model!r} — {DEFAULT_MODEL_NAME} 으로 실행합니다. "
-              f"아는 이름: {', '.join(MODEL_ENV)}")
-    API_BASE_URL = os.getenv(env_base)
-    LLM_MODEL = os.getenv(env_model)
-    if not API_BASE_URL or not LLM_MODEL:
-        # .env 에 항목을 안 넣으면 base_url=None 으로 ChatOpenAI 가 만들어져
-        # 사내 GW 가 아니라 api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
-        print(f"[sql] ⚠️ {model} 설정이 비어 있다 — .env 에 {env_base} / {env_model} 이 필요하다")
-
-    USER_ID = os.getenv('USER_ID')
-    SEND_SYSTEM_NAME = os.getenv('SEND_SYSTEM_NAME')
-    CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY")
-
-    print(LLM_MODEL,API_BASE_URL)
-    # Initialize LLM
-    llm = ChatOpenAI(
-        base_url=API_BASE_URL,
-        model=LLM_MODEL,
-        temperature=0.0,
-        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
-        default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY or "",
-            'Send-System-Name': SEND_SYSTEM_NAME or "",
-            "User-Id": USER_ID or "",
-            "User-Type": USER_ID or "",
-            "Prompt-Msg-Id": str(uuid.uuid4()),
-            "Completion-Msg-Id": str(uuid.uuid4()),
-        }
-    )
-    validator_llm = ChatOpenAI(
-        base_url=API_BASE_URL,
-        model=LLM_MODEL,
-        temperature=0.0,
-        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
-        default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY or "",
-            'Send-System-Name': SEND_SYSTEM_NAME or "",
-            "User-Id": USER_ID or "",
-            "User-Type": USER_ID or "",
-            "Prompt-Msg-Id": str(uuid.uuid4()),
-            "Completion-Msg-Id": str(uuid.uuid4()),
-        }
-    )
+    #
+    # llm 과 validator_llm 을 따로 만드는 이유는 Prompt-Msg-Id 를 서로 다르게 두기
+    # 위해서다(같은 헤더를 공유하면 두 호출이 한 요청으로 보인다). build_llm_kwargs 를
+    # 두 번 부르면 uuid 도 새로 생긴다.
+    llm_kwargs = build_llm_kwargs(model)
+    print(llm_kwargs["model"], llm_kwargs["base_url"])
+    llm = ChatOpenAI(**llm_kwargs)
+    validator_llm = ChatOpenAI(**build_llm_kwargs(model))
 
     # Build graph
     graph = build_sql_agent_graph(
