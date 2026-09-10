@@ -5,7 +5,7 @@
 모델 하나를 추가하려면 네 곳을 건드려야 한다:
 
     frontend/src/App.jsx        MODELS          ← 사용자가 고르는 이름
-    sql_agent_graph.py          MODEL_ENV       ← SQL 툴이 띄우는 LLM
+    qai_utils/llm_conn.py       MODEL_ENV       ← 우리가 직접 띄우는 LLM(SQL·리랭킹)
     hermes_bridge/…_agent.py    _MODEL_ALIAS    ← 게이트웨이 route alias 로 정규화
     .hermes/config.yaml         custom_providers + model_routes
 
@@ -19,8 +19,13 @@
 앞의 셋은 **조용하다.** 사용자는 Gemma4 를 골랐다고 믿고 GaussO4.1 의 답을 읽는다.
 그래서 여기서 네 곳을 묶는다.
 
-⚠️ import 하지 않고 소스를 파싱한다 — sql_agent_graph 는 langgraph·bigdataquery 등
-   무거운 사내 의존성을 끌고 와서 테스트 환경에서 import 되지 않는다.
+무엇을 import 하고 무엇을 파싱하나
+───────────────────────────────────────────────────────────────────────────────
+qai_utils.llm_conn 과 hermes_bridge.hermes_session_agent 는 **실제로 import 한다**
+(둘 다 stdlib + httpx 만 쓴다). 인증을 가르는 코드를 문자열로만 보면 "그렇게 적혀
+있다"만 확인할 뿐 실제로 그렇게 도는지는 모른다.
+App.jsx·app_server.py·sql_agent_graph.py 는 소스를 읽어 값만 꺼낸다 — 각각 JS 이거나
+langgraph·bigdataquery 같은 사내 의존성을 끌고 와서 여기서 import 되지 않는다.
 """
 
 from __future__ import annotations
@@ -35,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 REPO = Path(__file__).resolve().parent.parent
 APP_JSX = REPO / "frontend" / "src" / "App.jsx"
-SQL_GRAPH = REPO / "sql_agent_graph.py"
+SQL_GRAPH = REPO / "sql_agent_graph.py"   # 기본 모델 인자가 여기 있다
 SESSION_AGENT = REPO / "hermes_bridge" / "hermes_session_agent.py"
 APP_SERVER = REPO / "app_server.py"
 HERMES_CFG = REPO / ".hermes" / "config.yaml"
@@ -63,13 +68,16 @@ def _py_literal(path: Path, name: str):
 
 
 def _aliases() -> dict[str, str]:
-    return _py_literal(SESSION_AGENT, "_MODEL_ALIAS")
+    from hermes_bridge.hermes_session_agent import _MODEL_ALIAS
+    return _MODEL_ALIAS
 
 
 def _alias_of(model: str) -> str:
-    """hermes_session_agent._model_alias 와 같은 규칙."""
-    key = model.strip().lower().replace(" ", "-")
-    return _aliases().get(key, key)
+    """⚠️ 규칙을 여기서 다시 구현하지 않는다. 예전엔 베껴 뒀는데, 실제 함수가
+    "모르는 이름은 소문자로 낮추지 않는다"로 바뀌었을 때 사본만 옛 규칙으로 남아
+    테스트가 엉뚱한 값을 검사했다. 진짜 함수를 부른다."""
+    from hermes_bridge.hermes_session_agent import _model_alias
+    return _model_alias(model)
 
 
 def _hermes_cfg() -> dict:
@@ -77,37 +85,21 @@ def _hermes_cfg() -> dict:
     return yaml.safe_load(HERMES_CFG.read_text(encoding="utf-8"))
 
 
-def _sql_module_bits():
-    """sql_agent_graph 의 모델 설정 부분만 떼어 실행한다.
+def _conn():
+    """모델 접속 설정 모듈. **실제로 import 해서 실행한다.**
 
-    통째로 import 하면 langgraph·bigdataquery 같은 사내 의존성이 필요해 테스트가
-    돌지 않는다. 그렇다고 인증을 가르는 코드를 소스 문자열로만 검사하면 "그렇게
-    적혀 있다"만 확인할 뿐 **실제로 그렇게 동작하는지**는 모른다. 필요한 정의만
-    골라 실제로 실행한다.
+    이 코드가 인증을 가른다(x-dep-ticket 이냐 JWT 냐, TLS 검증을 끄느냐). 소스
+    문자열만 검사하면 "그렇게 적혀 있다"만 확인할 뿐 실제로 그렇게 동작하는지는
+    모른다. qai_utils.llm_conn 은 os/uuid/httpx 만 쓰므로 사내 의존성 없이 import 된다
+    (그래서 sql_agent_graph 에서 떼어냈다 — 그쪽은 langgraph·bigdataquery 를 끌고 온다).
     """
-    import uuid as _uuid
-
-    want = {"MODEL_ENV", "DEFAULT_MODEL_NAME", "_INSECURE_HTTP",
-            "_insecure_http_clients", "build_llm_kwargs"}
-    def _name_of(node):
-        if isinstance(node, ast.FunctionDef):
-            return node.name
-        # `X = ...` 과 `X: dict = ...`(AnnAssign) 을 모두 받는다 — 타입 주석 하나
-        # 붙었다고 못 찾으면 테스트가 조용히 헛돈다.
-        target = node.targets[0] if isinstance(node, ast.Assign) else getattr(node, "target", None)
-        return target.id if isinstance(target, ast.Name) else None
-
-    tree = ast.parse(SQL_GRAPH.read_text(encoding="utf-8"))
-    picked = [n for n in tree.body
-              if isinstance(n, (ast.FunctionDef, ast.Assign, ast.AnnAssign))
-              and _name_of(n) in want]
-    names = {_name_of(n) for n in picked}
-    assert want <= names, f"sql_agent_graph 에서 못 찾은 정의: {sorted(want - names)}"
-
-    import os as _os
-    ns = {"os": _os, "uuid": _uuid, "llm_timing_handler": object()}
-    exec(compile(ast.Module(body=picked, type_ignores=[]), "<sql_agent_graph>", "exec"), ns)
-    return ns
+    import importlib
+    import qai_utils.llm_conn as m
+    # ⚠️ invalidate_caches 를 먼저 부른다. 파일을 고친 직후(같은 초 안에) reload 하면
+    #    .pyc 의 mtime·크기가 그대로라 파이썬이 캐시를 유효하다고 보고 **옛 모듈을**
+    #    돌려준다. 그러면 테스트가 방금 고친 코드가 아니라 이전 코드를 검사한다.
+    importlib.invalidate_caches()
+    return importlib.reload(m)     # env 를 바꿔 가며 부르므로 캐시된 상태를 지운다
 
 
 # ── 이름이 서로 맞는가 ───────────────────────────────────────────────────────
@@ -115,7 +107,7 @@ def _sql_module_bits():
 def test_UI_목록과_SQL_설정표의_이름이_같다():
     """다르면 SQL 이 조용히 기본 모델로 돈다 — 사용자는 고른 모델의 답이라고 믿는다."""
     ui = set(_ui_models())
-    env = set(_py_literal(SQL_GRAPH, "MODEL_ENV"))
+    env = set(_conn().MODEL_ENV)
     assert ui == env, (
         f"UI 에만 있음: {sorted(ui - env)} / SQL 설정표에만 있음: {sorted(env - ui)}"
     )
@@ -133,7 +125,7 @@ def test_UI_의_모든_모델이_alias_에_있다():
 
 def test_모든_모델이_주소와_모델명을_가진다():
     """base_url 만 있고 모델명이 없으면 ChatOpenAI 가 엉뚱한 모델을 부른다."""
-    for model, cfg in _py_literal(SQL_GRAPH, "MODEL_ENV").items():
+    for model, cfg in _conn().MODEL_ENV.items():
         assert cfg.get("auth") in ("apigw", "codellm"), f"{model}: auth 가 없거나 모르는 값이다"
         base = cfg.get("base_url_env", "")
         assert base.startswith("API_BASE_URL_"), f"{model}: {base!r} 은 base_url 변수 이름이 아니다"
@@ -146,12 +138,65 @@ def test_모든_모델이_주소와_모델명을_가진다():
                 f"{model}: {cfg['model_env']!r} 은 모델명 변수 이름이 아니다"
 
 
+def test_표에_없는_모델_환경변수를_쓰는_곳이_없다():
+    """직접 LLM 을 부르는 코드가 MODEL_ENV 바깥의 환경변수를 보면 안 된다.
+
+    실제로 났던 일: 목록에서 GPT-OSS 를 뺐는데 리랭커만 API_BASE_URL_GPT_OSS 를
+    계속 보고 있었다. 그 변수는 .env 에서 사라지므로 리랭킹이 **조용히 꺼진 채**
+    1차 검색 순서가 그대로 나갔다. 에러도 로그도 없다.
+
+    표에 적힌 이름만 쓰게 묶어 두면, 모델을 갈아끼울 때 남는 참조가 여기서 걸린다.
+    """
+    allowed = set()
+    for cfg in _conn().MODEL_ENV.values():
+        allowed.add(cfg["base_url_env"])
+        if cfg.get("model_env"):
+            allowed.add(cfg["model_env"])
+
+    # 접속 설정을 만드는 곳들. 여기 밖에서 LLM 을 직접 만들면 이 테스트가 못 본다 —
+    # 그래서 새로 만들지 말고 qai_utils.llm_conn 을 쓰라고 그 파일 첫머리에 적어 뒀다.
+    targets = [
+        REPO / "qai_utils" / "llm_conn.py",
+        REPO / "mcp_server" / "tools" / "rag" / "rerank.py",
+        SQL_GRAPH,
+    ]
+    pattern = re.compile(r'["\'](API_BASE_URL_[A-Za-z0-9_.]+|LLM_MODEL_[A-Za-z0-9_.]+)["\']')
+    for path in targets:
+        for name in set(pattern.findall(path.read_text(encoding="utf-8"))):
+            assert name in allowed, (
+                f"{path.name} 이 표에 없는 {name!r} 를 본다 — 그 모델을 빼면 조용히 멈춘다 "
+                f"(표에 있는 것: {sorted(allowed)})"
+            )
+
+
+def test_인증_방식이_다르면_주소_변수도_다르다():
+    """APIGW 와 CodeLLM 은 **다른 게이트웨이**다. 같은 주소 변수를 보고 있으면 둘 중
+    하나는 반드시 틀렸다 — 새 모델을 넣을 때 옆 줄을 복사하다 잘 생기는 실수다."""
+    by_env: dict[str, set[str]] = {}
+    for model, cfg in _conn().MODEL_ENV.items():
+        by_env.setdefault(cfg["base_url_env"], set()).add(cfg["auth"])
+    for env, kinds in by_env.items():
+        assert len(kinds) == 1, (
+            f"{env!r} 를 서로 다른 인증 방식({sorted(kinds)})이 같이 쓴다 — 한쪽은 틀렸다"
+        )
+
+
+def test_리랭킹_모델이_표에_있는_이름이다():
+    """QAI_RAG_RERANK_LLM 이 오타면 리랭킹이 엉뚱한 모델로 돈다(기본값으로 조용히 폴백)."""
+    import os
+    conn = _conn()
+    chosen = (os.getenv("QAI_RAG_RERANK_LLM") or "").strip() or conn.DEFAULT_MODEL_NAME
+    assert chosen in conn.MODEL_ENV, (
+        f"QAI_RAG_RERANK_LLM={chosen!r} 는 아는 모델이 아니다 — {sorted(conn.MODEL_ENV)} 중 하나여야 한다"
+    )
+
+
 def test_인증_방식이_게이트웨이_설정과_같다():
     """SQL 툴(MODEL_ENV.auth)과 게이트웨이(custom_providers)가 같은 모델을 서로 다른
     방식으로 인증하면 한쪽만 401 이 난다 — 게이트웨이는 되는데 SQL 만 안 되는 식이라
     원인을 찾기 어렵다."""
     providers = {p["name"]: p for p in _hermes_cfg().get("custom_providers") or []}
-    for model, cfg in _py_literal(SQL_GRAPH, "MODEL_ENV").items():
+    for model, cfg in _conn().MODEL_ENV.items():
         p = providers.get(model)
         if p is None:
             continue                             # 게이트웨이에 없는 모델은 여기서 볼 게 없다
@@ -170,7 +215,7 @@ def test_인증_방식이_게이트웨이_설정과_같다():
 
 def test_기본_모델이_네_곳에서_같다():
     """다르면 '안 골랐을 때' 웹 답변과 SQL 이 서로 다른 모델로 돈다."""
-    want = _py_literal(SQL_GRAPH, "DEFAULT_MODEL_NAME")
+    want = _conn().DEFAULT_MODEL_NAME
 
     cfg = _hermes_cfg()
     assert cfg["model"]["default"] == want, (
@@ -190,7 +235,7 @@ def test_기본_모델이_네_곳에서_같다():
 
 def test_기본_모델이_UI_목록에_있다():
     """목록에 없는 모델이 기본이면 셀렉터가 빈 값을 보여준다."""
-    want = _py_literal(SQL_GRAPH, "DEFAULT_MODEL_NAME")
+    want = _conn().DEFAULT_MODEL_NAME
     assert want in _ui_models(), f"기본 모델 {want!r} 가 UI 목록에 없다"
 
 
@@ -243,11 +288,11 @@ def test_UI_의_모든_모델이_게이트웨이_route_를_가진다():
 def _kwargs_for(model: str, **env) -> dict:
     """env 를 임시로 세팅하고 build_llm_kwargs 를 실제로 돌린다."""
     import os
-    ns = _sql_module_bits()
+    ns = _conn()
     old = {k: os.environ.get(k) for k in env}
     os.environ.update({k: v for k, v in env.items() if v is not None})
     try:
-        return ns["build_llm_kwargs"](model)
+        return ns.build_llm_kwargs(model)
     finally:
         for k, v in old.items():
             if v is None:
@@ -294,12 +339,12 @@ def test_TLS_클라이언트를_매번_새로_만들지_않는다():
     """initialize_sql_agent_graph 는 질의마다 불린다. 매번 새로 만들면 아무도 닫지
     않는 커넥션 풀이 쌓여 소켓이 샌다."""
     import os
-    ns = _sql_module_bits()
+    ns = _conn()
     os.environ.update({"API_BASE_URL_CODELLM": "https://llm-gateway.example/v1",
                        "JWT": "j", "XKey": "x"})
     try:
-        a = ns["build_llm_kwargs"]("CodeLLMMax")
-        b = ns["build_llm_kwargs"]("CodeLLMFast")
+        a = ns.build_llm_kwargs("CodeLLMMax")
+        b = ns.build_llm_kwargs("CodeLLMFast")
         assert a["http_client"] is b["http_client"], "sync 클라이언트가 매번 새로 만들어진다"
         assert a["http_async_client"] is b["http_async_client"], \
             "async 클라이언트가 매번 새로 만들어진다"

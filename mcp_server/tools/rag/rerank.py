@@ -142,42 +142,38 @@ def _parse_order(text: str, count: int) -> list[int]:
     return order
 
 
+def llm_model_name() -> str:
+    """리랭킹에 쓸 모델 이름(qai_utils.llm_conn.MODEL_ENV 의 키).
+
+    기본은 대화 기본 모델이다. CodeLLM 이 아닌 이유는 **코드 모델**이기 때문이다 —
+    여기서 하는 일은 한국어 품질 표준문서 조각을 읽고 질문에 답이 들어 있는 순서로
+    줄 세우는 것이라, 일반 모델 쪽이 맞다.
+
+    바꾸려면 .env 에 QAI_RAG_RERANK_LLM=CodeLLMFast 한 줄이면 된다.
+    (전용 리랭커 API 의 모델 이름을 넣는 QAI_RAG_RERANK_MODEL 과 다른 값이다 —
+     이건 '어느 LLM 으로 줄 세울까', 저건 '리랭커 API 에 보낼 모델 이름'.)
+    """
+    from qai_utils.llm_conn import DEFAULT_MODEL_NAME
+    return (os.getenv("QAI_RAG_RERANK_LLM") or "").strip() or DEFAULT_MODEL_NAME
+
+
 def _llm():
     """사내 게이트웨이 LLM. 만들 수 없으면 None(호출부가 fail-open 한다).
 
-    설정은 sql_agent_graph 가 쓰는 것과 같은 env 를 본다 — 리랭킹 하나 때문에
-    새 설정 체계를 만들면 둘이 갈려서 한쪽만 고쳐지는 사고가 난다.
+    접속 설정은 qai_utils.llm_conn 에서 가져온다 — 리랭킹 하나 때문에 헤더를 여기에
+    또 박아 두면 모델을 바꿀 때 한쪽만 고쳐진다. 실제로 그래서 한 번 어긋났다.
     """
-    import uuid
+    from qai_utils.llm_conn import build_llm_kwargs
 
-    # 기본 모델(GaussO4.1)의 설정을 쓴다. 예전엔 GPT_OSS 를 봤는데 그 모델이 목록에서
-    # 빠지면서 변수도 사라졌고, 그러면 리랭킹이 **조용히 꺼진 채** 1차 순서로 나간다.
-    # 옛 이름도 뒤에 남겨 둔다 — .env 를 아직 안 고친 환경에서 갑자기 꺼지지 않게.
-    base_url = (os.getenv("API_BASE_URL_GAUSSO4.1")
-                or os.getenv("API_BASE_URL_GPT_OSS")
-                or os.getenv("API_BASE_URL") or "").strip()
-    model = (os.getenv("LLM_MODEL_GAUSSO4.1")
-             or os.getenv("LLM_MODEL_GPT_OSS")
-             or os.getenv("LLM_MODEL") or "").strip()
-    if not base_url or not model:
-        return None
+    kwargs = build_llm_kwargs(llm_model_name())
+    if not kwargs.get("base_url") or not kwargs.get("model"):
+        return None                       # .env 가 비었다(build_llm_kwargs 가 이미 알렸다)
+
+    kwargs["timeout"] = 30                # 검색 하나에 오래 매달리지 않는다
+    kwargs["max_retries"] = 0             # 실패하면 원래 순서로 간다 — 재시도로 늦추지 않는다
 
     from langchain_openai import ChatOpenAI
-    return ChatOpenAI(
-        base_url=base_url,
-        model=model,
-        temperature=0.0,                  # 재정렬은 창의성이 필요 없다
-        timeout=30,                       # 검색 하나에 오래 매달리지 않는다
-        max_retries=0,                    # 실패하면 원래 순서로 간다 — 재시도로 늦추지 않는다
-        default_headers={
-            "x-dep-ticket": os.getenv("CREDENTIAL_KEY") or "",
-            "Send-System-Name": os.getenv("SEND_SYSTEM_NAME") or "",
-            "User-Id": os.getenv("USER_ID") or "",
-            "User-Type": os.getenv("USER_ID") or "",
-            "Prompt-Msg-Id": str(uuid.uuid4()),
-            "Completion-Msg-Id": str(uuid.uuid4()),
-        },
-    )
+    return ChatOpenAI(**kwargs)
 
 
 # ── 백엔드 ② 전용 리랭커 API ────────────────────────────────────────────────

@@ -1,0 +1,153 @@
+"""모델 이름 → LLM 접속 설정. **직접 LLM 을 부르는 곳은 전부 여기를 쓴다.**
+
+왜 한 곳에 모으나
+───────────────────────────────────────────────────────────────────────────────
+직접 ChatOpenAI 를 만드는 곳이 여럿이다(SQL 파이프라인, RAG 리랭킹). 각자 헤더를
+박아 두면 모델을 바꿀 때 한쪽만 고쳐진다 — 실제로 그랬다. GPT-OSS 를 목록에서
+빼자 리랭커만 옛 환경변수를 보고 있어서, 아무 에러 없이 **리랭킹이 꺼진 채로**
+1차 검색 순서가 그대로 나갔다. 조용한 고장이라 아무도 모른다.
+
+접속 방식이 두 가지다
+───────────────────────────────────────────────────────────────────────────────
+  apigw   : 사내 APIGW. x-dep-ticket 헤더로 인증한다(OPENAI_API_KEY 는 가짜).
+  codellm : 별도 게이트웨이(llm-gateway). JWT 로 인증하고 X-Client-API-Key 를
+            같이 보내며 **TLS 검증을 끈다**. x-dep-ticket 은 안 쓴다.
+
+방식 자체를 표에 넣는 이유는, 예전처럼 헤더를 박아 두면 CodeLLM 에도 x-dep-ticket 을
+들고 가서 401 을 받기 때문이다.
+
+게이트웨이(웹 대화) 설정은 따로다
+───────────────────────────────────────────────────────────────────────────────
+이 파일은 **우리가 직접 띄우는 LLM** 만 정한다. 웹 대화는 Hermes 게이트웨이를 지나가고
+그쪽은 .hermes/config.yaml 의 custom_providers + model_routes 를 본다. 한쪽만 바꾸면
+UI 에서 골라도 한쪽만 바뀐다. tests/test_model_list.py 가 둘이 어긋나는지 검사한다.
+
+⚠️ 이 모듈은 무거운 의존성을 module-level 로 import 하지 않는다(os/uuid/httpx 만).
+   RAG MCP 서버처럼 langchain 을 늦게 부르는 곳에서도 그대로 쓸 수 있어야 한다.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+# 모델을 추가하려면 **여기 한 줄**만 넣는다. UI 목록(frontend/src/App.jsx 의 MODELS)과
+# 이름이 정확히 같아야 한다 — 다르면 조회가 빗나가 기본 모델로 돈다.
+MODEL_ENV: dict[str, dict] = {
+    "GaussO4.1": {
+        "auth": "apigw",
+        "base_url_env": "API_BASE_URL_GAUSSO4.1",
+        "model_env": "LLM_MODEL_GAUSSO4.1",
+    },
+    # CodeLLM 3종은 게이트웨이가 같고 모델 이름만 다르다. 모델 이름은 .env 에 또 적게
+    # 하지 않는다 — .hermes/config.yaml 의 model 값과 같은 글자다.
+    "CodeLLMMax": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMMax",
+    },
+    "CodeLLMPro": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMPro",
+    },
+    "CodeLLMFast": {
+        "auth": "codellm",
+        "base_url_env": "API_BASE_URL_CODELLM",
+        "model": "CodeLLMFast",
+    },
+}
+
+# 아무것도 안 골랐을 때 쓰는 모델. 웹(app_server.py)·게이트웨이(.hermes/config.yaml)와
+# 같아야 한다 — 다르면 "고르지 않았을 때" 웹과 SQL 이 서로 다른 모델로 답한다.
+DEFAULT_MODEL_NAME = "GaussO4.1"
+
+
+_INSECURE_HTTP: dict = {}
+
+
+def _insecure_http_clients():
+    """TLS 검증을 끈 httpx 클라이언트 한 쌍(프로세스당 하나).
+
+    ⚠️ 매번 새로 만들면 안 된다. initialize_sql_agent_graph 는 **질의마다** 불리고
+       여기서 만든 클라이언트는 아무도 닫지 않는다 — 커넥션 풀이 계속 쌓여 소켓과
+       파일 디스크립터가 샌다. 재사용해도 안전하다(상태가 없다).
+    """
+    if not _INSECURE_HTTP:
+        import httpx
+        _INSECURE_HTTP["sync"] = httpx.Client(verify=False)
+        _INSECURE_HTTP["async"] = httpx.AsyncClient(verify=False)
+    return _INSECURE_HTTP["sync"], _INSECURE_HTTP["async"]
+
+
+def resolve(model_name: str) -> str:
+    """아는 이름이면 그대로, 모르면 기본 모델. 모를 때 조용히 넘기지 않는다."""
+    if model_name in MODEL_ENV:
+        return model_name
+    print(f"[llm] 모르는 모델 이름 {model_name!r} — {DEFAULT_MODEL_NAME} 으로 실행합니다. "
+          f"아는 이름: {', '.join(MODEL_ENV)}")
+    return DEFAULT_MODEL_NAME
+
+
+def build_llm_kwargs(model_name: str) -> dict:
+    """모델 이름 → ChatOpenAI(**kwargs).
+
+    ⚠️ TLS 검증을 끄는 경우 http_client 와 http_async_client 를 **둘 다** 넘겨야 한다.
+       SQL 그래프는 async 로 도는데 sync 쪽만 주면 async 호출은 langchain 이 기본
+       클라이언트를 새로 만들어 검증을 켠 채로 나가 인증서 오류로 죽는다.
+    """
+    name = resolve(model_name)          # 한 번만 부른다 — 두 번 부르면 경고도 두 번 찍힌다
+    cfg = MODEL_ENV[name]
+
+    base_url = (os.getenv(cfg["base_url_env"]) or "").strip()
+    llm_model = (os.getenv(cfg["model_env"]) if cfg.get("model_env") else cfg.get("model")) or ""
+    llm_model = llm_model.strip()
+
+    if not base_url or not llm_model:
+        # 비어 있으면 base_url=None 으로 ChatOpenAI 가 만들어져 사내 GW 가 아니라
+        # api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
+        need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
+        print(f"[llm] ⚠️ {name} 설정이 비어 있다 — .env 에 {need} 이 필요하다")
+
+    kwargs: dict = {
+        "base_url": base_url or None,
+        "model": llm_model,
+        "temperature": 0.0,
+    }
+
+    # 진단 콜백은 있으면 붙이고 없으면 넘어간다 — 이 모듈이 langchain 없이도
+    # import 되어야 한다(RAG 서버 기동 경로).
+    try:
+        from qai_utils.llm_diag import llm_timing_handler
+        kwargs["callbacks"] = [llm_timing_handler]
+    except Exception:                                             # noqa: BLE001
+        pass
+
+    if cfg["auth"] == "codellm":
+        jwt = (os.getenv("JWT") or "").strip()
+        xkey = (os.getenv("XKey") or "").strip()
+        if not jwt:
+            print("[llm] ⚠️ JWT 가 비어 있다 — CodeLLM 게이트웨이가 401 을 준다. "
+                  "JWT 는 만료되므로 401 이 보이면 먼저 이걸 의심할 것")
+        # api_key 로 넘긴다(직접 Authorization 헤더를 넣지 않는다). 헤더로 넣으면
+        # SDK 가 만드는 Authorization 과 둘이 겹쳐 어느 쪽이 이길지가 버전에 달린다.
+        kwargs["api_key"] = jwt or "unset"
+        kwargs["default_headers"] = {
+            "X-Client-API-Key": xkey,
+            "Prompt-Msg-Id": str(uuid.uuid4()),
+            "Completion-Msg-Id": str(uuid.uuid4()),
+        }
+        # config.yaml 의 ssl_verify: false 와 같은 뜻. ChatOpenAI 에는 그런 인자가
+        # 없어서 클라이언트를 직접 만들어 넘긴다.
+        kwargs["http_client"], kwargs["http_async_client"] = _insecure_http_clients()
+    else:
+        kwargs["default_headers"] = {
+            "x-dep-ticket": os.getenv("CREDENTIAL_KEY") or "",
+            "Send-System-Name": os.getenv("SEND_SYSTEM_NAME") or "",
+            "User-Id": os.getenv("USER_ID") or "",
+            "User-Type": os.getenv("USER_ID") or "",
+            "Prompt-Msg-Id": str(uuid.uuid4()),
+            "Completion-Msg-Id": str(uuid.uuid4()),
+        }
+
+    return kwargs
