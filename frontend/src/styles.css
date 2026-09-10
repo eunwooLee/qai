@@ -563,17 +563,19 @@ button {
   word-break: break-word;
 }
 
+/* 진행 내용은 딱 한 줄. 넘치면 끝에 …
+   3줄 클램프였는데 목록이 대화마다 다른 높이로 들쭉날쭉했고, 어차피 사이드바에서
+   본문을 읽지는 않는다 — 어떤 대화인지 알아보는 실마리면 충분하다.
+   nowrap 이므로 줄바꿈은 공백으로 접히고, 자동 줄바꿈 속성(overflow-wrap /
+   word-break)은 여기서 의미가 없어 뺐다. */
 .thread-item p {
   margin: 6px 0;
   font-size: 12px;
   color: var(--text-soft);
   line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  text-overflow: ellipsis;
 }
 
 .thread-item time {
