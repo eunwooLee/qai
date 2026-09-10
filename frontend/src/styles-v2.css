@@ -472,11 +472,20 @@
   margin: 0;
 }
 
-[data-ui="v2"] td {
-  padding: 14px 24px;
-  text-align: left;
-  white-space: nowrap;
-}
+/* ⚠️ 여기에 `[data-ui="v2"] td { … }` 를 두지 말 것 — 해설 카드의 표가 깨진다.
+   이 델타를 뽑을 때 styles.css 의 `th, td { padding: 14px 24px; … }` 가 쪼개지면서
+   td 쪽만 v2 로 복사됐다. 값은 v1 과 똑같아 덧쓸 이유가 없었는데, 특이도가
+   문제였다:
+
+       .insight-markdown td      (0,1,1)   ← styles.css,    padding: 6px 10px
+       [data-ui="v2"] td         (0,1,1)   ← styles-v2.css, padding: 14px 24px
+
+   동점이면 나중에 로드된 파일이 이긴다. main.jsx 가 styles-v2.css 를 뒤에
+   불러오므로 v2 에서만 해설 표의 td 가 14px 24px 이 됐다. th 는 그런 규칙이
+   없어 6px 10px 그대로라, 머리칸은 좁고 몸통칸만 부푼 표가 됐다.
+
+   교훈: 이 파일에 **태그만 잡는 선택자**를 두면 styles.css 의 `.클래스 태그`
+   규칙과 특이도가 같아져 조용히 이긴다. 클래스를 붙여 범위를 좁힐 것. */
 
 [data-ui="v2"] .html-preview-head {
   display: flex;
