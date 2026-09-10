@@ -1158,6 +1158,17 @@ button {
   font-weight: 500;
 }
 
+/* 드래그 색을 뒤집는다. 브라우저 기본 선택색은 파란 계열이라 이 말풍선(파란
+   그라데이션) 위에서는 어디를 골랐는지 보이지 않는다. 흰 바탕 + 파란 글씨로
+   뒤집으면 대비가 가장 크다.
+   ⚠️ 두 선택자가 다 필요하다 — 붙여 쓴 쪽은 말풍선에 직접 든 글자, 띄어 쓴 쪽은
+      그 안의 자식 요소를 맡는다(::selection 은 상속되지 않는다). */
+.user-bubble::selection,
+.user-bubble ::selection {
+  background: #ffffff;
+  color: var(--primary);
+}
+
 .assistant-message {
   display: flex;
   flex-direction: column;
