@@ -102,6 +102,53 @@ def _insecure_http_clients():
     return _INSECURE_HTTP["sync"], _INSECURE_HTTP["async"]
 
 
+def structured_output_method(base_url: str | None) -> str | None:
+    """with_structured_output 에 넘길 method. None 이면 라이브러리 기본값.
+
+    왜 모델마다 달라야 하나 (실측 400)
+    ───────────────────────────────────────────────────────────────────────────
+    기본값은 response_format 에 json_schema 를 실어 보낸다. CodeLLM 게이트웨이는
+    제약 디코딩 문법이 **Tier 1** 로 제한돼 있어 `properties` 가 없는 열린 객체를
+    거부한다:
+
+        response_format json_schema is not in the GPU grammar Tier 1 subset ...
+        object must declare a 'properties' map in Tier 1
+
+    우리 스키마에 그런 필드가 있다(둘 다 실제로 400 을 받은 노드다):
+
+        KeywordCollectorOutput.keyword : Dict[str, Union[List[str], str]]
+        SelectorOutput.join_plan       : List[Dict[str, Any]]
+
+    Dict[str, X] 는 JSON Schema 로 {"type":"object","additionalProperties":…} 가
+    되어 properties 가 없다. GaussO4.1(APIGW)은 받아 주지만 CodeLLM 은 못 받는다.
+
+    그래서 CodeLLM 쪽만 function_calling 으로 보낸다 — 스키마를 response_format 이
+    아니라 도구 인자로 싣는 방식이라 이 제약을 피할 수 있다.
+
+    ⚠️ 이건 **우회**지 해결이 아니다. function_calling 으로도 같은 문법 제약에
+       걸리면 스키마 자체를 고쳐야 한다(열린 dict → 항목 리스트). 그때는
+       QAI_STRUCTURED_OUTPUT_METHOD=json_mode 로 임시로 넘길 수 있다.
+
+    환경변수로 강제할 수 있다 — 게이트웨이 정책이 바뀌면 코드를 안 고치고 시험한다:
+        QAI_STRUCTURED_OUTPUT_METHOD=function_calling | json_mode | json_schema
+        QAI_STRUCTURED_OUTPUT_METHOD=default          (라이브러리 기본값으로)
+    """
+    forced = (os.getenv("QAI_STRUCTURED_OUTPUT_METHOD") or "").strip()
+    if forced:
+        return None if forced.lower() in ("default", "auto", "none") else forced
+
+    url = (base_url or "").strip()
+    if not url:
+        return None                       # 모르면 건드리지 않는다
+
+    # 모델 이름이 아니라 **주소**로 판단한다. 같은 프로세스에서 여러 질의가 서로
+    # 다른 모델로 동시에 돌기 때문에, 모듈 전역에 "지금 모델"을 두면 섞인다.
+    codellm = {(os.getenv(c["base_url_env"]) or "").strip()
+               for c in MODEL_ENV.values() if c["auth"] == "codellm"}
+    codellm.discard("")
+    return "function_calling" if url in codellm else None
+
+
 def resolve(model_name: str) -> str:
     """아는 이름이면 그대로, 모르면 기본 모델. 모를 때 조용히 넘기지 않는다."""
     if model_name in MODEL_ENV:

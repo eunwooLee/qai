@@ -378,7 +378,22 @@ def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpe
 
     Returns:
         ChatOpenAI instance configured for structured output
+
+    ⚠️ 구조화 출력 방식은 **게이트웨이마다 다르다.** CodeLLM 은 response_format 의
+       json_schema 를 제한적으로만 받아서, 우리 스키마의 열린 dict
+       (KeywordCollectorOutput.keyword 등)를 400 으로 거절한다.
+       판단은 qai_utils.llm_conn.structured_output_method 가 한다(사유는 그쪽 주석).
+
+    ⚠️ 구조화 출력이 필요하면 **반드시 이 함수를 거칠 것.** llm.with_structured_output
+       을 직접 부르면 그 노드만 옛 방식으로 나가 그 모델에서만 터진다.
     """
+    from qai_utils.llm_conn import structured_output_method
+
+    # 모델 이름이 아니라 주소로 고른다 — 여러 질의가 서로 다른 모델로 동시에 돈다.
+    base_url = getattr(base_llm, "openai_api_base", None) or getattr(base_llm, "base_url", None)
+    method = structured_output_method(str(base_url) if base_url else "")
+    if method:
+        return base_llm.with_structured_output(pydantic_model, method=method)
     return base_llm.with_structured_output(pydantic_model)
 
 
@@ -1363,7 +1378,7 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
             logger.log("column_selector", "llm_invoke", {"prompt_length": len(system_prompt)})
 
         # Create structured LLM for column selector
-        column_selector_llm = llm.with_structured_output(PydanticColumnSelectorOutput)
+        column_selector_llm = create_structured_llm(llm, PydanticColumnSelectorOutput)
 
         # Invoke with structured output
         _input_chars = len(system_prompt) + len(user_prompt)
@@ -2506,7 +2521,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 })
 
         # Use structured output with ConcluderOutput pydantic model
-        structured_llm = llm.with_structured_output(ConcluderOutput)
+        structured_llm = create_structured_llm(llm, ConcluderOutput)
         concluder_output = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
@@ -2679,7 +2694,7 @@ async def gotchas_updater_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         system_prompt = load_gotchas_updater_system_prompt()
 
         # Use structured output with GotchasUpdate pydantic model
-        structured_llm = llm.with_structured_output(GotchasUpdate)
+        structured_llm = create_structured_llm(llm, GotchasUpdate)
         gotchas_update = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
@@ -2873,7 +2888,7 @@ If there are many duplicate or similar entries, merge them and create a compacti
 """
 
         # Use structured output with GotchasCompactize pydantic model
-        structured_llm = llm.with_structured_output(GotchasCompactize)
+        structured_llm = create_structured_llm(llm, GotchasCompactize)
         compactize_result = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
