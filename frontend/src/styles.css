@@ -556,11 +556,13 @@ button {
   background: rgba(244, 63, 94, 0.08);
 }
 
+/* 제목도 한 줄. 넘치면 끝에 … (아래 .thread-item p 와 같은 방식) */
 .thread-item strong {
   font-size: 14px;
   font-weight: 700;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 진행 내용은 딱 한 줄. 넘치면 끝에 …

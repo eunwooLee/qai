@@ -2970,7 +2970,7 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
               />
             </form>
           ) : (
-            <strong>{thread.title}</strong>
+            <strong title={thread.title}>{thread.title}</strong>
           )}
           {/* 한 줄로 잘리므로 잘린 뒷부분은 마우스를 올려서 본다. */}
           <p title={thread.last_preview}>{thread.last_preview}</p>
