@@ -178,6 +178,8 @@ def _dedup_reasoning(parts: list, answer: str) -> list:
 _MODEL_ALIAS = {
     "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
     "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4", "gauss": "gausso4",
+    "gemma4": "gemma4", "gemma": "gemma4",
+    "codellmmax": "codellmmax", "codellm-max": "codellmmax", "codellm": "codellmmax",
 }
 
 

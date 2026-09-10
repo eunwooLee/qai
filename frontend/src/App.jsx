@@ -3325,7 +3325,10 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  const MODELS = ["GaussO4.1", "GPT-OSS"];
+  // 이름은 백엔드와 **글자 그대로** 맞아야 한다 — sql_agent_graph.MODEL_ENV 의 키,
+  // .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
+  // 기본 모델로 답한다(에러가 안 난다).
+  const MODELS = ["GaussO4.1", "Gemma4", "CodeLLMMax", "GPT-OSS"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {

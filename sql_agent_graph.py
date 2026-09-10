@@ -86,6 +86,24 @@ WORKING_GUIDE_FILE_PATH = '.prompts/working_guide.md'
 MAX_TRIAL = 4
 MAX_EXECUTION_TIME = 180  # 3 minutes max per query
 
+# ── 모델 → .env 변수 ─────────────────────────────────────────────────────────
+# 모델을 추가하려면 **여기 한 줄**만 넣는다. UI 목록(frontend/src/App.jsx 의 MODELS)과
+# 이름이 정확히 같아야 한다 — 다르면 아래 조회가 빗나가 기본 모델로 돈다.
+#
+# ⚠️ 게이트웨이(웹 대화)와 여기(SQL 툴)는 **설정이 따로다.** 이 표는 SQL 파이프라인이
+#    직접 띄우는 LLM 만 정한다. 웹 대화 쪽은 .hermes/config.yaml 의 custom_providers
+#    + model_routes 를 봐야 한다. 한쪽만 넣으면 UI 에서 골라도 한쪽만 바뀐다.
+MODEL_ENV = {
+    "GaussO4.1":  ("API_BASE_URL_GAUSSO4.1",  "LLM_MODEL_GAUSSO4.1"),
+    "Gemma4":     ("API_BASE_URL_Gemma4",     "LLM_MODEL_Gemma4"),
+    "CodeLLMMax": ("API_BASE_URL_CodeLLMMax", "LLM_MODEL_CodeLLMMax"),
+    "GPT-OSS":    ("API_BASE_URL_GPT_OSS",    "LLM_MODEL_GPT_OSS"),
+}
+
+# 아무것도 안 골랐을 때 쓰는 모델. 웹(app_server.py)·게이트웨이(.hermes/config.yaml)와
+# 같아야 한다 — 다르면 "고르지 않았을 때" 웹과 SQL 이 서로 다른 모델로 답한다.
+DEFAULT_MODEL_NAME = "GaussO4.1"
+
 # Core and Common table definitions from core_table_hierarchy.md
 CORE_TABLES = [
     'oneq_fdy.foqpls_vw_f_fa_fab_lst',  # 사고 리스트
@@ -3533,7 +3551,7 @@ def build_sql_agent_graph(
 # 8. Initialization and Execution
 # =========================================================
 
-def initialize_sql_agent_graph(model: str = "GPT-OSS"):
+def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     """
     Initialize the SQL agent graph with configuration with dynamic model selection.
 
@@ -3566,17 +3584,21 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
 
 
     # Get API configuration based on model
-    if model == 'GaussO4.1' :
-        API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
-        LLM_MODEL =  os.getenv("LLM_MODEL_GAUSSO4.1")
-
-    elif model == 'Gemma4' :
-        API_BASE_URL = os.getenv("API_BASE_URL_Gemma4")
-        LLM_MODEL =  os.getenv("LLM_MODEL_Gemma4")
-
-    else :
-        API_BASE_URL = os.getenv("API_BASE_URL_GPT_OSS")
-        LLM_MODEL =  os.getenv("LLM_MODEL_GPT_OSS")
+    #
+    # 모델을 추가할 곳은 MODEL_ENV(파일 상단) **한 곳**이다. 전에는 if/elif 사슬이라
+    # 모델을 늘릴 때마다 분기를 손으로 붙여야 했고, 빠뜨리면 조용히 else 로 떨어져
+    # **엉뚱한 모델로 답했다**(에러가 안 나서 아무도 모른다).
+    env_base, env_model = MODEL_ENV.get(model, MODEL_ENV[DEFAULT_MODEL_NAME])
+    if model not in MODEL_ENV:
+        # 모르는 이름이면 기본 모델로 돌지만, 조용히 넘기지 않는다.
+        print(f"[sql] 모르는 모델 이름 {model!r} — {DEFAULT_MODEL_NAME} 으로 실행합니다. "
+              f"아는 이름: {', '.join(MODEL_ENV)}")
+    API_BASE_URL = os.getenv(env_base)
+    LLM_MODEL = os.getenv(env_model)
+    if not API_BASE_URL or not LLM_MODEL:
+        # .env 에 항목을 안 넣으면 base_url=None 으로 ChatOpenAI 가 만들어져
+        # 사내 GW 가 아니라 api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
+        print(f"[sql] ⚠️ {model} 설정이 비어 있다 — .env 에 {env_base} / {env_model} 이 필요하다")
 
     USER_ID = os.getenv('USER_ID')
     SEND_SYSTEM_NAME = os.getenv('SEND_SYSTEM_NAME')
@@ -3675,7 +3697,7 @@ def get_or_initialize_graph():
     return _graph_instance
 
 
-async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
+async def run_sql_agent_graph(question: str, model: str = DEFAULT_MODEL_NAME,
                        thread_id: str = None, selected_csv_paths: List[str] = None,
                        progress_key: str = None) -> Dict[str, Any]:
     """

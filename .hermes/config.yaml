@@ -38,6 +38,33 @@ custom_providers:
       Send-System-Name: ${SEND_SYSTEM_NAME}
       User-Id: ${USER_ID}
       User-Type: ${USER_ID}
+  # ⚠️ Gemma4 / CodeLLMMax 는 **아직 여기 없다.** 게이트웨이 base_url(사내 APIGW 의
+  #    서비스 경로)을 코드에서 알 수 없어 비워 두었다 — 짐작해서 넣으면 엉뚱한 호스트로
+  #    나간다. 프론트 목록·SQL 툴 쪽은 이미 준비돼 있고, 아래 두 블록만 채우면 끝난다.
+  #
+  #    지금 상태에서 UI 로 Gemma4 를 고르면: SQL 툴은 Gemma4 로 돌지만 웹 답변은
+  #    기본 모델(GaussO4.1)로 돈다. 매칭되는 route 가 없으면 게이트웨이가 조용히
+  #    기본 모델을 쓰기 때문이다(에러가 안 난다 — 그래서 여기 적어 둔다).
+  #
+  #    base_url 을 받으면 아래 주석을 풀고 model_routes 의 두 항목도 같이 푼다.
+  #    (custom_providers 만 넣고 route 를 빼면 세션 경로에서 선택이 안 먹는다.)
+  #
+  # - name: Gemma4
+  #   base_url: http://apigw.samsungds.net:8000/<서비스경로>/1/<모델>/v1
+  #   key_env: OPENAI_API_KEY
+  #   extra_headers:
+  #     x-dep-ticket: ${CREDENTIAL_KEY}
+  #     Send-System-Name: ${SEND_SYSTEM_NAME}
+  #     User-Id: ${USER_ID}
+  #     User-Type: ${USER_ID}
+  # - name: CodeLLMMax
+  #   base_url: http://apigw.samsungds.net:8000/<서비스경로>/1/<모델>/v1
+  #   key_env: OPENAI_API_KEY
+  #   extra_headers:
+  #     x-dep-ticket: ${CREDENTIAL_KEY}
+  #     Send-System-Name: ${SEND_SYSTEM_NAME}
+  #     User-Id: ${USER_ID}
+  #     User-Type: ${USER_ID}
 model:
   default: GaussO4.1
   provider: custom:GaussO4.1
@@ -61,6 +88,14 @@ platforms:
         gausso4:
           model: GaussO4.1
           provider: custom:GaussO4.1
+        # alias 는 hermes_bridge/hermes_session_agent.py 의 _MODEL_ALIAS 가 만드는
+        # 값이다(UI 의 "Gemma4" → "gemma4"). 위 custom_providers 주석과 **같이** 푼다.
+        # gemma4:
+        #   model: Gemma4
+        #   provider: custom:Gemma4
+        # codellmmax:
+        #   model: CodeLLMMax
+        #   provider: custom:CodeLLMMax
 platform_toolsets:
   api_server:
     - skills
