@@ -285,7 +285,13 @@
   top: 0;
   z-index: 10;
   padding: 14px 32px;
-  background: transparent;
+  /* 붙어 있는(sticky) 막대라 **뒤가 비치면 안 된다.** transparent 였을 때는 스크롤한
+     본문 글자가 상단 바를 그대로 통과해 모델 이름·사용자 이름과 겹쳐 보였다.
+     기존 디자인은 불투명(var(--surface))이라 가려졌다.
+     여기서는 .workspace 의 그라데이션을 살려야 해서 완전히 덮지 않고, 입력창과 같은
+     방식(반투명 + 블러)으로 가린다 — 뒤가 흐려져 글자는 안 읽히고 색은 비친다. */
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  backdrop-filter: blur(20px);
   display: flex;
   justify-content: space-between;
   gap: 20px;
