@@ -963,9 +963,13 @@ button {
   margin: 0;
   max-width: none;
   background: var(--surface);
-  border: 1px solid var(--outline);
+  border: 1px solid var(--primary);
   box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05);
   backdrop-filter: none;
+}
+
+.hero-composer-wrap .composer:focus-within {
+  box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05), 0 0 0 3px var(--primary-soft);
 }
 
 .prompt-grid {
@@ -1852,10 +1856,19 @@ tbody tr:last-child td {
   align-items: center;
   gap: 14px;
   border-radius: 26px;
-  border: 1px solid rgba(229, 229, 229, 0.44);
+  /* 입력창 테두리는 평소에도 파란색이다(v2 와 동일) — 디자인을 바꿔도 입력창이
+     같은 자리, 같은 색이어야 토글이 어색하지 않다. */
+  border: 1px solid var(--primary);
   background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(20px);
   box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12);
+  transition: box-shadow 0.2s ease;
+}
+
+/* v1 에는 포커스 표시가 아예 없었다. 테두리를 파란색으로 고정하면 포커스가
+   더 안 보이므로 여기서 링을 준다 — textarea 는 outline:none 이라 이게 유일한 신호다. */
+.composer:focus-within {
+  box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12), 0 0 0 3px var(--primary-soft);
 }
 
 .composer-input-wrap {
@@ -1897,6 +1910,14 @@ tbody tr:last-child td {
   box-shadow: 0 8px 18px rgba(0, 76, 202, 0.22);
   display: grid;
   place-items: center;
+}
+
+/* 빈 입력이면 못 누른다. 색만 흐리게 하지 않고 그림자도 죽인다 —
+   떠 있는 버튼은 흐려도 여전히 "누를 수 있다"로 읽힌다. */
+.send-action:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: default;
 }
 
 .send-action .material-symbols-outlined {

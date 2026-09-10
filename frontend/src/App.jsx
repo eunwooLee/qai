@@ -4047,7 +4047,10 @@ const deleteThread = async (threadId) => {
           placeholder="무엇이든 물어보세요 😊"
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
+            // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
+            // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form.requestSubmit();
             }
@@ -4061,7 +4064,14 @@ const deleteThread = async (threadId) => {
             <span className="material-symbols-outlined">stop</span>
           </button>
         ) : (
-          <button type="submit" className="send-action" aria-label="보내기" disabled={isStopping}>
+          // 빈 입력이면 submitMessage 가 조용히 return 한다. 눌러도 되는 것처럼
+          // 보이는데 아무 일이 없으면 고장으로 읽힌다 — 못 누른다는 걸 보여준다.
+          <button
+            type="submit"
+            className="send-action"
+            aria-label="보내기"
+            disabled={isStopping || !composerValue.trim()}
+          >
             <span className="material-symbols-outlined">send</span>
           </button>
         )}
