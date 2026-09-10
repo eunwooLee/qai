@@ -38,3 +38,6 @@ qai_exec_output/
 # 메일 본문 원문과 발송 대기 건 — 사내 데이터다(수신자 주소 포함)
 qai_mailbody/
 qai_mailpending/
+
+# 게이트웨이가 적는 런타임 패치 상태 — 컨테이너마다 다르다
+qai_runtime/

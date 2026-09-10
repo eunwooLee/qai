@@ -336,7 +336,7 @@ async def _safe_invoke_langchain_tool(module_path: str, attr: str, invoke_args: 
 
 # ── search_quality_documents (RAG, 실제 동작) ─────────────────────────────
 def search_quality_documents_handler(args, **kwargs):
-    """표준/절차/OCAP 문서 검색(RAG). qai_utils.rag_api_utils.search_ragaas_docs 래핑.
+    """표준/절차/OCAP 문서 검색(RAG). mcp_server.tools.rag.ragaas_api.search_ragaas_docs 래핑.
 
     - dep_ticket = 게이트웨이 .env 의 CREDENTIAL_KEY(사내 인증값, LLM 인증과 공용),
       api_key = RAG_API_KEY(있으면). 둘 다 없으면 Config 기본값(placeholder → 실제 RAG 는
@@ -360,7 +360,9 @@ def search_quality_documents_handler(args, **kwargs):
     rag_config = RAG_CONFIG[db_key]
 
     try:
-        from qai_utils.rag_api_utils import Config, search_ragaas_docs
+        # RAG 는 MCP(/mcp-rag)로 이관됐다 — 클라이언트도 거기로 옮겼다.
+        # 이 경로는 QAI_PLUGIN_KEEP_MIGRATED=1 롤백용이라 함수 안에서 늦게 import 한다.
+        from mcp_server.tools.rag.ragaas_api import Config, search_ragaas_docs
 
         # dep-ticket = 사내 CREDENTIAL_KEY (게이트웨이 .env 에 이미 있는 값 하나로 LLM 인증·RAG 공용).
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")

@@ -1,35 +1,47 @@
+model:
+  default: GaussO4.1
+  provider: custom
+  extra_headers:
+    x-dep-ticket: ${CREDENTIAL_KEY}
+    Send-System-Name: ${SEND_SYSTEM_NAME}
+    User-Id: ${USER_ID}
+    User-Type: ${USER_ID}
+  base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+  api_key: ${OPENAI_API_KEY}
+auxiliary:
+  title_generation:
+    provider: custom:GaussO4.1
+    model: GaussO4.1
+    language: ko
+memory:
+  memory_enabled: false
+skills:
+  external_dirs:
+    - ${HERMES_HOME}/plugins/quality_plugin/skills
+  write_approval: true
+onboarding:
+  seen:
+    busy_input_prompt: true
+    tool_progress_prompt: true
 # Hermes 가 관리하는 값. 손으로 지우면 마이그레이션이 다시 돌 수 있다.
 _config_version: 33
-
 plugins:
-  # ⚠️ enabled 목록에 이름만 넣는 것으로는 **로드되지 않는다.**
-  #    아래 entries 에 항목이 있어야(= 툴 오버라이드 권한을 사람이 판단했어야)
-  #    Hermes 가 실제로 로드한다. 운영에서 qai-data-reference 가 enabled 에
-  #    적혀 있는데도 `hermes plugins list` 에 "not enabled" 로 나오고, 훅이
-  #    하나도 안 돌던 원인이 이것이었다(컨텍스트 주입·reference_id 검증이
-  #    통째로 죽어 LLM 이 36자 UUID 를 지어냈다).
-  #
-  #    로컬에서 아래 명령으로 만들어진 결과를 그대로 커밋한 것이다:
-  #        hermes plugins enable qai-data-reference
-  #    (운영은 CLI 를 못 쓰므로 파일로 반영해야 한다.)
+  # ⚠️ enabled 목록에 이름만 넣는 것으로는 **로드되지 않는다.** 아래 entries 에
+  #    항목이 있어야(= 툴 오버라이드 권한을 사람이 판단했어야) Hermes 가 실제로
+  #    로드한다. 운영에서 qai-data-reference 가 enabled 에 적혀 있는데도
+  #    `hermes plugins list` 에 "not enabled" 로 나오고 훅이 하나도 안 돌던
+  #    원인이 이것이었다(컨텍스트 주입·reference_id 검증이 통째로 죽어
+  #    LLM 이 36자 UUID 를 지어냈다).
   enabled:
     - qai-data-reference
     - quality_plugin
   disabled: []
   entries:
     qai-data-reference:
-      # 이 플러그인은 훅(pre_llm_call/pre_tool_call/transform_tool_result)만
-      # 쓰고 built-in 툴을 대체하지 않는다 → 권한을 주지 않는다.
+      # 훅(pre_llm_call/pre_tool_call/transform_tool_result)만 쓰고 built-in 툴을
+      # 대체하지 않는다 → 권한을 주지 않는다.
       allow_tool_override: false
 custom_providers:
-  - name: gpt-oss
-    base_url: http://apigw.samsungds.net:8000/gpt-oss/1/gpt-oss-120b/v1
-    key_env: OPENAI_API_KEY
-    extra_headers:
-      x-dep-ticket: ${CREDENTIAL_KEY}
-      Send-System-Name: ${SEND_SYSTEM_NAME}
-      User-Id: ${USER_ID}
-      User-Type: ${USER_ID}
   - name: GaussO4.1
     base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
     key_env: OPENAI_API_KEY
@@ -38,26 +50,58 @@ custom_providers:
       Send-System-Name: ${SEND_SYSTEM_NAME}
       User-Id: ${USER_ID}
       User-Type: ${USER_ID}
-model:
-  default: GaussO4.1
-  provider: custom:GaussO4.1
-  extra_headers:
-    x-dep-ticket: ${CREDENTIAL_KEY}
-    Send-System-Name: ${SEND_SYSTEM_NAME}
-    User-Id: ${USER_ID}
-    User-Type: ${USER_ID}
-auxiliary:
-  title_generation:
-    provider: custom:GaussO4.1
     model: GaussO4.1
-    language: ko
+  # ⚠️ CodeLLM 계열은 접속 방식이 GaussO4.1 과 **다르다.** APIGW 가 아니라 별도
+  #    게이트웨이이고, x-dep-ticket 이 아니라 JWT(Authorization) + X-Client-API-Key
+  #    로 인증하며 TLS 검증을 끈다. 직접 호출하는 쪽(sql_agent_graph.MODEL_ENV)도
+  #    같은 구분을 갖고 있으니 한쪽만 바꾸지 말 것.
+  - name: CodeLLMMax
+    base_url: https://llm-gateway.samsungds.net/v1
+    model: CodeLLMMax
+    api_key_env: ${JWT}
+    extra_headers:
+      X-Client-API-Key: ${XKey}
+      Authorization: Bearer ${JWT}
+    ssl_verify: false
+    models_discovered: true
+    key_env: ${JWT}
+  - name: CodeLLMPro
+    base_url: https://llm-gateway.samsungds.net/v1
+    model: CodeLLMPro
+    api_key_env: ${JWT}
+    extra_headers:
+      X-Client-API-Key: ${XKey}
+      Authorization: Bearer ${JWT}
+    ssl_verify: false
+    models_discovered: true
+    key_env: ${JWT}
+  - name: CodeLLMFast
+    base_url: https://llm-gateway.samsungds.net/v1
+    model: CodeLLMFast
+    api_key_env: ${JWT}
+    extra_headers:
+      X-Client-API-Key: ${XKey}
+      Authorization: Bearer ${JWT}
+    ssl_verify: false
+    models_discovered: true
+    key_env: ${JWT}
 platforms:
   api_server:
     extra:
+      # ⚠️ 여기 키(alias)는 hermes_bridge/hermes_session_agent.py 의 _MODEL_ALIAS 가
+      #    만들어 내는 값과 **글자 그대로** 같아야 한다. 대소문자도 같아야 한다 —
+      #    다르면 게이트웨이가 route 를 못 찾아 **조용히 기본 모델로 답한다**(에러 없음).
+      #    tests/test_model_list.py 가 이 짝을 검사한다.
       model_routes:
-        gpt-oss:
-          model: openai/gpt-oss
-          provider: custom:gpt-oss
+        CodeLLMFast:
+          model: CodeLLMFast
+          provider: custom:CodeLLMFast
+        CodeLLMPro:
+          model: CodeLLMPro
+          provider: custom:CodeLLMPro
+        CodeLLMMax:
+          model: CodeLLMMax
+          provider: custom:CodeLLMMax
         gausso4:
           model: GaussO4.1
           provider: custom:GaussO4.1
@@ -69,30 +113,37 @@ platform_toolsets:
     - code_execution
     - mcp-qai
     - mcp-qaisql
+    - mcp-qairag
 mcp_servers:
   qai:                                        # 가볍고 짧은 툴 — espec/lot/analyze/calculator
-    url: "http://127.0.0.1:8001/mcp"
+    url: http://127.0.0.1:8001/mcp
     timeout: 600
     connect_timeout: 30
     supports_parallel_tool_calls: true
     max_parallel_tool_calls: 10
-    sampling:    {enabled: false}
-    elicitation: {enabled: false}
+    sampling:
+      enabled: false
+    elicitation:
+      enabled: false
   qaisql:                                     # 무겁고 긴 SQL 파이프라인 전용
-    url: "http://127.0.0.1:8001/mcp-sql"
+    url: http://127.0.0.1:8001/mcp-sql
     timeout: 1000          # SQL 파이프라인이 수 분 걸릴 수 있어 넉넉히
     connect_timeout: 30
     supports_parallel_tool_calls: true
     max_parallel_tool_calls: 5   # 대형쿼리 1건 ≈0.57GB — 메모리 여유를 보고 조정할 것
+    sampling:
+      enabled: false
+    elicitation:
+      enabled: false
+  qairag:                                     # 문서 검색(RAG) 전용
+    url: "http://127.0.0.1:8001/mcp-rag"
+    # 사외 RAG 서버가 느릴 때를 대비하되, SQL 만큼 길게 두지는 않는다 — 문서 검색이
+    # 분 단위로 걸리면 그건 장애다. 오래 매달리는 것보다 빨리 실패를 알리는 쪽이 낫다.
+    timeout: 180
+    connect_timeout: 30
+    supports_parallel_tool_calls: true
+    # 네트워크 대기가 대부분이라 메모리는 거의 안 쓴다. 여러 문서 DB를 동시에 뒤질 수
+    # 있게 넉넉히 두되, 사외 서버에 몰아치지 않을 정도로만.
+    max_parallel_tool_calls: 5
     sampling:    {enabled: false}
     elicitation: {enabled: false}
-skills:
-  write_approval: true
-  external_dirs:
-    - ${HERMES_HOME}/plugins/quality_plugin/skills
-memory:
-  memory_enabled: false
-onboarding:
-  seen:
-    busy_input_prompt: true
-    tool_progress_prompt: true

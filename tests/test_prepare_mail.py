@@ -268,6 +268,53 @@ def test_발신자를_못_찾으면_막는다():
     assert "발신자" in res["error"]
 
 
+# ── env 의 고정 계정이 끼어들지 못하게 ───────────────────────────────────────
+
+def test_KNOX_USER_ID_로_폴백하지_않는다():
+    """발신자는 **실제 로그인 사용자**여야 한다. env 의 고정 계정이면 안 된다.
+
+    폴백을 두면 두 경로가 갈린다:
+        prepare : chat_threads.loginid 가 비면 → KNOX_USER_ID
+        send    : app_users.loginid (폴백 없음)
+    둘이 다르면 준비는 되는데 누르면 "본인이 아니다" 로 거절돼 **영영 못 보내는**
+    메일이 생긴다. 보낼 사람을 모르면 준비 자체를 거절하는 쪽이 맞다.
+    """
+    _setup(monkey_owner={"user_id": "u-3", "loginid": "", "username": "무명"})
+    os.environ["KNOX_USER_ID"] = "service.account"
+    try:
+        body = save_body("<p>x</p>")
+        res = _call(body_id=body["body_id"])
+        assert "error" in res and res["sent"] is False, \
+            "env 의 고정 계정으로 발신자를 채웠다"
+        assert "service.account" not in json.dumps(res, ensure_ascii=False)
+    finally:
+        os.environ.pop("KNOX_USER_ID", None)
+
+    # 소스에도 남아 있으면 안 된다 — 나중에 되살아나기 쉬운 종류의 폴백이다.
+    src = Path(pm.__file__).read_text(encoding="utf-8")
+    code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+    assert "KNOX_USER_ID" not in code, "KNOX_USER_ID 폴백이 코드에 남아 있다"
+
+
+def test_발송할_때_발신자를_명시로_넘긴다():
+    """knox_mail_api 의 env 기본값(DEFAULT_USER_ID/DEFAULT_SENDER_EMAIL)에 기대지 않는다.
+
+    send_mail 은 인자가 비면 env 로 떨어진다:
+        uid = (user_id or DEFAULT_USER_ID)
+        sender_addr = (sender_email or DEFAULT_SENDER_EMAIL or f"{uid}@samsung.com")
+    호출부에서 두 인자를 빠뜨리면 **모두 같은 고정 계정으로** 나가는데, 조용히
+    그렇게 되므로 눈으로는 안 보인다. 호출부가 항상 명시하는지 여기서 지킨다.
+    """
+    src = (Path(__file__).resolve().parent.parent / "app_server.py").read_text(
+        encoding="utf-8")
+    start = src.index("result = send_mail(")
+    call = src[start:src.index(")", src.index("attachments=", start))]
+
+    assert "user_id=loginid" in call, "user_id 를 안 넘겨 env 계정으로 나간다"
+    assert "sender_email=f\"{loginid}@samsung.com\"" in call, \
+        "sender_email 을 안 넘겨 env 계정으로 나간다"
+
+
 # ── 두 번 나가지 않는가 ──────────────────────────────────────────────────────
 
 def test_동시에_눌러도_한_번만_나간다():

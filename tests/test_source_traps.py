@@ -204,21 +204,51 @@ def test_optional_args_still_accept_null():
     클라이언트가 null 을 보낸다. 여기서 튕기면 그 호출만 통째로 죽는다."""
     model = _espec_args_model()
     cases = [
-        ({"prcgroup": "LNPU"}, "", []),
-        ({"prcgroup": "LNPU", "line_id": None}, "", []),
-        ({"prcgroup": "LNPU", "line_id": ""}, "", []),
-        ({"prcgroup": "LNPU", "process_id": None}, "", []),
+        ({"prcgroup": "LNPU"}, []),
+        ({"prcgroup": "LNPU", "process_id": None}, []),
         # 공법 하나를 문자열로 보내는 실수 — 그대로 두면 글자 단위로 쪼개진다.
-        ({"prcgroup": "LNPU", "process_id": "KU"}, "", ["KU"]),
-        ({"prcgroup": "LNPU", "line_id": "PIMS", "process_id": ["KJ", "KU"]},
-         "PIMS", ["KJ", "KU"]),
+        ({"prcgroup": "LNPU", "process_id": "KU"}, ["KU"]),
+        ({"prcgroup": "LNPU", "process_id": ["KJ", "KU"]}, ["KJ", "KU"]),
     ]
-    for payload, line_id, process_id in cases:
+    for payload, process_id in cases:
         got = model(**payload)
-        assert got.line_id == line_id, f"{payload} → line_id={got.line_id!r}"
         assert got.process_id == process_id, f"{payload} → process_id={got.process_id!r}"
-        # 빈 값이 "자동 탐색" 으로 읽혀야 한다(서비스 함수의 `if not line_id:`).
-        assert bool(got.line_id) == bool(line_id)
+
+
+def test_line_id_is_not_an_argument():
+    """라인은 제품으로 정해지므로 **고를 값이 아니다.**
+
+    고를 수 없는 것을 인자로 열어 두면 LLM 은 결국 지어낸다 — 실제로 그랬고, 틀린
+    라인이 들어오면 조회가 통째로 빗나갔다. 그래서 인자에서 뺐고 항상 DB 에서 찾는다.
+
+    옛 대화 기록이 line_id 를 보낼 수 있는데, 그때 **튕기지 않고 무시**해야 한다.
+    튕기면 그 호출만 죽는다(위 테스트와 같은 원칙).
+    """
+    model = _espec_args_model()
+    assert "line_id" not in model.model_fields, "line_id 가 다시 인자로 열렸다"
+    assert "line_id" not in model.model_json_schema()["properties"]
+
+    got = model(prcgroup="LN0PM", line_id="PIMS")      # 옛 인자 — 무시돼야 한다
+    assert not hasattr(got, "line_id"), "line_id 를 받아 저장하고 있다"
+    assert got.prcgroup == "LN0PM"
+
+
+def test_names_used_in_except_are_bound_before_try():
+    """except 절이 쓰는 이름은 try **밖에서** 초기화돼야 한다.
+
+    실측 사고: line_id 를 try 안에서 만들면서 except 의 _failure(...) 에 넘겼다.
+    로그인이 실패하면 그 이름이 없어 UnboundLocalError 가 나고, **진짜 원인이 그
+    예외에 덮인다.** 로컬은 로그인이 되니 안 보였고 개발서버에서만 터졌다.
+    """
+    src = ESPEC.read_text(encoding="utf-8")
+    fn = src[src.index("async def espec_process_flow_pro_id_service"):]
+    body = fn[:fn.index("    except Exception as e:")]
+    head = body[:body.index("    try:")]
+
+    for name in ("line_id", "doc_id"):
+        assert f"{name} = " in head, (
+            f"{name} 이 try 앞에서 초기화되지 않았다 — 실패 시 UnboundLocalError 가 "
+            f"나면서 진짜 원인을 덮는다")
 
 
 def test_mutable_default_is_not_shared():

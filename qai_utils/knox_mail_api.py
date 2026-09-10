@@ -12,12 +12,23 @@ DSDN 참고:
   - https://dsdn.samsungds.net/question/1643082363028115456
   - https://dsdn.samsungds.net/question/1647452947153424384
 
+⚠️ Q:AI 서버에서는 KNOX_USER_ID / KNOX_SENDER_EMAIL 을 쓰지 않는다
+───────────────────────────────────────────────────────────────────────────────
+발신자는 **로그인한 실제 사용자**여야 한다. app_server 의 발송 경로는 세션에서
+loginid 를 꺼내 user_id / sender_email 을 매번 명시로 넘기므로, 아래 두 기본값은
+그 경로에서 절대 쓰이지 않는다(둘 다 인자가 비었을 때만 쓰이는 폴백이다).
+
+env 의 고정 계정으로 떨어지면 누가 보내든 **같은 이름으로** 나가고, 그것이 조용히
+일어나 눈으로는 안 보인다. tests/test_prepare_mail.py 가 호출부에서 두 인자를
+빠뜨리지 않는지 지킨다. 아래 둘은 이 파일을 CLI 로 직접 테스트할 때만 쓴다.
+
 환경변수:
   KNOX_MAIL_API_URL    — API base URL (기본: https://openapi.samsung.net)
   KNOX_SYSTEM_ID       — 연계 시스템 아이디 (Header System-ID, 필수)
   KNOX_AUTH_TOKEN      — 인증 토큰 (Header Authorization: Bearer ..., 필수)
-  KNOX_USER_ID         — 발신자 Knox 아이디 (Query userId, 필수)
-  KNOX_SENDER_EMAIL    — 발신자 이메일 (기본: {userId}@samsung.com)
+  KNOX_USER_ID         — 발신자 Knox 아이디 (Query userId). **CLI 테스트 전용** —
+                         서버 발송 경로는 로그인 사용자로 덮어쓴다.
+  KNOX_SENDER_EMAIL    — 발신자 이메일. **CLI 테스트 전용** — 위와 같다.
   KNOX_MAIL_VERIFY     — SSL verify (기본: false, 직접 연결 환경에서 true 설정)
   HTTP_PROXY           — HTTP 프록시 (선택)
   HTTPS_PROXY          — HTTPS 프록시 (선택, Samsung 프록시 환경에서 필요)

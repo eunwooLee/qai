@@ -11,10 +11,29 @@
   --text-soft: #525252;
   --text-muted: #a3a3a3;
   --outline: #ededed;
+  --ring: #004cca;
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #f43f5e;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
+
+  /* 글꼴과 모서리는 두 디자인이 **공유한다**. 여기 한 곳에만 두는 이유는,
+     양쪽에 값을 적어 두면 한쪽만 고쳐서 또 갈라지기 때문이다(실제로 그랬다).
+     styles-v2.css 는 색·그림자만 덧쓴다.
+
+     Fira Sans 에는 한글이 없다. 안 붙여 두면 스택 끝까지 떨어져 OS 기본 글꼴로
+     잡히고, 같은 문장 안에서 영문과 한글의 글꼴이 갈린다. 한글을 받아 줄 글꼴을
+     뒤에 붙인다(Noto Sans KR 은 index.html 에서 함께 불러오고, Malgun Gothic 은
+     사내 Windows 기본 글꼴이라 폰트 서버가 막혀도 한글은 이걸로 받는다). */
+  --font-sans: "Fira Sans", "Inter", "Noto Sans KR", "Malgun Gothic",
+               -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Fira Code", Consolas, Menlo, Monaco, "Courier New", monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
 }
 
 * {
@@ -28,10 +47,17 @@ body,
   min-height: 100%;
 }
 
+/* 스크롤은 .workspace 안에서만 일어난다(거기에 height:100vh + overflow-y:auto 가 있다).
+   #root 를 막지 않으면 바깥쪽에도 스크롤바가 하나 더 생겨 두 줄이 된다. */
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", sans-serif;
+  font-family: var(--font-sans);
 }
 
 button,
@@ -42,6 +68,14 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+/* 키보드로 이동할 때 지금 어디에 있는지 보여준다. 마우스 클릭에는 뜨지 않는다
+   (:focus 가 아니라 :focus-visible 이다). */
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .material-symbols-outlined {
@@ -73,7 +107,7 @@ button {
   display: grid;
   place-items: center;
   border: 1px solid var(--outline);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-soft);
   cursor: pointer;
@@ -207,7 +241,7 @@ button {
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   box-shadow: 0 4px 12px rgba(0, 76, 202, 0.18);
@@ -259,11 +293,11 @@ button {
   align-items: center;
   gap: 12px;
   border: 1px solid var(--outline);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   transition: background 0.15s, border-color 0.15s;
 }
 
@@ -401,7 +435,7 @@ button {
 .thread-item {
   position: relative;
   width: 100%;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: rgba(10, 10, 10, 0.78);
   text-align: left;
   background: transparent;
@@ -422,7 +456,7 @@ button {
   padding: 14px;
   border: none;
   background: transparent;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -430,6 +464,7 @@ button {
 
 .thread-body {
   min-width: 0;
+  padding-right: 14px;
 }
 
 .thread-icon {
@@ -556,24 +591,28 @@ button {
   background: rgba(244, 63, 94, 0.08);
 }
 
+/* 제목도 한 줄. 넘치면 끝에 … (아래 .thread-item p 와 같은 방식) */
 .thread-item strong {
   font-size: 14px;
   font-weight: 700;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
+/* 진행 내용은 딱 한 줄. 넘치면 끝에 …
+   3줄 클램프였는데 목록이 대화마다 다른 높이로 들쭉날쭉했고, 어차피 사이드바에서
+   본문을 읽지는 않는다 — 어떤 대화인지 알아보는 실마리면 충분하다.
+   nowrap 이므로 줄바꿈은 공백으로 접히고, 자동 줄바꿈 속성(overflow-wrap /
+   word-break)은 여기서 의미가 없어 뺐다. */
 .thread-item p {
   margin: 6px 0;
   font-size: 12px;
   color: var(--text-soft);
   line-height: 1.45;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
+  white-space: nowrap;
   overflow: hidden;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  text-overflow: ellipsis;
 }
 
 .thread-item time {
@@ -633,7 +672,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: 10px 32px;
+  padding: 14px 32px;
   background: var(--surface);
   display: flex;
   justify-content: space-between;
@@ -729,7 +768,7 @@ button {
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: 0 12px 32px rgba(10, 10, 10, 0.12);
   z-index: 30;
 }
@@ -919,9 +958,9 @@ button {
 
 .hero-heading h1 {
   margin: 0;
-  font-size: 4rem;
-  font-weight: 900;
-  letter-spacing: 0.04em;
+  font-size: 4.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   line-height: 1;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   -webkit-background-clip: text;
@@ -929,9 +968,27 @@ button {
   background-clip: text;
 }
 
+/* 히어로 상단 배지. 마크업이 두 디자인 공통이라 기본 스타일도 공통으로 둔다
+   (v2 는 styles-v2.css 에서 같은 선택자를 덧써 자기 팔레트로 바꾼다).
+   --radius-pill 은 v2 에만 있는 토큰이라 폴백을 준다. */
+.hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  text-transform: none;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
 .hero-heading p {
-  margin: 14px 0 0;
-  font-size: 15px;
+  margin: 16px 0 0;
+  font-size: 16px;
   font-weight: 500;
   color: var(--text-soft);
 }
@@ -944,11 +1001,17 @@ button {
 
 .hero-composer-wrap .composer {
   margin: 0;
+  padding: 18px 20px;
+  border-radius: var(--radius-xl);
   max-width: none;
   background: var(--surface);
-  border: 1px solid var(--outline);
+  border: 1px solid var(--primary);
   box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05);
   backdrop-filter: none;
+}
+
+.hero-composer-wrap .composer:focus-within {
+  box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05), 0 0 0 3px var(--primary-soft);
 }
 
 .prompt-grid {
@@ -965,10 +1028,10 @@ button {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding: 16px 18px 14px;
+  padding: 16px 18px 16px;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   text-align: left;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -1009,7 +1072,12 @@ button {
   position: absolute;
   right: 14px;
   bottom: 12px;
-  font-size: 18px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
   color: var(--primary);
   opacity: 0;
   transition: opacity 0.18s ease;
@@ -1090,6 +1158,18 @@ button {
   font-weight: 500;
 }
 
+/* 드래그 색. 브라우저 기본 선택색은 파란 계열이라 이 말풍선(파란 그라데이션)
+   위에서는 어디를 골랐는지 보이지 않는다.
+   순백 대신 팔레트의 연한 파랑을 쓴다 — 같은 계열이라 튀지 않으면서, 글씨를
+   진한 파랑으로 두면 대비는 충분하다(#1e40af on #dbeafe ≈ 8:1).
+   ⚠️ 두 선택자가 다 필요하다 — 붙여 쓴 쪽은 말풍선에 직접 든 글자, 띄어 쓴 쪽은
+      그 안의 자식 요소를 맡는다(::selection 은 상속되지 않는다). */
+.user-bubble::selection,
+.user-bubble ::selection {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
 .assistant-message {
   display: flex;
   flex-direction: column;
@@ -1100,9 +1180,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px;
+  padding: 18px;
   background: #eff4ff;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
 }
 
 .assistant-status {
@@ -1117,7 +1197,7 @@ button {
   height: 40px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--primary);
   background: #eff4ff;
   border: 1px solid rgba(0, 76, 202, 0.1);
@@ -1147,7 +1227,7 @@ button {
   display: inline-flex;
   align-items: center;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1178,6 +1258,13 @@ button {
 
 .assistant-badge.pending .material-symbols-outlined {
   animation: spin-slow 2.4s linear infinite;
+  /* 도는 동안의 아이콘. 채우되(FILL 1) 선은 가장 얇게(wght 300).
+     terminal·database 처럼 툴마다 바뀌는 글리프가 기본 500 에서는 두꺼워 보였다.
+     ⚠️ 250 을 쓰려면 index.html 의 Material Symbols 를 `wght@100..700` 로 받아야
+        한다. 예전처럼 `wght@300;400;500;700` 로 값을 나열하면 축이 300 부터라
+        250 이 조용히 300 으로 잘린다 — 안 바뀐 것처럼 보인다.
+     답변이 끝난 뒤의 배지(.assistant-badge)는 500 그대로 둔다. */
+  font-variation-settings: "FILL" 1, "wght" 250, "GRAD" 0, "opsz" 24;
 }
 
 @keyframes pulse-bg {
@@ -1222,7 +1309,7 @@ button {
   position: relative;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -1565,8 +1652,8 @@ tbody tr:last-child td {
 .html-preview-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .html-preview-title {
@@ -1582,7 +1669,10 @@ tbody tr:last-child td {
 .html-preview-size {
   margin-left: auto;
   flex: none;
-  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -1601,7 +1691,7 @@ tbody tr:last-child td {
   width: 100%;
   height: 260px;
   border: 1px solid var(--outline);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: #ffffff;
 }
 
@@ -1709,7 +1799,7 @@ tbody tr:last-child td {
 
 .md-code-lang {
   font-size: 12px;
-  font-family: Consolas, Menlo, Monaco, 'Courier New', monospace;
+  font-family: var(--font-mono);
   color: #9ca3af;
 }
 
@@ -1827,6 +1917,38 @@ tbody tr:last-child td {
   bottom: 24px;
 }
 
+/* 맨 위로 가기. 입력창 바로 위 오른쪽 끝에 띄운다 — .composer-wrap 이 bottom:24px 에
+   약 72px 높이(패딩 14×2 + 버튼 44)로 있어서 그 위 12px 자리다.
+   왼쪽이 아니라 오른쪽에 두는 이유: 사이드바를 접으면 왼쪽 기준이 움직인다.
+   토큰(--surface/--outline)을 쓰므로 v2·다크에서도 따로 손댈 게 없다. */
+.scroll-top-btn {
+  position: fixed;
+  right: 40px;
+  bottom: 108px;
+  z-index: 20;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: 0 6px 18px rgba(10, 10, 10, 0.14);
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.scroll-top-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.scroll-top-btn .material-symbols-outlined {
+  font-size: 20px;
+}
+
 .composer {
   max-width: 1120px;
   margin: 0 auto;
@@ -1834,38 +1956,33 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   gap: 14px;
-  border-radius: 26px;
-  border: 1px solid rgba(229, 229, 229, 0.44);
+  border-radius: var(--radius-xl);
+  /* 입력창 테두리는 평소에도 파란색이다(v2 와 동일) — 디자인을 바꿔도 입력창이
+     같은 자리, 같은 색이어야 토글이 어색하지 않다. */
+  border: 1px solid var(--primary);
   background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(20px);
   box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12);
+  transition: box-shadow 0.2s ease;
 }
 
-.attach-button {
-  width: 44px;
-  height: 44px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-soft);
+/* v1 에는 포커스 표시가 아예 없었다. 테두리를 파란색으로 고정하면 포커스가
+   더 안 보이므로 여기서 링을 준다 — textarea 는 outline:none 이라 이게 유일한 신호다. */
+.composer:focus-within {
+  box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12), 0 0 0 3px var(--primary-soft);
 }
 
 .composer-input-wrap {
   flex: 1;
-}
-
-.composer-input-wrap label {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--primary);
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  display: flex;
+  align-items: center;
 }
 
 .composer-input-wrap textarea {
   width: 100%;
+  padding: 0 0 0 6px;
+  margin: 0;
+  display: block;
   resize: none;
   border: none;
   background: transparent;
@@ -1893,12 +2010,29 @@ tbody tr:last-child td {
   height: 44px;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   color: #fff;
   box-shadow: 0 8px 18px rgba(0, 76, 202, 0.22);
   display: grid;
   place-items: center;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.send-action:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.send-action:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* 빈 입력이면 못 누른다. 색만 흐리게 하지 않고 그림자도 죽인다 —
+   떠 있는 버튼은 흐려도 여전히 "누를 수 있다"로 읽힌다. */
+.send-action:disabled {
+  opacity: 0.45;
+  box-shadow: none;
+  cursor: default;
 }
 
 .send-action .material-symbols-outlined {
@@ -2059,7 +2193,7 @@ tbody tr:last-child td {
   max-height: calc(100vh - 48px);
   overflow: auto;
   padding: 56px 24px 24px;
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   background: #fff;
 }
 
@@ -2070,8 +2204,13 @@ tbody tr:last-child td {
   width: 40px;
   height: 40px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(245, 245, 245, 0.95);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.modal-close:hover {
+  transform: scale(1.05);
 }
 
 .modal-table-wrap h3,
@@ -4069,8 +4208,19 @@ tbody tr:last-child td {
 .mail-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+/* 아이콘은 네모 칩이다. 크기·모양만 여기 두고 색은 디자인별로 덧쓴다. */
+.mail-head > .material-symbols-outlined {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  font-size: 16px;
 }
 
 .mail-title {
@@ -4144,6 +4294,16 @@ tbody tr:last-child td {
 .mail-warn .material-symbols-outlined,
 .mail-error .material-symbols-outlined { font-size: 17px; flex: none; }
 
+/* 읽기만 하는 결과 카드와 달리 **동작이 달린** 카드다. 태두리를 조금 세워
+   "여기서 뭔가 일어난다" 를 알린다(그 동작이 되돌릴 수 없는 발송이라 더 그렇다). */
+.mail-card {
+  border-color: var(--primary-soft);
+}
+
+.mail-preview-wrap {
+  margin-top: 4px;
+}
+
 .mail-preview-label {
   font-size: 12px;
   color: var(--text-soft);
@@ -4161,11 +4321,34 @@ tbody tr:last-child td {
   margin-top: 14px;
 }
 
-.mail-send { margin-left: auto; }
+/* 카드의 주 동작이라 유일하게 채워진 버튼이다.
+   ⚠️ 원래 .primary-button 을 붙였는데 이 저장소에 그런 클래스가 **없어서**
+      브라우저 기본 버튼(회색 네이티브)으로 떨어져 있었다. 강조 색은 이 앱이
+      곳곳에서 쓰는 그라디언트(brand-mark 등 7곳)와 같은 것으로 맞춘다.
+   치수는 .secondary-button(1499행)과 같게 둔다 — 나란히 놓이는 버튼이라
+   높이가 어긋나면 바로 보인다. */
+.mail-send {
+  margin-left: auto;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0, 76, 202, 0.18);
+  transition: filter 0.15s, box-shadow 0.15s;
+}
+
+.mail-send:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 6px 16px rgba(0, 76, 202, 0.26);
+}
 
 .mail-send:disabled {
   opacity: 0.55;
   cursor: not-allowed;
+  box-shadow: none;
 }
 
 .mail-sent {
@@ -4190,4 +4373,40 @@ tbody tr:last-child td {
   font-size: 11px;
   color: var(--text-soft);
   vertical-align: 1px;
+}
+
+/* ── 화면 디자인 전환 스위치 ─────────────────────────────────────────────────
+   두 디자인 **모두**에서 말이 돼야 하므로 색을 직접 쓰지 않고 토큰만 쓴다.
+   (v2 는 같은 토큰을 다른 값으로 정의하므로 이 규칙 하나로 양쪽에 맞는다.) */
+.ui-variant {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 8px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+
+.ui-variant-btn {
+  flex: 1;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ui-variant-btn:hover:not(.is-active) {
+  color: var(--text);
+}
+
+.ui-variant-btn.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow);
 }

@@ -86,6 +86,16 @@ WORKING_GUIDE_FILE_PATH = '.prompts/working_guide.md'
 MAX_TRIAL = 4
 MAX_EXECUTION_TIME = 180  # 3 minutes max per query
 
+# ── 모델 접속 설정 ───────────────────────────────────────────────────────────
+# 실제 정의는 qai_utils/llm_conn.py 에 있다. 직접 LLM 을 부르는 곳(여기, RAG 리랭킹)이
+# 각자 헤더를 박아 두면 모델을 바꿀 때 한쪽만 고쳐진다 — 조용히 어긋나서 아무도 모른다.
+# 이름은 예전 그대로 두어 여기를 import 하던 코드가 계속 동작하게 한다.
+from qai_utils.llm_conn import (            # noqa: E402  (파일 상단 상수 자리에 둔다)
+    MODEL_ENV,
+    DEFAULT_MODEL_NAME,
+    build_llm_kwargs,
+)
+
 # Core and Common table definitions from core_table_hierarchy.md
 CORE_TABLES = [
     'oneq_fdy.foqpls_vw_f_fa_fab_lst',  # 사고 리스트
@@ -368,7 +378,22 @@ def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpe
 
     Returns:
         ChatOpenAI instance configured for structured output
+
+    ⚠️ 구조화 출력 방식은 **게이트웨이마다 다르다.** CodeLLM 은 response_format 의
+       json_schema 를 제한적으로만 받아서, 우리 스키마의 열린 dict
+       (KeywordCollectorOutput.keyword 등)를 400 으로 거절한다.
+       판단은 qai_utils.llm_conn.structured_output_method 가 한다(사유는 그쪽 주석).
+
+    ⚠️ 구조화 출력이 필요하면 **반드시 이 함수를 거칠 것.** llm.with_structured_output
+       을 직접 부르면 그 노드만 옛 방식으로 나가 그 모델에서만 터진다.
     """
+    from qai_utils.llm_conn import structured_output_method
+
+    # 모델 이름이 아니라 주소로 고른다 — 여러 질의가 서로 다른 모델로 동시에 돈다.
+    base_url = getattr(base_llm, "openai_api_base", None) or getattr(base_llm, "base_url", None)
+    method = structured_output_method(str(base_url) if base_url else "")
+    if method:
+        return base_llm.with_structured_output(pydantic_model, method=method)
     return base_llm.with_structured_output(pydantic_model)
 
 
@@ -1353,7 +1378,7 @@ JOIN이나 계산을 위해 필요한 변환 컬럼도 포함하세요.
             logger.log("column_selector", "llm_invoke", {"prompt_length": len(system_prompt)})
 
         # Create structured LLM for column selector
-        column_selector_llm = llm.with_structured_output(PydanticColumnSelectorOutput)
+        column_selector_llm = create_structured_llm(llm, PydanticColumnSelectorOutput)
 
         # Invoke with structured output
         _input_chars = len(system_prompt) + len(user_prompt)
@@ -2496,7 +2521,7 @@ async def concluder_node(state: SQLAgentGraphState) -> Dict[str, Any]:
                 })
 
         # Use structured output with ConcluderOutput pydantic model
-        structured_llm = llm.with_structured_output(ConcluderOutput)
+        structured_llm = create_structured_llm(llm, ConcluderOutput)
         concluder_output = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
@@ -2669,7 +2694,7 @@ async def gotchas_updater_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         system_prompt = load_gotchas_updater_system_prompt()
 
         # Use structured output with GotchasUpdate pydantic model
-        structured_llm = llm.with_structured_output(GotchasUpdate)
+        structured_llm = create_structured_llm(llm, GotchasUpdate)
         gotchas_update = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
@@ -2863,7 +2888,7 @@ If there are many duplicate or similar entries, merge them and create a compacti
 """
 
         # Use structured output with GotchasCompactize pydantic model
-        structured_llm = llm.with_structured_output(GotchasCompactize)
+        structured_llm = create_structured_llm(llm, GotchasCompactize)
         compactize_result = await structured_llm.ainvoke([
             SystemMessage(content=system_prompt),
             HumanMessage(content=user_prompt)
@@ -3533,7 +3558,7 @@ def build_sql_agent_graph(
 # 8. Initialization and Execution
 # =========================================================
 
-def initialize_sql_agent_graph(model: str = "GPT-OSS"):
+def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     """
     Initialize the SQL agent graph with configuration with dynamic model selection.
 
@@ -3547,6 +3572,12 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
     # Load environment variables
     os.environ['OPENAI_API_KEY'] = 'api_key'
     load_dotenv(override=True)
+
+    # 구조화 출력을 못 하는 모델(CodeLLMFast)이면 여기서 기본 모델로 바꾼다.
+    # 그대로 두면 노드마다 400 을 받아 결과가 통째로 비고, 사용자에겐 "데이터가
+    # 없다" 처럼 보인다. 사유는 qai_utils/llm_conn.py 의 sql_model 주석.
+    from qai_utils.llm_conn import sql_model
+    model = sql_model(model)
 
     # Load table documentation
     selector_repo = TableDocRepository(doc_dir=".tableinfo_reduced")
@@ -3566,52 +3597,18 @@ def initialize_sql_agent_graph(model: str = "GPT-OSS"):
 
 
     # Get API configuration based on model
-    if model == 'GaussO4.1' :
-        API_BASE_URL = os.getenv("API_BASE_URL_GAUSSO4.1")
-        LLM_MODEL =  os.getenv("LLM_MODEL_GAUSSO4.1")
-
-    elif model == 'Gemma4' :
-        API_BASE_URL = os.getenv("API_BASE_URL_Gemma4")
-        LLM_MODEL =  os.getenv("LLM_MODEL_Gemma4")
-
-    else :
-        API_BASE_URL = os.getenv("API_BASE_URL_GPT_OSS")
-        LLM_MODEL =  os.getenv("LLM_MODEL_GPT_OSS")
-
-    USER_ID = os.getenv('USER_ID')
-    SEND_SYSTEM_NAME = os.getenv('SEND_SYSTEM_NAME')
-    CREDENTIAL_KEY = os.getenv("CREDENTIAL_KEY")
-
-    print(LLM_MODEL,API_BASE_URL)
-    # Initialize LLM
-    llm = ChatOpenAI(
-        base_url=API_BASE_URL,
-        model=LLM_MODEL,
-        temperature=0.0,
-        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
-        default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY or "",
-            'Send-System-Name': SEND_SYSTEM_NAME or "",
-            "User-Id": USER_ID or "",
-            "User-Type": USER_ID or "",
-            "Prompt-Msg-Id": str(uuid.uuid4()),
-            "Completion-Msg-Id": str(uuid.uuid4()),
-        }
-    )
-    validator_llm = ChatOpenAI(
-        base_url=API_BASE_URL,
-        model=LLM_MODEL,
-        temperature=0.0,
-        callbacks=[llm_timing_handler],  # LLM 호출 소요시간 진단 로깅
-        default_headers={
-            "x-dep-ticket": CREDENTIAL_KEY or "",
-            'Send-System-Name': SEND_SYSTEM_NAME or "",
-            "User-Id": USER_ID or "",
-            "User-Type": USER_ID or "",
-            "Prompt-Msg-Id": str(uuid.uuid4()),
-            "Completion-Msg-Id": str(uuid.uuid4()),
-        }
-    )
+    #
+    # 모델을 추가할 곳은 qai_utils/llm_conn.py 의 MODEL_ENV **한 곳**이다. 전에는
+    # if/elif 사슬이라 모델을 늘릴 때마다 분기를 손으로 붙여야 했고, 빠뜨리면 조용히
+    # else 로 떨어져 **엉뚱한 모델로 답했다**(에러가 안 나서 아무도 모른다).
+    #
+    # llm 과 validator_llm 을 따로 만드는 이유는 Prompt-Msg-Id 를 서로 다르게 두기
+    # 위해서다(같은 헤더를 공유하면 두 호출이 한 요청으로 보인다). build_llm_kwargs 를
+    # 두 번 부르면 uuid 도 새로 생긴다.
+    llm_kwargs = build_llm_kwargs(model)
+    print(llm_kwargs["model"], llm_kwargs["base_url"])
+    llm = ChatOpenAI(**llm_kwargs)
+    validator_llm = ChatOpenAI(**build_llm_kwargs(model))
 
     # Build graph
     graph = build_sql_agent_graph(
@@ -3675,7 +3672,7 @@ def get_or_initialize_graph():
     return _graph_instance
 
 
-async def run_sql_agent_graph(question: str, model: str = "GPT-OSS",
+async def run_sql_agent_graph(question: str, model: str = DEFAULT_MODEL_NAME,
                        thread_id: str = None, selected_csv_paths: List[str] = None,
                        progress_key: str = None) -> Dict[str, Any]:
     """

@@ -83,7 +83,14 @@ function CodeBlock({ code, language = "sql", preFormatted = false }) {
         whiteSpace: "pre-wrap",
         wordBreak: "break-word",
       }}
-      codeTagProps={{ style: { fontFamily: "Consolas, Menlo, Monaco, 'Courier New', monospace" } }}
+      // 코드 글꼴도 디자인을 따라간다. --font-mono 를 정의하지 않은 기존 디자인에서는
+      // var() 의 폴백이 그대로 쓰이므로, 한 줄로 두 디자인이 모두 맞는다.
+      codeTagProps={{
+        style: {
+          fontFamily:
+            "var(--font-mono, Consolas, Menlo, Monaco, 'Courier New', monospace)",
+        },
+      }}
     >
       {formatted}
     </SyntaxHighlighter>
@@ -187,7 +194,7 @@ function api(token, path, options = {}) {
 
 function formatDate(value) {
   if (!value) return "";
-  return new Date(value).toLocaleString("en-US", {
+  return new Date(value).toLocaleString("ko-KR", {
     month: "short",
     day: "numeric",
     hour: "numeric",
@@ -269,7 +276,7 @@ function PendingMessage({ stage }) {
       </div>
       <div>
         <span className="assistant-label">
-          <SplitLabel value="Q:AI · Engine" />
+          <SplitLabel value="Q:AI · Hermes" />
         </span>
         <div className="assistant-detail">
           <span className="loading-dots">
@@ -436,8 +443,12 @@ function hexToRgba(hex, alpha = 0.8) {
 
 function tryParseDate(val) {
   if (val == null || val === "") return null;
-  const s = String(val);
-  if (/^\d{1,8}$/.test(s)) return null; // 순수 숫자(ID 등) 제외
+  const s = String(val).trim();
+  // ⚠️ Date() 는 관대해서 식별자까지 날짜로 읽는다 — 'SNM-2201' 을 2201년으로,
+  //    'KU-07' 을 7년으로 해석한다. 그러면 LOT ID·공법 컬럼이 날짜축으로 분류돼
+  //    차트가 통째로 엉뚱하게 그려진다. 숫자만 걸러내는 것으로는 못 막는다.
+  //    연·월·일이 **명시된** 값만 날짜로 본다.
+  if (!/^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:$|[T\s])/.test(s)) return null;
   const d = new Date(s);
   return isNaN(d.getTime()) ? null : d;
 }
@@ -2037,7 +2048,7 @@ function DocumentModal({ onClose }) {
         }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
             <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>Documentation</span>
+            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>사용 가이드</span>
             
           </div>
           <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
@@ -2424,7 +2435,7 @@ function MailCard({ mail, token }) {
       <div className="card-top-accent"></div>
       <div className="mail-head">
         <span className="material-symbols-outlined">outgoing_mail</span>
-        <span className="mail-title">{sent ? "메일을 보냈습니다" : "이 메일을 보낼까요?"}</span>
+        <span className="mail-title">{sent ? "메일을 보냈습니다" : "메일 발송 준비"}</span>
         <span className={over ? "html-preview-size over" : "html-preview-size"}>
           {formatBytes(bytes)}
           {over ? " · 1MB 초과" : ""}
@@ -2506,7 +2517,7 @@ function MailCard({ mail, token }) {
         ) : (
           <button
             type="button"
-            className="primary-button mail-send"
+            className="mail-send"
             onClick={send}
             disabled={busy || over}
             title={over ? "본문이 1MB 제한을 넘어 발송할 수 없습니다." : ""}
@@ -2516,6 +2527,66 @@ function MailCard({ mail, token }) {
         )}
       </div>
     </section>
+  );
+}
+
+/* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
+   기존(styles.css)과 새 디자인(styles-v2.css)을 오가는 스위치. 두 스타일시트가
+   항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
+
+   ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
+      PC 나 다른 사용자에게는 영향이 없다 — 취향을 남에게 강요하지 않는 쪽이 맞고,
+      계정 설정으로 올리려면 그때 서버에 넣으면 된다.
+   ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
+const UI_STORAGE_KEY = "qai-ui";
+const UI_VARIANTS = [
+  ["v2", "새 디자인"],
+  ["classic", "기존"],
+];
+
+function useUiVariant() {
+  // 기본은 **새 디자인**이다. 저장된 값이 "classic" 일 때만 기존 화면으로 간다
+  // (index.html 이 이미 v2 로 시작해 두므로 여기 기본값도 그것과 같아야 한다 —
+  //  어긋나면 첫 렌더에서 스위치 표시와 실제 화면이 다르게 보인다).
+  const [ui, setUi] = useState(() => {
+    try {
+      return localStorage.getItem(UI_STORAGE_KEY) === "classic" ? "classic" : "v2";
+    } catch {
+      return "v2";
+    }
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (ui === "v2") root.dataset.ui = "v2";
+    else delete root.dataset.ui;
+    try {
+      localStorage.setItem(UI_STORAGE_KEY, ui);
+    } catch {
+      // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
+    }
+  }, [ui]);
+
+  return [ui, setUi];
+}
+
+function UiVariantToggle() {
+  const [ui, setUi] = useUiVariant();
+  return (
+    <div className="ui-variant" role="group" aria-label="화면 디자인">
+      {UI_VARIANTS.map(([value, label]) => (
+        <button
+          key={value}
+          type="button"
+          className={ui === value ? "ui-variant-btn is-active" : "ui-variant-btn"}
+          // 선택 상태를 색으로만 알리지 않는다 — 스크린리더가 읽을 수 있어야 한다.
+          aria-pressed={ui === value}
+          onClick={() => setUi(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -2721,11 +2792,23 @@ function mergeArtifact(list, incoming) {
 }
 
 function ArtifactCards({ artifacts, token }) {
-  return (artifacts || []).map((a, i) => (
+  const list = artifacts || [];
+
+  // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
+  // 카드를 또 띄우면 사용자가 같은 HTML 을 두 번 본다. body_id 로 짝지어 접는다.
+  //
+  // ⚠️ 카드 두 장은 **다른 아티팩트 슬롯**에서 온다(미리보기는 execute_code 수거
+  //    시점, 메일은 qai_prepare_mail 시점). 그래서 슬롯 하나만 봐서는 못 지우고,
+  //    메시지 전체를 훑어 body_id 를 모아야 한다.
+  const claimed = new Set(
+    list.map((a) => a?.mail?.body_id).filter(Boolean)
+  );
+
+  return list.map((a, i) => (
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
-      <HtmlPreviewCard docs={a.html} />
+      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} />
       <MailCard mail={a.mail} token={token} />
     </Fragment>
   ));
@@ -2887,9 +2970,10 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
               />
             </form>
           ) : (
-            <strong>{thread.title}</strong>
+            <strong title={thread.title}>{thread.title}</strong>
           )}
-          <p>{thread.last_preview}</p>
+          {/* 한 줄로 잘리므로 잘린 뒷부분은 마우스를 올려서 본다. */}
+          <p title={thread.last_preview}>{thread.last_preview}</p>
           <time>{formatDate(thread.updated_at)}</time>
         </div>
       </button>
@@ -2901,7 +2985,7 @@ function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename,
           e.stopPropagation();
           setMenuOpen((v) => !v);
         }}
-        aria-label="Thread actions"
+        aria-label="대화 메뉴"
       >
         <span className="material-symbols-outlined">more_vert</span>
       </button>
@@ -3241,7 +3325,10 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  const MODELS = ["GaussO4.1", "GPT-OSS"];
+  // 이름은 백엔드와 **글자 그대로** 맞아야 한다 — sql_agent_graph.MODEL_ENV 의 키,
+  // .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
+  // 기본 모델로 답한다(에러가 안 난다).
+  const MODELS = ["GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {
@@ -3513,6 +3600,21 @@ if (activeThread) {
       composerRef.current?.focus();
     }
   }, [session.user, activeThreadId]);
+
+  // 맨 위로 가기. 스크롤 컨테이너는 .canvas 가 아니라 .workspace 다
+  // (overflow-y: auto 가 거기에 있다) — .canvas 를 잡으면 아무 일도 일어나지 않는다.
+  const workspaceRef = useRef(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return undefined;          // 로그인 전에는 .workspace 자체가 없다
+    // 조금만 내려도 뜨면 거슬린다. 한 화면 넘게 내려갔을 때만 보여준다.
+    const sync = () => setShowScrollTop(el.scrollTop > 400);
+    el.addEventListener("scroll", sync, { passive: true });
+    sync();   // 스레드를 바꾸면 scroll 이벤트 없이 위치가 바뀌어 있을 수 있다
+    return () => el.removeEventListener("scroll", sync);
+  }, [session.token, activeThreadId]);
 
   useEffect(() => {
     if (pendingUser) {
@@ -3952,20 +4054,22 @@ const deleteThread = async (threadId) => {
 
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
-      <button type="button" className="attach-button">
-        <span className="material-symbols-outlined">attach_file</span>
-      </button>
       <div className="composer-input-wrap">
-        <label htmlFor="composerInput">Input</label>
         <textarea
           id="composerInput"
+          // 눈에 보이는 label 을 지웠으니 이름을 여기서 준다 —
+          // 없으면 스크린리더가 이 입력창을 "편집" 이라고만 읽는다.
+          aria-label="분석 질문"
           ref={composerRef}
           rows="1"
           value={composerValue}
-          placeholder="Ask Q:AI anything 😊"
+          placeholder="무엇이든 물어보세요 😊"
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
+            // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
+            // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form.requestSubmit();
             }
@@ -3975,11 +4079,18 @@ const deleteThread = async (threadId) => {
 
 <div className="composer-actions">
         {isStreaming ? (
-          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="Stop">
+          <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
         ) : (
-          <button type="submit" className="send-action" aria-label="Search" disabled={isStopping}>
+          // 빈 입력이면 submitMessage 가 조용히 return 한다. 눌러도 되는 것처럼
+          // 보이는데 아무 일이 없으면 고장으로 읽힌다 — 못 누른다는 걸 보여준다.
+          <button
+            type="submit"
+            className="send-action"
+            aria-label="보내기"
+            disabled={isStopping || !composerValue.trim()}
+          >
             <span className="material-symbols-outlined">send</span>
           </button>
         )}
@@ -4025,11 +4136,11 @@ const deleteThread = async (threadId) => {
 
           <button className="primary-nav" onClick={createThread}>
             <span className="material-symbols-outlined">edit_square</span>
-            <span className="primary-nav-label">New Chat</span>
+            <span className="primary-nav-label">새 대화</span>
           </button>
 
           <div className="sidebar-section">
-            <div className="sidebar-label">Recent</div>
+            <div className="sidebar-label">최근 대화</div>
             <ThreadList
               threads={session.threads}
               activeThreadId={session.activeThread?.id}
@@ -4043,14 +4154,15 @@ const deleteThread = async (threadId) => {
           </div>
 
           <div className="sidebar-footer">
+            <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
-              <span>Documentation</span>
+              <span>사용 가이드</span>
             </button>
           </div>
         </aside>
 
-        <div className="workspace">
+        <div className="workspace" ref={workspaceRef}>
           <header className="topbar">
             <div className="topbar-left">
               <div className="model-selector" ref={modelMenuRef}>
@@ -4120,8 +4232,8 @@ const deleteThread = async (threadId) => {
               <div className="hero-state">
                 <div className="hero-upper">
                   <div className="hero-heading">
+                    <span className="hero-eyebrow">Transforming Quality with AI Agents</span>
                     <h1>Q:AI</h1>
-                    <p>Conversational data intelligence for the Quality team</p>
                   </div>
                 </div>
                 <div className="hero-lower">
@@ -4223,6 +4335,18 @@ const deleteThread = async (threadId) => {
               ) : null}
             </div>
           </main>
+
+          {showScrollTop ? (
+            <button
+              type="button"
+              className="scroll-top-btn"
+              onClick={() => workspaceRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+              aria-label="맨 위로"
+              title="맨 위로"
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">arrow_upward</span>
+            </button>
+          ) : null}
 
           {messages.length || pendingUser ? (
             <footer className="composer-wrap">{composerForm}</footer>

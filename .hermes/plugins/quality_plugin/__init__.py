@@ -19,41 +19,53 @@ from . import tools as T
 
 
 def register(ctx: Any) -> None:
-    # (선택 기능·제거 가능) 게이트웨이에 실시간 추론 스트리밍 몽키패치를 적용.
-    # 게이트웨이 프로세스에서만 먹고(그 외엔 안전 스킵), 실패해도 툴 등록엔 영향 없음.
-    # 빼려면 이 try 블록만 지우면 됨. 자세한 내용: reasoning_stream_patch.py
-    try:
-        from . import reasoning_stream_patch
-        reasoning_stream_patch.apply()
-    except Exception:
-        pass
+    # ── 게이트웨이 런타임 패치 ────────────────────────────────────────────
+    # ⚠️ 예전엔 넷 다 `except Exception: pass` 였다. Hermes 내부 심볼(예:
+    #    gateway.platforms.api_server._session_chat_user_message)을 갈아끼우는 것이라
+    #    업그레이드로 이름이 하나만 바뀌어도 **조용히** 안 붙는데, 안 붙은 증상이
+    #    "아무 일도 안 일어남" 이라 눈으로는 안 보였다. 특히 session_isolation 이
+    #    빠지면 동시 세션 교차오염(#46303)이 되살아나 **남의 대화 데이터가 섞인다.**
+    #
+    #    그래서 결과를 남긴다: 실패는 로그로 크게, 상태는 파일로(app_server 의
+    #    /api/diag/patches 가 읽는다 — 프로세스가 달라 메모리를 공유 못 한다).
+    #    실패해도 툴 등록은 계속한다 — 패치는 부가 기능이지 등록의 전제가 아니다.
+    _patch_results: dict[str, Any] = {}
+    for _name, _mod_name in (
+        # 순서 = 중요도. 앞의 둘은 빠지면 데이터가 섞이거나 정지가 안 먹는다.
+        ("session_isolation", "session_isolation_patch"),
+        ("session_interrupt", "session_interrupt_patch"),
+        ("model_route", "model_route_patch"),
+        ("reasoning_stream", "reasoning_stream_patch"),
+    ):
+        try:
+            _mod = __import__(f"{__name__}.{_mod_name}", fromlist=[_mod_name])
+            _mod.apply()
+            _patch_results[_name] = {"ok": True}
+        except Exception as _e:                                  # noqa: BLE001
+            _patch_results[_name] = {"ok": False,
+                                     "error": f"{type(_e).__name__}: {_e}"[:300]}
+            try:
+                from qai_utils.patch_status import CRITICAL as _CRIT
+            except Exception:                                    # noqa: BLE001
+                _CRIT = ("session_isolation", "session_interrupt")
+            _mark = "❌ 중요" if _name in _CRIT else "⚠️"
+            print(f"[quality_plugin] {_mark} 패치 실패: {_name} — "
+                  f"{type(_e).__name__}: {_e}", flush=True)
+            if _name in _CRIT:
+                print(f"[quality_plugin] ❌ {_name} 이(가) 안 걸렸습니다. Hermes 를 "
+                      f"올린 뒤라면 내부 심볼 이름이 바뀌었을 수 있습니다 — "
+                      f"패치를 고치기 전까지 그 보호는 없는 상태입니다.", flush=True)
 
-    # (선택 기능·제거 가능) 세션 경로 멀티모델(A2): 요청 body["model"] 을 model_routes 와
-    # 매칭해 세션 엔드포인트에서도 모델 전환이 되게 한다. 게이트웨이에서만 먹고 실패해도
-    # 툴 등록엔 영향 없음. 자세한 내용: model_route_patch.py
-    try:
-        from . import model_route_patch
-        model_route_patch.apply()
-    except Exception:
-        pass
+    _ok = [n for n, v in _patch_results.items() if v["ok"]]
+    _bad = [n for n, v in _patch_results.items() if not v["ok"]]
+    print(f"[quality_plugin] 게이트웨이 패치 {len(_ok)}/{len(_patch_results)} 적용"
+          + (f" — 실패: {', '.join(_bad)}" if _bad else ""), flush=True)
 
-    # (중요·멀티유저 격리) 동시 세션 교차오염(#46303) 차단: 세션ID 를 프로세스 전역
-    # os.environ 에 미러링하는 것을 막고 contextvar 만 쓰게 한다. 자세한 내용:
-    # session_isolation_patch.py  (효과는 scripts/poc_session_isolation.py 로 실증)
     try:
-        from . import session_isolation_patch
-        session_isolation_patch.apply()
-    except Exception:
-        pass
-
-    # (중요·정지 UX) 세션 경로에서 '정지=클라이언트 끊김' 시 게이트웨이 에이전트를 실제로
-    # 인터럽트해, 정지 후에도 LLM 재시도가 계속 도는 문제를 막는다. 게이트웨이에서만
-    # 먹고 실패해도 툴 등록엔 영향 없음. 자세한 내용: session_interrupt_patch.py
-    try:
-        from . import session_interrupt_patch
-        session_interrupt_patch.apply()
-    except Exception:
-        pass
+        from qai_utils.patch_status import record as _record_patches
+        _record_patches(_patch_results)
+    except Exception as _e:                                      # noqa: BLE001
+        print(f"[quality_plugin] 패치 상태 기록 생략: {_e!r}", flush=True)
 
     # (기능 안내) UI 사용가이드(frontend/src/docs)를 정본으로 qai-capabilities 스킬을
     # 생성한다. "뭘 할 수 있어?/무슨 데이터 있어?" 메타 질문에만 온디맨드로 로드되므로
@@ -109,13 +121,19 @@ def register(ctx: Any) -> None:
             is_async=True,
         )
 
-    # (sync) RAG — 실제 동작(mock)
-    ctx.register_tool(
-        name="search_quality_documents",
-        toolset="quality",
-        schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
-        handler=T.search_quality_documents_handler,
-    )
+    # RAG 는 MCP(/mcp-rag, qairag)로 이관됐다 — 여기서 등록하지 않는다.
+    #
+    # ⚠️ 둘 다 등록하면 LLM 이 호출할 때마다 아무거나 골라 **결과가 들쭉날쭉**해진다.
+    #    위 _keep_migrated 블록의 사고와 같은 종류다(한 답변 안에서 어떤 호출은 MCP,
+    #    어떤 호출은 플러그인이 걸렸다). 이관된 툴은 한쪽만 살린다.
+    #    되돌려야 하면 QAI_PLUGIN_KEEP_MIGRATED=1 로 아래를 살린다.
+    if _keep_migrated:
+        ctx.register_tool(
+            name="search_quality_documents",
+            toolset="quality",
+            schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
+            handler=T.search_quality_documents_handler,
+        )
 
     # (async) 아래는 기존 LangChain @tool 을 ainvoke 로 호출(동기/비동기 모두 안전).
     #          이 체크아웃에 함수가 없으면 "미연결" JSON 을 반환.
