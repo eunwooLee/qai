@@ -3598,6 +3598,21 @@ if (activeThread) {
     }
   }, [session.user, activeThreadId]);
 
+  // 맨 위로 가기. 스크롤 컨테이너는 .canvas 가 아니라 .workspace 다
+  // (overflow-y: auto 가 거기에 있다) — .canvas 를 잡으면 아무 일도 일어나지 않는다.
+  const workspaceRef = useRef(null);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+
+  useEffect(() => {
+    const el = workspaceRef.current;
+    if (!el) return undefined;          // 로그인 전에는 .workspace 자체가 없다
+    // 조금만 내려도 뜨면 거슬린다. 한 화면 넘게 내려갔을 때만 보여준다.
+    const sync = () => setShowScrollTop(el.scrollTop > 400);
+    el.addEventListener("scroll", sync, { passive: true });
+    sync();   // 스레드를 바꾸면 scroll 이벤트 없이 위치가 바뀌어 있을 수 있다
+    return () => el.removeEventListener("scroll", sync);
+  }, [session.token, activeThreadId]);
+
   useEffect(() => {
     if (pendingUser) {
       pendingUserRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -4144,7 +4159,7 @@ const deleteThread = async (threadId) => {
           </div>
         </aside>
 
-        <div className="workspace">
+        <div className="workspace" ref={workspaceRef}>
           <header className="topbar">
             <div className="topbar-left">
               <div className="model-selector" ref={modelMenuRef}>
@@ -4317,6 +4332,18 @@ const deleteThread = async (threadId) => {
               ) : null}
             </div>
           </main>
+
+          {showScrollTop ? (
+            <button
+              type="button"
+              className="scroll-top-btn"
+              onClick={() => workspaceRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+              aria-label="맨 위로"
+              title="맨 위로"
+            >
+              <span className="material-symbols-outlined" aria-hidden="true">arrow_upward</span>
+            </button>
+          ) : null}
 
           {messages.length || pendingUser ? (
             <footer className="composer-wrap">{composerForm}</footer>

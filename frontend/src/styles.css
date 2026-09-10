@@ -1852,6 +1852,38 @@ tbody tr:last-child td {
   bottom: 24px;
 }
 
+/* 맨 위로 가기. 입력창 바로 위 오른쪽 끝에 띄운다 — .composer-wrap 이 bottom:24px 에
+   약 72px 높이(패딩 14×2 + 버튼 44)로 있어서 그 위 12px 자리다.
+   왼쪽이 아니라 오른쪽에 두는 이유: 사이드바를 접으면 왼쪽 기준이 움직인다.
+   토큰(--surface/--outline)을 쓰므로 v2·다크에서도 따로 손댈 게 없다. */
+.scroll-top-btn {
+  position: fixed;
+  right: 40px;
+  bottom: 108px;
+  z-index: 20;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1px solid var(--outline);
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: 0 6px 18px rgba(10, 10, 10, 0.14);
+  transition: color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.scroll-top-btn:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.scroll-top-btn .material-symbols-outlined {
+  font-size: 20px;
+}
+
 .composer {
   max-width: 1120px;
   margin: 0 auto;
