@@ -55,25 +55,14 @@
   --danger: #dc2626;
   --ring: #1e40af;
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 24px;
-  --radius-pill: 999px;
-
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
   --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
   --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
   --shadow: var(--shadow-sm);
 
-  /* ⚠️ Fira Sans 에는 **한글이 없다.** 원안은 여기서 끝나 있었는데, 그러면 한글이
-     스택 끝까지 떨어져 OS 기본 글꼴로 잡힌다 — 영문은 Fira, 한글은 제각각이 되어
-     같은 문장 안에서 글꼴이 갈린다. 한글 낱자를 받아 줄 글꼴을 뒤에 붙인다.
-     (Noto Sans KR 은 index.html 에서 같이 불러온다. Malgun Gothic 은 사내 Windows
-      기본 글꼴이라 폰트 서버가 막혀도 한글은 이걸로 받는다.) */
-  --font-sans: "Fira Sans", "Inter", "Noto Sans KR", "Malgun Gothic",
-               -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "Fira Code", Consolas, Menlo, Monaco, "Courier New", monospace;
+  /* --font-sans / --font-mono / --radius-* 는 여기 없다. 두 디자인이 같은 값을
+     써야 하는데 양쪽에 적어 두면 한쪽만 고쳐서 갈라지므로 styles.css 의 :root
+     한 곳에만 둔다. 글꼴이나 모서리를 바꾸려면 거기서 바꾼다(양쪽에 같이 적용된다). */
 }
 
 [data-ui="v2"] #root {

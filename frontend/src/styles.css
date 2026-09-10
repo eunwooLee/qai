@@ -11,10 +11,29 @@
   --text-soft: #525252;
   --text-muted: #a3a3a3;
   --outline: #ededed;
+  --ring: #004cca;
   --success: #10b981;
   --warning: #f59e0b;
   --danger: #f43f5e;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
+
+  /* 글꼴과 모서리는 두 디자인이 **공유한다**. 여기 한 곳에만 두는 이유는,
+     양쪽에 값을 적어 두면 한쪽만 고쳐서 또 갈라지기 때문이다(실제로 그랬다).
+     styles-v2.css 는 색·그림자만 덧쓴다.
+
+     Fira Sans 에는 한글이 없다. 안 붙여 두면 스택 끝까지 떨어져 OS 기본 글꼴로
+     잡히고, 같은 문장 안에서 영문과 한글의 글꼴이 갈린다. 한글을 받아 줄 글꼴을
+     뒤에 붙인다(Noto Sans KR 은 index.html 에서 함께 불러오고, Malgun Gothic 은
+     사내 Windows 기본 글꼴이라 폰트 서버가 막혀도 한글은 이걸로 받는다). */
+  --font-sans: "Fira Sans", "Inter", "Noto Sans KR", "Malgun Gothic",
+               -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Fira Code", Consolas, Menlo, Monaco, "Courier New", monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-pill: 999px;
 }
 
 * {
@@ -28,10 +47,17 @@ body,
   min-height: 100%;
 }
 
+/* 스크롤은 .workspace 안에서만 일어난다(거기에 height:100vh + overflow-y:auto 가 있다).
+   #root 를 막지 않으면 바깥쪽에도 스크롤바가 하나 더 생겨 두 줄이 된다. */
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: "Inter", sans-serif;
+  font-family: var(--font-sans);
 }
 
 button,
@@ -42,6 +68,14 @@ textarea {
 
 button {
   cursor: pointer;
+}
+
+/* 키보드로 이동할 때 지금 어디에 있는지 보여준다. 마우스 클릭에는 뜨지 않는다
+   (:focus 가 아니라 :focus-visible 이다). */
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
 }
 
 .material-symbols-outlined {
@@ -73,7 +107,7 @@ button {
   display: grid;
   place-items: center;
   border: 1px solid var(--outline);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--text-soft);
   cursor: pointer;
@@ -207,7 +241,7 @@ button {
   height: 28px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   box-shadow: 0 4px 12px rgba(0, 76, 202, 0.18);
@@ -259,11 +293,11 @@ button {
   align-items: center;
   gap: 12px;
   border: 1px solid var(--outline);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
   transition: background 0.15s, border-color 0.15s;
 }
 
@@ -401,7 +435,7 @@ button {
 .thread-item {
   position: relative;
   width: 100%;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: rgba(10, 10, 10, 0.78);
   text-align: left;
   background: transparent;
@@ -422,7 +456,7 @@ button {
   padding: 14px;
   border: none;
   background: transparent;
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   color: inherit;
   text-align: left;
   cursor: pointer;
@@ -430,6 +464,7 @@ button {
 
 .thread-body {
   min-width: 0;
+  padding-right: 14px;
 }
 
 .thread-icon {
@@ -637,7 +672,7 @@ button {
   position: sticky;
   top: 0;
   z-index: 10;
-  padding: 10px 32px;
+  padding: 14px 32px;
   background: var(--surface);
   display: flex;
   justify-content: space-between;
@@ -733,7 +768,7 @@ button {
   padding: 6px;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   box-shadow: 0 12px 32px rgba(10, 10, 10, 0.12);
   z-index: 30;
 }
@@ -923,9 +958,9 @@ button {
 
 .hero-heading h1 {
   margin: 0;
-  font-size: 4rem;
-  font-weight: 900;
-  letter-spacing: 0.04em;
+  font-size: 4.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   line-height: 1;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   -webkit-background-clip: text;
@@ -942,7 +977,8 @@ button {
   gap: 8px;
   margin-bottom: 18px;
   padding: 6px 14px;
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-pill);
+  text-transform: none;
   background: var(--primary-soft);
   color: var(--primary);
   font-size: 11px;
@@ -951,8 +987,8 @@ button {
 }
 
 .hero-heading p {
-  margin: 14px 0 0;
-  font-size: 15px;
+  margin: 16px 0 0;
+  font-size: 16px;
   font-weight: 500;
   color: var(--text-soft);
 }
@@ -965,6 +1001,8 @@ button {
 
 .hero-composer-wrap .composer {
   margin: 0;
+  padding: 18px 20px;
+  border-radius: var(--radius-xl);
   max-width: none;
   background: var(--surface);
   border: 1px solid var(--primary);
@@ -990,10 +1028,10 @@ button {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding: 16px 18px 14px;
+  padding: 16px 18px 16px;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   text-align: left;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -1034,7 +1072,12 @@ button {
   position: absolute;
   right: 14px;
   bottom: 12px;
-  font-size: 18px;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
   color: var(--primary);
   opacity: 0;
   transition: opacity 0.18s ease;
@@ -1125,9 +1168,9 @@ button {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  padding: 16px;
+  padding: 18px;
   background: #eff4ff;
-  border-radius: 18px;
+  border-radius: var(--radius-lg);
 }
 
 .assistant-status {
@@ -1142,7 +1185,7 @@ button {
   height: 40px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   color: var(--primary);
   background: #eff4ff;
   border: 1px solid rgba(0, 76, 202, 0.1);
@@ -1172,7 +1215,7 @@ button {
   display: inline-flex;
   align-items: center;
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -1247,7 +1290,7 @@ button {
   position: relative;
   background: var(--surface);
   border: 1px solid var(--outline);
-  border-radius: 16px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -1590,8 +1633,8 @@ tbody tr:last-child td {
 .html-preview-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
 }
 
 .html-preview-title {
@@ -1607,7 +1650,10 @@ tbody tr:last-child td {
 .html-preview-size {
   margin-left: auto;
   flex: none;
-  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
@@ -1626,7 +1672,7 @@ tbody tr:last-child td {
   width: 100%;
   height: 260px;
   border: 1px solid var(--outline);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: #ffffff;
 }
 
@@ -1734,7 +1780,7 @@ tbody tr:last-child td {
 
 .md-code-lang {
   font-size: 12px;
-  font-family: Consolas, Menlo, Monaco, 'Courier New', monospace;
+  font-family: var(--font-mono);
   color: #9ca3af;
 }
 
@@ -1891,7 +1937,7 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   gap: 14px;
-  border-radius: 26px;
+  border-radius: var(--radius-xl);
   /* 입력창 테두리는 평소에도 파란색이다(v2 와 동일) — 디자인을 바꿔도 입력창이
      같은 자리, 같은 색이어야 토글이 어색하지 않다. */
   border: 1px solid var(--primary);
@@ -1909,10 +1955,15 @@ tbody tr:last-child td {
 
 .composer-input-wrap {
   flex: 1;
+  display: flex;
+  align-items: center;
 }
 
 .composer-input-wrap textarea {
   width: 100%;
+  padding: 0 0 0 6px;
+  margin: 0;
+  display: block;
   resize: none;
   border: none;
   background: transparent;
@@ -1940,12 +1991,21 @@ tbody tr:last-child td {
   height: 44px;
   padding: 0;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   color: #fff;
   box-shadow: 0 8px 18px rgba(0, 76, 202, 0.22);
   display: grid;
   place-items: center;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.send-action:hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.send-action:active:not(:disabled) {
+  transform: translateY(0);
 }
 
 /* 빈 입력이면 못 누른다. 색만 흐리게 하지 않고 그림자도 죽인다 —
@@ -2114,7 +2174,7 @@ tbody tr:last-child td {
   max-height: calc(100vh - 48px);
   overflow: auto;
   padding: 56px 24px 24px;
-  border-radius: 24px;
+  border-radius: var(--radius-xl);
   background: #fff;
 }
 
@@ -2125,8 +2185,13 @@ tbody tr:last-child td {
   width: 40px;
   height: 40px;
   border: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: rgba(245, 245, 245, 0.95);
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.modal-close:hover {
+  transform: scale(1.05);
 }
 
 .modal-table-wrap h3,
@@ -4124,8 +4189,19 @@ tbody tr:last-child td {
 .mail-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+/* 아이콘은 네모 칩이다. 크기·모양만 여기 두고 색은 디자인별로 덧쓴다. */
+.mail-head > .material-symbols-outlined {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  font-size: 16px;
 }
 
 .mail-title {
