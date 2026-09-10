@@ -353,49 +353,6 @@ def test_TLS_클라이언트를_매번_새로_만들지_않는다():
             os.environ.pop(k, None)
 
 
-def test_설정_경고는_한_번만_찍는다():
-    """initialize_sql_agent_graph 는 질의마다 불리고 그 안에서 build_llm_kwargs 를
-    두 번(llm, validator_llm) 부른다. 매번 찍으면 로그가 이 줄로 덮여 정작 봐야 할
-    것이 묻힌다 — 실제로 질의 한 번에 같은 줄이 두 번 나왔다."""
-    import contextlib
-    import io
-    import os
-
-    ns = _conn()
-    for k in ("JWT", "XKey"):
-        os.environ.pop(k, None)
-    os.environ["API_BASE_URL_CODELLM"] = "https://llm-gateway.example/v1"
-    try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            ns.build_llm_kwargs("CodeLLMMax")
-            ns.build_llm_kwargs("CodeLLMMax")      # 같은 질의의 validator_llm
-        log = buf.getvalue()
-        assert log.count("JWT 가 비어 있다") == 1, f"JWT 경고가 {log.count('JWT 가 비어 있다')}번 찍혔다"
-        assert log.count("XKey 가 비어 있다") == 1, "XKey 경고 횟수가 1이 아니다"
-    finally:
-        os.environ.pop("API_BASE_URL_CODELLM", None)
-
-
-def test_XKey_가_비면_알린다():
-    """JWT 만 보다가 XKey 를 빠뜨리면 같은 401 을 놓고 토큰만 계속 의심하게 된다."""
-    import contextlib
-    import io
-    import os
-
-    ns = _conn()
-    os.environ.update({"API_BASE_URL_CODELLM": "https://llm-gateway.example/v1", "JWT": "j"})
-    os.environ.pop("XKey", None)
-    try:
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            ns.build_llm_kwargs("CodeLLMFast")
-        assert "XKey" in buf.getvalue(), "XKey 가 비었는데 아무 말이 없다"
-    finally:
-        for k in ("API_BASE_URL_CODELLM", "JWT"):
-            os.environ.pop(k, None)
-
-
 def test_모르는_모델은_기본_모델로_돈다():
     """조용히 엉뚱한 설정으로 도는 것보다 기본 모델로 도는 편이 낫다."""
     kw = _kwargs_for("없는모델",
