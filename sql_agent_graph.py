@@ -3573,6 +3573,12 @@ def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     os.environ['OPENAI_API_KEY'] = 'api_key'
     load_dotenv(override=True)
 
+    # 구조화 출력을 못 하는 모델(CodeLLMFast)이면 여기서 기본 모델로 바꾼다.
+    # 그대로 두면 노드마다 400 을 받아 결과가 통째로 비고, 사용자에겐 "데이터가
+    # 없다" 처럼 보인다. 사유는 qai_utils/llm_conn.py 의 sql_model 주석.
+    from qai_utils.llm_conn import sql_model
+    model = sql_model(model)
+
     # Load table documentation
     selector_repo = TableDocRepository(doc_dir=".tableinfo_reduced")
     selector_repo.load()

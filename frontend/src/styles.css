@@ -1260,10 +1260,11 @@ button {
   animation: spin-slow 2.4s linear infinite;
   /* 도는 동안의 아이콘. 채우되(FILL 1) 선은 가장 얇게(wght 300).
      terminal·database 처럼 툴마다 바뀌는 글리프가 기본 500 에서는 두꺼워 보였다.
-     wght 300 은 index.html 이 받아 두는 값이다(300·400·500·700) — 목록에 없는
-     값을 쓰면 브라우저가 가장 가까운 굵기로 대체해 의도와 달라진다.
+     ⚠️ 250 을 쓰려면 index.html 의 Material Symbols 를 `wght@100..700` 로 받아야
+        한다. 예전처럼 `wght@300;400;500;700` 로 값을 나열하면 축이 300 부터라
+        250 이 조용히 300 으로 잘린다 — 안 바뀐 것처럼 보인다.
      답변이 끝난 뒤의 배지(.assistant-badge)는 500 그대로 둔다. */
-  font-variation-settings: "FILL" 1, "wght" 300, "GRAD" 0, "opsz" 24;
+  font-variation-settings: "FILL" 1, "wght" 250, "GRAD" 0, "opsz" 24;
 }
 
 @keyframes pulse-bg {

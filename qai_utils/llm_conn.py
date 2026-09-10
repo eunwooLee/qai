@@ -55,6 +55,11 @@ MODEL_ENV: dict[str, dict] = {
         "auth": "codellm",
         "base_url_env": "API_BASE_URL_CODELLM",
         "model": "CodeLLMFast",
+        # SQL 파이프라인에서 제외한다. 뒤에 붙은 모델(ornith-1.5-35b)이 제약 디코딩
+        # 문법 Tier 1 만 지원해서, 노드마다 Pydantic 스키마로 답을 받는 이 파이프라인을
+        # 못 돈다(열린 dict 를 400 으로 거절 — structured_output_method 주석 참고).
+        # Max·Pro 는 같은 질의가 멀쩡히 돈다. 빠른 대신 간단한 답변용으로 쓴다.
+        "structured_output": False,
     },
 }
 
@@ -100,6 +105,26 @@ def _insecure_http_clients():
         _INSECURE_HTTP["sync"] = httpx.Client(verify=False)
         _INSECURE_HTTP["async"] = httpx.AsyncClient(verify=False)
     return _INSECURE_HTTP["sync"], _INSECURE_HTTP["async"]
+
+
+def sql_model(model_name: str) -> str:
+    """SQL 파이프라인에 **실제로** 쓸 모델 이름.
+
+    구조화 출력을 못 하는 모델을 고르면 기본 모델로 바꿔 돌린다. 그 모델은 SQL 의
+    모든 노드에서 400 을 받아 결과가 통째로 비는데, 사용자에게는 "데이터가 없다"
+    처럼 보인다 — 답을 못 주느니 다른 모델로 답하는 편이 낫다.
+
+    ⚠️ 웹 대화 자체는 사용자가 고른 모델 그대로 간다. 여기서 바뀌는 것은 SQL 툴
+       안에서 도는 LLM 뿐이다(모델 선택이 툴까지 전달되는 경로는 model_handoff).
+    """
+    name = resolve(model_name)
+    if MODEL_ENV[name].get("structured_output", True):
+        return name
+    _warn_once(f"nosql:{name}",
+               f"[llm] {name} 은 SQL 파이프라인을 못 돈다(구조화 출력 미지원) — "
+               f"이 툴 안에서는 {DEFAULT_MODEL_NAME} 으로 돌린다. "
+               f"대화 자체는 고른 모델 그대로다")
+    return DEFAULT_MODEL_NAME
 
 
 def structured_output_method(base_url: str | None) -> str | None:
