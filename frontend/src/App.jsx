@@ -276,7 +276,8 @@ function PendingMessage({ stage }) {
       </div>
       <div>
         <span className="assistant-label">
-          <SplitLabel value="Q:AI · Engine" />
+          {/* 옆 상태들(응답·중지됨·오류)과 같은 자리에 뜨는 라벨이라 표기를 맞춘다. */}
+          <SplitLabel value="Q:AI · 헤르메스" />
         </span>
         <div className="assistant-detail">
           <span className="loading-dots">
