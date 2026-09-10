@@ -309,12 +309,16 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(1px);
   background: linear-gradient(to bottom,
               color-mix(in srgb, var(--bg) 90%, transparent),
               transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0 80%, transparent 100%);
-          mask-image: linear-gradient(to bottom, #000 0 80%, transparent 100%);
+  /* 지금은 0~100% 가 전부 불투명이라 이 mask 는 아무 것도 자르지 않는다(무해).
+     가림 정도는 위 background 의 90% 와 blur 로 맞췄고, 아래 경계가 안 생기는 것도
+     그 그라데이션이 transparent 로 끝나기 때문이다. 페이드를 더 주고 싶어질 때
+     100% 를 80% 처럼 낮추면 되는 손잡이로 남겨 둔다. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 0 100%, transparent 100%);
+          mask-image: linear-gradient(to bottom, #000 0 100%, transparent 100%);
 }
 
 [data-ui="v2"] .current-user {
