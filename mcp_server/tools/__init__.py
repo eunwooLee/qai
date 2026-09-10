@@ -153,6 +153,78 @@ def _bug_result(tool_name: str, exc: BaseException) -> str:
     }, ensure_ascii=False)
 
 
+def _declared_return(fn) -> str:
+    """선언된 반환형 이름. "str" | "dict" | "" (모르면 빈 문자열).
+
+    ⚠️ 애노테이션을 **문자열과 타입 객체 둘 다** 받아야 한다. 이 저장소의 툴 모듈은
+       전부 `from __future__ import annotations` 를 쓰므로 런타임에는 애노테이션이
+       타입이 아니라 문자열 'str' 로 남는다. 타입 객체하고만 비교하면 아래 보정이
+       **통째로 죽은 코드**가 된다 — 아무 일도 안 하면서 있는 것처럼 보인다.
+    """
+    want = getattr(fn, "__annotations__", {}).get("return")
+    name = want.strip() if isinstance(want, str) else getattr(want, "__name__", "")
+    # "dict[str, Any]" / "Dict[str, Any]" 도 dict 로 본다.
+    base = name.split("[", 1)[0].strip().lower()
+    return base if base in ("str", "dict") else ""
+
+
+def _coerce_result(fn, tool_name: str, result, *, warn: bool = True):
+    """반환값을 **선언된 반환형**에 맞춘다. 안 맞으면 서버 전체가 차단된다.
+
+    왜 필요한가 (실측 사고)
+    ───────────────────────────────────────────────────────────────────────────
+    아래 가드는 툴 **안에서 던진** 예외만 잡는다. 그런데 툴이 정상 반환한 뒤
+    fastmcp 가 반환값을 애노테이션에서 만든 출력 스키마로 검증하는데, 여기서
+    어긋나면 **가드 바깥에서** 실패한다. 그 실패는 Hermes 에게 MCP 서버 실패로
+    세어지고 3번이면 서킷브레이커가 열려 그 서버의 **모든 툴**이 막힌다.
+
+    한 줄 실수로 이렇게 된다 — 조기반환 하나만 형을 다르게 쓰는 것:
+
+        async def get_spc_grade_item(...) -> dict:
+            if 잘못된_인자:
+                return json.dumps({"error": ...})   # ← str. 나머지는 dict
+            ...
+
+    본문은 늘 잘 돌다가 **인자가 틀렸을 때만** 터지니 더 늦게 발견된다.
+
+    무엇을 맞추나
+    ───────────────────────────────────────────────────────────────────────────
+    이 저장소의 툴은 전부 `-> str` + json.dumps 규약이다. 하지만 다른 곳에서
+    옮겨온 툴이 `-> dict` 인 경우가 있어 양쪽을 다 받는다. 선언과 반환이 어긋나면
+    맞춰 주되, **조용히 넘기지 않는다** — 고쳐야 할 실수지 정상 상태가 아니다.
+
+    ⚠️ 짐작해서 바꾸지 않는다. str↔dict 처럼 뜻이 분명한 경우만 손대고 나머지는
+       그대로 둔다. 여기서 과하게 고치면 진짜 문제를 가려 버린다.
+    """
+    want = _declared_return(fn)
+
+    if want == "str" and not isinstance(result, str):
+        if isinstance(result, (dict, list)):
+            if warn:
+                _warn_mismatch(tool_name, "str", type(result).__name__)
+            return json.dumps(result, ensure_ascii=False)
+    elif want == "dict" and isinstance(result, str):
+        try:
+            parsed = json.loads(result)
+        except Exception:                                         # noqa: BLE001
+            return result                     # JSON 이 아니면 우리가 판단할 근거가 없다
+        if isinstance(parsed, dict):
+            if warn:
+                _warn_mismatch(tool_name, "dict", "str")
+            return parsed
+
+    return result
+
+
+def _warn_mismatch(tool_name: str, want: str, got: str) -> None:
+    try:
+        print(f"[MCP] ⚠️ 반환형 불일치: {tool_name} 는 {want} 를 선언했는데 {got} 를 돌려줬다. "
+              f"여기서 맞춰 보내지만 **툴 코드를 고칠 것** — 선언과 반환을 같은 형으로 "
+              f"통일하세요(이 저장소 규약은 `-> str` + json.dumps).", flush=True)
+    except Exception:                                             # noqa: BLE001
+        pass                                  # 로그가 본 기능을 깨뜨리면 안 된다
+
+
 def _guard(fn, tool_name: str | None = None):
     """툴 하나에 예외 장벽을 두른다. 동기·비동기 둘 다 받는다.
 
@@ -168,17 +240,21 @@ def _guard(fn, tool_name: str | None = None):
         @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
             try:
-                return await fn(*args, **kwargs)
+                # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
+                # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
+                return _coerce_result(fn, name, await fn(*args, **kwargs))
             except Exception as e:
-                return _bug_result(name, e)
+                # ⚠️ 오류 결과도 선언된 형에 맞춰 내보낸다. str 로만 돌려주면
+                #    `-> dict` 툴에서 가드 자신이 같은 반환형 불일치를 일으킨다.
+                return _coerce_result(fn, name, _bug_result(name, e), warn=False)
         return async_wrapper
 
     @functools.wraps(fn)
     def sync_wrapper(*args, **kwargs):
         try:
-            return fn(*args, **kwargs)
+            return _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:
-            return _bug_result(name, e)
+            return _coerce_result(fn, name, _bug_result(name, e), warn=False)
     return sync_wrapper
 
 

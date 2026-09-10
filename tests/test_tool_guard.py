@@ -203,6 +203,92 @@ def test_cancellation_is_not_swallowed():
     raise AssertionError("CancelledError 를 삼켰다 — 정지가 동작하지 않는다")
 
 
+# ── 반환형이 선언과 다르면 맞춘다 ────────────────────────────────────────────
+#
+# 가드는 툴 **안에서 던진** 예외만 잡는다. 정상 반환한 뒤 fastmcp 가 출력 스키마로
+# 검증하다 실패하면 그건 가드 바깥이라, Hermes 가 MCP 서버 실패로 세고 3번이면
+# 서킷브레이커가 열려 그 서버의 **모든 툴**이 막힌다. 실측 사고: get_spc_grade_item
+# 의 조기반환 하나만 json.dumps(...) 였다(나머지는 dict).
+
+def _fut(src: str):
+    """`from __future__ import annotations` 가 켜진 모듈에서 함수를 만든다.
+
+    이 저장소의 툴 모듈은 전부 그 import 를 쓴다 → 애노테이션이 런타임에 **문자열**
+    이다. 평범하게 정의한 함수로만 시험하면 타입 객체가 들어와, 문자열만 오는 실제
+    상황을 통째로 못 보고 지나친다.
+    """
+    ns: dict = {}
+    exec(compile("from __future__ import annotations\n" + src, "<fut>", "exec"), ns)
+    return ns
+
+
+def test_str_선언인데_dict_를_돌려주면_문자열로_맞춘다():
+    ns = _fut("import json\nasync def t(x: int) -> str:\n    return {'error': '인자 오류'}\n")
+    out = _call(T._guard(ns["t"], "t"), 1)
+    assert isinstance(out, str), f"str 로 안 맞췄다: {type(out).__name__}"
+    assert json.loads(out) == {"error": "인자 오류"}
+
+
+def test_dict_선언인데_JSON_문자열을_돌려주면_dict_로_맞춘다():
+    """이번 사고의 모양 그대로 — 조기반환만 json.dumps 인 경우."""
+    ns = _fut("import json\n"
+              "async def t(x: int) -> dict:\n"
+              "    return json.dumps({'error': 'LINE_ID 오류'}, ensure_ascii=False)\n")
+    out = _call(T._guard(ns["t"], "t"), 1)
+    assert isinstance(out, dict), f"dict 로 안 맞췄다: {type(out).__name__}"
+    assert out["error"] == "LINE_ID 오류"
+
+
+def test_애노테이션이_문자열이어도_알아본다():
+    """`from __future__ import annotations` 때문에 애노테이션이 'str' 문자열로 온다.
+    타입 객체하고만 비교하면 이 보정이 통째로 죽은 코드가 된다."""
+    ns = _fut("async def t() -> str:\n    return {'a': 1}\n")
+    assert T._declared_return(ns["t"]) == "str", "문자열 애노테이션을 못 읽는다"
+    assert isinstance(_call(T._guard(ns["t"], "t")), str)
+
+
+def test_dict_하위표기도_dict_로_본다():
+    ns = _fut("from typing import Any\nasync def t() -> dict[str, Any]:\n    return '{\"a\": 1}'\n")
+    assert T._declared_return(ns["t"]) == "dict"
+    assert _call(T._guard(ns["t"], "t")) == {"a": 1}
+
+
+def test_불일치는_조용히_넘어가지_않는다():
+    """맞춰 주기만 하고 조용하면 툴 코드가 영영 안 고쳐진다."""
+    import contextlib
+    import io
+
+    ns = _fut("async def t() -> str:\n    return {'a': 1}\n")
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        _call(T._guard(ns["t"], "spc_tool"))
+    log = buf.getvalue()
+    assert "spc_tool" in log and "반환형" in log, f"불일치를 안 알린다: {log!r}"
+
+
+def test_오류_결과도_선언된_형으로_나간다():
+    """가드 자신이 같은 사고를 내면 안 된다 — `-> dict` 툴에 str 을 돌려주면
+    예외를 값으로 바꾼 그 자리에서 다시 반환형 불일치가 난다."""
+    ns = _fut("async def t() -> dict:\n    raise TypeError('boom')\n")
+    out = _call(T._guard(ns["t"], "t"))
+    assert isinstance(out, dict), f"오류 결과가 str 로 나갔다: {type(out).__name__}"
+    assert out.get("bug") is True
+
+
+def test_모르는_반환형은_건드리지_않는다():
+    """짐작해서 바꾸면 진짜 문제를 가린다."""
+    ns = _fut("async def t():\n    return [1, 2, 3]\n")
+    assert _call(T._guard(ns["t"], "t")) == [1, 2, 3]
+
+
+def test_직렬화가_터져도_가드_안에서_잡힌다():
+    """보정을 try 밖에서 하면 이 예외가 가드를 우회해 서킷브레이커를 연다."""
+    ns = _fut("async def t() -> str:\n    return {'x': object()}\n")
+    out = _call(T._guard(ns["t"], "t"))
+    assert isinstance(out, str)
+    assert json.loads(out).get("bug") is True, "직렬화 실패가 가드를 빠져나갔다"
+
+
 # ── 자동 적용: 툴 작성자가 기억할 필요가 없어야 한다 ─────────────────────────
 
 def test_positional_registration_is_guarded():
