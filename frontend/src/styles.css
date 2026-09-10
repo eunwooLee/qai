@@ -1258,6 +1258,12 @@ button {
 
 .assistant-badge.pending .material-symbols-outlined {
   animation: spin-slow 2.4s linear infinite;
+  /* 진행 중 아이콘만 **속을 비운다**(FILL 0).
+     기본 아이콘(hourglass_empty)은 원래 선 모양이라 FILL 1 이어도 얇게 보이는데,
+     툴별 아이콘(terminal·database·build …)은 FILL 1 이면 통짜 덩어리가 되어
+     혼자 두꺼워 보인다. 굵기(wght)가 아니라 채움이 원인이다.
+     답변이 끝난 뒤의 배지는 그대로 채운 채로 둔다 — 도는 동안만 가볍게. */
+  font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24;
 }
 
 @keyframes pulse-bg {
