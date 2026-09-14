@@ -38,6 +38,7 @@ env 의 고정 계정으로 떨어지면 누가 보내든 **같은 이름으로*
 import os
 import json
 import mimetypes
+import re
 import requests
 import time
 import ssl
@@ -301,6 +302,51 @@ def _post_files(url: str, headers: dict, files: list, timeout: int) -> dict:
     return _parse_response(r)
 
 
+_LOOKS_HTML = re.compile(r"<\s*(?:!doctype\s+html|html\b|body\b)", re.I)
+
+
+def _body_text(r: requests.Response) -> str:
+    """응답 본문을 문자로. 헤더에 charset 이 없으면 requests 가 ISO-8859-1 로 찍어서
+    한글이 'ì´ íì´ì§' 처럼 깨진다 — 그 경우 UTF-8 로 다시 읽는다."""
+    try:
+        if not r.encoding or r.encoding.lower() in ("iso-8859-1", "latin-1"):
+            return r.content.decode("utf-8", "replace")
+        return r.text
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
+def _brief_error(r: requests.Response) -> str:
+    """오류 본문을 **사람이 읽을 한 줄**로 줄인다.
+
+    왜 필요한가 (실측)
+    ───────────────────────────────────────────────────────────────────────────
+    사내 게이트웨이가 502 를 낼 때 JSON 이 아니라 브라우저용 오류 **HTML 페이지**를
+    돌려준다. 예전에는 그 본문을 그대로 error_message 에 실어서, 화면에
+
+        메일 발송 실패: <!DOCTYPE HTML> <html> <head> <style> body { … 4KB …
+
+    가 통째로 찍혔다. 무슨 일이 났는지 읽을 수가 없다. 상태코드와 게이트웨이가 적어
+    준 사유 한 줄만 남긴다(전문은 서버 로그로 간다).
+    """
+    text = (_body_text(r) or "").strip()
+    if not text:
+        return f"HTTP {r.status_code}"
+
+    if _LOOKS_HTML.search(text[:500]):
+        bits = []
+        m = re.search(r"Failure Description:\s*([^<\n]{1,200})", text)
+        if m:
+            bits.append(m.group(1).strip())
+        t = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+        if t and t.group(1).strip():
+            bits.append(t.group(1).strip()[:80])
+        return f"HTTP {r.status_code} — " + (" / ".join(bits) if bits
+                                             else "게이트웨이가 오류 페이지를 돌려줬습니다")
+
+    return f"HTTP {r.status_code} — " + " ".join(text.split())[:300]
+
+
 def _parse_response(r: requests.Response) -> dict:
     """API 응답 파싱."""
     if r.status_code == 200:
@@ -312,7 +358,20 @@ def _parse_response(r: requests.Response) -> dict:
                 "raw": data,
             }
         except (ValueError, KeyError):
-            return {"result": "success", "raw": r.text}
+            # ⚠️ 200 이라고 무조건 성공으로 보면 안 된다. 프록시가 200 에 오류 **HTML**
+            #    페이지를 실어 보내는 경우가 있는데, 그때 "보냈다"고 답하면 사용자는
+            #    안 나간 메일을 나갔다고 믿는다. 메일에서 이보다 나쁜 실패는 없다.
+            #    HTML 이 아닌 빈/짧은 본문은 예전대로 성공으로 둔다(Knox 가 실제로
+            #    그렇게 답하는 경우가 있어 여기를 조이면 정상 발송이 막힌다).
+            body = _body_text(r)
+            if _LOOKS_HTML.search(body[:500]):
+                return {
+                    "result": "error",
+                    "status_code": r.status_code,
+                    "error_message": _brief_error(r),
+                    "raw": body[:2000],
+                }
+            return {"result": "success", "raw": body}
     else:
         error_info = {"result": "error", "status_code": r.status_code}
         try:
@@ -321,7 +380,9 @@ def _parse_response(r: requests.Response) -> dict:
             error_info["error_message"] = err_json.get("errorMessage", "")
             error_info["raw"] = err_json
         except (ValueError, KeyError):
-            error_info["error_message"] = r.text
+            # 전문은 로그로 보내고, 화면에는 한 줄만 준다.
+            error_info["error_message"] = _brief_error(r)
+            error_info["raw"] = _body_text(r)[:2000]
         return error_info
 
 
