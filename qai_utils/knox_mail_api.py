@@ -104,7 +104,13 @@ def _should_bypass_proxy(url: str) -> bool:
             continue
         if pattern == "*":              # 전부 우회
             return True
-        p = pattern.lstrip(".")         # ".samsung.net" 과 "samsung.net" 을 같게 본다
+        # 같은 뜻으로 쓰이는 세 표기를 모두 받는다:
+        #   samsung.net / .samsung.net / *.samsung.net
+        # 도구마다 관례가 달라서, 한 형태만 받으면 값을 제대로 넣고도 안 먹는다.
+        p = pattern[2:] if pattern.startswith("*.") else pattern.lstrip(".")
+        if not p:
+            continue
+        # 호스트 경계로만 비교한다 — "amsung.net" 같은 부분일치로 새면 안 된다.
         if host == p or host.endswith("." + p):
             return True
     return False
