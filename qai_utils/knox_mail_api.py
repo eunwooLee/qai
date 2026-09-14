@@ -110,27 +110,45 @@ def _should_bypass_proxy(url: str) -> bool:
     return False
 
 
-def _proxies_for(url: str) -> dict:
-    """이 URL 에 쓸 프록시 설정. NO_PROXY 에 걸리면 빈 dict(=직접 연결).
+def _post(url: str, **kwargs) -> requests.Response:
+    """POST. 프록시를 탈지 여기서 정하고, 우회할 때는 **환경변수까지 확실히** 끈다.
 
-    ⚠️ 결정 근거를 **매번 로그로 남긴다.** 502 가 계속 날 때 물어야 할 것은
-       "코드를 고쳤나" 가 아니라 "이 프로세스가 NO_PROXY 를 실제로 보고 있나" 인데,
-       .env 는 프로세스 시작 때 한 번만 읽히므로 파일만 고치고 재기동을 안 하면
-       코드가 맞아도 그대로 프록시로 나간다. 그게 로그에 안 보이면 계속 헤맨다.
+    ⚠️ proxies={} 를 넘기는 것만으로는 프록시가 안 꺼진다. requests 는 trust_env 가
+       켜져 있으면(기본값) 넘겨받은 proxies 에 **환경변수 프록시를 덧채운다**:
+
+           Session.merge_environment_settings()
+             → get_environ_proxies(url, no_proxy=proxies.get("no_proxy"))
+             → for k, v in env_proxies.items(): proxies.setdefault(k, v)
+
+       실측으로 확인했다 — HTTPS_PROXY 만 있고 NO_PROXY 가 os.environ 에 없으면
+       proxies={} 로 불러도 결국 그 프록시로 나간다. 즉 .env 에 NO_PROXY 를 적어도
+       그 값이 프로세스 환경까지 올라오지 않았으면 우리 판단이 통째로 무시된다.
+       trust_env=False 면 환경변수를 아예 안 본다 — 우리가 정한 대로만 나간다.
+       (부작용: REQUESTS_CA_BUNDLE 도 무시된다. verify 는 어차피 인자로 명시한다.)
+
+    ⚠️ 결정 근거를 **매번 로그로 남긴다.** 502 가 계속 날 때 물어야 할 것은 "코드를
+       고쳤나" 가 아니라 "이 프로세스가 NO_PROXY 를 실제로 보고 있나" 인데, .env 는
+       시작할 때 한 번만 읽히므로 파일만 고치고 재기동을 안 하면 코드가 맞아도 그대로
+       프록시로 나간다. 로그가 없으면 그 사실이 안 보인다.
     """
     bypass = _should_bypass_proxy(url)
     no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
-    host = ""
     try:
         host = _urlparse.urlparse(url).hostname or ""
     except Exception:                                             # noqa: BLE001
-        pass
+        host = ""
     shown = no_proxy if len(no_proxy) <= 120 else no_proxy[:117] + "..."
     print(f"[Knox Mail] 경로: host={host} "
-          f"{'직접 연결' if bypass else '프록시 경유'} "
+          f"{'직접 연결(trust_env=off)' if bypass else '프록시 경유'} "
           f"NO_PROXY={shown or '(비어 있음)'} "
           f"PROXY={_PROXIES or '(없음)'}", flush=True)
-    return {} if bypass else _PROXIES
+
+    if bypass:
+        with requests.Session() as s:
+            s.trust_env = False
+            return s.post(url, proxies={}, verify=SSL_VERIFY, **kwargs)
+    return requests.post(url, proxies=_PROXIES, verify=SSL_VERIFY, **kwargs)
+
 
 # API 경로
 MAIL_SEND_PATH = "/mail/api/v2.0/mails/send"
@@ -297,13 +315,11 @@ def _post_json(url: str, body: dict, timeout: int) -> dict:
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            r = requests.post(
+            r = _post(
                 url,
                 headers=headers,
                 data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
-                verify=SSL_VERIFY,
-                proxies=_proxies_for(url),
             )
             break
         except requests.exceptions.SSLError as e:
@@ -335,13 +351,11 @@ def _post_files(url: str, headers: dict, files: list, timeout: int) -> dict:
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            r = requests.post(
+            r = _post(
                 url,
                 headers=headers,
                 files=files,
                 timeout=timeout,
-                verify=SSL_VERIFY,
-                proxies=_proxies_for(url),
             )
             break
         except requests.exceptions.SSLError as e:
