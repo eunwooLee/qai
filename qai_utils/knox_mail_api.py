@@ -107,8 +107,26 @@ def _should_bypass_proxy(url: str) -> bool:
 
 
 def _proxies_for(url: str) -> dict:
-    """이 URL 에 쓸 프록시 설정. NO_PROXY 에 걸리면 빈 dict(=직접 연결)."""
-    return {} if _should_bypass_proxy(url) else _PROXIES
+    """이 URL 에 쓸 프록시 설정. NO_PROXY 에 걸리면 빈 dict(=직접 연결).
+
+    ⚠️ 결정 근거를 **매번 로그로 남긴다.** 502 가 계속 날 때 물어야 할 것은
+       "코드를 고쳤나" 가 아니라 "이 프로세스가 NO_PROXY 를 실제로 보고 있나" 인데,
+       .env 는 프로세스 시작 때 한 번만 읽히므로 파일만 고치고 재기동을 안 하면
+       코드가 맞아도 그대로 프록시로 나간다. 그게 로그에 안 보이면 계속 헤맨다.
+    """
+    bypass = _should_bypass_proxy(url)
+    no_proxy = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    host = ""
+    try:
+        host = _urlparse.urlparse(url).hostname or ""
+    except Exception:                                             # noqa: BLE001
+        pass
+    shown = no_proxy if len(no_proxy) <= 120 else no_proxy[:117] + "..."
+    print(f"[Knox Mail] 경로: host={host} "
+          f"{'직접 연결' if bypass else '프록시 경유'} "
+          f"NO_PROXY={shown or '(비어 있음)'} "
+          f"PROXY={_PROXIES or '(없음)'}", flush=True)
+    return {} if bypass else _PROXIES
 
 # API 경로
 MAIL_SEND_PATH = "/mail/api/v2.0/mails/send"
