@@ -32,6 +32,9 @@ env 의 고정 계정으로 떨어지면 누가 보내든 **같은 이름으로*
   KNOX_MAIL_VERIFY     — SSL verify (기본: false, 직접 연결 환경에서 true 설정)
   HTTP_PROXY           — HTTP 프록시 (선택)
   HTTPS_PROXY          — HTTPS 프록시 (선택, Samsung 프록시 환경에서 필요)
+  NO_PROXY             — 프록시를 거치지 않을 호스트 (쉼표 구분, 예: .samsung.net).
+                         사내 메일 게이트웨이는 여기 들어가야 한다 — 안 넣으면
+                         프록시로 나가서 502 를 받는다(_should_bypass_proxy 주석 참고).
   KNOX_MAIL_TIMEOUT    — 기본 HTTP 타임아웃 초 (기본: 60)
   KNOX_MAIL_MAX_RETRIES — 연결 실패 시 최대 재시도 횟수 (기본: 3)
 """
@@ -39,6 +42,7 @@ import os
 import json
 import mimetypes
 import re
+import urllib.parse as _urlparse
 import requests
 import time
 import ssl
@@ -67,6 +71,44 @@ if _http_proxy:
     _PROXIES["http"] = _http_proxy
 if _https_proxy:
     _PROXIES["https"] = _https_proxy
+
+
+def _should_bypass_proxy(url: str) -> bool:
+    """NO_PROXY 환경변수에 매칭되면 True (프록시 미사용).
+
+    ⚠️ requests 가 알아서 해 줄 것 같지만 **안 해 준다.** NO_PROXY 는 requests 가
+       환경변수에서 스스로 찾은 프록시에만 적용된다. 우리처럼 proxies= 를 명시로
+       넘기면 그 값이 그대로 쓰여 사내망 주소까지 프록시로 나간다.
+       메일 게이트웨이(openapi.samsung.net)가 그렇게 나가서 502 를 받았다:
+
+           :state 26:Application response 502 cannotconnect
+
+       프록시가 사내 호스트에 연결하지 못한 것이지 메일 서버가 죽은 게 아니었다.
+    """
+    no_proxy = os.environ.get("NO_PROXY", "") or os.environ.get("no_proxy", "")
+    if not no_proxy:
+        return False
+    try:
+        host = (_urlparse.urlparse(url).hostname or "").lower()
+    except Exception:                                             # noqa: BLE001
+        return False
+    if not host:
+        return False
+    for pattern in no_proxy.split(","):
+        pattern = pattern.strip().lower()
+        if not pattern:
+            continue
+        if pattern == "*":              # 전부 우회
+            return True
+        p = pattern.lstrip(".")         # ".samsung.net" 과 "samsung.net" 을 같게 본다
+        if host == p or host.endswith("." + p):
+            return True
+    return False
+
+
+def _proxies_for(url: str) -> dict:
+    """이 URL 에 쓸 프록시 설정. NO_PROXY 에 걸리면 빈 dict(=직접 연결)."""
+    return {} if _should_bypass_proxy(url) else _PROXIES
 
 # API 경로
 MAIL_SEND_PATH = "/mail/api/v2.0/mails/send"
@@ -239,7 +281,7 @@ def _post_json(url: str, body: dict, timeout: int) -> dict:
                 data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
                 timeout=timeout,
                 verify=SSL_VERIFY,
-                proxies=_PROXIES,
+                proxies=_proxies_for(url),
             )
             break
         except requests.exceptions.SSLError as e:
@@ -277,7 +319,7 @@ def _post_files(url: str, headers: dict, files: list, timeout: int) -> dict:
                 files=files,
                 timeout=timeout,
                 verify=SSL_VERIFY,
-                proxies=_PROXIES,
+                proxies=_proxies_for(url),
             )
             break
         except requests.exceptions.SSLError as e:
@@ -469,7 +511,12 @@ if __name__ == "__main__":
     print(f"[Knox Mail] Sender: {DEFAULT_SENDER_EMAIL or DEFAULT_USER_ID + '@samsung.com'}")
     print(f"[Knox Mail] Auth Token: {'설정됨' if AUTH_TOKEN else '미설정'}")
     print(f"[Knox Mail] SSL Verify: {SSL_VERIFY}")
-    print(f"[Knox Mail] Proxy: {_PROXIES or '없음'}")
+    # 프록시 설정만 찍으면 "설정돼 있으니 됐네" 하고 넘어간다. 정작 알아야 할 것은
+    # **이 주소가 프록시를 타느냐** 다 — 502 의 원인이 거기였다.
+    _mail_url = f"{API_URL}{MAIL_SEND_PATH}"
+    print(f"[Knox Mail] Proxy: {_PROXIES or '없음'}"
+          f" → 이 주소({_urlparse.urlparse(_mail_url).hostname})는 "
+          f"{'직접 연결(NO_PROXY 매칭)' if _should_bypass_proxy(_mail_url) else '프록시 경유'}")
     print(f"[Knox Mail] 수신자: {args.to}")
     print(f"[Knox Mail] 제목: {args.subject}")
     print()
