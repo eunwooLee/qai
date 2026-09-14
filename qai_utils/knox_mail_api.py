@@ -32,9 +32,13 @@ env 의 고정 계정으로 떨어지면 누가 보내든 **같은 이름으로*
   KNOX_MAIL_VERIFY     — SSL verify (기본: false, 직접 연결 환경에서 true 설정)
   HTTP_PROXY           — HTTP 프록시 (선택)
   HTTPS_PROXY          — HTTPS 프록시 (선택, Samsung 프록시 환경에서 필요)
-  NO_PROXY             — 프록시를 거치지 않을 호스트 (쉼표 구분, 예: .samsung.net).
-                         사내 메일 게이트웨이는 여기 들어가야 한다 — 안 넣으면
-                         프록시로 나가서 502 를 받는다(_should_bypass_proxy 주석 참고).
+  NO_PROXY             — 프록시를 거치지 않을 호스트 (쉼표 구분).
+                         **메일 게이트웨이 호스트가 반드시 들어가야 한다:**
+                             NO_PROXY=openapi.samsung.net,localhost,127.0.0.1
+                         안 넣으면 프록시로 나가서 502 를 받는다
+                         (:state 26:Application response 502 cannotconnect).
+                         상위 도메인(.samsung.net)으로 적어도 매칭된다.
+                         사유는 _should_bypass_proxy 주석 참고.
   KNOX_MAIL_TIMEOUT    — 기본 HTTP 타임아웃 초 (기본: 60)
   KNOX_MAIL_MAX_RETRIES — 연결 실패 시 최대 재시도 횟수 (기본: 3)
 """
