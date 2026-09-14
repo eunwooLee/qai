@@ -2405,6 +2405,39 @@ function MailCard({ mail, token }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  // "" 확인 전 · "ok" 서버 상태를 받음 · "gone" 대기 건이 사라짐(보관기간 경과 등)
+  const [known, setKnown] = useState("");
+
+  // 카드의 초기 상태는 **준비 시점에 저장된** 아티팩트 payload 에서 온다. 그 값은
+  // 영원히 "pending" 이라, 보내고 새로고침하면 보내기 버튼이 되살아난다. 서버는
+  // 이미 보낸 걸 알고 있으므로(발송 시 status=sent 를 기록) 뜰 때 한 번 물어본다.
+  // 실제로 두 번 나가지는 않았다 — 서버가 already_sent 로 막는다. 여기서 고치는 건
+  // "눌러 봐야만 이미 보낸 걸 아는" 상태다.
+  const pendingId = mail?.pending_id;
+  useEffect(() => {
+    if (!pendingId || !token) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const s = await api(token, `/api/mail/${pendingId}`);
+        if (!alive) return;
+        setKnown("ok");
+        if (s.status === "sent") {
+          setState({ status: "sent", mailId: s.mail_id });
+        } else if (s.expired) {
+          setState({ status: s.status || "pending", expired: true });
+        }
+      } catch (e) {
+        if (!alive) return;
+        // 404 = 대기 건이 사라짐(보관기간 경과). 버튼을 남겨 두면 눌러도 404 만 나므로 숨긴다.
+        // 그 외(일시적 네트워크 오류 등)는 **숨기지 않는다** — 잠깐 끊겼다고 보낼 수
+        // 있는 메일을 못 보내게 만들면 안 된다. 실제로 문제가 있으면 발송 엔드포인트가
+        // 다시 막는다(소유자·만료·중복 검사가 거기 다 있다).
+        if (e && e.status === 404) setKnown("gone");
+      }
+    })();
+    return () => { alive = false; };
+  }, [pendingId, token]);
 
   if (!mail) return null;
 
@@ -2513,6 +2546,13 @@ function MailCard({ mail, token }) {
           <span className="mail-sent">
             <span className="material-symbols-outlined">check_circle</span>
             발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+          </span>
+        ) : known === "gone" || state.expired ? (
+          /* 대기 건이 사라졌거나(보관기간 경과) 만료됐다. 버튼을 남겨 두면 눌러도
+             404·410 만 나므로, 왜 못 보내는지 대신 알려 준다. */
+          <span className="mail-sent mail-stale">
+            <span className="material-symbols-outlined">history</span>
+            {state.expired ? "준비한 지 오래되어 만료됨" : "오래된 카드 — 다시 준비해 주세요"}
           </span>
         ) : (
           <button

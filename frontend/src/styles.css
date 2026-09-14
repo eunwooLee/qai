@@ -4363,6 +4363,12 @@ tbody tr:last-child td {
 
 .mail-sent .material-symbols-outlined { font-size: 18px; }
 
+/* 보낸 것과 "보낼 수 없게 된 것"을 같은 초록으로 두면 성공으로 읽힌다. */
+.mail-sent.mail-stale {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
 /* "본인에게만 발송" — 받는 사람을 왜 못 고르는지 화면에서 바로 보이게. */
 .mail-self-note {
   display: inline-block;
