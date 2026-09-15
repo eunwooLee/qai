@@ -17,8 +17,9 @@ import pandas as pd
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
-    FileResponse, JSONResponse, RedirectResponse, StreamingResponse,
+    FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse,
 )
+from html import escape as html_escape
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -309,6 +310,69 @@ def _sha_head(raw: str) -> str:
     """
     import hashlib
     return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()[:8]
+
+
+# ── 다운로드 링크의 사람용 얼굴 ───────────────────────────────────────────────
+#
+# 이 링크는 **사람이 브라우저에서 누른다.** 그런데 FastAPI 의 HTTPException 은
+# `{"detail": "..."}` 를 그대로 띄우므로, 실패하면 탭에 날것의 JSON 이 남는다.
+# 성공해도 302 만 주면 파일은 받아지지만 **빈 탭이 남는다.**
+#
+# 그래서 Accept 헤더로 갈라 사람에게는 작은 HTML 을, 프로그램에는 기존대로
+# 302/JSON 을 준다. 한쪽에 맞추면 반드시 다른 쪽이 이상해진다.
+
+_PAGE_CSS = (
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;"
+    "justify-content:center;background:#f6f7f9;color:#1a1a1a;"
+    "font:15px/1.6 system-ui,-apple-system,'Malgun Gothic',sans-serif}"
+    "@media(prefers-color-scheme:dark){body{background:#17181a;color:#e8e8e8}"
+    ".card{background:#212327!important;border-color:#33363b!important}}"
+    ".card{background:#fff;border:1px solid #e3e5e8;border-radius:12px;"
+    "padding:28px 32px;max-width:420px;margin:16px;text-align:center}"
+    "h1{margin:0 0 8px;font-size:17px;font-weight:600}"
+    "p{margin:0;font-size:14px;opacity:.75}"
+    ".sub{margin-top:14px;font-size:13px;opacity:.55}"
+)
+
+
+def _download_page(target: str, filename: str) -> str:
+    """다운로드를 걸어 주고 "닫아도 된다"고 알려 주는 한 장.
+
+    ⚠️ `window.close()` 는 **스크립트로 연 창에서만** 동작한다. 사용자가 직접
+       클릭해 연 탭은 브라우저가 닫아 주지 않는다(보안 정책). 그래서 닫기를
+       시도하되 **실패를 전제로** 문구를 남긴다 — 안 닫히면 빈 화면이 아니라
+       "닫으셔도 됩니다" 가 보이게.
+    """
+    return (
+        "<!doctype html><html lang=ko><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{html_escape(filename)}</title><style>{_PAGE_CSS}</style>"
+        "<div class=card><h1>다운로드를 시작했습니다</h1>"
+        f"<p>{html_escape(filename)}</p>"
+        "<p class=sub>저장이 끝나면 이 창은 닫으셔도 됩니다.</p></div>"
+        "<script>"
+        f"var u={json.dumps(target)};"
+        # Content-Disposition: attachment 라 location 을 바꿔도 페이지는 안 떠난다.
+        "setTimeout(function(){location.href=u;},150);"
+        "setTimeout(function(){try{window.close();}catch(e){}},2500);"
+        "</script></html>"
+    )
+
+
+def _download_fail(html: bool, status: int, detail: str, friendly: str = ""):
+    """실패 응답 — 사람에겐 문장, 프로그램에겐 JSON."""
+    if not html:
+        raise HTTPException(status_code=status, detail=detail)
+    return HTMLResponse(
+        "<!doctype html><html lang=ko><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>받을 수 없습니다</title><style>{_PAGE_CSS}</style>"
+        "<div class=card><h1>파일을 받을 수 없습니다</h1>"
+        f"<p>{html_escape(friendly or detail)}</p>"
+        "<p class=sub>이 창은 닫으셔도 됩니다.</p></div></html>",
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
 
 _MCP_PATHS = ("/mcp", "/mcp-sql")
 
@@ -1522,13 +1586,18 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
        막고, 그러면 같은 프로세스의 MCP 툴 호출이 그동안 멈춘다.
     """
     client_ip = (request.client.host if (request and request.client) else "") or ""
+    # 사람이 브라우저로 눌렀는지, 에이전트가 프로그램으로 받아가는지 가른다.
+    # 둘에게 같은 것을 주면 한쪽은 반드시 이상해진다 — 사람에게 날것의 JSON 이
+    # 보이거나, 에이전트가 HTML 을 받아 파싱에 실패하거나.
+    html = "text/html" in (request.headers.get("accept") or "").lower()
 
     row = claim_download_token(t, client_ip=client_ip)
     if not row:
         # 만료·폐기·횟수초과·오타를 **구분해서 알려주지 않는다** — 구분해 주면
         # 유효한 토큰을 찾는 단서가 된다. 로그에는 남긴다.
         print(f"[download] 거절 ip={client_ip!r} token={_sha_head(t)}", flush=True)
-        raise HTTPException(status_code=403, detail="유효하지 않거나 만료된 링크입니다.")
+        return _download_fail(html, 403, "유효하지 않거나 만료된 링크입니다.",
+                              "링크가 만료됐거나 이미 취소됐습니다. 새로 요청해 주세요.")
 
     result_id = str(row.get("result_id") or "")
     # 형식은 **권한 경계가 아니다** — 쿼리로 바꿀 수 있게 둔다.
@@ -1543,17 +1612,18 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
     explicit = bool((fmt or "").strip())
     fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
     if fmt not in ("csv", "xlsx"):
-        raise HTTPException(status_code=400, detail="형식은 csv 또는 xlsx 입니다.")
+        return _download_fail(html, 400, "형식은 csv 또는 xlsx 입니다.")
     try:
         target = _s3_export.export_url(result_id, fmt, strict=explicit)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail="결과 파일이 이미 정리됐습니다.")
+        return _download_fail(html, 404, "결과 파일이 이미 정리됐습니다.",
+                              "보관 기간이 지나 원본이 삭제됐습니다. 다시 조회해 주세요.")
     except ValueError as e:
-        # 표가 여럿인데 csv 를 요청한 경우 등 — 사용자가 고칠 수 있는 오류다.
-        raise HTTPException(status_code=400, detail=str(e))
+        # 사용자가 ?fmt=csv 를 **명시**했는데 표가 여럿인 경우 등. 고칠 수 있는 오류다.
+        return _download_fail(html, 400, str(e))
     except Exception as e:                                        # noqa: BLE001
         print(f"[download] 내보내기 실패 result_id={result_id!r}: {e!r}", flush=True)
-        raise HTTPException(status_code=502, detail="파일을 준비하지 못했습니다.")
+        return _download_fail(html, 502, "파일을 준비하지 못했습니다.")
 
     record_tool_call(
         tool_name="download.redeemed", server="http",
@@ -1568,6 +1638,12 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
 
     # ⚠️ no-referrer 가 없으면 브라우저가 Referer 헤더에 **우리 URL(=토큰)** 을
     #    실어 S3 로 보낸다. 링크가 상대 로그에 평문으로 남는다.
-    return RedirectResponse(url=target, status_code=302,
-                            headers={"Referrer-Policy": "no-referrer",
-                                     "Cache-Control": "no-store"})
+    headers = {"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+
+    if not html:
+        # 프로그램이 받아가는 경우 — 302 가 가장 다루기 쉽다.
+        return RedirectResponse(url=target, status_code=302, headers=headers)
+
+    # 사람이 눌렀을 때. 302 만 주면 파일은 받아지는데 **빈 탭이 남는다.**
+    # 여기서 안내 문구를 보여주고 다운로드를 걸어 준다.
+    return HTMLResponse(_download_page(target, f"{result_id}.{fmt}"), headers=headers)
