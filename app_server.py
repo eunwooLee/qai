@@ -1534,7 +1534,7 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
     # 형식은 **권한 경계가 아니다** — 토큰에 적힌 것을 기본으로 쓰되 쿼리로 바꿀 수
     # 있게 둔다. 표가 여럿인 결과에 csv 를 요청하면 아래에서 400 과 함께 "xlsx 로
     # 요청하라" 고 알려주는데, 바꿀 수 없으면 그 안내가 막다른 길이 된다.
-    fmt = (fmt or str(row.get("fmt") or "csv")).lower()
+    fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
     if fmt not in ("csv", "xlsx"):
         raise HTTPException(status_code=400, detail="형식은 csv 또는 xlsx 입니다.")
     try:

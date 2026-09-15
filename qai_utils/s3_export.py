@@ -186,13 +186,23 @@ _CONTENT_TYPES = {
 }
 
 
-def export_url(result_id: str, fmt: str = "csv", *, filename: str | None = None) -> str:
+def export_url(result_id: str, fmt: str = "xlsx", *, filename: str | None = None) -> str:
     """필요하면 올리고, presigned URL 을 돌려준다.
 
     호출 순서가 곧 게으른 업로드다:
         head_object 로 있는지 본다 → 없으면 지금 만들어 올린다 → presigned 발급
+
+    기본이 xlsx 인 이유 — 제품의 나머지가 전부 xlsx 다
+    ───────────────────────────────────────────────────────────────────────────
+    화면 다운로드(`/api/result/{id}/excel`)도 메일 첨부도 `tabs_to_xlsx_bytes` 하나를
+    쓴다. 내보내기만 csv 로 두면 **같은 결과가 경로에 따라 다른 형식으로 나간다.**
+    게다가 표가 여러 개인 결과가 흔한데(실측) csv 는 그걸 담지 못해서, 기본값으로
+    두면 첫 클릭에서 에러가 난다.
+
+    csv 는 표가 하나인 대용량 결과를 받을 때 `?fmt=csv` 로 고르는 선택지로 남긴다 —
+    그쪽은 행 단위로 흘려 써서 메모리가 행 수와 무관하게 상수다.
     """
-    fmt = (fmt or "csv").lower()
+    fmt = (fmt or "xlsx").lower()
     if fmt not in _WRITERS:
         raise ValueError(f"지원하지 않는 형식입니다: {fmt} (csv, xlsx)")
     if not enabled():
@@ -204,16 +214,25 @@ def export_url(result_id: str, fmt: str = "csv", *, filename: str | None = None)
 
     if not _exists(client, bucket, key):
         tabs = _read_tabs(result_id)
-        # 임시 파일로 쓴 뒤 upload_file 로 넘긴다 — boto3 가 파일을 흘려 보내므로
-        # 바이트열을 메모리에 통째로 들고 있지 않는다(CSV 경로의 핵심).
-        with tempfile.TemporaryDirectory() as tmp:
-            staged = Path(tmp) / f"{result_id}.{fmt}"
-            _WRITERS[fmt](tabs, staged)
-            client.upload_file(
-                str(staged), bucket, key,
-                ExtraArgs={"ContentType": _CONTENT_TYPES[fmt]},
-            )
-            print(f"[s3] 업로드 {key} ({staged.stat().st_size:,}B)", flush=True)
+
+        # 여기서야 표 개수를 안다 — 승격 판정을 이 한 자리에서 한다.
+        if fmt == "csv" and len(tabs) > 1 and not strict:
+            fmt = "xlsx"
+            key = object_key(result_id, fmt)
+            print(f"[s3] csv→xlsx 승격 result_id={result_id} 표={len(tabs)}개", flush=True)
+
+        # 승격했더니 이미 올라가 있을 수 있다(앞선 요청이 xlsx 로 받아 갔다면).
+        if not _exists(client, bucket, key):
+            # 임시 파일로 쓴 뒤 upload_file 로 넘긴다 — boto3 가 파일을 흘려 보내므로
+            # 바이트열을 메모리에 통째로 들고 있지 않는다(CSV 경로의 핵심).
+            with tempfile.TemporaryDirectory() as tmp:
+                staged = Path(tmp) / f"{result_id}.{fmt}"
+                _WRITERS[fmt](tabs, staged)
+                client.upload_file(
+                    str(staged), bucket, key,
+                    ExtraArgs={"ContentType": _CONTENT_TYPES[fmt]},
+                )
+                print(f"[s3] 업로드 {key} ({staged.stat().st_size:,}B)", flush=True)
 
     name = filename or f"{result_id}.{fmt}"
     try:

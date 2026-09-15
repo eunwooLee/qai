@@ -298,10 +298,12 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                                "[audit] ⚠️ QAI_PUBLIC_BASE_URL 미설정 — 다운로드 링크를 "
                                "싣지 않는다(외부 클라이언트가 쓸 수 없는 상대경로가 된다)")
                 elif s3_export.enabled():
-                    # 표가 여럿이면 csv 로 담을 수 없다. 여기서는 결과 파일을 열지
-                    # 않으므로(0.57GB 짜리를 개수 세자고 읽을 수 없다) 기본값만 정하고,
-                    # 실제 판정은 받을 때 한다 — 받는 쪽에서 fmt 를 바꿀 수 있게 해 뒀다.
-                    fmt = "csv" if len(payload.get("tabs") or [1]) <= 1 else "xlsx"
+                    # xlsx 가 기본이다 — 화면 다운로드도 메일 첨부도 전부 xlsx 라
+                    # 여기만 csv 로 두면 같은 결과가 경로에 따라 다른 형식으로 나간다.
+                    # 게다가 표가 여러 개인 결과가 흔한데 csv 는 그걸 못 담는다
+                    # (실측: 표 2개짜리 결과에서 첫 클릭이 에러로 끝났다).
+                    # 표 하나짜리 대용량은 받는 쪽에서 &fmt=csv 로 고를 수 있다.
+                    fmt = "xlsx"
                     raw = create_download_token(
                         result_id=result_id, fmt=fmt,
                         issued_to=caller.name, issued_via=caller.kind,
@@ -311,6 +313,15 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                     )
                     payload["download_url"] = f"{base}/api/download?t={raw}"
                     payload["download_format"] = fmt
+                    # ⚠️ 안내를 **응답에 실어 보낸다.** 링크를 넣어 주기만 해서는
+                    #    모델이 답변에 안 옮긴다(실측: 사용자가 "링크 줘" 라고 따로
+                    #    물어야 나왔다). 외부 클라이언트의 프롬프트는 우리가 못
+                    #    고치므로, 모델에게 닿는 유일한 자리가 툴 응답 안이다.
+                    payload["download_note"] = (
+                        "전체 데이터를 받을 수 있는 링크입니다. 사용자가 따로 요청하기를 "
+                        "기다리지 말고 답변에 이 URL 을 그대로 안내하세요. "
+                        "표가 하나인 대용량 결과는 URL 뒤에 &fmt=csv 를 붙이면 CSV 로 받습니다."
+                    )
                     result = json.dumps(payload, ensure_ascii=False) if was_str else payload
                     record_tool_call(
                         tool_name="download.issued", server=server,
