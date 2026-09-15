@@ -316,10 +316,10 @@ def _sha_head(raw: str) -> str:
 #
 # 이 링크는 **사람이 브라우저에서 누른다.** 그런데 FastAPI 의 HTTPException 은
 # `{"detail": "..."}` 를 그대로 띄우므로, 실패하면 탭에 날것의 JSON 이 남는다.
-# 성공해도 302 만 주면 파일은 받아지지만 **빈 탭이 남는다.**
 #
-# 그래서 Accept 헤더로 갈라 사람에게는 작은 HTML 을, 프로그램에는 기존대로
-# 302/JSON 을 준다. 한쪽에 맞추면 반드시 다른 쪽이 이상해진다.
+# 성공 응답은 302 그대로 둔다 — 그래야 브라우저가 다운로드 후 탭을 닫아 준다
+# (download_by_token 끝의 경고 참고). 실패 응답만 Accept 헤더로 갈라 사람에게는
+# 문장을, 프로그램에는 기존 JSON 을 준다.
 
 _PAGE_CSS = (
     "body{margin:0;min-height:100vh;display:flex;align-items:center;"
@@ -333,30 +333,6 @@ _PAGE_CSS = (
     "p{margin:0;font-size:14px;opacity:.75}"
     ".sub{margin-top:14px;font-size:13px;opacity:.55}"
 )
-
-
-def _download_page(target: str, filename: str) -> str:
-    """다운로드를 걸어 주고 "닫아도 된다"고 알려 주는 한 장.
-
-    ⚠️ `window.close()` 는 **스크립트로 연 창에서만** 동작한다. 사용자가 직접
-       클릭해 연 탭은 브라우저가 닫아 주지 않는다(보안 정책). 그래서 닫기를
-       시도하되 **실패를 전제로** 문구를 남긴다 — 안 닫히면 빈 화면이 아니라
-       "닫으셔도 됩니다" 가 보이게.
-    """
-    return (
-        "<!doctype html><html lang=ko><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        f"<title>{html_escape(filename)}</title><style>{_PAGE_CSS}</style>"
-        "<div class=card><h1>다운로드를 시작했습니다</h1>"
-        f"<p>{html_escape(filename)}</p>"
-        "<p class=sub>저장이 끝나면 이 창은 닫으셔도 됩니다.</p></div>"
-        "<script>"
-        f"var u={json.dumps(target)};"
-        # Content-Disposition: attachment 라 location 을 바꿔도 페이지는 안 떠난다.
-        "setTimeout(function(){location.href=u;},150);"
-        "setTimeout(function(){try{window.close();}catch(e){}},2500);"
-        "</script></html>"
-    )
 
 
 def _download_fail(html: bool, status: int, detail: str, friendly: str = ""):
@@ -1638,12 +1614,13 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
 
     # ⚠️ no-referrer 가 없으면 브라우저가 Referer 헤더에 **우리 URL(=토큰)** 을
     #    실어 S3 로 보낸다. 링크가 상대 로그에 평문으로 남는다.
-    headers = {"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
-
-    if not html:
-        # 프로그램이 받아가는 경우 — 302 가 가장 다루기 쉽다.
-        return RedirectResponse(url=target, status_code=302, headers=headers)
-
-    # 사람이 눌렀을 때. 302 만 주면 파일은 받아지는데 **빈 탭이 남는다.**
-    # 여기서 안내 문구를 보여주고 다운로드를 걸어 준다.
-    return HTMLResponse(_download_page(target, f"{result_id}.{fmt}"), headers=headers)
+    #
+    # ⚠️ 성공 응답은 **반드시 302 다.** 안내 페이지를 끼우고 싶어지지만 넣으면 안 된다.
+    #    지금 브라우저가 다운로드 후 탭을 알아서 닫아 주는 것은 "이 내비게이션이
+    #    다운로드로 끝났고 띄울 문서가 없다" 고 판단하기 때문이다. HTML 을 주면
+    #    진짜 문서가 렌더되어 탭이 남고, window.close() 는 사용자가 직접 연 탭에는
+    #    막혀 있어 닫지도 못한다 — 지금보다 나빠진다.
+    #    (실패 응답만 HTML 로 준다. 그쪽은 어차피 탭이 남으므로 날것의 JSON 보다 낫다.)
+    return RedirectResponse(url=target, status_code=302,
+                            headers={"Referrer-Policy": "no-referrer",
+                                     "Cache-Control": "no-store"})
