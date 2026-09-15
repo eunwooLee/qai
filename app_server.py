@@ -1531,14 +1531,21 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
         raise HTTPException(status_code=403, detail="유효하지 않거나 만료된 링크입니다.")
 
     result_id = str(row.get("result_id") or "")
-    # 형식은 **권한 경계가 아니다** — 토큰에 적힌 것을 기본으로 쓰되 쿼리로 바꿀 수
-    # 있게 둔다. 표가 여럿인 결과에 csv 를 요청하면 아래에서 400 과 함께 "xlsx 로
-    # 요청하라" 고 알려주는데, 바꿀 수 없으면 그 안내가 막다른 길이 된다.
+    # 형식은 **권한 경계가 아니다** — 쿼리로 바꿀 수 있게 둔다.
+    #
+    # ⚠️ 토큰에 적힌 fmt 와 쿼리로 받은 fmt 를 구분한다. 토큰의 값은 **발급할 때
+    #    우리가 추측한 것**이지 사용자가 요청한 것이 아니다(발급 시점에는 표가 몇
+    #    개인지 모른다). 그걸 근거로 거절하면 사용자는 자기가 고르지도 않은 형식
+    #    때문에 막힌다 — 실제로 그렇게 됐다. 기본을 xlsx 로 바꾼 뒤에도 그 전에
+    #    발급된 csv 토큰들이 계속 걸렸다.
+    #    그래서 추측값일 때는 승격을 허용하고(strict=False), 사용자가 ?fmt= 로
+    #    **명시**했을 때만 그대로 지킨다.
+    explicit = bool((fmt or "").strip())
     fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
     if fmt not in ("csv", "xlsx"):
         raise HTTPException(status_code=400, detail="형식은 csv 또는 xlsx 입니다.")
     try:
-        target = _s3_export.export_url(result_id, fmt)
+        target = _s3_export.export_url(result_id, fmt, strict=explicit)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="결과 파일이 이미 정리됐습니다.")
     except ValueError as e:

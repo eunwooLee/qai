@@ -104,6 +104,7 @@ import functools
 import inspect
 import json
 import os
+import re
 import time
 import traceback
 
@@ -247,6 +248,37 @@ def _download_ttl() -> int:
         return 3600
 
 
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+
+
+def _external_reference_id(caller_name: str) -> str:
+    """외부 호출자용 reference_id 를 만들어 준다.
+
+    왜 필요한가
+    ───────────────────────────────────────────────────────────────────────────
+    툴 5개가 `if not reference_id: return {"error": "reference_id 가 필요합니다."}`
+    로 막는다. 그 가드는 **내부 사고**를 막으려고 넣은 것이다 — 값이 없으면 수십 초
+    걸린 조회가 정상 수행되고 파일까지 저장되지만 카드만 조용히 사라진다.
+
+    그런데 외부 클라이언트에는 애초에 카드가 없고, 값을 얻을 방법도 없다.
+    `QAI_REFERENCE_CONTEXT` 는 우리 게이트웨이 플러그인(qai-data-reference)이
+    주입하는 것이라 그쪽 에이전트에는 존재하지 않는다. 그래서 에러 메시지가
+    시키는 대로 할 수가 없고, 툴이 **영영 안 돌아간다**(실측).
+
+    툴마다 가드를 고치지 않는 이유는 이 파일이 이미 여러 번 말한 것과 같다 —
+    다섯 군데를 손으로 고치면 다음에 추가되는 툴에서 또 빠진다. 등록 경로가
+    하나뿐이니 여기서 채워 준다.
+
+    왜 호출자당 **하나로 고정**하나
+    ───────────────────────────────────────────────────────────────────────────
+    호출마다 새로 만들면 query → analyze_result 같은 연쇄에서 앞 결과를 못 찾는다
+    (find_source_refs 가 reference 단위로 뒤진다). 토큰 이름에 묶어 두면 그 클라이언트의
+    호출들이 한 묶음이 되고, 이는 "토큰 이름 = 신원" 이라는 외부 스코프 원칙과도 같다.
+    """
+    slug = _SAFE_NAME.sub("_", caller_name or "anon")[:40]
+    return f"ext-{slug}+EXT"
+
+
 def _thread_of(reference_id: str) -> str:
     """reference_id → thread_id. 플러그인이 `{session_id}+{난수}` 로 만든다.
 
@@ -366,10 +398,31 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
     """
     name = tool_name or getattr(fn, "__name__", "?")
 
+    # 이 툴이 reference_id 를 받는지 **등록 시점에 한 번** 본다. 안 받는 툴
+    # (qai_calculator, procgroup_resolver 등)에 넣으면 TypeError 가 난다.
+    # functools.wraps 가 __wrapped__ 를 남기므로 signature 는 원본을 따라간다.
+    try:
+        _takes_ref = "reference_id" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        _takes_ref = False
+
+    def _fill(kwargs: dict) -> None:
+        """외부 호출인데 reference_id 가 비었으면 채운다. 내부는 손대지 않는다."""
+        if not _takes_ref or kwargs.get("reference_id"):
+            return
+        try:
+            from qai_utils import mcp_caller
+            caller = mcp_caller.get_caller()
+            if caller.kind == "external":
+                kwargs["reference_id"] = _external_reference_id(caller.name)
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[audit] ⚠️ reference_id 보완 실패 tool={name!r}: {e!r}", flush=True)
+
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
             started, status = time.monotonic(), "ok"
+            _fill(kwargs)
             try:
                 # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
                 # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
@@ -392,6 +445,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
     @functools.wraps(fn)
     def sync_wrapper(*args, **kwargs):
         started, status = time.monotonic(), "ok"
+        _fill(kwargs)
         try:
             out = _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:

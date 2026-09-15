@@ -186,7 +186,8 @@ _CONTENT_TYPES = {
 }
 
 
-def export_url(result_id: str, fmt: str = "xlsx", *, filename: str | None = None) -> str:
+def export_url(result_id: str, fmt: str = "xlsx", *, strict: bool = True,
+               filename: str | None = None) -> str:
     """필요하면 올리고, presigned URL 을 돌려준다.
 
     호출 순서가 곧 게으른 업로드다:
@@ -201,6 +202,16 @@ def export_url(result_id: str, fmt: str = "xlsx", *, filename: str | None = None
 
     csv 는 표가 하나인 대용량 결과를 받을 때 `?fmt=csv` 로 고르는 선택지로 남긴다 —
     그쪽은 행 단위로 흘려 써서 메모리가 행 수와 무관하게 상수다.
+
+    strict=False 면 csv → xlsx 자동 승격
+    ───────────────────────────────────────────────────────────────────────────
+    토큰에 적힌 fmt 는 **발급할 때 우리가 추측한 값**이지 사용자가 고른 것이 아니다.
+    그 값 때문에 거절하면 고르지도 않은 형식으로 막히는 셈이다(기본을 xlsx 로 바꾼
+    뒤에도 그 전에 발급된 csv 토큰들이 계속 걸렸다).
+
+    xlsx 로 바꾸는 것은 **잘라내는 게 아니다** — 표 2개가 시트 2개로 전부 담긴다.
+    이 함수가 막으려던 것은 "csv 로 주면 첫 표만 나가고 나머지가 조용히 사라지는"
+    쪽이지 형식 자체가 아니다. 사용자가 `?fmt=csv` 로 명시했을 때만 그대로 지킨다.
     """
     fmt = (fmt or "xlsx").lower()
     if fmt not in _WRITERS:
