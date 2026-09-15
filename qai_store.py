@@ -566,6 +566,25 @@ def get_thread_owner(thread_id: str) -> dict[str, Any] | None:
     return row._asdict() if row else None
 
 
+def get_user_by_loginid(loginid: str) -> dict[str, Any] | None:
+    """loginid 로 계정을 찾는다. **만들지 않는다.**
+
+    감사 이력에서 외부 호출자(MCP 토큰 이름)를 실제 계정에 붙일 때 쓴다.
+    upsert_sso_user 를 쓰지 않는 이유: 토큰 이름이 사람이 아닐 수도 있는데
+    (예: 'ci-bot', 'TEST') 그때마다 app_users 에 유령 계정이 생긴다.
+    못 찾으면 못 찾은 대로 둔다 — loginid 자체는 이력에 남으므로 추적은 된다.
+    """
+    if not loginid:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""SELECT id, username, loginid, sabun, deptname
+                      FROM app_users WHERE loginid = :lid"""),
+            {"lid": loginid},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:
     now = utc_now()
     if title:

@@ -107,6 +107,7 @@ import os
 import re
 import time
 import traceback
+from collections import OrderedDict
 
 
 def _log_trapped(tool_name: str, exc: BaseException) -> None:
@@ -250,6 +251,55 @@ def _download_ttl() -> int:
 
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
+# 신원 해석 결과 캐시 — 같은 대화에서 툴이 여러 번 불리므로 매번 조회할 필요가 없다.
+_identity_cache: "OrderedDict[str, tuple]" = OrderedDict()
+_IDENTITY_MAX = 500
+
+
+def _identity(caller, thread_id: str) -> tuple:
+    """(user_id, loginid) 를 돌려준다. 못 찾으면 (None, "").
+
+    처음엔 여기서 조회하지 않고 thread_id 만 남긴 뒤 조회할 때 join 하려 했다.
+    툴마다 SELECT 를 하나 더 때리지 않으려던 것인데, **그 판단이 틀렸다**:
+
+      · 툴 호출은 초~분 단위라 인덱스 조회 한 번은 비용이 아니다.
+      · 감사 테이블은 **그 자체로 읽혀야** 한다. DB 클라이언트로 열었을 때
+        user_id 가 비어 있으면 join 을 아는 사람만 읽을 수 있는 이력이 된다.
+
+    내부   thread_id → chat_threads 소유자(= 그 대화를 만든 로그인 계정)
+    외부   MCP 토큰 이름을 loginid 로 보고 app_users 를 **찾기만** 한다.
+           없으면 user_id 는 비지만 loginid 는 남는다 — 토큰 이름이 사람
+           이름이면(권장) 웹 로그인과 같은 계정으로 이어진다.
+    """
+    key = f"{caller.kind}|{caller.name}|{thread_id}"
+    hit = _identity_cache.get(key)
+    if hit is not None:
+        return hit
+
+    user_id, loginid = None, ""
+    try:
+        if caller.kind == "external" and caller.name:
+            from qai_store import get_user_by_loginid
+            loginid = caller.name
+            row = get_user_by_loginid(loginid)
+            if row:
+                user_id = str(row.get("id") or "") or None
+        elif thread_id:
+            from qai_store import get_thread_owner
+            row = get_thread_owner(thread_id)
+            if row:
+                user_id = str(row.get("user_id") or "") or None
+                loginid = str(row.get("loginid") or "")
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 신원 해석 실패 kind={caller.kind} thread={thread_id!r}: {e!r}",
+              flush=True)
+        return (None, caller.name if caller.kind == "external" else "")
+
+    _identity_cache[key] = (user_id, loginid)
+    while len(_identity_cache) > _IDENTITY_MAX:
+        _identity_cache.popitem(last=False)
+    return (user_id, loginid)
+
 
 def _external_reference_id(caller_name: str) -> str:
     """외부 호출자용 reference_id 를 만들어 준다.
@@ -366,13 +416,11 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                 # 링크를 못 달아도 조회 결과는 그대로 나가야 한다.
                 print(f"[audit] ⚠️ 다운로드 링크 발급 실패 tool={name!r}: {e!r}", flush=True)
 
+        user_id, loginid = _identity(caller, thread_id)
         record_tool_call(
             tool_name=name, server=server,
             caller_kind=caller.kind, caller_name=caller.name,
-            # 내부 호출의 loginid 는 여기서 안 찾는다 — thread_id 를 남겨 두고
-            # 조회할 때 join 한다(list_tool_calls). 툴마다 SELECT 를 하나씩
-            # 더 때리지 않으려는 것이다.
-            loginid=caller.name if caller.kind == "external" else "",
+            user_id=user_id, loginid=loginid,
             reference_id=reference_id or None, thread_id=thread_id or None,
             result_id=result_id or None, status=status,
             duration_ms=int((time.monotonic() - started) * 1000),
