@@ -209,6 +209,19 @@ def sweep_and_log(*, dry_run: bool = False) -> dict:
     단서가 이 줄이다. 지운 게 없으면 시끄럽게 굴지 않는다.
     """
     report = sweep(dry_run=dry_run)
+
+    # 만료된 다운로드 토큰 행도 같이 치운다 — 파일과 달리 DB 라 여기 붙인다.
+    # ⚠️ 감사 이력(mcp_tool_calls)은 **건드리지 않는다.** 토큰은 상태고 이력은
+    #    기록이라 수명이 다르다. 토큰이 사라져도 "누가 언제 받아갔나" 는 남아야 한다.
+    if not dry_run:
+        try:
+            from qai_store import purge_expired_download_tokens
+            gone = purge_expired_download_tokens()
+            if gone:
+                print(f"[retention] 만료 다운로드 토큰 {gone}건 정리", flush=True)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"[retention] 토큰 정리 실패(계속 진행): {e!r}", flush=True)
+
     if not report["enabled"]:
         print(f"[retention] 꺼짐({ENV_DAYS}={retention_days()}) — 결과 파일을 지우지 않습니다.",
               flush=True)

@@ -16,12 +16,15 @@ import pandas as pd
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse, JSONResponse, RedirectResponse, StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from qai_store import (
     append_message,
+    claim_download_token,
     create_session,
     create_thread,
     delete_message_pair,
@@ -33,6 +36,7 @@ from qai_store import (
     init_db,
     list_feedback,
     list_threads,
+    record_tool_call,
     update_thread,
     upsert_feedback,
     utc_now,
@@ -292,6 +296,19 @@ if FRONTEND_ASSETS_DIR.exists():
 # (거기 상단에 왜 그냥 인증을 걸면 안 되는지 적어 뒀다 — 게이트웨이가 기동 시
 #  토큰 없이 붙으므로 막으면 툴이 통째로 사라진다).
 from qai_utils import mcp_auth as _mcp_auth
+from qai_utils import mcp_caller as _mcp_caller
+from qai_utils import s3_export as _s3_export
+
+
+def _sha_head(raw: str) -> str:
+    """토큰을 로그에 남길 때 쓰는 8자리 지문.
+
+    ⚠️ 원문을 절대 로그에 쓰지 않는다 — 로그를 볼 수 있는 사람이 곧 그 링크를
+       쓸 수 있게 된다. 발급(감사 테이블)과 수령(이 로그)을 잇는 상관키로는
+       해시 앞 8자면 충분하다.
+    """
+    import hashlib
+    return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()[:8]
 
 _MCP_PATHS = ("/mcp", "/mcp-sql")
 
@@ -321,7 +338,17 @@ async def _mcp_access_control(request, call_next):
         #    보여준다.
         return JSONResponse(status_code=403,
                             content={"error": "forbidden", "reason": reason})
-    return await call_next(request)
+
+    # 판정 결과를 툴 함수까지 나른다 — 툴은 자기를 누가 불렀는지 알아야 한다.
+    # (외부 호출에만 download_url 을 싣고, 감사 이력에 호출자를 남긴다.
+    #  자세한 이유는 qai_utils/mcp_caller.py 의 docstring)
+    # 인자로 흘리지 않는 이유: 툴 시그니처에 넣으면 fastmcp 가 그걸 LLM 스키마에
+    # 노출해 **모델이 자기 신원을 채워 넣을 수 있게** 된다.
+    _tok = _mcp_caller.set_caller(_mcp_caller.from_decision(reason))
+    try:
+        return await call_next(request)
+    finally:
+        _mcp_caller.reset_caller(_tok)
 
 
 print(f"[mcp-auth] {'켜짐' if _mcp_auth.auth_enabled() else '꺼짐(QAI_MCP_AUTH)'} — "
@@ -1473,3 +1500,67 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         )
     except ImportError:
         raise HTTPException(status_code=501, detail="openpyxl not installed")
+
+
+@app.get("/api/download")
+def download_by_token(request: Request, t: str = "", fmt: str = ""):
+    """토큰으로 결과를 받는다 — 로그인 없이. 밖으로 나가는 유일한 다운로드 경로다.
+
+    왜 경로에 result_id 가 없나
+    ───────────────────────────────────────────────────────────────────────────
+    `/api/result/{id}/download?t=...` 처럼 두면 "토큰은 맞는데 경로만 바꿔치기"를
+    막으려고 양쪽을 대조해야 한다. **무엇을 받을지는 토큰에만 적혀 있다** —
+    대조할 것이 없으면 어긋날 일도 없다.
+
+    왜 presigned 를 바로 주지 않고 302 를 거치나
+    ───────────────────────────────────────────────────────────────────────────
+    presigned 를 그대로 건네면 **수령이 감사에 안 남는다**(우리 서버를 안 지나므로).
+    여기를 거치면 누가 언제 받아갔는지가 남고, 폐기도 우리가 쥔다. 대신 바이트는
+    S3 에서 직접 나가므로 app_server 는 여전히 부하를 안 받는다.
+
+    ⚠️ sync(`def`)로 둔다. boto3 는 블로킹이라 `async def` 로 두면 이벤트 루프를
+       막고, 그러면 같은 프로세스의 MCP 툴 호출이 그동안 멈춘다.
+    """
+    client_ip = (request.client.host if (request and request.client) else "") or ""
+
+    row = claim_download_token(t, client_ip=client_ip)
+    if not row:
+        # 만료·폐기·횟수초과·오타를 **구분해서 알려주지 않는다** — 구분해 주면
+        # 유효한 토큰을 찾는 단서가 된다. 로그에는 남긴다.
+        print(f"[download] 거절 ip={client_ip!r} token={_sha_head(t)}", flush=True)
+        raise HTTPException(status_code=403, detail="유효하지 않거나 만료된 링크입니다.")
+
+    result_id = str(row.get("result_id") or "")
+    # 형식은 **권한 경계가 아니다** — 토큰에 적힌 것을 기본으로 쓰되 쿼리로 바꿀 수
+    # 있게 둔다. 표가 여럿인 결과에 csv 를 요청하면 아래에서 400 과 함께 "xlsx 로
+    # 요청하라" 고 알려주는데, 바꿀 수 없으면 그 안내가 막다른 길이 된다.
+    fmt = (fmt or str(row.get("fmt") or "csv")).lower()
+    if fmt not in ("csv", "xlsx"):
+        raise HTTPException(status_code=400, detail="형식은 csv 또는 xlsx 입니다.")
+    try:
+        target = _s3_export.export_url(result_id, fmt)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="결과 파일이 이미 정리됐습니다.")
+    except ValueError as e:
+        # 표가 여럿인데 csv 를 요청한 경우 등 — 사용자가 고칠 수 있는 오류다.
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[download] 내보내기 실패 result_id={result_id!r}: {e!r}", flush=True)
+        raise HTTPException(status_code=502, detail="파일을 준비하지 못했습니다.")
+
+    record_tool_call(
+        tool_name="download.redeemed", server="http",
+        caller_kind=str(row.get("issued_via") or ""),
+        caller_name=str(row.get("issued_to") or ""),
+        loginid=str(row.get("issued_to") or ""),
+        reference_id=row.get("reference_id"), thread_id=row.get("thread_id"),
+        result_id=result_id, status="ok",
+        detail=f"fmt={fmt} n={row.get('download_count')} ip={client_ip} "
+               f"token={_sha_head(t)}",
+    )
+
+    # ⚠️ no-referrer 가 없으면 브라우저가 Referer 헤더에 **우리 URL(=토큰)** 을
+    #    실어 S3 로 보낸다. 링크가 상대 로그에 평문으로 남는다.
+    return RedirectResponse(url=target, status_code=302,
+                            headers={"Referrer-Policy": "no-referrer",
+                                     "Cache-Control": "no-store"})

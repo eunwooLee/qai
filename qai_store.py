@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -141,6 +143,59 @@ def init_db() -> None:
             created_at VARCHAR(64) NOT NULL,
             updated_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (message_id) REFERENCES chat_messages(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 결과 다운로드 토큰 — 밖으로 나가는 링크의 상태를 여기서 쥔다.
+        #
+        # ⚠️ token_hash 가 PK 다. **원문은 저장하지 않는다** — DB 가 새도 동작하는
+        #    링크가 나오지 않게 한다(비밀번호와 같은 취급).
+        # 외래키를 걸지 않는 이유: result_id 는 파일명이지 테이블이 아니다.
+        """
+        CREATE TABLE IF NOT EXISTS download_tokens (
+            token_hash     CHAR(64) PRIMARY KEY,
+            result_id      VARCHAR(255) NOT NULL,
+            fmt            VARCHAR(16)  NOT NULL DEFAULT 'csv',
+            issued_to      VARCHAR(255) NOT NULL DEFAULT '',
+            issued_via     VARCHAR(32)  NOT NULL DEFAULT '',
+            reference_id   VARCHAR(255),
+            thread_id      VARCHAR(64),
+            created_at     VARCHAR(64)  NOT NULL,
+            expires_at     VARCHAR(64)  NOT NULL,
+            max_downloads  INT NOT NULL DEFAULT 0,
+            download_count INT NOT NULL DEFAULT 0,
+            revoked        TINYINT NOT NULL DEFAULT 0,
+            last_used_at   VARCHAR(64),
+            last_used_ip   VARCHAR(64),
+            KEY idx_download_tokens_expires (expires_at)
+        ) CHARACTER SET utf8mb4
+        """,
+        # MCP 툴 호출 이력 — 누가 무슨 툴을 썼나.
+        #
+        # 토큰 테이블과 **따로** 둔다. 토큰 행은 만료되면 지우지만 이력은 남아야
+        # 한다(retention 이 토큰만 쓸어도 감사는 안 지워지게).
+        # 다운로드 발급/수령도 여기 같은 모양으로 쌓는다 — tool_name 자리에
+        # 'download.issued' / 'download.redeemed' 를 적는다. 그래야 "조회 → 발급
+        # → 수령" 이 한 테이블에서 시간순으로 읽힌다.
+        """
+        CREATE TABLE IF NOT EXISTS mcp_tool_calls (
+            id             VARCHAR(36) PRIMARY KEY,
+            tool_name      VARCHAR(128) NOT NULL,
+            server         VARCHAR(32)  NOT NULL DEFAULT '',
+            caller_kind    VARCHAR(16)  NOT NULL DEFAULT '',
+            caller_name    VARCHAR(255) NOT NULL DEFAULT '',
+            user_id        VARCHAR(36),
+            loginid        VARCHAR(255) NOT NULL DEFAULT '',
+            reference_id   VARCHAR(255),
+            thread_id      VARCHAR(64),
+            result_id      VARCHAR(255),
+            status         VARCHAR(16)  NOT NULL DEFAULT 'ok',
+            duration_ms    INT NOT NULL DEFAULT 0,
+            result_chars   INT NOT NULL DEFAULT 0,
+            detail         VARCHAR(500) NOT NULL DEFAULT '',
+            created_at     VARCHAR(64)  NOT NULL,
+            KEY idx_mcp_tool_calls_created (created_at),
+            KEY idx_mcp_tool_calls_login (loginid),
+            KEY idx_mcp_tool_calls_tool (tool_name)
         ) CHARACTER SET utf8mb4
         """,
     ]
@@ -697,6 +752,200 @@ def search_customers(keyword: str = "", segment: str = "", city: str = "") -> li
                 FROM customers
                 {where}
                 ORDER BY revenue DESC, name ASC
+            """),
+            params,
+        ).fetchall()
+    return [row._asdict() for row in rows]
+
+
+# ── 결과 다운로드 토큰 ────────────────────────────────────────────────────────
+#
+# 밖으로 나가는 링크의 수명·횟수·폐기를 여기서 쥔다. 설계 요지 셋:
+#
+#   ① 원문을 저장하지 않는다        DB 가 새도 동작하는 링크가 나오지 않게.
+#   ② result_id 는 토큰에만 있다    URL 경로에 넣으면 "토큰은 맞는데 경로만
+#                                    바꿔치기"를 막으려 양쪽을 대조해야 한다.
+#                                    토큰에서만 읽으면 변조할 여지가 없다.
+#   ③ 수령은 원자적으로 센다        탭 두 개가 동시에 눌러도 한 번만 세지게
+#                                    (mail_store.claim_pending 과 같은 이유).
+
+def _sha256(raw: str) -> str:
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def create_download_token(
+    *,
+    result_id: str,
+    fmt: str = "csv",
+    issued_to: str = "",
+    issued_via: str = "",
+    reference_id: str | None = None,
+    thread_id: str | None = None,
+    ttl_seconds: int = 3600,
+    max_downloads: int = 0,
+) -> str:
+    """토큰 **원문**을 돌려준다. 이 값은 여기서만 존재하고 DB 에는 해시만 남는다.
+
+    max_downloads=0 은 "TTL 안에서 무제한". 올리는 쪽(S3)은 우리 부하가 아니라
+    횟수를 조일 이유가 없다 — 민감한 건만 1 로 준다.
+    """
+    raw = secrets.token_urlsafe(32)
+    now = datetime.now(_KST)
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO download_tokens
+                    (token_hash, result_id, fmt, issued_to, issued_via,
+                     reference_id, thread_id, created_at, expires_at, max_downloads)
+                VALUES (:h,:rid,:fmt,:to,:via,:ref,:tid,:ca,:ea,:maxd)
+            """),
+            {"h": _sha256(raw), "rid": result_id, "fmt": fmt, "to": issued_to,
+             "via": issued_via, "ref": reference_id, "tid": thread_id,
+             "ca": now.isoformat(),
+             "ea": (now + timedelta(seconds=max(60, ttl_seconds))).isoformat(),
+             "maxd": max(0, max_downloads)},
+        )
+    return raw
+
+
+def claim_download_token(raw: str, *, client_ip: str = "") -> dict[str, Any] | None:
+    """토큰을 **소비**한다. 쓸 수 있으면 그 행을, 아니면 None.
+
+    ⚠️ 검사와 증가를 한 UPDATE 로 한다. 따로 하면 탭 두 개가 거의 동시에 눌렀을 때
+       둘 다 통과한다(검사와 증가 사이에 틈이 생긴다 — claim_pending 과 같은 문제).
+       영향받은 행이 0 이면 만료·폐기·횟수초과 중 하나다.
+    """
+    if not raw:
+        return None
+    h = _sha256(raw)
+    now = datetime.now(_KST).isoformat()
+    with get_conn() as conn:
+        updated = conn.execute(
+            text("""
+                UPDATE download_tokens
+                   SET download_count = download_count + 1,
+                       last_used_at = :now, last_used_ip = :ip
+                 WHERE token_hash = :h
+                   AND revoked = 0
+                   AND expires_at > :now
+                   AND (max_downloads = 0 OR download_count < max_downloads)
+            """),
+            {"h": h, "now": now, "ip": (client_ip or "")[:64]},
+        ).rowcount
+        if not updated:
+            return None
+        row = conn.execute(
+            text("""SELECT token_hash, result_id, fmt, issued_to, issued_via,
+                           reference_id, thread_id, download_count
+                      FROM download_tokens WHERE token_hash = :h"""),
+            {"h": h},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def revoke_download_token(raw: str) -> bool:
+    """링크를 즉시 죽인다. 유출됐을 때 쓴다."""
+    with get_conn() as conn:
+        return bool(conn.execute(
+            text("UPDATE download_tokens SET revoked = 1 WHERE token_hash = :h"),
+            {"h": _sha256(raw)},
+        ).rowcount)
+
+
+def purge_expired_download_tokens(*, grace_days: float = 1.0) -> int:
+    """만료된 지 grace_days 지난 토큰 행을 지운다.
+
+    감사 이력(mcp_tool_calls)은 **건드리지 않는다** — 토큰은 상태고 이력은 기록이라
+    수명이 다르다. retention 이 이걸 부른다.
+    """
+    cutoff = (datetime.now(_KST) - timedelta(days=max(0.0, grace_days))).isoformat()
+    with get_conn() as conn:
+        return conn.execute(
+            text("DELETE FROM download_tokens WHERE expires_at < :cut"),
+            {"cut": cutoff},
+        ).rowcount
+
+
+# ── MCP 툴 호출 이력 ──────────────────────────────────────────────────────────
+
+def record_tool_call(
+    *,
+    tool_name: str,
+    server: str = "",
+    caller_kind: str = "",
+    caller_name: str = "",
+    user_id: str | None = None,
+    loginid: str = "",
+    reference_id: str | None = None,
+    thread_id: str | None = None,
+    result_id: str | None = None,
+    status: str = "ok",
+    duration_ms: int = 0,
+    result_chars: int = 0,
+    detail: str = "",
+) -> None:
+    """호출 한 건을 남긴다. **절대 예외를 올리지 않는다.**
+
+    이력이 툴을 죽이면 안 된다 — _guard 의 원칙("하나가 죽어도 나머지는 산다")이
+    여기에도 적용된다. 다만 **조용히 죽는 것도 문제**라 실패는 로그로 남긴다.
+    감사가 안 쌓이고 있는데 아무도 모르는 상태를 만들지 않기 위해서다.
+    """
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO mcp_tool_calls
+                        (id, tool_name, server, caller_kind, caller_name, user_id,
+                         loginid, reference_id, thread_id, result_id, status,
+                         duration_ms, result_chars, detail, created_at)
+                    VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,:rid,:st,
+                            :dur,:rc,:dt,:ca)
+                """),
+                {"id": str(uuid.uuid4()), "tn": tool_name[:128], "sv": server[:32],
+                 "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
+                 "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
+                 "rid": result_id, "st": status[:16], "dur": int(duration_ms),
+                 "rc": int(result_chars), "dt": (detail or "")[:500],
+                 "ca": utc_now()},
+            )
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 툴 이력 기록 실패 tool={tool_name!r}: {e!r}", flush=True)
+
+
+def list_tool_calls(
+    *,
+    loginid: str = "",
+    tool_name: str = "",
+    since: str = "",
+    limit: int = 200,
+) -> list[dict[str, Any]]:
+    """이력 조회 — 운영에서 셸 없이 확인할 수 있게 하는 것이 목적이다.
+
+    내부 호출은 기록 시점에 loginid 를 비워 둔다(툴마다 SELECT 를 하나씩 더 때리지
+    않으려고). 대신 thread_id 를 남겨 뒀으므로 **여기서 join 해 채운다** —
+    외부 호출은 caller_name 이 곧 loginid 라 그대로 쓰인다.
+    """
+    resolved = "COALESCE(NULLIF(c.loginid, ''), t.loginid, '')"
+    clauses, params = [], {"lim": max(1, min(int(limit), 1000))}
+    if loginid:
+        clauses.append(f"{resolved} = :lid")
+        params["lid"] = loginid
+    if tool_name:
+        clauses.append("c.tool_name = :tn")
+        params["tn"] = tool_name
+    if since:
+        clauses.append("c.created_at >= :since")
+        params["since"] = since
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text(f"""
+                SELECT c.*, {resolved} AS resolved_loginid
+                  FROM mcp_tool_calls c
+                  LEFT JOIN chat_threads t ON t.id = c.thread_id
+                  {where}
+                 ORDER BY c.created_at DESC
+                 LIMIT :lim
             """),
             params,
         ).fetchall()
