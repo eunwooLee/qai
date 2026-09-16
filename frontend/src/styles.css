@@ -1910,11 +1910,17 @@ tbody tr:last-child td {
   line-height: 1.7;
 }
 
+/* 입력창은 항상 내용 위에 뜬다.
+   z-index 를 안 주면 fixed 라도 auto(0) 이라, z-index 를 가진 것은 뭐든 위로 올라온다
+   — 표 카드의 sticky thead(1) 가 스크롤을 따라 내려오면서 입력창을 덮었다.
+   레이어 순서(이 파일 전체 기준): 표 내용 1~10 < 입력창 15 < 떠 있는 버튼·메뉴 20~30
+   < 모달 50 < 사용자 메뉴 100 < 로그인 200. */
 .composer-wrap {
   position: fixed;
   left: 320px;
   right: 32px;
   bottom: 24px;
+  z-index: 15;
 }
 
 /* 맨 위로 가기. 입력창 바로 위 오른쪽 끝에 띄운다 — .composer-wrap 이 bottom:24px 에
@@ -3839,11 +3845,13 @@ tbody tr:last-child td {
   font-size: 18px;
 }
 
+/* 사용자가 직접 연 드롭다운이라 입력창(15)보다 위여야 한다 — 아래로 길게 펼쳐지면
+   입력창에 가려 항목을 못 고른다. */
 .th-menu {
   position: absolute;
   top: calc(100% + 4px);
   left: 12px;
-  z-index: 10;
+  z-index: 25;
   min-width: 220px;
   background: #fff;
   border: 1px solid rgba(229, 229, 229, 0.6);
