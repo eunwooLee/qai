@@ -2763,6 +2763,14 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
 //  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
 function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
   const [open, setOpen] = useState(live && !autoCollapse);
+  const bodyRef = useRef(null);
+  // 바닥에 붙어 따라갈지 여부. 사용자가 위로 올려 읽는 중이면 false 가 되어
+  // 새 델타가 와도 끌어내리지 않는다 — 읽던 자리를 뺏으면 안 된다.
+  const stickRef = useRef(true);
+
+  // ⚠️ text 계산과 훅은 early return **앞**에 둔다. 훅을 조건부로 부르면
+  //    렌더마다 훅 개수가 달라져 React 가 상태를 잘못 짚는다.
+  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts ?? "");
 
   // SQL/테이블 결과가 준비되면 Reasoning을 자동으로 접는다.
   // 이후 사용자가 직접 다시 펼치는 동작은 유지한다.
@@ -2770,8 +2778,16 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
     if (autoCollapse) setOpen(false);
   }, [autoCollapse]);
 
+  // 새 델타가 올 때마다 바닥으로 따라간다 — 없으면 스크롤이 맨 위에 멈춰 있어
+  // 정작 지금 생성되는 문장이 화면 밖에 쌓인다(패널 높이가 220px 로 고정이라 금방).
+  // 붙어 있을 때(stickRef)만 내린다.
+  useEffect(() => {
+    if (!live || !open) return;
+    const el = bodyRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [text, live, open]);
+
   if (!parts || (Array.isArray(parts) && parts.length === 0)) return null;
-  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts);
   if (!text.trim()) return null;
   return (
     <div className={`reasoning-panel ${live ? "reasoning-panel--live" : ""}`}>
@@ -2784,7 +2800,17 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
-        <div className="reasoning-body">
+        <div
+          className="reasoning-body"
+          ref={bodyRef}
+          onScroll={() => {
+            const el = bodyRef.current;
+            if (!el) return;
+            // 바닥에서 24px 안쪽이면 "따라가는 중"으로 본다. 딱 0 으로 보면
+            // 소수점 높이·관성 스크롤 때문에 한 번 어긋나고 다시는 안 붙는다.
+            stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
           <MarkdownContent content={text} />
         </div>
       ) : null}
