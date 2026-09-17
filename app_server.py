@@ -24,8 +24,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from qai_store import (
+    THREAD_MESSAGE_LIMIT,
+    THREAD_WINDOW_DAYS,
     append_message,
     claim_download_token,
+    count_threads,
     create_session,
     create_thread,
     delete_message_pair,
@@ -505,6 +508,30 @@ def _ui(user: dict) -> dict:
     return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
 
 
+def _thread_page(user: dict, thread_id: str, *, full: bool = False):
+    """대화 하나를 **최근 몇 턴만** 실어 보낸다(full 이면 전량).
+
+    메시지의 payload 에는 표 카드와 추론 전문이 들어가고 추론은 길이 제한이 없다.
+    답변이 수십 개 쌓인 대화를 열면 화면에 보이는 것은 마지막 몇 턴인데 전송·파싱은
+    전량이었다. 잘린 경우 has_more 가 서고, 프론트가 full=1 로 다시 받는다.
+    """
+    return get_thread(user["id"], thread_id,
+                      limit=None if full else THREAD_MESSAGE_LIMIT)
+
+
+def _threads_truncated(user: dict, shown: list) -> bool:
+    """사이드바가 기간 창 때문에 뭔가 숨겼는가 — "이전 대화 더 보기" 를 띄울 근거.
+
+    COUNT 하나뿐이라 값싸다. 예전의 message_count(사용자의 **모든 메시지**를 세던
+    조인)와는 비용이 다르다.
+    """
+    try:
+        return count_threads(user["id"]) > len(shown)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[threads] 전체 개수 확인 실패(무시): {e!r}", flush=True)
+        return False
+
+
 # (startup 로직은 위 _lifespan 으로 이동 — FastAPI 는 lifespan 이 있으면
 #  on_event("startup") 을 실행하지 않기 때문. 중복 정의하면 조용히 안 돈다.)
 
@@ -735,16 +762,18 @@ def login(payload: LoginRequest) -> dict:
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
 
     token = create_session(user["id"])
-    threads = list_threads(user["id"])
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
     if not threads:
         thread = create_thread(user["id"], **_ui(user))
     else:
-        thread = get_thread(user["id"], threads[0]["id"])
+        thread = _thread_page(user, threads[0]["id"])
 
     return {
         "token": token,
+        # ⚠️ list_threads 를 다시 부르지 않는다 — 위에서 이미 받아 뒀다.
+        #    새 대화를 만든 경우에만 그 하나를 앞에 붙인다.
         "user": user,
-        "threads": list_threads(user["id"]),
+        "threads": threads if threads else [thread],
         "active_thread": thread,
     }
 
@@ -803,14 +832,14 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
         token = create_session(user["id"], sso_token=payload.token)
         print(f"[SSO] create_session 완료: token={token[:8]}...")
 
-        threads = list_threads(user["id"])
-        thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+        threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+        thread = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
         print("[SSO] 로그인 완료")
 
         return {
             "token": token,
             "user": user,
-            "threads": list_threads(user["id"]),
+            "threads": threads if threads else [thread],   # 위에서 받아 둔 것을 쓴다
             "active_thread": thread,
         }
     except HTTPException:
@@ -832,25 +861,41 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
             delete_session(x_session_token)
             raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
-    threads = list_threads(user["id"])
-    active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-    return {"user": user, "threads": list_threads(user["id"]), "active_thread": active_thread}
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+    active_thread = (_thread_page(user, threads[0]["id"]) if threads
+                     else create_thread(user["id"], **_ui(user)))
+    return {"user": user, "threads": threads if threads else [active_thread],
+            "active_thread": active_thread,
+            "threads_truncated": _threads_truncated(user, threads)}
 
 
 @app.post("/api/threads")
 def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
     thread = create_thread(user["id"], **_ui(user))
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.get("/api/threads/{thread_id}")
-def fetch_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+def fetch_thread(
+    thread_id: str,
+    full: int = 0,
+    days: float = -1,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    """대화 하나 + 사이드바 목록.
+
+    full=1   이 대화의 메시지를 전량 싣는다("이전 대화 더 보기").
+    days=0   사이드바 기간 창을 푼다(전체). 음수면 기본 창.
+    """
     user = current_user(x_session_token)
-    thread = get_thread(user["id"], thread_id)
+    thread = _thread_page(user, thread_id, full=bool(full))
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    window = THREAD_WINDOW_DAYS if days < 0 else days
+    threads = list_threads(user["id"], days=window)
+    return {"thread": thread, "threads": threads,
+            "threads_truncated": _threads_truncated(user, threads)}
 
 
 @app.patch("/api/threads/{thread_id}")
@@ -863,7 +908,7 @@ def patch_thread(
     thread = update_thread(user["id"], thread_id, title=payload.title, favorite=payload.favorite)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.delete("/api/threads/{thread_id}")
@@ -874,9 +919,9 @@ async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(
     user = current_user(x_session_token)
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
-    threads = list_threads(user["id"])
-    active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-    return {"thread": active, "threads": list_threads(user["id"])}
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+    active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+    return {"thread": active, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.delete("/api/threads/{thread_id}/messages/{user_message_id}")
@@ -905,11 +950,11 @@ async def remove_message_pair(
     # If no messages remain, delete the thread entirely
     if thread and not thread.get("messages"):
         delete_thread(user["id"], thread_id)
-        threads = list_threads(user["id"])
-        active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-        return {"thread": None, "threads": list_threads(user["id"]), "deleted_thread": True, "new_active": active}
+        threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+        active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+        return {"thread": None, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS), "deleted_thread": True, "new_active": active}
 
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thread_id: str):
@@ -1162,7 +1207,7 @@ def post_note(
     append_message(thread_id, "assistant", body.content, body.payload or {}, user_id=user["id"], **_ui(user))
     return {
         "thread": get_thread(user["id"], thread_id),
-        "threads": list_threads(user["id"]),
+        "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS),
     }
 
 

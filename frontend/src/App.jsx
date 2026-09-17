@@ -1,4 +1,4 @@
-import { forwardRef, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -135,7 +135,10 @@ function MarkdownCodeBlock({ code, lang }) {
 }
 
 // 마크다운을 코드 블록과 텍스트로 분리해 렌더링
-function MarkdownContent({ content, style }) {
+// 인라인 객체 리터럴을 props 로 주면 렌더마다 새 값이라 memo 가 무의미해진다.
+const NO_TOP_MARGIN = { marginTop: 0 };
+
+function MarkdownContentImpl({ content, style }) {
   const segments = [];
   const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
   let last = 0;
@@ -165,6 +168,8 @@ function MarkdownContent({ content, style }) {
     </div>
   );
 }
+
+const MarkdownContent = memo(MarkdownContentImpl);
 
 const initialState = {
   token: localStorage.getItem("qai_token") || "",
@@ -2907,7 +2912,7 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
-function AssistantMessage({ message, token }) {
+function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
@@ -2924,7 +2929,7 @@ function AssistantMessage({ message, token }) {
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
           {showRawContent ? (
             <section className="insight-card card">
-              <MarkdownContent content={message.content} style={{ marginTop: 0 }} />
+              <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
             </section>
           ) : null}
           {hasGroupContent ? (
@@ -2945,7 +2950,9 @@ function AssistantMessage({ message, token }) {
   );
 }
 
-function MessagePair({ pair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
+const AssistantMessage = memo(AssistantMessageImpl);
+
+function MessagePairImpl({ pair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -3007,6 +3014,13 @@ function MessagePair({ pair, lastUserRef, hideUser, token, activeThreadId, onDel
     </div>
   );
 }
+
+// ⚠️ memo 가 실제로 먹으려면 props 가 렌더마다 같아야 한다:
+//    pair        → 호출부에서 useMemo 로 묶어 둔 배열의 원소
+//    onDeletePair→ useCallback
+//    style 류    → NO_TOP_MARGIN 같은 모듈 상수
+//    하나라도 매번 새로 만들면 memo 는 비교 비용만 늘리고 아무것도 못 막는다.
+const MessagePair = memo(MessagePairImpl);
 
 function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename, onDelete }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -3436,6 +3450,21 @@ export default function App() {
 
   const messages = session.activeThread?.messages || [];
 
+  // 질문·답변 쌍으로 묶는다. **useMemo 가 핵심이다** — JSX 안에서 매번 만들면
+  // pair 객체가 렌더마다 새 값이라 MessagePair 의 memo 가 통째로 무의미해진다
+  // (스트리밍 토큰 하나당 지난 답변 전부가 다시 그려졌다).
+  const messagePairs = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < messages.length; i++) {
+      if (messages[i].role === "user") {
+        const assistant = messages[i + 1]?.role === "assistant" ? messages[i + 1] : null;
+        out.push({ user: messages[i], assistant, userIdx: i });
+        if (assistant) i++;
+      }
+    }
+    return out;
+  }, [messages]);
+
   // 현재 활성 스레드의 스트리밍 상태 파생
   const activeThreadId = session.activeThread?.id ?? null;
   const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
@@ -3449,14 +3478,19 @@ export default function App() {
   const pendingArtifacts = activeStreaming?.artifacts ?? null;
   const hasPendingResult = !!pendingArtifacts?.length;
 
-  const applyWorkspace = (data) => {
+  // setSession 만 쓰므로 의존성이 없다 — 한 번 만들고 고정한다. 이 함수가 매 렌더
+  // 새로 만들어지면 이걸 deps 로 쓰는 deleteMessagePair 의 useCallback 도 같이 깨진다.
+  const applyWorkspace = useCallback((data) => {
     setSession((prev) => ({
       ...prev,
       user: data.user || prev.user,
       threads: data.threads || prev.threads,
       activeThread: data.active_thread || data.thread || prev.activeThread,
+      // 사이드바가 기간 창 때문에 뭔가 숨겼는지. undefined 면 이전 값을 지킨다
+      // (이 필드를 안 싣는 응답도 있다 — 거기서 false 로 덮으면 버튼이 사라진다).
+      threadsTruncated: data.threads_truncated ?? prev.threadsTruncated,
     }));
-  };
+  }, []);
 
   const setToken = (token) => {
     if (token) {
@@ -3799,6 +3833,22 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     applyWorkspace(data);
   };
 
+  // 서버는 대화를 열 때 최근 몇 턴만 싣고(has_more), 사이드바는 최근 기간만
+  // 보여 준다(threads_truncated). 데이터는 지운 적이 없으므로 다시 요청하면 전부 온다.
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const loadOlder = useCallback(async (what) => {
+    const tid = session.activeThread?.id;
+    if (!tid) return;
+    setLoadingMore(true);
+    try {
+      const q = what === "threads" ? "days=0" : "full=1";
+      applyWorkspace(await api(session.token, `/api/threads/${tid}?${q}`));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [session.token, session.activeThread?.id, applyWorkspace]);
+
   const favoriteThread = async (threadId, favorite) => {
     const data = await api(session.token, `/api/threads/${threadId}`, {
       method: "PATCH",
@@ -3830,7 +3880,9 @@ const deleteThread = async (threadId) => {
     applyWorkspace(data);
   };
 
-  const deleteMessagePair = async (threadId, userMessageId) => {
+  // ⚠️ useCallback 이 없으면 렌더마다 새 함수라, MessagePair 의 memo 가 매번 깨진다.
+  //    (deps 는 이 함수가 읽는 값만 — applyWorkspace/setSession 은 setState 계열이라 고정)
+  const deleteMessagePair = useCallback(async (threadId, userMessageId) => {
     const data = await api(session.token, `/api/threads/${threadId}/messages/${userMessageId}`, {
       method: "DELETE",
     });
@@ -3845,7 +3897,7 @@ const deleteThread = async (threadId) => {
         threads: data.threads || prev.threads,
       }));
     }
-  };
+  }, [session.token, applyWorkspace]);
 
   const stopStreaming = async () => {
     if (!activeThreadId) return;
@@ -4244,6 +4296,12 @@ const deleteThread = async (threadId) => {
               onDelete={deleteThread}
               collapsed={sidebarCollapsed}
             />
+            {session.threadsTruncated && !sidebarCollapsed ? (
+              <button type="button" className="load-more load-more--threads"
+                      disabled={loadingMore} onClick={() => loadOlder("threads")}>
+                {loadingMore ? "불러오는 중…" : "이전 대화 더 보기"}
+              </button>
+            ) : null}
           </div>
 
           <div className="sidebar-footer">
@@ -4359,16 +4417,14 @@ const deleteThread = async (threadId) => {
             ) : null}
 
             <div className="message-list">
+              {session.activeThread?.has_more ? (
+                <button type="button" className="load-more" disabled={loadingMore}
+                        onClick={() => loadOlder("messages")}>
+                  {loadingMore ? "불러오는 중…" : "이전 대화 더 보기"}
+                </button>
+              ) : null}
               {(() => {
-                // Group messages into Q&A pairs: [userMessage, assistantMessage|null]
-                const pairs = [];
-                for (let i = 0; i < messages.length; i++) {
-                  if (messages[i].role === "user") {
-                    const assistant = messages[i + 1]?.role === "assistant" ? messages[i + 1] : null;
-                    pairs.push({ user: messages[i], assistant, userIdx: i });
-                    if (assistant) i++;
-                  }
-                }
+                const pairs = messagePairs;
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
@@ -4419,7 +4475,7 @@ const deleteThread = async (threadId) => {
                         <div className="card-top-accent"></div>
                         <div className="insight-row">
                           <span className="material-symbols-outlined">insights</span>
-                          <MarkdownContent content={pendingAnswer} style={{ marginTop: 0 }} />
+                          <MarkdownContent content={pendingAnswer} style={NO_TOP_MARGIN} />
                         </div>
                       </section>
                     ) : null}

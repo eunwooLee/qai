@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import secrets
 import uuid
 from contextlib import contextmanager
@@ -355,21 +356,60 @@ def create_thread(
     return get_thread(user_id, thread_id)
 
 
-def list_threads(user_id: str) -> list[dict[str, Any]]:
+# 사이드바가 기본으로 보여 줄 기간(일). 넘은 대화도 DB 에는 그대로 남고, 프론트가
+# "이전 대화 더 보기" 로 days=0(전체)을 다시 요청하면 나온다.
+try:
+    THREAD_WINDOW_DAYS = float((os.getenv("QAI_THREAD_WINDOW_DAYS") or "7").strip() or 7)
+except ValueError:
+    THREAD_WINDOW_DAYS = 7.0
+
+# 대화 하나를 열 때 기본으로 실어 보낼 메시지 수(최근 것부터). 넘으면 has_more 가 서고,
+# 프론트가 "이전 대화 더 보기" 로 전체를 다시 받는다.
+try:
+    THREAD_MESSAGE_LIMIT = int((os.getenv("QAI_THREAD_MESSAGE_LIMIT") or "60").strip() or 60)
+except ValueError:
+    THREAD_MESSAGE_LIMIT = 60
+
+
+def list_threads(user_id: str, *, days: float | None = None) -> list[dict[str, Any]]:
+    """사이드바 목록. days 를 주면 그 기간 안에 갱신된 것만 (0/None 이면 전체).
+
+    ⚠️ 예전엔 `LEFT JOIN chat_messages ... COUNT(m.id) AS message_count` 가 붙어 있었다.
+       사용자의 **모든 메시지를 세는** 쿼리가 사이드바를 열 때마다 돌았는데,
+       그 값을 읽는 곳이 프론트·백엔드 어디에도 없었다(실측: 참조 0곳).
+       조인을 통째로 걷어냈다 — 이제 chat_threads 를 user_id 인덱스로만 훑는다.
+
+    즐겨찾기는 기간과 무관하게 항상 남긴다. 오래됐다고 사라지면 즐겨찾기의 뜻이 없다.
+    """
+    clauses = ["user_id = :uid"]
+    params: dict[str, Any] = {"uid": user_id}
+    if days and days > 0:
+        cutoff = (datetime.now(_KST) - timedelta(days=days)).isoformat()
+        # ISO-8601 문자열은 같은 오프셋끼리 사전순 비교가 곧 시간순 비교다
+        # (저장을 KST 고정으로 하므로 성립한다 — utc_now 참고).
+        clauses.append("(updated_at >= :cut OR favorite = 1)")
+        params["cut"] = cutoff
     with get_conn() as conn:
         rows = conn.execute(
-            text("""
-                SELECT t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite,
-                       COUNT(m.id) AS message_count
-                FROM chat_threads t
-                LEFT JOIN chat_messages m ON m.thread_id = t.id
-                WHERE t.user_id = :uid
-                GROUP BY t.id, t.title, t.last_preview, t.created_at, t.updated_at, t.favorite
-                ORDER BY t.favorite DESC, t.updated_at DESC, t.created_at DESC
+            text(f"""
+                SELECT id, title, last_preview, created_at, updated_at, favorite
+                FROM chat_threads
+                WHERE {' AND '.join(clauses)}
+                ORDER BY favorite DESC, updated_at DESC, created_at DESC
             """),
-            {"uid": user_id},
+            params,
         ).fetchall()
     return [row._asdict() for row in rows]
+
+
+def count_threads(user_id: str) -> int:
+    """전체 대화 수 — "더 보기" 를 띄울지 판단할 때만 쓴다(인덱스 하나로 끝난다)."""
+    with get_conn() as conn:
+        row = conn.execute(
+            text("SELECT COUNT(*) AS cnt FROM chat_threads WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).fetchone()
+    return int(row.cnt if row else 0)
 
 
 def update_thread(
@@ -492,7 +532,18 @@ def delete_message_pair(user_id: str, thread_id: str, user_message_id: str) -> d
     return {"assistant_message_id": assistant_message_id, "result_ids": result_ids}
 
 
-def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
+def get_thread(user_id: str, thread_id: str, *, limit: int | None = None) -> dict[str, Any] | None:
+    """대화 하나. limit 을 주면 **최근** limit 개만 싣고 has_more 를 세운다.
+
+    왜 상한이 필요한가
+    ───────────────────────────────────────────────────────────────────────────
+    메시지의 payload_json 에는 표 카드(artifacts)와 추론 전문(reasoning)이 들어간다.
+    reasoning 은 길이 제한이 없어서, 답변이 수십 개 쌓인 대화를 열면 그게 전부 한
+    번에 날아온다. 화면에 보이는 것은 마지막 몇 턴인데 전송·파싱은 전량이었다.
+
+    ⚠️ 자르는 방향은 **최신 쪽을 남기는** 것이다. ORDER BY DESC + LIMIT 으로 뽑고
+       파이썬에서 뒤집는다 — SQL 에서 ASC 로 뽑아 앞을 버리면 어차피 전량을 읽는다.
+    """
     with get_conn() as conn:
         thread = conn.execute(
             text("""
@@ -505,19 +556,37 @@ def get_thread(user_id: str, thread_id: str) -> dict[str, Any] | None:
         if not thread:
             return None
 
+        params: dict[str, Any] = {"uid": user_id, "tid": thread_id}
+        if limit and limit > 0:
+            # 상한보다 하나 더 읽어 "더 있는지" 를 COUNT 없이 판정한다.
+            params["lim"] = int(limit) + 1
+            tail = "ORDER BY m.created_at DESC, m.id DESC LIMIT :lim"
+        else:
+            tail = "ORDER BY m.created_at ASC, m.id ASC"
         messages = conn.execute(
-            text("""
+            text(f"""
                 SELECT m.id, m.role, m.content, m.payload_json, m.created_at,
                        f.reaction, f.comment
                 FROM chat_messages m
                 LEFT JOIN message_feedback f ON f.message_id = m.id AND f.user_id = :uid
                 WHERE m.thread_id = :tid
-                ORDER BY m.created_at ASC, m.id ASC
+                {tail}
             """),
-            {"uid": user_id, "tid": thread_id},
+            params,
         ).fetchall()
 
     result = thread._asdict()
+    has_more = False
+    if limit and limit > 0:
+        has_more = len(messages) > limit
+        messages = list(reversed(messages[:limit]))   # 최신순으로 뽑았으니 되돌린다
+        # 자르는 지점이 질문·답변 쌍 한가운데일 수 있다. 맨 앞이 답변이면 그 짝인
+        # 질문이 잘려 나간 것이라 버린다 — 프론트는 질문을 기준으로 쌍을 묶으므로,
+        # 남겨 두면 그 답변만 조용히 화면에서 사라진다.
+        if messages and messages[0].role == "assistant":
+            messages = messages[1:]
+            has_more = True
+    result["has_more"] = has_more
     result["messages"] = [
         {
             "id": row.id,
