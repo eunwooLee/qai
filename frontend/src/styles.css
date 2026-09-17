@@ -36,6 +36,26 @@
   --radius-pill: 999px;
 }
 
+/* 디자인(네이비↔라이트)을 바꾸는 **그 순간에만** 모든 전환을 끈다.
+   ─────────────────────────────────────────────────────────────────────────────
+   토글은 html[data-ui] 하나를 갈아끼우고, 그러면 사이드바의 --surface/--text/
+   --primary 가 통째로 바뀐다. 그런데 배경·글자색에 transition 이 걸린 요소들
+   (새 대화, 사이드바 줄이기, 네이비/라이트 버튼, 선택된 대화, 사용 가이드)은
+   그 변화를 0.15초에 걸쳐 **애니메이션한다** — 전환이 한 박자 늦고 깜빡여 보인다.
+
+   transition 자체를 지우면 안 된다. 그건 마우스를 올렸을 때를 위한 것이고,
+   문제는 "테마가 갈리는 한 프레임" 뿐이다. 그래서 그 프레임에만 끈다
+   (App.jsx 의 useUiVariant 가 data-ui-switching 을 붙였다 뗀다).
+
+   !important 를 쓰는 이유는 우선순위 다툼이 아니라 **무조건 이겨야 하기**
+   때문이다 — 아래 prefers-reduced-motion 과 같은 성격이다. 그 둘 말고는 쓰지 말 것. */
+:root[data-ui-switching] *,
+:root[data-ui-switching] *::before,
+:root[data-ui-switching] *::after {
+  transition: none !important;
+  animation-duration: 0s !important;
+}
+
 * {
   box-sizing: border-box;
 }

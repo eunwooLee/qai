@@ -2601,13 +2601,34 @@ function useUiVariant() {
 
   useEffect(() => {
     const root = document.documentElement;
+
+    // 색이 통째로 갈리는 순간에는 전환(transition)을 꺼 둔다. 안 그러면 배경·글자색에
+    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 네이비/라이트 버튼, 선택된
+    // 대화, 사용 가이드)이 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
+    // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
+    root.dataset.uiSwitching = "";
     if (ui === "v2") root.dataset.ui = "v2";
     else delete root.dataset.ui;
+
+    // ⚠️ 두 프레임을 기다린다. 한 프레임만 두면 새 색이 아직 그려지기 전에 전환이
+    //    살아나, 바로 그 시점부터 애니메이션이 시작돼 문제가 그대로 남는다.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => { delete root.dataset.uiSwitching; });
+    });
+
     try {
       localStorage.setItem(UI_STORAGE_KEY, ui);
     } catch {
       // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
     }
+
+    return () => {
+      // 되돌리기 전에 또 바뀌면 예약을 취소한다. 그러면 플래그가 남지만, 다음
+      // 실행이 곧바로 다시 붙이고 새로 예약하므로 스스로 풀린다.
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
   }, [ui]);
 
   return [ui, setUi];
