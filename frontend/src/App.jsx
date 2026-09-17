@@ -2571,7 +2571,7 @@ function MailCard({ mail, token }) {
 }
 
 /* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
-   기존(styles.css)과 새 디자인(styles-v2.css)을 오가는 스위치. 두 스타일시트가
+   라이트(styles.css)와 네이비(styles-v2.css)를 오가는 스위치. 두 스타일시트가
    항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
 
    ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
@@ -2579,9 +2579,12 @@ function MailCard({ mail, token }) {
       계정 설정으로 올리려면 그때 서버에 넣으면 된다.
    ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
 const UI_STORAGE_KEY = "qai-ui";
+// 라벨은 **생김새**로 부른다. "새 디자인 / 기존" 은 시간이 지나면 뜻을 잃는다 —
+// 새 디자인이 1년 되면 뭐가 새 것인지 알 수 없고, 나중에 하나를 더 넣을 자리도 없다.
+// 값(v2/classic)은 localStorage 에 저장된 것이라 그대로 둔다.
 const UI_VARIANTS = [
-  ["v2", "새 디자인"],
-  ["classic", "기존"],
+  ["v2", "네이비"],       // 사이드바가 네이비(#0f172a)인 쪽
+  ["classic", "라이트"],  // 전체가 밝은 쪽
 ];
 
 function useUiVariant() {
