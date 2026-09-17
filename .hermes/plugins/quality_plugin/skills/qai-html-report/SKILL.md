@@ -1,5 +1,5 @@
 ---
-name: mail-html
+name: qai-html-report
 description: 메일 본문 HTML을 만들 때의 규칙과 템플릿. 메일 발송 요청 시 qai_prepare_mail 앞에서 사용한다.
 ---
 

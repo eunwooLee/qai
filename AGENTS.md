@@ -21,7 +21,7 @@
 ## 메일 보내기
 사용자가 결과를 메일로 보내달라고 하면 `qai_prepare_mail` 을 쓴다. 절차는 넷이다:
 
-0. `skill_view("mail-html")` 로 본문 작성 규칙과 템플릿을 먼저 연다. 메일 HTML 은
+0. `skill_view("qai-html-report")` 로 본문 작성 규칙과 템플릿을 먼저 연다. 메일 HTML 은
    웹 HTML 과 규칙이 다르다(`<style>` 이 잘리고 flex/grid 가 안 먹는다).
 1. `execute_code` 로 요약 본문을 **HTML 파일**로 만들어 `QAI_OUTPUT_DIR` 에 저장한다.
    수거되면 결과에 `body_id=...` 가 나온다(화면에는 미리보기가 뜬다).
@@ -69,7 +69,7 @@
 - `lot-analysis` — 특정 LOT의 이상·불량 원인 분석 절차
 - `cpk-review` — 공정능력(CPK/PPK) 검토 절차
 - `ocap-response` — 알람/이상 발생 시 OCAP 대응 절차
-- `mail-html` — 메일 본문 HTML 작성 규칙과 템플릿 (메일 발송 요청 시)
+- `qai-html-report` — 메일 본문 HTML 작성 규칙과 템플릿 (메일 발송 요청 시)
 (자동생성 스킬은 멀티유저 격리를 위해 꺼져 있다. 이 4개만 신뢰 가능한 우리 플레이북이다.)
 
 ## 모르면 "모른다"고 한다 (중요)
