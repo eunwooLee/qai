@@ -279,10 +279,9 @@
   height: 100vh;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  background:
-    radial-gradient(560px 360px at 24% 8%, rgba(37, 99, 235, 0.1), transparent 65%),
-    radial-gradient(520px 340px at 82% 0%, rgba(217, 119, 6, 0.08), transparent 60%),
-    var(--bg);
+  /* 바탕은 단색이다. 예전엔 파랑·주황 radial 워시 두 장을 깔았는데, 화면 위쪽
+     절반에 색이 번져 카드·표의 흰 배경과 미묘하게 어긋나 보였다. */
+  background: var(--bg);
 }
 
 [data-ui="v2"] .topbar {
@@ -443,7 +442,9 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px;
-  background: linear-gradient(180deg, var(--primary-soft) 0%, var(--surface-soft) 46%);
+  /* 위에서 아래로 옅은 파랑이 빠지던 것을 단색으로. 테두리가 이미 영역을
+     나누고 있어서 그라데이션까지 있으면 두 번 말하는 셈이다. */
+  background: var(--surface-soft);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
 }
