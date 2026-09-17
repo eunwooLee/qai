@@ -442,9 +442,7 @@
   flex-direction: column;
   gap: 14px;
   padding: 18px;
-  /* 위에서 아래로 옅은 파랑이 빠지던 것을 단색으로. 테두리가 이미 영역을
-     나누고 있어서 그라데이션까지 있으면 두 번 말하는 셈이다. */
-  background: var(--surface-soft);
+  background: linear-gradient(180deg, var(--primary-soft) 0%, var(--surface-soft) 46%);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
 }
