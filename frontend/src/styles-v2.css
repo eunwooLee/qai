@@ -55,9 +55,21 @@
   --danger: #dc2626;
   --ring: #1e40af;
 
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
+  /* 그림자는 '떠 있다'를 알리는 최소한만 준다. 값을 키우면 요소마다 후광이 생겨
+     화면이 지저분해진다 — sm/md/lg 의 단계 차이는 유지하되 전체를 낮췄다. */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 8px 20px rgba(15, 23, 42, 0.08), 0 2px 5px rgba(15, 23, 42, 0.04);
+  /* 입력창 그림자 — 라이트(styles.css)와 **같은 값**이고, 자리마다 다르다.
+     하나로 합치면 안 된다:
+       하단 고정  본문이 그 아래로 스크롤해 지나가므로 띄워 줘야 한다 → 크고 넓게
+       hero      첫 화면 한가운데 큰 상자다. 뒤로 지나갈 것이 없어서 같은 값을
+                 주면 혼자 떠 보인다 → 훨씬 얕게
+     ⚠️ 라이트 쪽을 바꾸면 여기도 같이 바꿀 것 — 토글로 오가는데 입력창만 튀면
+        전환이 어색해진다(라이트 .composer 주석의 같은 이유).
+     --shadow-lg 를 안 쓰는 이유: 그건 메뉴·모달이 함께 쓴다. */
+  --shadow-composer: 0 20px 50px rgba(10, 10, 10, 0.12);
+  --shadow-composer-hero: 0 4px 20px rgba(10, 10, 10, 0.05);
   --shadow: var(--shadow-sm);
 
   /* --font-sans / --font-mono / --radius-* 는 여기 없다. 두 디자인이 같은 값을
@@ -100,7 +112,7 @@
   background: var(--surface);
   color: var(--text);
   border-right: 1px solid var(--outline);
-  box-shadow: 4px 0 24px rgba(2, 6, 23, 0.18);
+  box-shadow: 2px 0 10px rgba(2, 6, 23, 0.07);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -124,6 +136,9 @@
 [data-ui="v2"] .sidebar.collapsed {
   width: 72px;
   padding: 28px 8px 24px;
+  /* styles.css 의 `.sidebar.collapsed { gap: 6px }` 이 위 `[data-ui="v2"] .sidebar`
+     (특이도 동점, 나중 로드)에게 져서 접어도 간격이 18px 로 남았다. 여기서 되살린다. */
+  gap: 6px;
 }
 
 [data-ui="v2"] .sidebar.collapsed .thread-icon {
@@ -145,7 +160,7 @@
   border-radius: var(--radius-sm);
   color: #fff;
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
   flex-shrink: 0;
 }
 
@@ -169,13 +184,13 @@
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 3px 8px rgba(37, 99, 235, 0.18);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 [data-ui="v2"] .primary-nav:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.45);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.24);
 }
 
 [data-ui="v2"] .primary-nav .material-symbols-outlined {
@@ -274,47 +289,9 @@
   height: 100vh;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  background:
-    radial-gradient(560px 360px at 24% 8%, rgba(37, 99, 235, 0.1), transparent 65%),
-    radial-gradient(520px 340px at 82% 0%, rgba(217, 119, 6, 0.08), transparent 60%),
-    var(--bg);
-}
-
-[data-ui="v2"] .topbar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  padding: 14px 32px;
-  /* 배경은 아래 ::before 가 그린다. 이 요소에 직접 칠하면 아래 경계에서 색이 끊겨
-     가로줄이 보인다 — 균일하게 덮든 반투명으로 덮든 마찬가지다. */
-  background: transparent;
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-}
-
-/* 붙어 있는(sticky) 막대라 뒤가 비치면 안 된다 — transparent 였을 때는 스크롤한
-   본문 글자가 상단 바를 통과해 모델 이름·사용자 이름과 겹쳐 보였다.
-   그렇다고 통째로 덮으면 .workspace 의 그라데이션(둘 다 화면 맨 위에 중심이 있다)이
-   상단 바 경계에서 뚝 끊긴다.
-   그래서 **아래로 갈수록 사라지게** 한다. 끝이 0 이면 경계가 생길 자리가 없다.
-
-   ⚠️ 이 요소(::before)에 그리는 이유는, .topbar 에 직접 mask 를 걸면 배경뿐 아니라
-      **안의 글자까지** 같이 흐려지기 때문이다(모델 이름 아래가 잘린다).
-   ⚠️ z-index: -1 은 .topbar 가 만든 쌓임 문맥 안에서만 내려간다(sticky + z-index:10).
-      본문 위에 남으면서 상단 바 글자 뒤로만 간다. */
-[data-ui="v2"] .topbar::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  backdrop-filter: blur(16px);
-  background: linear-gradient(to bottom,
-              color-mix(in srgb, var(--bg) 88%, transparent),
-              transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 0 50%, transparent 100%);
-          mask-image: linear-gradient(to bottom, #000 0 50%, transparent 100%);
+  /* 바탕은 단색이다. 예전엔 파랑·주황 radial 워시 두 장을 깔았는데, 화면 위쪽
+     절반에 색이 번져 카드·표의 흰 배경과 미묘하게 어긋나 보였다. */
+  background: var(--bg);
 }
 
 [data-ui="v2"] .current-user {
@@ -366,7 +343,7 @@
   border-radius: var(--radius-xl);
   background: var(--surface);
   border: 1px solid var(--primary);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-composer-hero);
   backdrop-filter: none;
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
@@ -425,7 +402,7 @@
   border-radius: 24px 24px 6px 24px;
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 16px 34px rgba(30, 64, 175, 0.22);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.12);
   line-height: 1.6;
   font-weight: 500;
 }
@@ -448,7 +425,7 @@
   border-radius: var(--radius-md);
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 4px 12px rgba(30, 64, 175, 0.28);
+  box-shadow: 0 2px 5px rgba(30, 64, 175, 0.16);
 }
 
 [data-ui="v2"] .assistant-label .label-suffix {
@@ -538,13 +515,11 @@
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
+/* ⚠️ 여기에 height 를 다시 쓰지 말 것 — "본문 크게 보기" 가 먹통이 된다.
+   styles.css 의 `.html-preview-frame.is-tall { height: 620px }` 과 특이도가 같아
+   (둘 다 0,2,0) 나중에 로드되는 이 파일이 이겨서, 눌러도 260px 에 머물렀다.
+   같은 함정을 td 에서도 밟았다(위쪽 주석 참고). 다른 값만 남긴다. */
 [data-ui="v2"] .html-preview-frame {
-  display: block;
-  width: 100%;
-  height: 260px;
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-md);
-  background: #ffffff;
   box-shadow: var(--shadow-sm);
 }
 
@@ -577,7 +552,7 @@
   border: 1px solid var(--primary);
   background: color-mix(in srgb, var(--surface) 80%, transparent);
   backdrop-filter: blur(20px);
-  box-shadow: var(--shadow-lg);
+  box-shadow: var(--shadow-composer);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
@@ -612,7 +587,7 @@
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   color: #fff;
-  box-shadow: 0 8px 18px rgba(30, 64, 175, 0.28);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.16);
   display: grid;
   place-items: center;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -754,7 +729,7 @@
 
 /* 테두리는 이미 파란색이므로 포커스는 링으로만 알린다 — 색을 또 바꾸면 차이가 안 보인다. */
 [data-ui="v2"] .hero-composer-wrap .composer:focus-within {
-  box-shadow: var(--shadow-lg), 0 0 0 3px var(--primary-soft);
+  box-shadow: var(--shadow-composer-hero), 0 0 0 3px var(--primary-soft);
 }
 
 [data-ui="v2"] .prompt-header-row {
@@ -771,13 +746,13 @@
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(30, 64, 175, 0.24);
+  box-shadow: 0 2px 6px rgba(30, 64, 175, 0.14);
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
 [data-ui="v2"] .primary-button:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 8px 20px rgba(30, 64, 175, 0.3);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.2);
 }
 
 [data-ui="v2"] .primary-button:active:not(:disabled) {
@@ -803,12 +778,12 @@
 }
 
 [data-ui="v2"] .composer:focus-within {
-  box-shadow: var(--shadow-lg), 0 0 0 3px var(--primary-soft);
+  box-shadow: var(--shadow-composer), 0 0 0 3px var(--primary-soft);
 }
 
 [data-ui="v2"] .send-action:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 10px 22px rgba(30, 64, 175, 0.34);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.22);
 }
 
 [data-ui="v2"] .send-action:active:not(:disabled) {

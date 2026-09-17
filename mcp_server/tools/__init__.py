@@ -99,10 +99,15 @@ metro 는 아무것도 안 했다. 중앙에 답이 없으니 각자 발명했�
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import inspect
 import json
+import os
+import re
+import time
 import traceback
+from collections import OrderedDict
 
 
 def _log_trapped(tool_name: str, exc: BaseException) -> None:
@@ -225,7 +230,210 @@ def _warn_mismatch(tool_name: str, want: str, got: str) -> None:
         pass                                  # 로그가 본 기능을 깨뜨리면 안 된다
 
 
-def _guard(fn, tool_name: str | None = None):
+_warned: set[str] = set()
+
+
+def _warn_once(key: str, message: str) -> None:
+    """같은 경고를 한 번만 찍는다 — 툴 호출마다 나오면 로그가 묻힌다."""
+    if key not in _warned:
+        _warned.add(key)
+        print(message, flush=True)
+
+
+def _download_ttl() -> int:
+    """다운로드 토큰 수명(초). 잘못된 값이 링크를 통째로 없애지 않게 기본으로 떨어진다."""
+    try:
+        return max(60, int((os.getenv("QAI_DOWNLOAD_TTL") or "3600").strip()))
+    except ValueError:
+        _warn_once("ttl", "[audit] ⚠️ QAI_DOWNLOAD_TTL 값이 숫자가 아니다 — 3600 을 쓴다")
+        return 3600
+
+
+_SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+
+# 신원 해석 결과 캐시 — 같은 대화에서 툴이 여러 번 불리므로 매번 조회할 필요가 없다.
+_identity_cache: "OrderedDict[str, tuple]" = OrderedDict()
+_IDENTITY_MAX = 500
+
+
+def _identity(caller, thread_id: str) -> tuple:
+    """(user_id, loginid) 를 돌려준다. 못 찾으면 (None, "").
+
+    처음엔 여기서 조회하지 않고 thread_id 만 남긴 뒤 조회할 때 join 하려 했다.
+    툴마다 SELECT 를 하나 더 때리지 않으려던 것인데, **그 판단이 틀렸다**:
+
+      · 툴 호출은 초~분 단위라 인덱스 조회 한 번은 비용이 아니다.
+      · 감사 테이블은 **그 자체로 읽혀야** 한다. DB 클라이언트로 열었을 때
+        user_id 가 비어 있으면 join 을 아는 사람만 읽을 수 있는 이력이 된다.
+
+    내부   thread_id → chat_threads 소유자(= 그 대화를 만든 로그인 계정)
+    외부   MCP 토큰 이름을 loginid 로 보고 app_users 를 **찾기만** 한다.
+           없으면 user_id 는 비지만 loginid 는 남는다 — 토큰 이름이 사람
+           이름이면(권장) 웹 로그인과 같은 계정으로 이어진다.
+    """
+    key = f"{caller.kind}|{caller.name}|{thread_id}"
+    hit = _identity_cache.get(key)
+    if hit is not None:
+        return hit
+
+    user_id, loginid = None, ""
+    try:
+        if caller.kind == "external" and caller.name:
+            from qai_store import get_user_by_loginid
+            loginid = caller.name
+            row = get_user_by_loginid(loginid)
+            if row:
+                user_id = str(row.get("id") or "") or None
+        elif thread_id:
+            from qai_store import get_thread_owner
+            row = get_thread_owner(thread_id)
+            if row:
+                user_id = str(row.get("user_id") or "") or None
+                loginid = str(row.get("loginid") or "")
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 신원 해석 실패 kind={caller.kind} thread={thread_id!r}: {e!r}",
+              flush=True)
+        return (None, caller.name if caller.kind == "external" else "")
+
+    _identity_cache[key] = (user_id, loginid)
+    while len(_identity_cache) > _IDENTITY_MAX:
+        _identity_cache.popitem(last=False)
+    return (user_id, loginid)
+
+
+def _external_reference_id(caller_name: str) -> str:
+    """외부 호출자용 reference_id 를 만들어 준다.
+
+    왜 필요한가
+    ───────────────────────────────────────────────────────────────────────────
+    툴 5개가 `if not reference_id: return {"error": "reference_id 가 필요합니다."}`
+    로 막는다. 그 가드는 **내부 사고**를 막으려고 넣은 것이다 — 값이 없으면 수십 초
+    걸린 조회가 정상 수행되고 파일까지 저장되지만 카드만 조용히 사라진다.
+
+    그런데 외부 클라이언트에는 애초에 카드가 없고, 값을 얻을 방법도 없다.
+    `QAI_REFERENCE_CONTEXT` 는 우리 게이트웨이 플러그인(qai-data-reference)이
+    주입하는 것이라 그쪽 에이전트에는 존재하지 않는다. 그래서 에러 메시지가
+    시키는 대로 할 수가 없고, 툴이 **영영 안 돌아간다**(실측).
+
+    툴마다 가드를 고치지 않는 이유는 이 파일이 이미 여러 번 말한 것과 같다 —
+    다섯 군데를 손으로 고치면 다음에 추가되는 툴에서 또 빠진다. 등록 경로가
+    하나뿐이니 여기서 채워 준다.
+
+    왜 호출자당 **하나로 고정**하나
+    ───────────────────────────────────────────────────────────────────────────
+    호출마다 새로 만들면 query → analyze_result 같은 연쇄에서 앞 결과를 못 찾는다
+    (find_source_refs 가 reference 단위로 뒤진다). 토큰 이름에 묶어 두면 그 클라이언트의
+    호출들이 한 묶음이 되고, 이는 "토큰 이름 = 신원" 이라는 외부 스코프 원칙과도 같다.
+    """
+    slug = _SAFE_NAME.sub("_", caller_name or "anon")[:40]
+    return f"ext-{slug}+EXT"
+
+
+def _thread_of(reference_id: str) -> str:
+    """reference_id → thread_id. 플러그인이 `{session_id}+{난수}` 로 만든다.
+
+    session_id 는 곧 FastAPI 의 thread_id 다(hermes_session_agent 가 그렇게 넘긴다).
+    이걸로 감사 이력이 대화·사용자까지 이어진다.
+    """
+    return str(reference_id or "").split("+", 1)[0].strip()
+
+
+def _observe(name: str, server: str, kwargs: dict, result, started: float, status: str):
+    """감사 이력 한 줄 + (외부 호출이면) 다운로드 링크 주입. **절대 안 터진다.**
+
+    왜 여기인가 — `_GuardedServer` 가 모든 툴을 여기로 통과시킨다. 툴마다 손으로
+    붙이면 누군가는 빠뜨린다(이 파일 위쪽의 metro 사례). 앞으로 추가될 툴도
+    자동으로 포함된다.
+
+    왜 외부에만 링크를 다나 — 내부(웹)에 달면 그 URL 이 LLM 컨텍스트로 들어가
+    모델이 답변에 적는다. 화면엔 이미 카드의 다운로드 버튼이 있어서 중복이고,
+    **웹 화면을 그대로 두는 것이 이번 변경의 전제**다(qai_utils/mcp_caller.py).
+    """
+    try:
+        from qai_utils import mcp_caller
+        from qai_store import create_download_token, record_tool_call
+
+        reference_id = str(kwargs.get("reference_id") or "")
+        thread_id = str(kwargs.get("thread_id") or "") or _thread_of(reference_id)
+        caller = mcp_caller.get_caller()
+
+        # 결과에서 result_id 를 꺼낸다 — "누가 어떤 데이터를 봤나" 가 감사의 핵심이다.
+        payload, was_str = result, isinstance(result, str)
+        if was_str:
+            try:
+                payload = json.loads(result)
+            except Exception:                                     # noqa: BLE001
+                payload = None                    # JSON 이 아닌 툴도 있다(그대로 둔다)
+        result_id = ""
+        if isinstance(payload, dict):
+            result_id = str(payload.get("result_id") or "")
+
+        # ── 외부 호출에만 다운로드 링크를 단다 ──────────────────────────────
+        if result_id and caller.kind == "external" and isinstance(payload, dict):
+            base = (os.getenv("QAI_PUBLIC_BASE_URL") or "").rstrip("/")
+            try:
+                from qai_utils import s3_export
+                if not base:
+                    # 상대 URL 을 주면 외부 에이전트가 쓸 수 없다 — 없는 것만 못하다.
+                    # 조용히 빼지 않고 로그로 알린다(설정 누락의 유일한 단서).
+                    _warn_once("base_url",
+                               "[audit] ⚠️ QAI_PUBLIC_BASE_URL 미설정 — 다운로드 링크를 "
+                               "싣지 않는다(외부 클라이언트가 쓸 수 없는 상대경로가 된다)")
+                elif s3_export.enabled():
+                    # xlsx 가 기본이다 — 화면 다운로드도 메일 첨부도 전부 xlsx 라
+                    # 여기만 csv 로 두면 같은 결과가 경로에 따라 다른 형식으로 나간다.
+                    # 게다가 표가 여러 개인 결과가 흔한데 csv 는 그걸 못 담는다
+                    # (실측: 표 2개짜리 결과에서 첫 클릭이 에러로 끝났다).
+                    # 표 하나짜리 대용량은 받는 쪽에서 &fmt=csv 로 고를 수 있다.
+                    fmt = "xlsx"
+                    raw = create_download_token(
+                        result_id=result_id, fmt=fmt,
+                        issued_to=caller.name, issued_via=caller.kind,
+                        reference_id=reference_id or None,
+                        thread_id=thread_id or None,
+                        ttl_seconds=_download_ttl(),
+                    )
+                    payload["download_url"] = f"{base}/api/download?t={raw}"
+                    payload["download_format"] = fmt
+                    # ⚠️ 안내를 **응답에 실어 보낸다.** 링크를 넣어 주기만 해서는
+                    #    모델이 답변에 안 옮긴다(실측: 사용자가 "링크 줘" 라고 따로
+                    #    물어야 나왔다). 외부 클라이언트의 프롬프트는 우리가 못
+                    #    고치므로, 모델에게 닿는 유일한 자리가 툴 응답 안이다.
+                    payload["download_note"] = (
+                        "전체 데이터를 받을 수 있는 링크입니다. 사용자가 따로 요청하기를 "
+                        "기다리지 말고 답변에 이 URL 을 그대로 안내하세요. "
+                        "표가 하나인 대용량 결과는 URL 뒤에 &fmt=csv 를 붙이면 CSV 로 받습니다."
+                    )
+                    result = json.dumps(payload, ensure_ascii=False) if was_str else payload
+                    record_tool_call(
+                        tool_name="download.issued", server=server,
+                        caller_kind=caller.kind, caller_name=caller.name,
+                        loginid=caller.name, reference_id=reference_id or None,
+                        thread_id=thread_id or None, result_id=result_id,
+                        detail=f"fmt={fmt}",
+                    )
+            except Exception as e:                                # noqa: BLE001
+                # 링크를 못 달아도 조회 결과는 그대로 나가야 한다.
+                print(f"[audit] ⚠️ 다운로드 링크 발급 실패 tool={name!r}: {e!r}", flush=True)
+
+        user_id, loginid = _identity(caller, thread_id)
+        record_tool_call(
+            tool_name=name, server=server,
+            caller_kind=caller.kind, caller_name=caller.name,
+            user_id=user_id, loginid=loginid,
+            reference_id=reference_id or None, thread_id=thread_id or None,
+            result_id=result_id or None, status=status,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            result_chars=len(result) if isinstance(result, str) else 0,
+        )
+    except Exception as e:                                        # noqa: BLE001
+        # 감사가 툴을 죽이면 안 된다. 다만 **조용히** 죽어도 안 된다 — 이력이
+        # 안 쌓이고 있는데 아무도 모르는 상태를 막으려고 로그는 남긴다.
+        print(f"[audit] ⚠️ 관측 실패 tool={name!r}: {e!r}", flush=True)
+    return result
+
+
+def _guard(fn, tool_name: str | None = None, server: str = ""):
     """툴 하나에 예외 장벽을 두른다. 동기·비동기 둘 다 받는다.
 
     ⚠️ 동기 분기를 빠뜨리면 qai_calculator 가 무방비가 된다(그 툴만 `def` 다).
@@ -233,28 +441,64 @@ def _guard(fn, tool_name: str | None = None):
     functools.wraps 가 __wrapped__ 를 남기므로 inspect.signature 가 원본
     시그니처를 따라가 fastmcp 의 JSON Schema 자동 생성이 그대로 동작한다
     (_cancel.cancellable 이 같은 방식으로 이미 검증됨).
+
+    관측(_observe)도 여기서 한다 — 등록 경로가 하나뿐이라 빠뜨릴 수 없다.
     """
     name = tool_name or getattr(fn, "__name__", "?")
+
+    # 이 툴이 reference_id 를 받는지 **등록 시점에 한 번** 본다. 안 받는 툴
+    # (qai_calculator, procgroup_resolver 등)에 넣으면 TypeError 가 난다.
+    # functools.wraps 가 __wrapped__ 를 남기므로 signature 는 원본을 따라간다.
+    try:
+        _takes_ref = "reference_id" in inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        _takes_ref = False
+
+    def _fill(kwargs: dict) -> None:
+        """외부 호출인데 reference_id 가 비었으면 채운다. 내부는 손대지 않는다."""
+        if not _takes_ref or kwargs.get("reference_id"):
+            return
+        try:
+            from qai_utils import mcp_caller
+            caller = mcp_caller.get_caller()
+            if caller.kind == "external":
+                kwargs["reference_id"] = _external_reference_id(caller.name)
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[audit] ⚠️ reference_id 보완 실패 tool={name!r}: {e!r}", flush=True)
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
         async def async_wrapper(*args, **kwargs):
+            started, status = time.monotonic(), "ok"
+            _fill(kwargs)
             try:
                 # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
                 # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
-                return _coerce_result(fn, name, await fn(*args, **kwargs))
+                out = _coerce_result(fn, name, await fn(*args, **kwargs))
             except Exception as e:
                 # ⚠️ 오류 결과도 선언된 형에 맞춰 내보낸다. str 로만 돌려주면
                 #    `-> dict` 툴에서 가드 자신이 같은 반환형 불일치를 일으킨다.
-                return _coerce_result(fn, name, _bug_result(name, e), warn=False)
+                out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
+            # ⚠️ to_thread 로 돌린다. _observe 는 동기 DB INSERT 를 하는데, async 툴은
+            #    MCP 서버·에이전트 턴과 **같은 이벤트루프**에서 돈다 — 여기서 블로킹하면
+            #    그동안 다른 툴 호출이 전부 멈춘다.
+            #    contextvar(호출자 신원)는 to_thread 가 컨텍스트를 복사하므로 따라간다.
+            try:
+                return await asyncio.to_thread(_observe, name, server, kwargs, out, started, status)
+            except Exception as e:                                # noqa: BLE001
+                print(f"[audit] ⚠️ 관측 스레드 실패 tool={name!r}: {e!r}", flush=True)
+                return out
         return async_wrapper
 
     @functools.wraps(fn)
     def sync_wrapper(*args, **kwargs):
+        started, status = time.monotonic(), "ok"
+        _fill(kwargs)
         try:
-            return _coerce_result(fn, name, fn(*args, **kwargs))
+            out = _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:
-            return _coerce_result(fn, name, _bug_result(name, e), warn=False)
+            out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
+        return _observe(name, server, kwargs, out, started, status)
     return sync_wrapper
 
 
@@ -276,16 +520,22 @@ class _GuardedServer:
     def __init__(self, server):
         object.__setattr__(self, "_server", server)
 
+    @property
+    def _server_name(self) -> str:
+        """감사 이력에 남길 서버 구분(qai / qaisql / qairag)."""
+        return str(getattr(self._server, "name", "") or "")
+
     def tool(self, fn=None, **kwargs):
         name = kwargs.get("name")
+        sv = self._server_name
         if fn is None:
             # 데코레이터 형태 — 실제 함수는 반환된 데코레이터에 들어온다.
             decorate = self._server.tool(**kwargs)
 
             def _apply(func):
-                return decorate(_guard(func, name))
+                return decorate(_guard(func, name, sv))
             return _apply
-        return self._server.tool(_guard(fn, name), **kwargs)
+        return self._server.tool(_guard(fn, name, sv), **kwargs)
 
     # tool 외의 모든 접근은 진짜 서버로 넘긴다(add_resource, mount, _qai_path 등).
     def __getattr__(self, item):

@@ -142,6 +142,17 @@ async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> Non
     """
     if not thread_id or not artifact_id or not artifact:
         return
+    # 외부 MCP 클라이언트에는 화면이 없다 — 카드를 만들 이유가 없고, 만들면 샌다.
+    #
+    # _artifacts / _fine_queues 는 thread_id 로 쌓이고 stream_agent 가 턴 끝에
+    # pop_artifacts·drop_fine_queue 로 치운다. 외부 경로에는 stream_agent 가 없어서
+    # **아무도 안 치운다** — 조회할 때마다 큐 하나가 프로세스 수명 내내 남는다.
+    try:
+        from qai_utils import mcp_caller
+        if mcp_caller.is_external():
+            return
+    except Exception:                                             # noqa: BLE001
+        pass                              # 판정이 안 되면 예전대로 — 카드가 우선이다
     try:
         fp = _sink()
         merged = fp.upsert_artifact(thread_id, artifact_id, artifact)

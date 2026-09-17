@@ -1,4 +1,4 @@
-import { forwardRef, Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { Bot } from "lucide-react";
 import { createPortal } from "react-dom";
@@ -135,7 +135,10 @@ function MarkdownCodeBlock({ code, lang }) {
 }
 
 // 마크다운을 코드 블록과 텍스트로 분리해 렌더링
-function MarkdownContent({ content, style }) {
+// 인라인 객체 리터럴을 props 로 주면 렌더마다 새 값이라 memo 가 무의미해진다.
+const NO_TOP_MARGIN = { marginTop: 0 };
+
+function MarkdownContentImpl({ content, style }) {
   const segments = [];
   const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
   let last = 0;
@@ -165,6 +168,8 @@ function MarkdownContent({ content, style }) {
     </div>
   );
 }
+
+const MarkdownContent = memo(MarkdownContentImpl);
 
 const initialState = {
   token: localStorage.getItem("qai_token") || "",
@@ -2405,6 +2410,39 @@ function MailCard({ mail, token }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
+  // "" 확인 전 · "ok" 서버 상태를 받음 · "gone" 대기 건이 사라짐(보관기간 경과 등)
+  const [known, setKnown] = useState("");
+
+  // 카드의 초기 상태는 **준비 시점에 저장된** 아티팩트 payload 에서 온다. 그 값은
+  // 영원히 "pending" 이라, 보내고 새로고침하면 보내기 버튼이 되살아난다. 서버는
+  // 이미 보낸 걸 알고 있으므로(발송 시 status=sent 를 기록) 뜰 때 한 번 물어본다.
+  // 실제로 두 번 나가지는 않았다 — 서버가 already_sent 로 막는다. 여기서 고치는 건
+  // "눌러 봐야만 이미 보낸 걸 아는" 상태다.
+  const pendingId = mail?.pending_id;
+  useEffect(() => {
+    if (!pendingId || !token) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const s = await api(token, `/api/mail/${pendingId}`);
+        if (!alive) return;
+        setKnown("ok");
+        if (s.status === "sent") {
+          setState({ status: "sent", mailId: s.mail_id });
+        } else if (s.expired) {
+          setState({ status: s.status || "pending", expired: true });
+        }
+      } catch (e) {
+        if (!alive) return;
+        // 404 = 대기 건이 사라짐(보관기간 경과). 버튼을 남겨 두면 눌러도 404 만 나므로 숨긴다.
+        // 그 외(일시적 네트워크 오류 등)는 **숨기지 않는다** — 잠깐 끊겼다고 보낼 수
+        // 있는 메일을 못 보내게 만들면 안 된다. 실제로 문제가 있으면 발송 엔드포인트가
+        // 다시 막는다(소유자·만료·중복 검사가 거기 다 있다).
+        if (e && e.status === 404) setKnown("gone");
+      }
+    })();
+    return () => { alive = false; };
+  }, [pendingId, token]);
 
   if (!mail) return null;
 
@@ -2512,7 +2550,17 @@ function MailCard({ mail, token }) {
         {sent ? (
           <span className="mail-sent">
             <span className="material-symbols-outlined">check_circle</span>
-            발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+            {/* mail_id 는 화면에 쓰지 않는다 — 50자가 넘는 사내 메일 시스템 내부 식별자라
+                사용자에게 뜻이 없고, 카드 한 줄을 통째로 차지한다.
+                state.mailId 는 그대로 둔다(발송 여부 판정과 로그에 쓰인다). */}
+            발송 완료
+          </span>
+        ) : known === "gone" || state.expired ? (
+          /* 대기 건이 사라졌거나(보관기간 경과) 만료됐다. 버튼을 남겨 두면 눌러도
+             404·410 만 나므로, 왜 못 보내는지 대신 알려 준다. */
+          <span className="mail-sent mail-stale">
+            <span className="material-symbols-outlined">history</span>
+            {state.expired ? "준비한 지 오래되어 만료됨" : "오래된 카드 — 다시 준비해 주세요"}
           </span>
         ) : (
           <button
@@ -2531,7 +2579,7 @@ function MailCard({ mail, token }) {
 }
 
 /* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
-   기존(styles.css)과 새 디자인(styles-v2.css)을 오가는 스위치. 두 스타일시트가
+   라이트(styles.css)와 네이비(styles-v2.css)를 오가는 스위치. 두 스타일시트가
    항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
 
    ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
@@ -2539,9 +2587,12 @@ function MailCard({ mail, token }) {
       계정 설정으로 올리려면 그때 서버에 넣으면 된다.
    ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
 const UI_STORAGE_KEY = "qai-ui";
+// 라벨은 **생김새**로 부른다. "새 디자인 / 기존" 은 시간이 지나면 뜻을 잃는다 —
+// 새 디자인이 1년 되면 뭐가 새 것인지 알 수 없고, 나중에 하나를 더 넣을 자리도 없다.
+// 값(v2/classic)은 localStorage 에 저장된 것이라 그대로 둔다.
 const UI_VARIANTS = [
-  ["v2", "새 디자인"],
-  ["classic", "기존"],
+  ["v2", "네이비"],       // 사이드바가 네이비(#0f172a)인 쪽
+  ["classic", "라이트"],  // 전체가 밝은 쪽
 ];
 
 function useUiVariant() {
@@ -2558,13 +2609,34 @@ function useUiVariant() {
 
   useEffect(() => {
     const root = document.documentElement;
+
+    // 색이 통째로 갈리는 순간에는 전환(transition)을 꺼 둔다. 안 그러면 배경·글자색에
+    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 네이비/라이트 버튼, 선택된
+    // 대화, 사용 가이드)이 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
+    // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
+    root.dataset.uiSwitching = "";
     if (ui === "v2") root.dataset.ui = "v2";
     else delete root.dataset.ui;
+
+    // ⚠️ 두 프레임을 기다린다. 한 프레임만 두면 새 색이 아직 그려지기 전에 전환이
+    //    살아나, 바로 그 시점부터 애니메이션이 시작돼 문제가 그대로 남는다.
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => { delete root.dataset.uiSwitching; });
+    });
+
     try {
       localStorage.setItem(UI_STORAGE_KEY, ui);
     } catch {
       // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
     }
+
+    return () => {
+      // 되돌리기 전에 또 바뀌면 예약을 취소한다. 그러면 플래그가 남지만, 다음
+      // 실행이 곧바로 다시 붙이고 새로 예약하므로 스스로 풀린다.
+      cancelAnimationFrame(first);
+      cancelAnimationFrame(second);
+    };
   }, [ui]);
 
   return [ui, setUi];
@@ -2723,6 +2795,14 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
 //  live=false: 답변에 영속 부착(payload.reasoning, 기본 접힘)
 function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
   const [open, setOpen] = useState(live && !autoCollapse);
+  const bodyRef = useRef(null);
+  // 바닥에 붙어 따라갈지 여부. 사용자가 위로 올려 읽는 중이면 false 가 되어
+  // 새 델타가 와도 끌어내리지 않는다 — 읽던 자리를 뺏으면 안 된다.
+  const stickRef = useRef(true);
+
+  // ⚠️ text 계산과 훅은 early return **앞**에 둔다. 훅을 조건부로 부르면
+  //    렌더마다 훅 개수가 달라져 React 가 상태를 잘못 짚는다.
+  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts ?? "");
 
   // SQL/테이블 결과가 준비되면 Reasoning을 자동으로 접는다.
   // 이후 사용자가 직접 다시 펼치는 동작은 유지한다.
@@ -2730,8 +2810,16 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
     if (autoCollapse) setOpen(false);
   }, [autoCollapse]);
 
+  // 새 델타가 올 때마다 바닥으로 따라간다 — 없으면 스크롤이 맨 위에 멈춰 있어
+  // 정작 지금 생성되는 문장이 화면 밖에 쌓인다(패널 높이가 220px 로 고정이라 금방).
+  // 붙어 있을 때(stickRef)만 내린다.
+  useEffect(() => {
+    if (!live || !open) return;
+    const el = bodyRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [text, live, open]);
+
   if (!parts || (Array.isArray(parts) && parts.length === 0)) return null;
-  const text = Array.isArray(parts) ? parts.join("\n\n") : String(parts);
   if (!text.trim()) return null;
   return (
     <div className={`reasoning-panel ${live ? "reasoning-panel--live" : ""}`}>
@@ -2744,7 +2832,17 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
         <span className="reasoning-hint">{open ? "접기" : "펼치기"}</span>
       </button>
       {open ? (
-        <div className="reasoning-body">
+        <div
+          className="reasoning-body"
+          ref={bodyRef}
+          onScroll={() => {
+            const el = bodyRef.current;
+            if (!el) return;
+            // 바닥에서 24px 안쪽이면 "따라가는 중"으로 본다. 딱 0 으로 보면
+            // 소수점 높이·관성 스크롤 때문에 한 번 어긋나고 다시는 안 붙는다.
+            stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
           <MarkdownContent content={text} />
         </div>
       ) : null}
@@ -2814,7 +2912,7 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
-function AssistantMessage({ message, token }) {
+function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
@@ -2831,7 +2929,7 @@ function AssistantMessage({ message, token }) {
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
           {showRawContent ? (
             <section className="insight-card card">
-              <MarkdownContent content={message.content} style={{ marginTop: 0 }} />
+              <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
             </section>
           ) : null}
           {hasGroupContent ? (
@@ -2852,7 +2950,9 @@ function AssistantMessage({ message, token }) {
   );
 }
 
-function MessagePair({ pair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
+const AssistantMessage = memo(AssistantMessageImpl);
+
+function MessagePairImpl({ pair, lastUserRef, hideUser, token, activeThreadId, onDeletePair, streaming }) {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
@@ -2914,6 +3014,13 @@ function MessagePair({ pair, lastUserRef, hideUser, token, activeThreadId, onDel
     </div>
   );
 }
+
+// ⚠️ memo 가 실제로 먹으려면 props 가 렌더마다 같아야 한다:
+//    pair        → 호출부에서 useMemo 로 묶어 둔 배열의 원소
+//    onDeletePair→ useCallback
+//    style 류    → NO_TOP_MARGIN 같은 모듈 상수
+//    하나라도 매번 새로 만들면 memo 는 비교 비용만 늘리고 아무것도 못 막는다.
+const MessagePair = memo(MessagePairImpl);
 
 function ThreadItem({ thread, active, streaming, onSelect, onFavorite, onRename, onDelete }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -3343,6 +3450,21 @@ export default function App() {
 
   const messages = session.activeThread?.messages || [];
 
+  // 질문·답변 쌍으로 묶는다. **useMemo 가 핵심이다** — JSX 안에서 매번 만들면
+  // pair 객체가 렌더마다 새 값이라 MessagePair 의 memo 가 통째로 무의미해진다
+  // (스트리밍 토큰 하나당 지난 답변 전부가 다시 그려졌다).
+  const messagePairs = useMemo(() => {
+    const out = [];
+    for (let i = 0; i < messages.length; i++) {
+      if (messages[i].role === "user") {
+        const assistant = messages[i + 1]?.role === "assistant" ? messages[i + 1] : null;
+        out.push({ user: messages[i], assistant, userIdx: i });
+        if (assistant) i++;
+      }
+    }
+    return out;
+  }, [messages]);
+
   // 현재 활성 스레드의 스트리밍 상태 파생
   const activeThreadId = session.activeThread?.id ?? null;
   const activeStreaming = activeThreadId ? (streamingByThread[activeThreadId] ?? null) : null;
@@ -3356,14 +3478,19 @@ export default function App() {
   const pendingArtifacts = activeStreaming?.artifacts ?? null;
   const hasPendingResult = !!pendingArtifacts?.length;
 
-  const applyWorkspace = (data) => {
+  // setSession 만 쓰므로 의존성이 없다 — 한 번 만들고 고정한다. 이 함수가 매 렌더
+  // 새로 만들어지면 이걸 deps 로 쓰는 deleteMessagePair 의 useCallback 도 같이 깨진다.
+  const applyWorkspace = useCallback((data) => {
     setSession((prev) => ({
       ...prev,
       user: data.user || prev.user,
       threads: data.threads || prev.threads,
       activeThread: data.active_thread || data.thread || prev.activeThread,
+      // 사이드바가 기간 창 때문에 뭔가 숨겼는지. undefined 면 이전 값을 지킨다
+      // (이 필드를 안 싣는 응답도 있다 — 거기서 false 로 덮으면 버튼이 사라진다).
+      threadsTruncated: data.threads_truncated ?? prev.threadsTruncated,
     }));
-  };
+  }, []);
 
   const setToken = (token) => {
     if (token) {
@@ -3706,6 +3833,22 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     applyWorkspace(data);
   };
 
+  // 서버는 대화를 열 때 최근 몇 턴만 싣고(has_more), 사이드바는 최근 기간만
+  // 보여 준다(threads_truncated). 데이터는 지운 적이 없으므로 다시 요청하면 전부 온다.
+  const [loadingMore, setLoadingMore] = useState(false);
+
+  const loadOlder = useCallback(async (what) => {
+    const tid = session.activeThread?.id;
+    if (!tid) return;
+    setLoadingMore(true);
+    try {
+      const q = what === "threads" ? "days=0" : "full=1";
+      applyWorkspace(await api(session.token, `/api/threads/${tid}?${q}`));
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [session.token, session.activeThread?.id, applyWorkspace]);
+
   const favoriteThread = async (threadId, favorite) => {
     const data = await api(session.token, `/api/threads/${threadId}`, {
       method: "PATCH",
@@ -3737,7 +3880,9 @@ const deleteThread = async (threadId) => {
     applyWorkspace(data);
   };
 
-  const deleteMessagePair = async (threadId, userMessageId) => {
+  // ⚠️ useCallback 이 없으면 렌더마다 새 함수라, MessagePair 의 memo 가 매번 깨진다.
+  //    (deps 는 이 함수가 읽는 값만 — applyWorkspace/setSession 은 setState 계열이라 고정)
+  const deleteMessagePair = useCallback(async (threadId, userMessageId) => {
     const data = await api(session.token, `/api/threads/${threadId}/messages/${userMessageId}`, {
       method: "DELETE",
     });
@@ -3752,7 +3897,7 @@ const deleteThread = async (threadId) => {
         threads: data.threads || prev.threads,
       }));
     }
-  };
+  }, [session.token, applyWorkspace]);
 
   const stopStreaming = async () => {
     if (!activeThreadId) return;
@@ -4151,6 +4296,12 @@ const deleteThread = async (threadId) => {
               onDelete={deleteThread}
               collapsed={sidebarCollapsed}
             />
+            {session.threadsTruncated && !sidebarCollapsed ? (
+              <button type="button" className="load-more load-more--threads"
+                      disabled={loadingMore} onClick={() => loadOlder("threads")}>
+                {loadingMore ? "불러오는 중…" : "이전 대화 더 보기"}
+              </button>
+            ) : null}
           </div>
 
           <div className="sidebar-footer">
@@ -4266,16 +4417,14 @@ const deleteThread = async (threadId) => {
             ) : null}
 
             <div className="message-list">
+              {session.activeThread?.has_more ? (
+                <button type="button" className="load-more" disabled={loadingMore}
+                        onClick={() => loadOlder("messages")}>
+                  {loadingMore ? "불러오는 중…" : "이전 대화 더 보기"}
+                </button>
+              ) : null}
               {(() => {
-                // Group messages into Q&A pairs: [userMessage, assistantMessage|null]
-                const pairs = [];
-                for (let i = 0; i < messages.length; i++) {
-                  if (messages[i].role === "user") {
-                    const assistant = messages[i + 1]?.role === "assistant" ? messages[i + 1] : null;
-                    pairs.push({ user: messages[i], assistant, userIdx: i });
-                    if (assistant) i++;
-                  }
-                }
+                const pairs = messagePairs;
                 const lastPairIdx = pairs.length - 1;
                 return pairs.map((pair, pairIdx) => {
                   const isLastPair = pairIdx === lastPairIdx;
@@ -4326,7 +4475,7 @@ const deleteThread = async (threadId) => {
                         <div className="card-top-accent"></div>
                         <div className="insight-row">
                           <span className="material-symbols-outlined">insights</span>
-                          <MarkdownContent content={pendingAnswer} style={{ marginTop: 0 }} />
+                          <MarkdownContent content={pendingAnswer} style={NO_TOP_MARGIN} />
                         </div>
                       </section>
                     ) : null}

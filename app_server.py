@@ -16,12 +16,19 @@ import pandas as pd
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse,
+)
+from html import escape as html_escape
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from qai_store import (
+    THREAD_MESSAGE_LIMIT,
+    THREAD_WINDOW_DAYS,
     append_message,
+    claim_download_token,
+    count_threads,
     create_session,
     create_thread,
     delete_message_pair,
@@ -33,6 +40,7 @@ from qai_store import (
     init_db,
     list_feedback,
     list_threads,
+    record_tool_call,
     update_thread,
     upsert_feedback,
     utc_now,
@@ -292,6 +300,58 @@ if FRONTEND_ASSETS_DIR.exists():
 # (거기 상단에 왜 그냥 인증을 걸면 안 되는지 적어 뒀다 — 게이트웨이가 기동 시
 #  토큰 없이 붙으므로 막으면 툴이 통째로 사라진다).
 from qai_utils import mcp_auth as _mcp_auth
+from qai_utils import mcp_caller as _mcp_caller
+from qai_utils import s3_export as _s3_export
+
+
+def _sha_head(raw: str) -> str:
+    """토큰을 로그에 남길 때 쓰는 8자리 지문.
+
+    ⚠️ 원문을 절대 로그에 쓰지 않는다 — 로그를 볼 수 있는 사람이 곧 그 링크를
+       쓸 수 있게 된다. 발급(감사 테이블)과 수령(이 로그)을 잇는 상관키로는
+       해시 앞 8자면 충분하다.
+    """
+    import hashlib
+    return hashlib.sha256((raw or "").encode("utf-8")).hexdigest()[:8]
+
+
+# ── 다운로드 링크의 사람용 얼굴 ───────────────────────────────────────────────
+#
+# 이 링크는 **사람이 브라우저에서 누른다.** 그런데 FastAPI 의 HTTPException 은
+# `{"detail": "..."}` 를 그대로 띄우므로, 실패하면 탭에 날것의 JSON 이 남는다.
+#
+# 성공 응답은 302 그대로 둔다 — 그래야 브라우저가 다운로드 후 탭을 닫아 준다
+# (download_by_token 끝의 경고 참고). 실패 응답만 Accept 헤더로 갈라 사람에게는
+# 문장을, 프로그램에는 기존 JSON 을 준다.
+
+_PAGE_CSS = (
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;"
+    "justify-content:center;background:#f6f7f9;color:#1a1a1a;"
+    "font:15px/1.6 system-ui,-apple-system,'Malgun Gothic',sans-serif}"
+    "@media(prefers-color-scheme:dark){body{background:#17181a;color:#e8e8e8}"
+    ".card{background:#212327!important;border-color:#33363b!important}}"
+    ".card{background:#fff;border:1px solid #e3e5e8;border-radius:12px;"
+    "padding:28px 32px;max-width:420px;margin:16px;text-align:center}"
+    "h1{margin:0 0 8px;font-size:17px;font-weight:600}"
+    "p{margin:0;font-size:14px;opacity:.75}"
+    ".sub{margin-top:14px;font-size:13px;opacity:.55}"
+)
+
+
+def _download_fail(html: bool, status: int, detail: str, friendly: str = ""):
+    """실패 응답 — 사람에겐 문장, 프로그램에겐 JSON."""
+    if not html:
+        raise HTTPException(status_code=status, detail=detail)
+    return HTMLResponse(
+        "<!doctype html><html lang=ko><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>받을 수 없습니다</title><style>{_PAGE_CSS}</style>"
+        "<div class=card><h1>파일을 받을 수 없습니다</h1>"
+        f"<p>{html_escape(friendly or detail)}</p>"
+        "<p class=sub>이 창은 닫으셔도 됩니다.</p></div></html>",
+        status_code=status,
+        headers={"Cache-Control": "no-store"},
+    )
 
 _MCP_PATHS = ("/mcp", "/mcp-sql")
 
@@ -321,7 +381,17 @@ async def _mcp_access_control(request, call_next):
         #    보여준다.
         return JSONResponse(status_code=403,
                             content={"error": "forbidden", "reason": reason})
-    return await call_next(request)
+
+    # 판정 결과를 툴 함수까지 나른다 — 툴은 자기를 누가 불렀는지 알아야 한다.
+    # (외부 호출에만 download_url 을 싣고, 감사 이력에 호출자를 남긴다.
+    #  자세한 이유는 qai_utils/mcp_caller.py 의 docstring)
+    # 인자로 흘리지 않는 이유: 툴 시그니처에 넣으면 fastmcp 가 그걸 LLM 스키마에
+    # 노출해 **모델이 자기 신원을 채워 넣을 수 있게** 된다.
+    _tok = _mcp_caller.set_caller(_mcp_caller.from_decision(reason))
+    try:
+        return await call_next(request)
+    finally:
+        _mcp_caller.reset_caller(_tok)
 
 
 print(f"[mcp-auth] {'켜짐' if _mcp_auth.auth_enabled() else '꺼짐(QAI_MCP_AUTH)'} — "
@@ -436,6 +506,30 @@ def current_user(x_session_token: Optional[str]) -> dict:
 def _ui(user: dict) -> dict:
     """user dict에서 snapshot용 필드만 추출."""
     return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
+
+
+def _thread_page(user: dict, thread_id: str, *, full: bool = False):
+    """대화 하나를 **최근 몇 턴만** 실어 보낸다(full 이면 전량).
+
+    메시지의 payload 에는 표 카드와 추론 전문이 들어가고 추론은 길이 제한이 없다.
+    답변이 수십 개 쌓인 대화를 열면 화면에 보이는 것은 마지막 몇 턴인데 전송·파싱은
+    전량이었다. 잘린 경우 has_more 가 서고, 프론트가 full=1 로 다시 받는다.
+    """
+    return get_thread(user["id"], thread_id,
+                      limit=None if full else THREAD_MESSAGE_LIMIT)
+
+
+def _threads_truncated(user: dict, shown: list) -> bool:
+    """사이드바가 기간 창 때문에 뭔가 숨겼는가 — "이전 대화 더 보기" 를 띄울 근거.
+
+    COUNT 하나뿐이라 값싸다. 예전의 message_count(사용자의 **모든 메시지**를 세던
+    조인)와는 비용이 다르다.
+    """
+    try:
+        return count_threads(user["id"]) > len(shown)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[threads] 전체 개수 확인 실패(무시): {e!r}", flush=True)
+        return False
 
 
 # (startup 로직은 위 _lifespan 으로 이동 — FastAPI 는 lifespan 이 있으면
@@ -668,16 +762,18 @@ def login(payload: LoginRequest) -> dict:
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
 
     token = create_session(user["id"])
-    threads = list_threads(user["id"])
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
     if not threads:
         thread = create_thread(user["id"], **_ui(user))
     else:
-        thread = get_thread(user["id"], threads[0]["id"])
+        thread = _thread_page(user, threads[0]["id"])
 
     return {
         "token": token,
+        # ⚠️ list_threads 를 다시 부르지 않는다 — 위에서 이미 받아 뒀다.
+        #    새 대화를 만든 경우에만 그 하나를 앞에 붙인다.
         "user": user,
-        "threads": list_threads(user["id"]),
+        "threads": threads if threads else [thread],
         "active_thread": thread,
     }
 
@@ -736,14 +832,14 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
         token = create_session(user["id"], sso_token=payload.token)
         print(f"[SSO] create_session 완료: token={token[:8]}...")
 
-        threads = list_threads(user["id"])
-        thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+        threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+        thread = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
         print("[SSO] 로그인 완료")
 
         return {
             "token": token,
             "user": user,
-            "threads": list_threads(user["id"]),
+            "threads": threads if threads else [thread],   # 위에서 받아 둔 것을 쓴다
             "active_thread": thread,
         }
     except HTTPException:
@@ -765,25 +861,41 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
             delete_session(x_session_token)
             raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
-    threads = list_threads(user["id"])
-    active_thread = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-    return {"user": user, "threads": list_threads(user["id"]), "active_thread": active_thread}
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+    active_thread = (_thread_page(user, threads[0]["id"]) if threads
+                     else create_thread(user["id"], **_ui(user)))
+    return {"user": user, "threads": threads if threads else [active_thread],
+            "active_thread": active_thread,
+            "threads_truncated": _threads_truncated(user, threads)}
 
 
 @app.post("/api/threads")
 def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
     thread = create_thread(user["id"], **_ui(user))
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.get("/api/threads/{thread_id}")
-def fetch_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+def fetch_thread(
+    thread_id: str,
+    full: int = 0,
+    days: float = -1,
+    x_session_token: Optional[str] = Header(default=None),
+) -> dict:
+    """대화 하나 + 사이드바 목록.
+
+    full=1   이 대화의 메시지를 전량 싣는다("이전 대화 더 보기").
+    days=0   사이드바 기간 창을 푼다(전체). 음수면 기본 창.
+    """
     user = current_user(x_session_token)
-    thread = get_thread(user["id"], thread_id)
+    thread = _thread_page(user, thread_id, full=bool(full))
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    window = THREAD_WINDOW_DAYS if days < 0 else days
+    threads = list_threads(user["id"], days=window)
+    return {"thread": thread, "threads": threads,
+            "threads_truncated": _threads_truncated(user, threads)}
 
 
 @app.patch("/api/threads/{thread_id}")
@@ -796,7 +908,7 @@ def patch_thread(
     thread = update_thread(user["id"], thread_id, title=payload.title, favorite=payload.favorite)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found.")
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.delete("/api/threads/{thread_id}")
@@ -807,9 +919,9 @@ async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(
     user = current_user(x_session_token)
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
-    threads = list_threads(user["id"])
-    active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-    return {"thread": active, "threads": list_threads(user["id"])}
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+    active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+    return {"thread": active, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 @app.delete("/api/threads/{thread_id}/messages/{user_message_id}")
@@ -838,11 +950,11 @@ async def remove_message_pair(
     # If no messages remain, delete the thread entirely
     if thread and not thread.get("messages"):
         delete_thread(user["id"], thread_id)
-        threads = list_threads(user["id"])
-        active = get_thread(user["id"], threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-        return {"thread": None, "threads": list_threads(user["id"]), "deleted_thread": True, "new_active": active}
+        threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+        active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+        return {"thread": None, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS), "deleted_thread": True, "new_active": active}
 
-    return {"thread": thread, "threads": list_threads(user["id"])}
+    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thread_id: str):
@@ -1095,7 +1207,7 @@ def post_note(
     append_message(thread_id, "assistant", body.content, body.payload or {}, user_id=user["id"], **_ui(user))
     return {
         "thread": get_thread(user["id"], thread_id),
-        "threads": list_threads(user["id"]),
+        "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS),
     }
 
 
@@ -1473,3 +1585,87 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         )
     except ImportError:
         raise HTTPException(status_code=501, detail="openpyxl not installed")
+
+
+@app.get("/api/download")
+def download_by_token(request: Request, t: str = "", fmt: str = ""):
+    """토큰으로 결과를 받는다 — 로그인 없이. 밖으로 나가는 유일한 다운로드 경로다.
+
+    왜 경로에 result_id 가 없나
+    ───────────────────────────────────────────────────────────────────────────
+    `/api/result/{id}/download?t=...` 처럼 두면 "토큰은 맞는데 경로만 바꿔치기"를
+    막으려고 양쪽을 대조해야 한다. **무엇을 받을지는 토큰에만 적혀 있다** —
+    대조할 것이 없으면 어긋날 일도 없다.
+
+    왜 presigned 를 바로 주지 않고 302 를 거치나
+    ───────────────────────────────────────────────────────────────────────────
+    presigned 를 그대로 건네면 **수령이 감사에 안 남는다**(우리 서버를 안 지나므로).
+    여기를 거치면 누가 언제 받아갔는지가 남고, 폐기도 우리가 쥔다. 대신 바이트는
+    S3 에서 직접 나가므로 app_server 는 여전히 부하를 안 받는다.
+
+    ⚠️ sync(`def`)로 둔다. boto3 는 블로킹이라 `async def` 로 두면 이벤트 루프를
+       막고, 그러면 같은 프로세스의 MCP 툴 호출이 그동안 멈춘다.
+    """
+    client_ip = (request.client.host if (request and request.client) else "") or ""
+    # 사람이 브라우저로 눌렀는지, 에이전트가 프로그램으로 받아가는지 가른다.
+    # 둘에게 같은 것을 주면 한쪽은 반드시 이상해진다 — 사람에게 날것의 JSON 이
+    # 보이거나, 에이전트가 HTML 을 받아 파싱에 실패하거나.
+    html = "text/html" in (request.headers.get("accept") or "").lower()
+
+    row = claim_download_token(t, client_ip=client_ip)
+    if not row:
+        # 만료·폐기·횟수초과·오타를 **구분해서 알려주지 않는다** — 구분해 주면
+        # 유효한 토큰을 찾는 단서가 된다. 로그에는 남긴다.
+        print(f"[download] 거절 ip={client_ip!r} token={_sha_head(t)}", flush=True)
+        return _download_fail(html, 403, "유효하지 않거나 만료된 링크입니다.",
+                              "링크가 만료됐거나 이미 취소됐습니다. 새로 요청해 주세요.")
+
+    result_id = str(row.get("result_id") or "")
+    # 형식은 **권한 경계가 아니다** — 쿼리로 바꿀 수 있게 둔다.
+    #
+    # ⚠️ 토큰에 적힌 fmt 와 쿼리로 받은 fmt 를 구분한다. 토큰의 값은 **발급할 때
+    #    우리가 추측한 것**이지 사용자가 요청한 것이 아니다(발급 시점에는 표가 몇
+    #    개인지 모른다). 그걸 근거로 거절하면 사용자는 자기가 고르지도 않은 형식
+    #    때문에 막힌다 — 실제로 그렇게 됐다. 기본을 xlsx 로 바꾼 뒤에도 그 전에
+    #    발급된 csv 토큰들이 계속 걸렸다.
+    #    그래서 추측값일 때는 승격을 허용하고(strict=False), 사용자가 ?fmt= 로
+    #    **명시**했을 때만 그대로 지킨다.
+    explicit = bool((fmt or "").strip())
+    fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
+    if fmt not in ("csv", "xlsx"):
+        return _download_fail(html, 400, "형식은 csv 또는 xlsx 입니다.")
+    try:
+        target = _s3_export.export_url(result_id, fmt, strict=explicit)
+    except FileNotFoundError:
+        return _download_fail(html, 404, "결과 파일이 이미 정리됐습니다.",
+                              "보관 기간이 지나 원본이 삭제됐습니다. 다시 조회해 주세요.")
+    except ValueError as e:
+        # 사용자가 ?fmt=csv 를 **명시**했는데 표가 여럿인 경우 등. 고칠 수 있는 오류다.
+        return _download_fail(html, 400, str(e))
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[download] 내보내기 실패 result_id={result_id!r}: {e!r}", flush=True)
+        return _download_fail(html, 502, "파일을 준비하지 못했습니다.")
+
+    record_tool_call(
+        tool_name="download.redeemed", server="http",
+        caller_kind=str(row.get("issued_via") or ""),
+        caller_name=str(row.get("issued_to") or ""),
+        loginid=str(row.get("issued_to") or ""),
+        reference_id=row.get("reference_id"), thread_id=row.get("thread_id"),
+        result_id=result_id, status="ok",
+        detail=f"fmt={fmt} n={row.get('download_count')} ip={client_ip} "
+               f"token={_sha_head(t)}",
+    )
+
+    # ⚠️ no-referrer 가 없으면 브라우저가 Referer 헤더에 **우리 URL(=토큰)** 을
+    #    실어 S3 로 보낸다. 링크가 상대 로그에 평문으로 남는다.
+    #
+    # ⚠️ 성공 응답은 **반드시 302 다.** 안내 페이지를 끼우고 싶어지지만 넣으면 안 된다.
+    #    지금 브라우저가 다운로드 후 탭을 알아서 닫아 주는 것은 "이 내비게이션이
+    #    다운로드로 끝났고 띄울 문서가 없다" 고 판단하기 때문이다. HTML 을 주면
+    #    진짜 문서가 렌더되어 탭이 남고, window.close() 는 사용자가 직접 연 탭에는
+    #    막혀 있어 닫지도 못한다 — 지금보다 나빠진다.
+    #    (실패 응답만 HTML 로 준다. 그쪽은 어차피 탭이 남으므로 날것의 JSON 보다 낫다.)
+    return RedirectResponse(url=target, status_code=302,
+                            headers={"Referrer-Policy": "no-referrer",
+                                     "Cache-Control": "no-store"})
