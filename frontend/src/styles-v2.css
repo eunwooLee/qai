@@ -55,9 +55,11 @@
   --danger: #dc2626;
   --ring: #1e40af;
 
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 16px 40px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
+  /* 그림자는 '떠 있다'를 알리는 최소한만 준다. 값을 키우면 요소마다 후광이 생겨
+     화면이 지저분해진다 — sm/md/lg 의 단계 차이는 유지하되 전체를 낮췄다. */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 8px 20px rgba(15, 23, 42, 0.08), 0 2px 5px rgba(15, 23, 42, 0.04);
   --shadow: var(--shadow-sm);
 
   /* --font-sans / --font-mono / --radius-* 는 여기 없다. 두 디자인이 같은 값을
@@ -100,7 +102,7 @@
   background: var(--surface);
   color: var(--text);
   border-right: 1px solid var(--outline);
-  box-shadow: 4px 0 24px rgba(2, 6, 23, 0.18);
+  box-shadow: 2px 0 10px rgba(2, 6, 23, 0.07);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -148,7 +150,7 @@
   border-radius: var(--radius-sm);
   color: #fff;
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
-  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
   flex-shrink: 0;
 }
 
@@ -172,13 +174,13 @@
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.35);
+  box-shadow: 0 3px 8px rgba(37, 99, 235, 0.18);
   transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 [data-ui="v2"] .primary-nav:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 24px rgba(37, 99, 235, 0.45);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.24);
 }
 
 [data-ui="v2"] .primary-nav .material-symbols-outlined {
@@ -431,7 +433,7 @@
   border-radius: 24px 24px 6px 24px;
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 16px 34px rgba(30, 64, 175, 0.22);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.12);
   line-height: 1.6;
   font-weight: 500;
 }
@@ -454,7 +456,7 @@
   border-radius: var(--radius-md);
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 4px 12px rgba(30, 64, 175, 0.28);
+  box-shadow: 0 2px 5px rgba(30, 64, 175, 0.16);
 }
 
 [data-ui="v2"] .assistant-label .label-suffix {
@@ -616,7 +618,7 @@
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   color: #fff;
-  box-shadow: 0 8px 18px rgba(30, 64, 175, 0.28);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.16);
   display: grid;
   place-items: center;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -775,13 +777,13 @@
   color: #fff;
   font-size: 13px;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(30, 64, 175, 0.24);
+  box-shadow: 0 2px 6px rgba(30, 64, 175, 0.14);
   transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
 }
 
 [data-ui="v2"] .primary-button:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 8px 20px rgba(30, 64, 175, 0.3);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.2);
 }
 
 [data-ui="v2"] .primary-button:active:not(:disabled) {
@@ -812,7 +814,7 @@
 
 [data-ui="v2"] .send-action:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 10px 22px rgba(30, 64, 175, 0.34);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.22);
 }
 
 [data-ui="v2"] .send-action:active:not(:disabled) {
