@@ -2545,7 +2545,10 @@ function MailCard({ mail, token }) {
         {sent ? (
           <span className="mail-sent">
             <span className="material-symbols-outlined">check_circle</span>
-            발송 완료{state.mailId ? ` · ${state.mailId}` : ""}
+            {/* mail_id 는 화면에 쓰지 않는다 — 50자가 넘는 사내 메일 시스템 내부 식별자라
+                사용자에게 뜻이 없고, 카드 한 줄을 통째로 차지한다.
+                state.mailId 는 그대로 둔다(발송 여부 판정과 로그에 쓰인다). */}
+            발송 완료
           </span>
         ) : known === "gone" || state.expired ? (
           /* 대기 건이 사라졌거나(보관기간 경과) 만료됐다. 버튼을 남겨 두면 눌러도

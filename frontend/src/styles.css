@@ -4271,7 +4271,11 @@ tbody tr:last-child td {
   margin-bottom: 14px;
 }
 
-/* 아이콘은 네모 칩이다. 크기·모양만 여기 두고 색은 디자인별로 덧쓴다. */
+/* 아이콘은 네모 칩이다. 크기·모양만 여기 두고 색은 디자인별로 덧쓴다.
+   ⚠️ line-height 를 1 로 못박는다. 이 칩의 내용은 lucide SVG(.brand-mark,
+      .assistant-badge 가 쓰는 것)가 아니라 **아이콘 폰트 글리프**라, 줄높이가 1 이
+      아니면 글리프가 베이스라인을 따라 위아래로 밀려 칩 안에서 중앙을 벗어난다.
+      place-items: center 는 줄상자를 가운데 둘 뿐, 그 안의 글리프까지는 못 맞춘다. */
 .mail-head > .material-symbols-outlined {
   flex-shrink: 0;
   width: 28px;
@@ -4280,6 +4284,7 @@ tbody tr:last-child td {
   place-items: center;
   border-radius: var(--radius-md);
   font-size: 16px;
+  line-height: 1;
 }
 
 .mail-title {
