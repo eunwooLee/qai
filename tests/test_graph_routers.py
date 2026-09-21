@@ -148,6 +148,62 @@ def test_executor_keeps_upstream_error():
     assert bare["execution_success"] is False
 
 
+def test_response_text_handles_non_string_content():
+    """평문 응답의 content 가 블록 배열로 와도 텍스트를 뽑는다.
+
+    generator 는 유일하게 구조화 출력이 아니라 평문을 받는다. content 가 리스트로
+    오는 게이트웨이에서 `.strip()` 을 바로 부르면 AttributeError 가 나고, 로그에는
+    "'list' object has no attribute 'strip'" 만 남아 SQL 이 왜 없는지 알 수 없다.
+    """
+    extract = _load_function("_response_text")
+
+    class Response:
+        def __init__(self, content):
+            self.content = content
+
+    assert extract(Response("SELECT 1")) == "SELECT 1"
+    assert extract(Response([{"type": "text", "text": "SELECT "},
+                             {"type": "text", "text": "1"}])) == "SELECT 1"
+    assert extract(Response(["SELECT ", "1"])) == "SELECT 1"
+    # 텍스트가 없는 블록만 오면 빈 문자열 — 아래 빈 SQL 가드가 받는다
+    assert extract(Response([{"type": "thinking", "thinking": "..."}])) == ""
+    assert extract(Response(None)) == ""
+
+
+def test_generator_rejects_empty_sql():
+    """generator 가 빈 SQL 을 조용히 통과시키지 않는다.
+
+    예전엔 sql="" 이 그대로 state 에 들어갔고 로그에도 success 로 찍혔다. 그러면
+    뒤의 executor 가 "No SQL query available" 로 실패하는데, 정작 LLM 이 빈 답을
+    줬다는 사실은 답변에도 로그에도 남지 않는다.
+    """
+    source = SOURCE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    node = next(
+        n for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == "generator_node"
+    )
+    body = ast.get_source_segment(source, node) or ""
+
+    assert "_response_text(" in body, (
+        "generator 가 response.content 를 직접 만지고 있다 — _response_text 를 쓸 것"
+    )
+    assert "empty_response" in body, (
+        "빈 SQL 을 로그에 남기지 않는다 — 원인 없이 executor 에서 증상만 보게 된다"
+    )
+
+    # 빈 SQL 이면 error 를 세팅하고 되돌아가는 분기가 있어야 한다
+    empty_guard = [
+        n for n in ast.walk(node)
+        if isinstance(n, ast.If)
+        and isinstance(n.test, ast.UnaryOp)
+        and isinstance(n.test.op, ast.Not)
+        and isinstance(n.test.operand, ast.Name)
+        and n.test.operand.id == "sql"
+    ]
+    assert empty_guard, "`if not sql:` 가드가 없다 — 빈 SQL 이 그대로 흘러간다"
+
+
 def test_graph_failure_logs_traceback():
     """그래프가 중단될 때 traceback 을 남긴다.
 

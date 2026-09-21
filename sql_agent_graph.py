@@ -397,6 +397,34 @@ def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpe
     return base_llm.with_structured_output(pydantic_model)
 
 
+def _response_text(response) -> str:
+    """LLM 평문 응답에서 텍스트를 뽑는다.
+
+    generator 만 구조화 출력이 아니라 평문을 받는데, message.content 는 게이트웨이에
+    따라 문자열이 아닐 수 있다 — 블록 배열([{"type":"text","text":...}, ...])로 오는
+    경우가 있다. 그때 `.strip()` 을 바로 부르면 AttributeError 가 나고, 로그에는
+    "'list' object has no attribute 'strip'" 만 남아 SQL 이 왜 없는지 알 수 없다.
+    """
+    content = getattr(response, "content", None)
+
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                # text 키가 표준이고, 일부 게이트웨이는 content 키를 쓴다
+                text = block.get("text") or block.get("content")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+
+    return "" if content is None else str(content)
+
+
 # =========================================================
 # 3. Prompt Factory
 # =========================================================
@@ -1557,7 +1585,27 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             HumanMessage(content=user_prompt)
         ])
 
-        sql = response.content.strip()
+        # 이 노드만 구조화 출력이 아니라 평문을 받는다. content 가 문자열이 아닐 수
+        # 있어(게이트웨이가 블록 배열로 주는 경우) 텍스트를 뽑아낸다 — 예전엔
+        # .strip() 이 바로 터져 "Generator error: 'list' object has no attribute
+        # 'strip'" 으로만 남았다.
+        sql = _response_text(response).strip()
+
+        # 빈 응답을 조용히 넘기지 않는다. 예전엔 sql="" 이 그대로 state 에 들어가
+        # (로그에도 success 로 찍혔다) 뒤의 executor 가 "No SQL query available" 로
+        # 실패했다. 그러면 사용자에게 남는 것은 SQL 이 없다는 증상뿐이고, 정작
+        # LLM 이 빈 답을 줬다는 사실은 어디에도 없다.
+        if not sql:
+            if logger:
+                logger.log("generator", "empty_response", {
+                    "error": "LLM 이 빈 SQL 을 돌려줬다",
+                    "raw_content": repr(getattr(response, "content", None))[:500],
+                    "finish_reason": (getattr(response, "response_metadata", None) or {}).get("finish_reason"),
+                })
+            return {
+                **state,
+                "error": "Generator error: LLM 이 빈 SQL 을 돌려줬다(응답 본문이 비어 있음)",
+            }
 
         if logger:
             logger.log("generator", "llm_response", {"sql_length": len(sql)})
