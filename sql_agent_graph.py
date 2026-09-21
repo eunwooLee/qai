@@ -2049,13 +2049,21 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("executor", "start", {"sql_query": sql_query})
 
     if not sql_query:
+        # SQL 이 없다는 것은 결과가 아니라 증상이다 — 앞 노드(selector·generator 등)가
+        # 이미 error 에 진짜 원인을 적어 두었으면 그것을 덮지 않는다. 덮어쓰면
+        # "No SQL query available" 만 사용자에게 도달해, 400·인증 오류 같은 원인이
+        # 답변과 로그 양쪽에서 사라진다.
+        upstream_error = state.get("error")
         if logger:
-            logger.log("executor", "error", {"error": "No SQL query available"})
+            logger.log("executor", "error", {
+                "error": "No SQL query available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No SQL query available",
+            "error": upstream_error or "No SQL query available",
             "execution_success": False,
-            "execution_error": "No SQL query",
+            "execution_error": f"No SQL query ({upstream_error})" if upstream_error else "No SQL query",
             "dataframe": None,
             "data_profile": {"exists": False},
         }

@@ -42,8 +42,9 @@ def _load_function(name: str):
     모듈 전체 import 는 LLM·DB 의존성을 끌고 오므로 테스트에서 쓸 수 없다.
     """
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    wanted = (ast.FunctionDef, ast.AsyncFunctionDef)
     node = next(
-        (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name),
+        (n for n in tree.body if isinstance(n, wanted) and n.name == name),
         None,
     )
     assert node is not None, f"{name} 을 sql_agent_graph.py 에서 못 찾았다"
@@ -119,6 +120,32 @@ def test_nullable_state_reads_do_not_rely_on_get_default():
         "None 으로 초기화된 키를 get 기본값 {} 로 읽고 있다 — 기본값이 먹지 않는다. "
         "`state.get(k) or {}` 로 바꿀 것: " + ", ".join(offenders)
     )
+
+
+def test_executor_keeps_upstream_error():
+    """빈 SQL 로 들어온 executor 가 앞 노드의 진짜 원인을 덮지 않는다.
+
+    SQL 이 없다는 것은 증상이다. selector 가 400 을 받아 실패한 경우 그 원인이
+    state["error"] 에 있는데, executor 가 "No SQL query available" 로 덮으면
+    사용자에게 도달하는 것은 증상뿐이고 원인은 답변·로그 양쪽에서 사라진다.
+    """
+    import asyncio
+
+    node = _load_function("executor_node")
+
+    upstream = "Selector error: 400 grammar Tier 1 subset"
+    out = asyncio.run(node({"sql_query": "", "error": upstream}))
+    assert out["error"] == upstream, (
+        f"앞 노드의 원인이 덮였다: {out['error']!r}"
+    )
+    assert upstream in (out["execution_error"] or ""), (
+        f"execution_error 에도 원인이 남아야 한다: {out['execution_error']!r}"
+    )
+
+    # 앞 노드가 아무 말도 남기지 않았으면 예전 문구를 그대로 쓴다
+    bare = asyncio.run(node({"sql_query": ""}))
+    assert bare["error"] == "No SQL query available", bare["error"]
+    assert bare["execution_success"] is False
 
 
 def test_graph_failure_logs_traceback():
