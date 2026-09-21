@@ -90,21 +90,61 @@ def _warn_once(key: str, message: str) -> None:
         pass                                  # 로그가 본 기능을 깨뜨리면 안 된다
 
 
-_INSECURE_HTTP: dict = {}
+_HTTP_CLIENTS: dict = {}
 
 
-def _insecure_http_clients():
-    """TLS 검증을 끈 httpx 클라이언트 한 쌍(프로세스당 하나).
+def _http_clients(verify: bool = True, trust_env: bool = True):
+    """httpx 클라이언트 한 쌍. (verify, trust_env) 조합마다 하나씩 재사용한다.
 
     ⚠️ 매번 새로 만들면 안 된다. initialize_sql_agent_graph 는 **질의마다** 불리고
        여기서 만든 클라이언트는 아무도 닫지 않는다 — 커넥션 풀이 계속 쌓여 소켓과
        파일 디스크립터가 샌다. 재사용해도 안전하다(상태가 없다).
+
+    trust_env=False 는 프록시 우회다. httpx 는 NO_PROXY 의 `*.도메인` 표기를
+    못 알아본다(all://**.도메인 으로 번역돼 매칭이 안 된다) — 그러면 값을 제대로
+    넣고도 사내 프록시로 나가 전사 차단 HTML 을 받고, openai SDK 가 그것을
+    PermissionDeniedError 로 올린다. 판정은 우리가 하고, 우회할 때는 라이브러리가
+    환경변수를 아예 못 보게 한다.
     """
-    if not _INSECURE_HTTP:
+    key = (bool(verify), bool(trust_env))
+    if key not in _HTTP_CLIENTS:
         import httpx
-        _INSECURE_HTTP["sync"] = httpx.Client(verify=False)
-        _INSECURE_HTTP["async"] = httpx.AsyncClient(verify=False)
-    return _INSECURE_HTTP["sync"], _INSECURE_HTTP["async"]
+        _HTTP_CLIENTS[key] = (
+            httpx.Client(verify=verify, trust_env=trust_env),
+            httpx.AsyncClient(verify=verify, trust_env=trust_env),
+        )
+    return _HTTP_CLIENTS[key]
+
+
+def _insecure_http_clients():
+    """TLS 검증을 끈 클라이언트 한 쌍. 옛 이름 — _http_clients 로 위임한다."""
+    return _http_clients(verify=False, trust_env=True)
+
+
+def _bypass_proxy(base_url: str, model_name: str) -> bool:
+    """이 주소를 프록시 없이 직접 부를지. 판정 규칙은 proxy_bypass 한 곳에 있다.
+
+    왜 매 호출에서 로그를 남기지 않고 한 번만 남기나 — 질의마다 찍히면 시끄럽지만,
+    한 번은 반드시 보여야 한다. "NO_PROXY 를 고쳤나" 가 아니라 "이 프로세스가
+    실제로 우회하고 있나" 가 알고 싶은 것이기 때문이다(메일 쪽에서 같은 교훈).
+    """
+    from qai_utils.proxy_bypass import no_proxy_value, should_bypass_proxy
+
+    bypass = should_bypass_proxy(base_url)
+    proxy_env = next(
+        (v for v in (os.getenv("HTTPS_PROXY"), os.getenv("https_proxy"),
+                     os.getenv("HTTP_PROXY"), os.getenv("http_proxy")) if v),
+        "",
+    )
+    _warn_once(
+        f"proxy:{model_name}:{base_url}",
+        f"[llm] {model_name} 프록시 경로: "
+        f"{'직접 연결(trust_env=off)' if bypass else '환경변수대로(프록시 경유 가능)'} "
+        f"base_url={base_url!r} "
+        f"PROXY={proxy_env or '(없음)'} "
+        f"NO_PROXY={no_proxy_value() or '(비어 있음)'}"
+    )
+    return bypass
 
 
 def sql_model(model_name: str) -> str:
@@ -125,6 +165,16 @@ def sql_model(model_name: str) -> str:
                f"이 툴 안에서는 {DEFAULT_MODEL_NAME} 으로 돌린다. "
                f"대화 자체는 고른 모델 그대로다")
     return DEFAULT_MODEL_NAME
+
+
+def _norm_url(url: str | None) -> str:
+    """주소 비교용 정규화. 끝 슬래시 하나로 갈리지 않게 한다.
+
+    .env 에 적은 값과 ChatOpenAI 가 들고 있는 값은 끝 슬래시가 다를 수 있다
+    (클라이언트가 붙인다). 그 차이로 게이트웨이 판별이 빗나가면 우회가 조용히
+    꺼진다 — 에러는 엉뚱한 곳(구조화 출력 400)에서 난다.
+    """
+    return (url or "").strip().rstrip("/")
 
 
 def structured_output_method(base_url: str | None) -> str | None:
@@ -162,16 +212,28 @@ def structured_output_method(base_url: str | None) -> str | None:
     if forced:
         return None if forced.lower() in ("default", "auto", "none") else forced
 
-    url = (base_url or "").strip()
+    url = _norm_url(base_url)
     if not url:
         return None                       # 모르면 건드리지 않는다
 
     # 모델 이름이 아니라 **주소**로 판단한다. 같은 프로세스에서 여러 질의가 서로
     # 다른 모델로 동시에 돌기 때문에, 모듈 전역에 "지금 모델"을 두면 섞인다.
-    codellm = {(os.getenv(c["base_url_env"]) or "").strip()
+    #
+    # ⚠️ 주소는 **정규화해서** 비교한다. .env 값과 ChatOpenAI 가 들고 있는 값이
+    #    끝 슬래시 하나로 달라질 수 있는데(클라이언트가 붙인다), 정확 일치로 보면
+    #    그때 우회가 **조용히 꺼진다** — CodeLLM 에 json_schema 가 나가 모든 구조화
+    #    출력 노드가 400 을 받고, 증상은 "SQL 이 안 만들어진다" 로만 보인다.
+    codellm = {_norm_url(os.getenv(c["base_url_env"]))
                for c in MODEL_ENV.values() if c["auth"] == "codellm"}
     codellm.discard("")
-    return "function_calling" if url in codellm else None
+
+    method = "function_calling" if url in codellm else None
+    _warn_once(
+        f"somethod:{url}",
+        f"[llm] 구조화 출력 방식: {method or '라이브러리 기본값(json_schema)'} "
+        f"(base_url={base_url!r}, CodeLLM 주소로 인식={url in codellm})"
+    )
+    return method
 
 
 def resolve(model_name: str) -> str:
@@ -243,7 +305,9 @@ def build_llm_kwargs(model_name: str) -> dict:
         }
         # config.yaml 의 ssl_verify: false 와 같은 뜻. ChatOpenAI 에는 그런 인자가
         # 없어서 클라이언트를 직접 만들어 넘긴다.
-        kwargs["http_client"], kwargs["http_async_client"] = _insecure_http_clients()
+        kwargs["http_client"], kwargs["http_async_client"] = _http_clients(
+            verify=False, trust_env=not _bypass_proxy(base_url, name)
+        )
     else:
         kwargs["default_headers"] = {
             "x-dep-ticket": os.getenv("CREDENTIAL_KEY") or "",
@@ -253,5 +317,12 @@ def build_llm_kwargs(model_name: str) -> dict:
             "Prompt-Msg-Id": str(uuid.uuid4()),
             "Completion-Msg-Id": str(uuid.uuid4()),
         }
+        # APIGW 쪽도 프록시를 우회해야 한다. 여기서 클라이언트를 안 넘기면 SDK 가
+        # 기본 클라이언트를 trust_env=True 로 만들어 환경변수 프록시를 그대로 탄다
+        # — CodeLLM 만 챙기고 이쪽을 두면 모델을 바꿔도 똑같이 차단된다.
+        if _bypass_proxy(base_url, name):
+            kwargs["http_client"], kwargs["http_async_client"] = _http_clients(
+                verify=True, trust_env=False
+            )
 
     return kwargs

@@ -1154,11 +1154,19 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("table_validator", "start", {"question": question, "use_core_tables": use_core_tables})
 
     if not selector_output:
+        # selector_output 이 None 인 것은 selector 가 **예외로 죽었다**는 뜻이다
+        # (성공 경로는 테이블을 하나도 못 찾아도 dict 를 돌려준다). 그 예외 메시지가
+        # state["error"] 에 있으므로 덮지 않는다 — 덮으면 "No selector output
+        # available" 만 남아, 원인이 인증 오류인지 토큰 초과인지 알 수 없다.
+        upstream_error = state.get("error")
         if logger:
-            logger.log("table_validator", "error", {"error": "No selector output available"})
+            logger.log("table_validator", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     # Get selected tables
@@ -1306,11 +1314,17 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("column_selector", "start", {"question": question})
 
     if not selector_output:
+        # selector 가 예외로 죽었다는 뜻이다 — 그 원인을 덮지 않는다(table_validator
+        # 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("column_selector", "error", {"error": "No selector output available"})
+            logger.log("column_selector", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     # Get selected tables - use reduced_tables if available, otherwise use all selected tables
@@ -1465,11 +1479,17 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("generator", "start", {"question": question})
 
     if not selector_output:
+        # selector 가 예외로 죽었다는 뜻이다 — 그 원인을 덮지 않는다(table_validator
+        # 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("generator", "error", {"error": "No selector output available"})
+            logger.log("generator", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     print('sql_agent_start_time', state.get("sql_agent_start_time"))
@@ -1646,11 +1666,16 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("validator", "start", {"sql_query": sql_query})
 
     if not selector_output or not sql_query:
+        # 앞 노드가 남긴 원인을 덮지 않는다(table_validator 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("validator", "error", {"error": "No selector output or SQL query available"})
+            logger.log("validator", "error", {
+                "error": "No selector output or SQL query available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output or SQL query available",
+            "error": upstream_error or "No selector output or SQL query available",
         }
 
     selected_table_names = [t.get("table_name", "") for t in (selector_output.get("selected_tables") or [])]
