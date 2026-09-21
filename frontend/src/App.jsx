@@ -4394,7 +4394,7 @@ const deleteThread = async (threadId) => {
                       { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 일상 질문", icon: "chat", q: "안녕하세요 반갑습니다!" },
                       { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
                       { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변", icon: "build", q: "NXT12 랏 이력 검색해줘" },
-                      { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
+                      { label: "RAG", title: "문서 검색", desc: "저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "RACB가 뭔지 용어사전에서 찾아줘" },
                     ].map((item) => (
                       <button
                         key={item.q}
