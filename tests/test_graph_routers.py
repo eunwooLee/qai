@@ -1,0 +1,164 @@
+"""SQL 그래프 라우터가 None 상태에서 죽지 않는가.
+
+무엇이 문제였나
+───────────────────────────────────────────────────────────────────────────────
+초기 state 는 많은 키를 **None 으로** 깔아둔다(selector_output, result_eval,
+table_validator_output, ...). 그래서 `state.get("selector_output", {})` 의 기본값은
+절대 먹지 않는다 — 키가 있으니 None 이 그대로 나온다. 이 None 에 `.get()` 을 걸면
+AttributeError 가 나고, **라우터는 try 가 없어** 그래프 전체가 끝난다:
+
+    {"final_sql": "", "termination_reason": "error brokes. see result.get(`error`)",
+     "error": "Graph execution error: 'NoneType' object has no attribute 'get'"}
+
+실제로 겪은 경로다. selector 가 실패하면 selector_output=None 이 되고,
+column_selector·generator 는 각자 가드로 error 만 남긴 채 state 를 흘려보내
+should_execute_one_table_sql 까지 None 이 도달했다. SQL 생성 전이라 final_sql 도
+비어 있어, 사용자에게는 원인 없는 한 줄짜리 오류만 남았다.
+
+여기서 지키는 것
+───────────────────────────────────────────────────────────────────────────────
+  · 라우터는 selector_output 이 None 이어도 문자열 분기를 돌려준다(executor)
+  · 정상 입력의 분기 결과는 그대로다(1테이블→executor, 여러 테이블→validator)
+  · 그래프가 중단될 때 traceback 을 남긴다  ← 다음 사고의 추적 가능성
+
+실행
+───────────────────────────────────────────────────────────────────────────────
+    python3 tests/test_graph_routers.py
+"""
+
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SOURCE = REPO_ROOT / "sql_agent_graph.py"
+
+
+def _load_function(name: str):
+    """sql_agent_graph 를 import 하지 않고 함수 하나만 떼어 실행한다.
+
+    모듈 전체 import 는 LLM·DB 의존성을 끌고 오므로 테스트에서 쓸 수 없다.
+    """
+    tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+    node = next(
+        (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name),
+        None,
+    )
+    assert node is not None, f"{name} 을 sql_agent_graph.py 에서 못 찾았다"
+    namespace = {"SQLAgentGraphState": dict}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), str(SOURCE), "exec"), namespace)
+    return namespace[name]
+
+
+def test_one_table_router_survives_none_selector_output():
+    """selector 실패로 selector_output=None 이어도 라우터가 분기를 돌려준다."""
+    route = _load_function("should_execute_one_table_sql")
+
+    for state in ({"selector_output": None}, {}):
+        got = route(state)
+        assert got in ("executor", "validator"), (
+            f"selector_output={state.get('selector_output')!r} 에서 분기를 못 냈다: {got!r}"
+        )
+        assert got == "executor", (
+            f"SQL 이 없는 상태는 executor 로 보내야 한다(빈 SQL 을 걸러 concluder 까지 "
+            f"흘러간다). 받은 값: {got!r}"
+        )
+
+
+def test_one_table_router_keeps_normal_branching():
+    """정상 입력의 분기는 예전과 같다 — 방어를 넣느라 로직을 바꾸지 않았다."""
+    route = _load_function("should_execute_one_table_sql")
+
+    one = {"selector_output": {"selected_tables": [{"table_name": "A"}]}}
+    many = {"selector_output": {"selected_tables": [{"table_name": "A"}, {"table_name": "B"}]}}
+    empty = {"selector_output": {"selected_tables": None}}
+
+    assert route(one) == "executor", "1테이블 SQL 은 검증을 건너뛰고 바로 실행한다"
+    assert route(many) == "validator", "여러 테이블이면 validator 를 거친다"
+    assert route(empty) == "validator", f"selected_tables=None 에서 죽었다: {route(empty)!r}"
+
+
+def test_nullable_state_reads_do_not_rely_on_get_default():
+    """None 으로 초기화된 키를 `state.get(k, {})` 로 읽고 곧바로 .get 하지 않는가.
+
+    이 패턴이 버그의 뿌리다 — 기본값 {} 는 키가 없을 때만 먹는데, 이 키들은
+    **있으면서 None** 이다. `or {}` 로 받아야 한다.
+    """
+    source = SOURCE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    # 초기 state 에서 None 으로 깔리는, 그리고 dict 로 취급되는 키들
+    nullable = {
+        "selector_output",
+        "result_eval",
+        "table_validator_output",
+        "patcher_output",
+    }
+
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if not (isinstance(func, ast.Attribute) and func.attr == "get"):
+            continue
+        # state.get("key", {}) 모양만 본다
+        if not (isinstance(func.value, ast.Name) and func.value.id == "state"):
+            continue
+        if len(node.args) != 2:
+            continue
+        key, default = node.args
+        if not (isinstance(key, ast.Constant) and key.value in nullable):
+            continue
+        if isinstance(default, ast.Dict) and not default.keys:
+            offenders.append(f"{key.value} (line {node.lineno})")
+
+    assert not offenders, (
+        "None 으로 초기화된 키를 get 기본값 {} 로 읽고 있다 — 기본값이 먹지 않는다. "
+        "`state.get(k) or {}` 로 바꿀 것: " + ", ".join(offenders)
+    )
+
+
+def test_graph_failure_logs_traceback():
+    """그래프가 중단될 때 traceback 을 남긴다.
+
+    예외 메시지 한 줄("'NoneType' object has no attribute 'get'")만으로는 어느
+    노드에서 터졌는지 알 수 없다. 이번 사고에서 실제로 그 추적에 시간이 들었다.
+    """
+    source = SOURCE.read_text(encoding="utf-8")
+    marker = 'logger.log("graph", "error"'
+    assert marker in source, "그래프 에러 로깅 지점을 못 찾았다"
+
+    start = source.index(marker)
+    block = source[start:start + 400]
+    assert "traceback" in block, (
+        "그래프 중단 로그에 traceback 이 없다 — 다음 사고도 메시지 한 줄로 끝난다"
+    )
+
+
+def main() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:
+            failed += 1
+            import traceback as _tb
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+            for _frame in _tb.format_tb(e.__traceback__)[1:][-2:]:
+                for _line in _frame.rstrip().splitlines():
+                    print(f"        {_line.strip()}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

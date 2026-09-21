@@ -1265,7 +1265,10 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 
     question = state["question"]
     selector_output = state["selector_output"]
-    table_validator_output = state.get("table_validator_output", {})
+    # 초기 state 에 None 으로 들어 있는 키라 get 의 기본값({})이 먹지 않는다.
+    # table_validator 를 건너뛴 패스에서는 None 그대로 와 아래 reduced_tables 조회가
+    # 터진다(가드가 없는 유일한 자리다).
+    table_validator_output = state.get("table_validator_output") or {}
     keyword_collector_output = state.get("keyword_collector_output", {})
     validator_output = state.get("validator_output", {})
     result_evaluator_output = state.get("result_evaluator_output", {})
@@ -3037,8 +3040,10 @@ def should_retry_selector(state: SQLAgentGraphState) -> str:
         return "selector"
 
     # 선택된 테이블이 없으면 다시 selector로
-    selector_output = state.get("selector_output", {})
-    selected_tables = selector_output.get("selected_tables", [])
+    # (초기 state 에 None 으로 깔려 있어 get 기본값 {} 는 먹지 않는다 — 위 가드가
+    #  이미 걸러주지만, 패턴 자체를 남기지 않는다.)
+    selector_output = state.get("selector_output") or {}
+    selected_tables = selector_output.get("selected_tables") or []
     if not selected_tables:
         return "selector"
 
@@ -3074,8 +3079,18 @@ def should_validate_tables(state: SQLAgentGraphState) -> str:
 
 def should_execute_one_table_sql(state: SQLAgentGraphState) -> str:
     """Decide not validate and directly execute for one table sql"""
-    selector_output = state["selector_output"]
-    selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
+    # selector 가 실패하면 selector_output 이 None 인 채로 여기까지 온다
+    # (column_selector·generator 는 각자 가드로 error 만 남기고 state 를 그대로
+    # 흘려보낸다). 예전엔 그 None 에 .get() 을 걸어 라우터가 터졌고, 그래프 전체가
+    # "Graph execution error: 'NoneType' object has no attribute 'get'" 로 끝났다.
+    # SQL 이 없으니 executor 로 보낸다 — executor 가 빈 SQL 을 정상적으로 걸러
+    # result_evaluator → concluder 로 이어지고, 사용자는 진짜 원인(selector 오류)을
+    # 답으로 받는다.
+    selector_output = state.get("selector_output")
+    if not isinstance(selector_output, dict):
+        return 'executor'
+
+    selected_table_names = [t.get("table_name", "") for t in (selector_output.get("selected_tables") or [])]
     if len(selected_table_names)==1 :
         return 'executor'
 
@@ -3191,10 +3206,12 @@ def route_after_evaluator_with_send(state: SQLAgentGraphState) -> List[Send]:
     - Exclude "concluder" and "stop" routes from gotchas update targets
     - Exclude "queue full" errors (not LLM errors)
     """
-    result_eval = state.get("result_eval", {})
+    # 초기 state 에 이 키들이 None 으로 들어 있어 get 의 기본값({})이 먹지 않는다.
+    # 라우터에서 터지면 그래프 전체가 죽으므로 dict 가 아니면 빈 dict 로 받는다.
+    result_eval = state.get("result_eval") or {}
     route = result_eval.get("route", "stop")
     execution_error = state.get("execution_error", "")
-    data_profile = state.get("data_profile", {})
+    data_profile = state.get("data_profile") or {}
     execution_success = state.get("execution_success", False)
     logger = state.get("logger")
 
@@ -3893,7 +3910,11 @@ async def _run_sql_agent_graph_inner(
             "title": final_state.get("title", ""),
         }
     except Exception as e:
-        logger.log("graph", "error", {"error": str(e)})
+        # traceback 을 함께 남긴다 — 이게 없으면 툴 응답에 남는 건 예외 메시지 한 줄뿐이라
+        # ("'NoneType' object has no attribute 'get'") 어느 노드에서 터졌는지 추적할 수 없다.
+        tb = traceback.format_exc()
+        logger.log("graph", "error", {"error": str(e), "traceback": tb})
+        print(f"[sql_agent_graph] 그래프 실행 중단: {e!r}\n{tb}", flush=True)
         logger.save_json()
         # Read saved SQL and DataFrame
         saved_sql = logger.read_sql()
