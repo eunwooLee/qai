@@ -88,14 +88,32 @@ def _should_bypass_proxy(url: str) -> bool:
            :state 26:Application response 502 cannotconnect
 
        프록시가 사내 호스트에 연결하지 못한 것이지 메일 서버가 죽은 게 아니었다.
-
-    판정 규칙은 qai_utils/proxy_bypass.py 한 곳에 있다. 메일(requests)과 LLM
-    접속(httpx)이 **같은 규칙**을 봐야 한다 — 각자 들고 있으면 한쪽만 고쳐지고,
-    남은 쪽은 값을 제대로 넣고도 프록시로 나간다(LLM 쪽에서 실제로 그랬다:
-    NO_PROXY 가 `*.도메인` 이라 httpx 가 못 알아보고 전사 차단을 받았다).
     """
-    from qai_utils.proxy_bypass import should_bypass_proxy
-    return should_bypass_proxy(url)
+    no_proxy = os.environ.get("NO_PROXY", "") or os.environ.get("no_proxy", "")
+    if not no_proxy:
+        return False
+    try:
+        host = (_urlparse.urlparse(url).hostname or "").lower()
+    except Exception:                                             # noqa: BLE001
+        return False
+    if not host:
+        return False
+    for pattern in no_proxy.split(","):
+        pattern = pattern.strip().lower()
+        if not pattern:
+            continue
+        if pattern == "*":              # 전부 우회
+            return True
+        # 같은 뜻으로 쓰이는 세 표기를 모두 받는다:
+        #   samsung.net / .samsung.net / *.samsung.net
+        # 도구마다 관례가 달라서, 한 형태만 받으면 값을 제대로 넣고도 안 먹는다.
+        p = pattern[2:] if pattern.startswith("*.") else pattern.lstrip(".")
+        if not p:
+            continue
+        # 호스트 경계로만 비교한다 — "amsung.net" 같은 부분일치로 새면 안 된다.
+        if host == p or host.endswith("." + p):
+            return True
+    return False
 
 
 def _post(url: str, **kwargs) -> requests.Response:
