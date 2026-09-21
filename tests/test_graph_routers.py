@@ -204,6 +204,54 @@ def test_generator_rejects_empty_sql():
     assert empty_guard, "`if not sql:` 가드가 없다 — 빈 SQL 이 그대로 흘러간다"
 
 
+def test_empty_llm_config_stops_the_pipeline():
+    """접속 설정이 비면 SQL 파이프라인이 즉시 원인을 말하고 멈춘다.
+
+    base_url 이 비면 ChatOpenAI 는 사내 게이트웨이가 아니라 api.openai.com 으로
+    나간다. 그러면 모든 노드가 인증 오류로 실패하고, 사용자에게 도달하는 것은
+    "SQL 이 없다" 는 증상뿐이다 — 원인은 프로세스당 한 번 찍히는 경고에만 있어서
+    서버를 띄운 뒤 한참 지나 조회하면 아무 흔적도 없다.
+
+    9/10 리팩터링(0ede998)이 GaussO4.1 의 환경변수 폴백 체인
+    (API_BASE_URL_GAUSSO4.1 → API_BASE_URL_GPT_OSS → API_BASE_URL)을 없애서,
+    옛 변수명으로 된 .env 는 이 상태에 빠진다.
+    """
+    import os
+    import sys
+
+    sys.path.insert(0, str(REPO_ROOT))
+    saved = {k: os.environ.get(k) for k in ("API_BASE_URL_GAUSSO4.1", "LLM_MODEL_GAUSSO4.1")}
+    try:
+        for k in saved:
+            os.environ.pop(k, None)
+        from qai_utils.llm_conn import build_llm_kwargs
+        kwargs = build_llm_kwargs("GaussO4.1")
+        # 설정이 비면 정말 이 상태가 된다 — 가드가 잡아야 하는 값
+        assert not kwargs.get("base_url"), f"base_url={kwargs.get('base_url')!r}"
+    finally:
+        for k, v in saved.items():
+            if v is not None:
+                os.environ[k] = v
+
+    # initialize_sql_agent_graph 가 그 상태로 그래프를 만들지 않는다
+    source = SOURCE.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    node = next(
+        n for n in tree.body
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and n.name == "initialize_sql_agent_graph"
+    )
+    body = ast.get_source_segment(source, node) or ""
+
+    assert "base_url" in body and "RuntimeError" in body, (
+        "접속 설정이 비어도 그래프를 만든다 — api.openai.com 으로 나가 모든 노드가 "
+        "실패하고, 사용자는 원인 없이 증상만 본다"
+    )
+    guard_at = body.index("RuntimeError")
+    build_at = body.index("ChatOpenAI(**llm_kwargs)")
+    assert guard_at < build_at, "가드가 ChatOpenAI 생성보다 뒤에 있다"
+
+
 def test_graph_failure_logs_traceback():
     """그래프가 중단될 때 traceback 을 남긴다.
 

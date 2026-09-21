@@ -3680,6 +3680,22 @@ def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     # 두 번 부르면 uuid 도 새로 생긴다.
     llm_kwargs = build_llm_kwargs(model)
     print(llm_kwargs["model"], llm_kwargs["base_url"])
+
+    # 주소나 모델 이름이 비어 있으면 **여기서 멈춘다.** 그대로 두면 base_url=None 인
+    # ChatOpenAI 가 만들어져 사내 게이트웨이가 아니라 api.openai.com 으로 나가고,
+    # 모든 노드가 인증 오류로 실패한다. 그 결과 사용자에게 도달하는 것은 "SQL 이
+    # 없다" 는 증상뿐이다 — 정작 원인(.env 변수 누락)은 프로세스당 한 번 찍히는
+    # 경고에만 있어서, 서버를 띄운 뒤 한참 지나 조회하면 아무 흔적도 남지 않는다.
+    if not llm_kwargs.get("base_url") or not llm_kwargs.get("model"):
+        from qai_utils.llm_conn import MODEL_ENV, resolve
+        cfg = MODEL_ENV[resolve(model)]
+        need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
+        raise RuntimeError(
+            f"{resolve(model)} 접속 설정이 비어 있다 — .env 에 {need} 이 필요하다"
+            f"(base_url={llm_kwargs.get('base_url')!r}, model={llm_kwargs.get('model')!r}). "
+            f"이 값이 없으면 사내 게이트웨이가 아니라 api.openai.com 으로 나간다."
+        )
+
     llm = ChatOpenAI(**llm_kwargs)
     validator_llm = ChatOpenAI(**build_llm_kwargs(model))
 
