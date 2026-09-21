@@ -22,6 +22,34 @@
 그쪽은 .hermes/config.yaml 의 custom_providers + model_routes 를 본다. 한쪽만 바꾸면
 UI 에서 골라도 한쪽만 바뀐다. tests/test_model_list.py 가 둘이 어긋나는지 검사한다.
 
+프록시: LLM 호스트가 NO_PROXY 에 **반드시** 들어가야 한다
+───────────────────────────────────────────────────────────────────────────────
+HTTPS_PROXY/HTTP_PROXY 가 설정된 환경에서 LLM 호스트가 NO_PROXY 에 없으면,
+요청이 사내 프록시로 나가 차단 안내 **HTML** 을 받는다. openai SDK 는 JSON 을
+기대하다 그것을 받고 403 으로 올린다:
+
+    PermissionDeniedError: <!DOCTYPE html ...><title>전사 차단</title>...
+
+에러가 인증 문제처럼 보여서 토큰만 한참 의심하게 된다. 실제로 SQL 파이프라인의
+모든 LLM 노드가 이걸로 죽었고, 증상은 "SQL 이 안 만들어진다" 로만 보였다.
+
+    NO_PROXY=openapi.samsung.net,apigw.samsungds.net,llm-gateway.samsungds.net,localhost,127.0.0.1
+             └ 메일 게이트웨이      └ APIGW(GaussO4.1)  └ CodeLLM 게이트웨이
+
+⚠️ **메일과 LLM 은 도메인이 다르다.** 메일은 samsung.net, LLM 은 samsungds.net 이다.
+   `.samsung.net` 을 적어도 samsungds.net 은 매칭되지 않는다 — 실제로 메일만 나가고
+   SQL 만 차단되는 상태가 이렇게 만들어졌다. 도메인으로 적으려면 둘 다 필요하다
+   (.samsung.net,.samsungds.net).
+
+표기는 세 형태를 모두 받는다(samsungds.net / .samsungds.net / *.samsungds.net) —
+판정은 qai_utils/proxy_bypass.py 가 하고, 우회할 때는 httpx 가 환경변수를 아예 못
+보게 한다(trust_env=False). httpx 스스로는 `*.도메인` 을 못 알아본다.
+
+기동 후 첫 호출에 어떤 경로로 나가는지 한 줄 찍는다 — "NO_PROXY 를 고쳤나" 가
+아니라 "이 프로세스가 실제로 우회하나" 가 알고 싶은 것이다:
+
+    [llm] GaussO4.1 프록시 경로: 직접 연결(trust_env=off) ... NO_PROXY=...
+
 ⚠️ 이 모듈은 무거운 의존성을 module-level 로 import 하지 않는다(os/uuid/httpx 만).
    RAG MCP 서버처럼 langchain 을 늦게 부르는 곳에서도 그대로 쓸 수 있어야 한다.
 """
@@ -136,10 +164,21 @@ def _bypass_proxy(base_url: str, model_name: str) -> bool:
                      os.getenv("HTTP_PROXY"), os.getenv("http_proxy")) if v),
         "",
     )
+    if bypass:
+        route = "직접 연결(trust_env=off)"
+    elif proxy_env:
+        # 프록시가 설정돼 있는데 이 호스트는 NO_PROXY 에 없다 — 차단될 자리다.
+        # 여기서 시끄럽게 말해 두지 않으면, 나중에 PermissionDeniedError 안의
+        # 차단 HTML 을 인증 오류로 읽고 토큰만 의심하게 된다.
+        route = ("⚠️ 프록시 경유 — 이 호스트가 NO_PROXY 에 없다. 사내 프록시가 막으면 "
+                 "차단 HTML 이 PermissionDeniedError 로 올라온다. "
+                 ".env 의 NO_PROXY 에 이 호스트를 넣을 것")
+    else:
+        route = "직접 연결(프록시 환경변수 없음)"
+
     _warn_once(
         f"proxy:{model_name}:{base_url}",
-        f"[llm] {model_name} 프록시 경로: "
-        f"{'직접 연결(trust_env=off)' if bypass else '환경변수대로(프록시 경유 가능)'} "
+        f"[llm] {model_name} 프록시 경로: {route} "
         f"base_url={base_url!r} "
         f"PROXY={proxy_env or '(없음)'} "
         f"NO_PROXY={no_proxy_value() or '(비어 있음)'}"

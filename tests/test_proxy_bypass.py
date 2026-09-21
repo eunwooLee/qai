@@ -97,6 +97,32 @@ def test_호스트_경계로만_비교한다():
         assert host_bypasses_proxy("sub.samsungds.net"), "정상 서브도메인을 놓쳤다"
 
 
+def test_메일_도메인은_LLM_호스트를_덮지_않는다():
+    """samsung.net 과 samsungds.net 은 **다른 도메인**이다.
+
+    이번 사고의 실제 원인이다. 9/14 에 메일 502 를 고치면서 권장한 값은
+
+        NO_PROXY=openapi.samsung.net,localhost,127.0.0.1
+
+    메일 호스트만 들어 있다. `.samsung.net` 으로 적어도 samsungds.net 은 매칭되지
+    않으므로, 메일은 나가고 LLM 만 프록시로 나가 전사 차단을 받는다.
+    """
+    with _Env(NO_PROXY="openapi.samsung.net,localhost,127.0.0.1", no_proxy=None):
+        assert should_bypass_proxy("https://openapi.samsung.net/mail"), "메일이 막혔다"
+        assert not should_bypass_proxy(LLM_URL), "LLM 이 우회되면 이 테스트의 전제가 틀렸다"
+        assert not should_bypass_proxy(APIGW_URL)
+
+    # 도메인으로 적을 때도 둘 다 필요하다
+    with _Env(NO_PROXY=".samsung.net", no_proxy=None):
+        assert not host_bypasses_proxy("llm-gateway.samsungds.net"), (
+            ".samsung.net 이 samsungds.net 을 덮어 버렸다 — 호스트 경계 비교가 깨졌다"
+        )
+    with _Env(NO_PROXY=".samsung.net,.samsungds.net", no_proxy=None):
+        assert host_bypasses_proxy("llm-gateway.samsungds.net")
+        assert host_bypasses_proxy("apigw.samsungds.net")
+        assert host_bypasses_proxy("openapi.samsung.net")
+
+
 def test_값이_없으면_우회하지_않는다():
     """NO_PROXY 에 없는 호스트는 환경변수대로 둔다 — 임의로 직접 연결하지 않는다."""
     with _Env(NO_PROXY="", no_proxy=""):
