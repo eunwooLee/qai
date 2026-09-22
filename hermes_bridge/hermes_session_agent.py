@@ -84,6 +84,35 @@ _TOOL_STAGE = {
     "quality_metro_spc_integrated_setting": ("tune",         "SPC 설정 조회 중"),
     "quality_anomaly_detect_iqr":           ("troubleshoot", "이상치 탐지 중(IQR)"),
     "quality_anomaly_detect_zscore":        ("troubleshoot", "이상치 탐지 중(Z-score)"),
+    # ── 계측(metro) 나머지 ────────────────────────────────────────────────
+    "quality_metro_distinct_count":         ("numbers",      "계측 WF 수 집계 중"),
+    "quality_metro_metro_rate":             ("donut_small",  "계측률 조회 중"),
+    "quality_metro_yms_fab_trend":          ("trending_up",  "YMS FAB 추이 조회 중"),
+    # ── 이상/인터락(abnormal) ─────────────────────────────────────────────
+    "quality_abnormal_fmea_info":           ("checklist",    "FMEA 정보 조회 중"),
+    "quality_abnormal_interlock":           ("block",        "인터락 조회 중"),
+    "quality_abnormal_interlock_rate":      ("percent",      "인터락율 조회 중"),
+    # ── 설비(eqp) ─────────────────────────────────────────────────────────
+    "quality_eqp_eqp_info":                 ("precision_manufacturing", "설비 기준정보 조회 중"),
+    "quality_eqp_eqp_down":                 ("power_off",    "설비 DOWN 이력 조회 중"),
+    "quality_eqp_eqp_moving":               ("swap_horiz",   "설비 MOVING 조회 중"),
+    "quality_eqp_eqp_step_arrg":            ("compare_arrows", "STEP 호환설비 조회 중"),
+    # ── 사고(excursion) ───────────────────────────────────────────────────
+    "quality_excursion_structured_excursion_list": ("list_alt", "사고 목록 조회 중"),
+    "quality_excursion_tbt":                ("manage_search", "Excursion TBT 검색 중"),
+    # ── 센서(fdc) ─────────────────────────────────────────────────────────
+    "quality_fdc_sensor_integrated_spec":   ("sensors",      "FDC 센서 SPEC 조회 중"),
+    # ── 제품/재공(product) ────────────────────────────────────────────────
+    "quality_product_fab_inout":            ("import_export", "FAB 투입·산출 조회 중"),
+    "quality_product_wip_summary":          ("pending_actions", "재공 현황 조회 중"),
+    # ── 수율(eds) ─────────────────────────────────────────────────────────
+    "quality_eds_bin":                      ("grid_view",    "EDS 수율·BIN 조회 중"),
+    # ── STEP 기준/매핑 ────────────────────────────────────────────────────
+    "quality_step_seq":                     ("format_list_numbered", "STEP 기준정보 조회 중"),
+    "quality_step_prc_metro_step_map":      ("alt_route",    "계측·생산 STEP 매핑 조회 중"),
+    # ── 변경점/검증 ───────────────────────────────────────────────────────
+    "quality_change_racb_info":             ("manage_history", "RACB 변경점 조회 중"),
+    "quality_validation_column_check":      ("fact_check",   "컬럼값 검증 중"),
     # 라벨이 "발송 중" 이면 안 된다 — 이 툴은 보내지 않는다. 확인 카드를 띄울 뿐이고
     # 실제 발송은 사용자가 [보내기] 를 누른 뒤 app_server 가 한다.
     "qai_prepare_mail":             ("outgoing_mail",        "메일 준비 중"),
