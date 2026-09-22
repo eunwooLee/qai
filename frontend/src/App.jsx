@@ -2020,7 +2020,7 @@ function AlertModal({ message, onClose }) {
   );
 }
 
-/** 사용 가능 데이터 문서. 사이드바 왼쪽 아래 버튼으로 열린다.
+/** 문서 모달. 사이드바 왼쪽 아래 "사용 가이드" 버튼으로 열린다.
  *
  *  내용은 docs/data.html 을 **마크다운 변환 없이 그대로** 심는다. 그래서 표·주석·
  *  레이아웃을 HTML 로 자유롭게 쓸 수 있다. 조각(fragment)이라 .insight-markdown 의
@@ -2042,10 +2042,12 @@ function DocumentModal({ onClose }) {
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
+          // 표의 Fullscreen(Explorer) 모달과 **같은 치수**다 — styles.css 의
+          // .explorer-modal(3530줄). 한쪽을 바꾸면 두 모달 크기가 어긋난다.
           position: "relative",
-          width: "min(1100px, 95vw)", height: "calc(100vh - 48px)",
+          width: "min(1600px, 100%)", height: "calc(100vh - 32px)",
           display: "flex", flexDirection: "column", background: "var(--bg)",
-          borderRadius: "20px", overflow: "hidden",
+          borderRadius: "24px", overflow: "hidden",
           boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
         }}
       >
@@ -2055,9 +2057,9 @@ function DocumentModal({ onClose }) {
           padding: "24px 28px", borderBottom: "1px solid var(--border)",
         }}>
           <span className="material-symbols-outlined"
-                style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>database</span>
+                style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
           <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>
-            사용 가능 데이터
+            사용 가이드
           </span>
           <button type="button" className="icon-button" onClick={onClose}
                   style={{ marginLeft: "auto" }}>
@@ -4295,8 +4297,8 @@ const deleteThread = async (threadId) => {
           <div className="sidebar-footer">
             <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
-              <span className="material-symbols-outlined">database</span>
-              <span>사용 가능 데이터</span>
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>사용 가이드</span>
             </button>
           </div>
         </aside>
