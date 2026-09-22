@@ -2056,8 +2056,11 @@ function DocumentModal({ onClose }) {
           display: "flex", alignItems: "center", gap: "8px", flexShrink: 0,
           padding: "24px 28px", borderBottom: "1px solid var(--border)",
         }}>
+          {/* 아이콘도 제목과 같은 색으로 — 예전엔 --accent 라 혼자 튀었다.
+              #000 을 박지 않는 이유: 네이비 테마에서 --text 는 밝은 색(#f1f5f9)이라
+              검정을 고정하면 글자가 배경에 묻힌다. */}
           <span className="material-symbols-outlined"
-                style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
+                style={{ fontSize: "20px", color: "var(--text)" }}>menu_book</span>
           <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>
             사용 가이드
           </span>
