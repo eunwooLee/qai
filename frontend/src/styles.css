@@ -4513,3 +4513,18 @@ tbody tr:last-child td {
   margin: 6px 10px 0;
   width: auto;
 }
+
+/* 표 셀의 URL — 주소 전체 대신 "Link" 한 단어로 줄여 그린다(App.jsx 의 CellValue).
+   주소가 200자를 넘으면 컬럼 폭이 그 길이를 따라가 표를 밀어내기 때문이다.
+   원문은 링크의 href·title 에 그대로 있고, 검색·정렬·엑셀은 원래 값을 쓴다.
+   색은 토큰이라 라이트/네이비 전환을 따라간다. */
+.cell-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.cell-link:hover {
+  opacity: 0.75;
+}

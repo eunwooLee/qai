@@ -239,6 +239,42 @@ function valueForField(field, value) {
   return String(value ?? "");
 }
 
+/** 셀 값이 URL 하나뿐인가.
+ *
+ *  공백이 없어야 한다 — "자세히는 https://... 참고" 같은 문장까지 링크로 바꾸면
+ *  본문이 사라진다. 값 전체가 주소일 때만 줄인다.
+ */
+const CELL_URL_RE = /^https?:\/\/[^\s]+$/i;
+
+/** 표에 그릴 **글자**. 폭 계산과 화면 표시가 같은 값을 봐야 한다.
+ *
+ *  URL 은 200자를 넘기도 하는데, 그대로 두면 colWidths 가 그 길이를 재서 컬럼
+ *  하나가 표를 밀어낸다(상한 420px 까지 늘어난다). 주소 전체를 읽을 일은 없으니
+ *  "Link" 로 줄이고, 원문은 링크의 href·title 로 남긴다.
+ */
+function cellText(field, value) {
+  const text = valueForField(field, value);
+  return CELL_URL_RE.test(text.trim()) ? "Link" : text;
+}
+
+/** 표 한 칸. URL 이면 새 탭으로 여는 "Link" 로 줄여 그린다.
+ *
+ *  ⚠️ rel="noopener noreferrer" — 새 탭이 window.opener 로 이 페이지를 조작하지
+ *     못하게 한다. 표 값은 조회 결과라 우리가 고른 주소가 아니다.
+ *  검색·정렬·엑셀 내려받기는 **원래 값** 그대로다(여기는 표시만 바꾼다).
+ */
+function CellValue({ field, value }) {
+  const text = valueForField(field, value);
+  const url = text.trim();
+  if (!CELL_URL_RE.test(url)) return <>{text}</>;
+  return (
+    <a className="cell-link" href={url} title={url}
+       target="_blank" rel="noopener noreferrer">
+      Link
+    </a>
+  );
+}
+
 function SplitLabel({ value }) {
   const idx = (value || "").indexOf("·");
   if (idx < 0) return <>{value}</>;
@@ -1708,7 +1744,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
       let maxLen = (col.label || col.field).length;
       const sampleSize = Math.min(processed.length, 50);
       for (let i = 0; i < sampleSize; i++) {
-        const v = valueForField(col.field, processed[i][col.field]);
+        const v = cellText(col.field, processed[i][col.field]);
         const len = String(v ?? "").length;
         if (len > maxLen) maxLen = len;
       }
@@ -1912,7 +1948,7 @@ return (
                       >
                         {currentTable.columns.map((column, ci) => (
                           <div key={column.field} className="explorer-vcell" style={{ width: colWidths[ci] }}>
-                            {valueForField(column.field, row[column.field])}
+                            <CellValue field={column.field} value={row[column.field]} />
                           </div>
                         ))}
                       </div>
@@ -1955,7 +1991,7 @@ return (
                 {processed.map((row, rowIndex) => (
                   <tr key={row.id || rowIndex}>
                     {currentTable.columns.map((column) => (
-                      <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                      <td key={column.field}><CellValue field={column.field} value={row[column.field]} /></td>
                     ))}
                   </tr>
                 ))}
@@ -2230,7 +2266,7 @@ return (
               {previewRows.map((row, rowIndex) => (
                 <tr key={row.id || rowIndex}>
                   {table.columns.map((column) => (
-                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                    <td key={column.field}><CellValue field={column.field} value={row[column.field]} /></td>
                   ))}
                 </tr>
               ))}
