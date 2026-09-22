@@ -2026,6 +2026,9 @@ function AlertModal({ message, onClose }) {
  *  레이아웃을 HTML 로 자유롭게 쓸 수 있다. 조각(fragment)이라 .insight-markdown 의
  *  스타일을 그대로 받고 라이트/네이비 전환도 따라온다 — 자세한 규칙은 그 파일 첫머리.
  *
+ *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
+ *     (qai_utils/domain_context.py). 화면과 답변을 맞추려면 양쪽을 같이 고쳐야 한다.
+ *
  *  ⚠️ dangerouslySetInnerHTML 을 쓰지만 **우리가 저장소에 직접 쓴 정적 파일**이라
  *     안전하다. 여기에 사용자 입력이나 LLM 이 만든 HTML 을 넣지 말 것 — 그건
  *     메일 미리보기처럼 sandbox iframe 으로 격리해야 한다(HtmlPreviewModal 참고).

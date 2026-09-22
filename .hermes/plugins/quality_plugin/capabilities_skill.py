@@ -1,23 +1,22 @@
-"""[기능 안내 스킬 생성] frontend/src/docs/*.html → qai-capabilities SKILL.md.
+"""[기능 안내 스킬 생성] frontend/src/docs/*.md → qai-capabilities SKILL.md.
 
 왜 이렇게 하나
 ───────────────────────────────────────────────────────────────────────────────
 "Q:AI 로 뭘 할 수 있어?", "무슨 데이터 있어?" 같은 **기능/데이터 메타 질문**에 답하려면
-사용가이드(frontend/src/docs/guide.html, data.html)의 내용이 프롬프트에 있어야 한다.
+UI 사용가이드(frontend/src/docs/guide.md, data.md)의 내용이 프롬프트에 있어야 한다.
 
 기존 LangGraph 경로는 이걸 capabilities() 로 **매 턴 시스템프롬프트에 주입**했는데,
-- 크기가 ≈6KB(HTML 태그 포함, 1,500토큰+)이고
+- 크기가 ≈4KB(1,000토큰+)이고
 - 정작 필요한 건 메타 질문일 때뿐이라 실무 질문(SQL/CPK/LOT)엔 순수 낭비였다.
   (원 코드도 "normal(대화/안내) 경로에만 주입 권장"이라 명시)
 
 Hermes 스킬은 **progressive disclosure** — 세션 시작 시엔 name/description 한 줄만 보이고,
-에이전트가 필요하다고 판단할 때만 본문을 읽는다. → 메타 질문일 때만 6KB 를 쓰고
+에이전트가 필요하다고 판단할 때만 본문을 읽는다. → 메타 질문일 때만 4KB 를 쓰고
 평소엔 토큰을 안 먹는다. 세션 경로엔 LangGraph 같은 라우터가 없으므로 이 방식이 맞다.
 
 정본(single source of truth) 유지
 ───────────────────────────────────────────────────────────────────────────────
-data.html 은 **UI 화면에도 그대로 렌더되는 정본**이다(App.jsx 가 ?raw 로 import).
-guide.html 은 화면에 안 뜨고 프롬프트에만 쓰인다.
+guide.md/data.md 는 **UI 화면에도 그대로 렌더되는 정본**이다(App.jsx 가 ?raw 로 import).
 SKILL.md 에 내용을 복붙해두면 UI 문서를 고칠 때 답변과 화면이 어긋난다.
 → 게이트웨이 기동 시(register) 정본에서 SKILL.md 를 **생성**한다. 내용이 같으면 쓰지 않아
    (멱등) 불필요한 디스크 쓰기가 없고, 읽기전용 FS 등으로 실패해도 조용히 넘어가
@@ -62,13 +61,9 @@ description: Q:AI 자체의 기능·사용법·연결된 데이터(DB/테이블/
 
 
 def _build_body() -> str:
-    """guide.html + data.html 을 읽어 스킬 본문을 만든다. 없으면 빈 문자열.
-
-    태그째 싣는다 — 표 구조가 남아야 컬럼 관계가 읽힌다. 파일명을 바꾸면 여기와
-    qai_utils/domain_context.py 를 **같이** 고칠 것(둘이 같은 정본을 읽는다).
-    """
+    """guide.md + data.md 를 읽어 스킬 본문을 만든다. 없으면 빈 문자열."""
     parts = []
-    for name, title in (("guide.html", "사용 가이드"), ("data.html", "사용 가능한 데이터")):
+    for name, title in (("guide.md", "사용 가이드"), ("data.md", "사용 가능한 데이터")):
         try:
             text = (_DOCS_DIR / name).read_text(encoding="utf-8").strip()
         except Exception:
@@ -87,7 +82,7 @@ def generate() -> bool:
     body = _build_body()
     if not body:
         print(f"[quality_plugin] qai-capabilities 스킵 — 문서를 못 찾음. "
-              f"찾은 경로={_DOCS_DIR} (guide.html/data.html 존재 여부 확인)", flush=True)
+              f"찾은 경로={_DOCS_DIR} (guide.md/data.md 존재 여부 확인)", flush=True)
         return False
     content = _FRONTMATTER + body + "\n"
     try:

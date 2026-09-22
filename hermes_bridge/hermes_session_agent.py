@@ -203,7 +203,7 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
 # 코드값을 지어내는 문제가 있었다. 여기서 동일하게 주입한다.
 #
 # 여기 넣는 것은 **매 질문에 필요한 것만**이다. 사용법·데이터 안내(capabilities,
-# guide.html+data.html ≈6KB)는 "뭘 할 수 있어?" 류 메타 질문에만 필요하므로 매 턴 붙이지
+# guide.md+data.md ≈4KB)는 "뭘 할 수 있어?" 류 메타 질문에만 필요하므로 매 턴 붙이지
 # 않고 qai-capabilities 스킬로 뺐다(Hermes progressive disclosure — 필요할 때만 로드).
 # 반면 도메인 용어·개념은 질문 해석의 전제라 스킬로 빼면 순환 문제가 생겨(도메인을
 # 몰라야 도메인이 필요한지 판단) 여기서 매 턴 준다. ≈800토큰.

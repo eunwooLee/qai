@@ -138,19 +138,10 @@ def domain_overview() -> str:
 
 @lru_cache(maxsize=1)
 def load_capabilities() -> str:
-    """사용 가이드/데이터 안내(frontend/src/docs)를 합쳐 안내용 컨텍스트로.
-    UI 문서가 정본이므로 그것을 그대로 읽어 답변과 화면을 일치시킨다.
-
-    ⚠️ 파일은 **HTML** 이다(예전엔 마크다운이었다). data.html 은 화면에도 그대로
-       렌더되고, guide.html 은 화면에 안 뜨고 여기에만 쓰인다. 태그째 프롬프트에
-       싣는다 — 표 구조가 남아야 컬럼 관계가 읽히기 때문이다.
-
-    ⚠️ 이름을 바꾸거나 옮기면 **조용히 빈다.** 아래 except 가 예외를 먹고 넘어가므로
-       화면에도 로그에도 티가 안 난다(실제로 한 번 그렇게 비었다). 같은 파일을
-       capabilities_skill.py 도 읽으니 한쪽만 고치지 말 것.
-    """
+    """UI에 표시되는 사용 가이드/데이터 안내(frontend/src/docs)를 합쳐 안내용 컨텍스트로.
+    UI 문서가 정본이므로 그것을 그대로 읽어 답변과 화면을 일치시킨다."""
     parts = []
-    for name in ("guide.html", "data.html"):
+    for name in ("guide.md", "data.md"):
         p = _BASE / "frontend" / "src" / "docs" / name
         try:
             body = p.read_text(encoding="utf-8").strip()
