@@ -2049,56 +2049,32 @@ function AlertModal({ message, onClose }) {
  */
 function DocumentModal({ onClose }) {
   return createPortal(
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          // Explorer 모달(1600px, 100vh-32px)보다 한 치수 작다 — 화면을 꽉 채우면
-          // 읽는 문서치고 부담스럽다. 대신 backdrop 이 사방으로 비친다.
-          position: "relative",
-          width: "min(1400px, 100%)", height: "calc(100vh - 72px)",
-          display: "flex", flexDirection: "column", background: "var(--bg)",
-          borderRadius: "24px", overflow: "hidden",
-          boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
-          // 문서 둘레의 여백. 위가 두꺼운 건 닫기 버튼 자리이기 때문이다 —
-          // 그래야 X 가 문서 위에 겹치지 않고 빈 자리에 놓인다.
-          padding: "52px 20px 20px",
-          boxSizing: "border-box",
-        }}
-      >
-        {/* 닫기 버튼 — 제목 줄을 없앤 대신 위쪽 여백(padding-top 52px)에 앉는다.
-            문서 위에 겹치지 않으므로 내용을 가리지 않고, 스크롤해도 제자리다
-            (스크롤은 iframe 안에서 일어난다).
+    // 표의 Fullscreen 모달과 **같은 껍데기**를 쓴다 — .explorer-modal /
+    // .explorer-header / .explorer-eyebrow / .explorer-btn(styles.css 3530~).
+    // 인라인으로 베끼지 않는 이유: 베끼면 한쪽을 손볼 때 두 모달이 조용히 어긋난다.
+    <div className="modal-backdrop"
+         onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          {/* 제목은 eyebrow 한 줄뿐이다(h1 없음) — 문서가 자기 제목을 이미 갖고
+              있어서 두 번 나오면 군더더기다. h1 을 뺀 만큼 eyebrow 아래 여백도
+              지운다(클래스 기본값 15px 은 h1 과 띄우려던 간격이다). */}
+          <div className="explorer-eyebrow" style={{ marginBottom: 0 }}>
+            <span className="material-symbols-outlined">menu_book</span>
+            <span>사용 가이드</span>
+          </div>
+          <div className="explorer-actions">
+            <button type="button" className="explorer-btn primary" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              Exit View
+            </button>
+          </div>
+        </header>
 
-            색을 토큰이 아니라 앱 배경과 같은 var(--bg)/var(--text) 로 두는 이유:
-            이제 버튼이 문서 위가 아니라 **모달 여백** 위에 있어서 앱 테마를 따르는
-            게 맞다. (문서 위에 얹혀 있을 때는 iframe 이 테마를 안 따라 고정색이
-            필요했다.) */}
-        <button
-          type="button"
-          className="icon-button"
-          onClick={onClose}
-          aria-label="닫기"
-          style={{
-            position: "absolute", top: "10px", right: "18px", zIndex: 2,
-            display: "flex", alignItems: "center", justifyContent: "center",
-            width: "34px", height: "34px",
-            background: "var(--bg)", color: "var(--text)",
-            border: "1px solid var(--outline, rgba(10,10,10,0.12))",
-            borderRadius: "10px", cursor: "pointer",
-          }}
-        >
-          <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>close</span>
-        </button>
-
-        {/* 본문 — 문서가 자기 CSS 를 그대로 쓰도록 iframe 에 통째로 띄운다.
-            스크롤은 문서 자신이 갖는다(여기서 overflow 를 잡으면 두 겹이 된다).
-            모서리를 둥글려 모달 안에서 카드처럼 앉게 한다. */}
+        {/* 헤더 바로 아래부터 문서. 스크롤은 문서 자신이 갖는다
+            (여기서 overflow 를 잡으면 두 겹이 된다). */}
         <iframe
-          style={{
-            flex: 1, width: "100%", border: "1px solid var(--outline, rgba(10,10,10,0.08))",
-            borderRadius: "14px", background: "#fff",
-          }}
+          style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={dataHtml}
