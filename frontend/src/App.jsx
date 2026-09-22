@@ -2053,44 +2053,52 @@ function DocumentModal({ onClose }) {
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          // 표의 Fullscreen(Explorer) 모달과 **같은 치수**다 — styles.css 의
-          // .explorer-modal(3530줄). 한쪽을 바꾸면 두 모달 크기가 어긋난다.
+          // Explorer 모달(1600px, 100vh-32px)보다 한 치수 작다 — 화면을 꽉 채우면
+          // 읽는 문서치고 부담스럽다. 대신 backdrop 이 사방으로 비친다.
           position: "relative",
-          width: "min(1600px, 100%)", height: "calc(100vh - 32px)",
+          width: "min(1400px, 100%)", height: "calc(100vh - 72px)",
           display: "flex", flexDirection: "column", background: "var(--bg)",
           borderRadius: "24px", overflow: "hidden",
           boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
+          // 문서 둘레의 여백. 위가 두꺼운 건 닫기 버튼 자리이기 때문이다 —
+          // 그래야 X 가 문서 위에 겹치지 않고 빈 자리에 놓인다.
+          padding: "52px 20px 20px",
+          boxSizing: "border-box",
         }}
       >
-        {/* 닫기 버튼 — 제목 줄을 없앤 대신 문서 **위에 떠 있다.**
-            · absolute 라 문서를 스크롤해도 제자리에 남는다(iframe 안이 스크롤된다).
-            · 배경·테두리·그림자를 준 이유: 그냥 얹으면 문서의 흰 바탕이나 표 위에서
-              아이콘이 묻힌다. 문서 CSS 를 우리가 정하지 않으므로(무슨 색이 깔릴지
-              모른다) 버튼 쪽에서 대비를 만든다.
-            · 색을 토큰이 아니라 고정값으로 둔 것도 같은 이유다 — iframe 안은 앱
-              테마를 안 따르므로 var(--text) 로 두면 네이비에서 흰 아이콘이
-              흰 문서 위에 얹힌다. */}
+        {/* 닫기 버튼 — 제목 줄을 없앤 대신 위쪽 여백(padding-top 52px)에 앉는다.
+            문서 위에 겹치지 않으므로 내용을 가리지 않고, 스크롤해도 제자리다
+            (스크롤은 iframe 안에서 일어난다).
+
+            색을 토큰이 아니라 앱 배경과 같은 var(--bg)/var(--text) 로 두는 이유:
+            이제 버튼이 문서 위가 아니라 **모달 여백** 위에 있어서 앱 테마를 따르는
+            게 맞다. (문서 위에 얹혀 있을 때는 iframe 이 테마를 안 따라 고정색이
+            필요했다.) */}
         <button
           type="button"
           className="icon-button"
           onClick={onClose}
           aria-label="닫기"
           style={{
-            position: "absolute", top: "14px", right: "14px", zIndex: 2,
+            position: "absolute", top: "10px", right: "18px", zIndex: 2,
             display: "flex", alignItems: "center", justifyContent: "center",
-            width: "36px", height: "36px",
-            background: "#ffffff", color: "#171717",
-            border: "1px solid rgba(10,10,10,0.12)", borderRadius: "10px",
-            boxShadow: "0 2px 10px rgba(10,10,10,0.16)", cursor: "pointer",
+            width: "34px", height: "34px",
+            background: "var(--bg)", color: "var(--text)",
+            border: "1px solid var(--outline, rgba(10,10,10,0.12))",
+            borderRadius: "10px", cursor: "pointer",
           }}
         >
           <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>close</span>
         </button>
 
         {/* 본문 — 문서가 자기 CSS 를 그대로 쓰도록 iframe 에 통째로 띄운다.
-            스크롤은 문서 자신이 갖는다(여기서 overflow 를 잡으면 두 겹이 된다). */}
+            스크롤은 문서 자신이 갖는다(여기서 overflow 를 잡으면 두 겹이 된다).
+            모서리를 둥글려 모달 안에서 카드처럼 앉게 한다. */}
         <iframe
-          style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
+          style={{
+            flex: 1, width: "100%", border: "1px solid var(--outline, rgba(10,10,10,0.08))",
+            borderRadius: "14px", background: "#fff",
+          }}
           sandbox=""
           referrerPolicy="no-referrer"
           srcDoc={dataHtml}
