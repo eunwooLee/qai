@@ -1560,20 +1560,63 @@ function SqlCard({ sql }) {
   );
 }
 
+/** 표 헤더 한 칸 — 정렬·필터 드롭다운을 연다.
+ *
+ *  메뉴를 **portal 로 body 에 띄운다.** 헤더 안에 그대로 두면 조상의 overflow 에
+ *  잘린다:
+ *      .explorer-thead-wrap { overflow: hidden }   (styles.css 4044) — 가상 스크롤
+ *          모드에서 헤더만 담는 래퍼다. 높이가 헤더 한 줄이라 메뉴가 거의 다 잘린다.
+ *      .explorer-table-wrap { overflow: auto }     (3733) — 행이 적으면 컨테이너가
+ *          짧아 아래가 잘린다.
+ *  두 overflow 는 헤더 가로 스크롤을 본문과 맞추려고 있는 것이라 풀 수 없다.
+ *
+ *  portal 이므로 좌표를 직접 잡는다(position: fixed). 화면 아래 여유가 모자라면
+ *  위로 뒤집고, 오른쪽으로 넘치면 안으로 당긴다.
+ */
+const TH_MENU_W = 220;          // .th-menu 의 min-width 와 같아야 한다
+const TH_MENU_MAX_H = 260;      // 정렬 해제 항목까지 있을 때의 대략 높이
+
 function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggle, onSort, onClearSort, onFilterChange }) {
+  const anchorRef = useRef(null);
   const menuRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  // 열릴 때 버튼 위치를 재서 좌표를 잡는다.
+  useLayoutEffect(() => {
+    if (!isOpen || !anchorRef.current) { setPos(null); return; }
+    const r = anchorRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - r.bottom;
+    const flip = spaceBelow < TH_MENU_MAX_H && r.top > spaceBelow;
+    setPos({
+      left: Math.max(8, Math.min(r.left + 12, window.innerWidth - TH_MENU_W - 8)),
+      top: flip ? undefined : r.bottom + 4,
+      bottom: flip ? window.innerHeight - r.top + 4 : undefined,
+    });
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const handler = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) onToggle(null);
+    // 바깥 클릭 — 메뉴가 portal 이라 헤더 안에 없다. 둘 다 본다.
+    const onDown = (e) => {
+      if (anchorRef.current?.contains(e.target)) return;
+      if (menuRef.current?.contains(e.target)) return;
+      onToggle(null);
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    // 스크롤·리사이즈에는 닫는다. 좌표를 따라 움직이게 하려면 표·모달·창의 스크롤을
+    // 전부 따라다녀야 하는데, 메뉴는 원래 오래 열어 두는 것이 아니다.
+    const onMove = () => onToggle(null);
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onMove, true);   // capture: 안쪽 스크롤도 잡는다
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
   }, [isOpen, onToggle]);
 
   return (
-    <div className="th-content" ref={menuRef}>
+    <div className="th-content" ref={anchorRef}>
       <span className="th-label">{column.label}</span>
       {sortIndex >= 0 ? (
         <span className={`sort-badge ${sortDir}`}>
@@ -1585,8 +1628,9 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
       <button type="button" className="th-menu-btn" onClick={() => onToggle(isOpen ? null : column.field)}>
         <span className="material-symbols-outlined">arrow_drop_down</span>
       </button>
-      {isOpen ? (
-        <div className="th-menu">
+      {isOpen && pos ? createPortal(
+        <div className="th-menu" ref={menuRef}
+             style={{ position: "fixed", left: pos.left, top: pos.top, bottom: pos.bottom }}>
           <button type="button" className="th-menu-item" onClick={() => onSort("asc")}>
             <span className="material-symbols-outlined">arrow_upward</span>
             오름차순 정렬
@@ -1617,11 +1661,13 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
               </button>
             ) : null}
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
     </div>
   );
 }
+
 
 const PAGE_SIZE_OPTIONS = [500, 1000, 5000];
 const VIRTUAL_ROW_THRESHOLD = 80;
