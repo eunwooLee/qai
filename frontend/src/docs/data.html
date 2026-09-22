@@ -1,29 +1,80 @@
+<!DOCTYPE html>
 <!--
-  사용 가능 데이터 문서. 사이드바 왼쪽 아래 버튼으로 열린다.
+  사용 가능 데이터 문서. 사이드바 왼쪽 아래 "사용 가이드" 버튼으로 열린다.
 
-  ⚠️ **화면 전용이다.** LLM 은 이 파일을 안 본다 — 프롬프트는 옆의 data.md 와
-     guide.md 를 따로 읽는다(qai_utils/domain_context.py 의 load_capabilities,
-     quality_plugin/capabilities_skill.py). 그래서 여기만 고치면 화면은 새 내용,
-     "무슨 데이터 있어?" 답변은 옛 내용이 된다. **내용을 바꾸면 data.md 도 같이
-     고칠 것.**
+  이 파일은 **완전한 HTML 문서**다. App.jsx 의 DocumentModal 이 iframe(srcdoc)에
+  통째로 띄우므로, 브라우저로 이 파일을 직접 열었을 때와 Q:AI 안에서가 같은 모양이다.
+  <style> 을 마음대로 박아도 되고 앱 CSS 와 섞이지 않는다.
 
-  ⚠️ **브라우저로 이 파일을 직접 열면 색·테두리·여백이 앱과 다르게 보인다.** 고장이
-     아니다 — 이 파일에는 스타일이 없고, 앱 안에서 styles.css 의 .insight-markdown
-     규칙 21개(제목 색, 표 테두리, 코드 배경 등)를 받아 그려지기 때문이다. 직접 열면
-     그 CSS 가 없으니 브라우저 기본 모양만 나온다. 실제 모습은 앱에서 확인할 것.
+  ⚠️ 앱 CSS 를 **안 받는다**는 뜻이기도 하다. 라이트/네이비 테마 전환도 따라오지
+     않으므로 배경·글자색은 아래 <style> 에서 직접 정해야 한다. 지금 값은 앱의
+     라이트 테마(styles.css 의 .insight-markdown)를 옮겨 둔 것이다.
 
-  ⚠️ 이 파일은 **HTML 조각**이다 — <!DOCTYPE>·<html>·<head>·<body> 를 쓰지 않는다.
-     App.jsx 의 DocumentModal 이 이 내용을 .insight-markdown 안에 그대로 심는다
-     (innerHTML 은 문서 태그를 무시하거나 지운다).
+  ⚠️ 스크립트는 안 돈다 — iframe 이 sandbox="" (최대 제한)로 떠 있다.
+     정적 문서로 쓸 것. 필요해지면 App.jsx 의 DocumentModal 주석을 볼 것.
 
-  ⚠️ 표는 <div class="table-scroll-wrap"> 로 감싼다. 예전 마크다운 렌더러가
-     그렇게 감쌌고, styles.css 의 가로 스크롤이 그 클래스에 걸려 있다(1898줄).
-     안 감싸면 좁은 화면에서 표가 잘린다.
-
-  스타일은 앱의 .insight-markdown 규칙(styles.css 1785~)을 그대로 받는다 —
-  라이트/네이비 전환도 따라온다. 여기에 style 속성을 직접 박으면 그 전환에서
-  혼자 남으니, 색은 var(--text) 같은 토큰으로 쓰거나 styles.css 에 넣을 것.
+  ⚠️ LLM 은 이 파일을 안 본다. "무슨 데이터 있어?" 류 답변은 옆의 data.md 를 읽는다
+     (qai_utils/domain_context.py). **내용을 바꾸면 data.md 도 같이 고칠 것** —
+     안 그러면 화면은 새 내용, 답변은 옛 내용이 된다.
 -->
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>사용 가능한 데이터</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --surface-soft: #fafafa;
+    --text: #171717;
+    --text-soft: #525252;
+    --outline: #ededed;
+    --font-sans: "Fira Sans", "Inter", "Noto Sans KR", "Malgun Gothic", sans-serif;
+    --font-mono: "Fira Code", Consolas, Menlo, Monaco, "Courier New", monospace;
+  }
+
+  body {
+    margin: 0;
+    padding: 32px 40px;
+    background: var(--bg);
+    color: var(--text-soft);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.75;
+    word-break: break-word;
+  }
+
+  h1, h2, h3 { margin: 12px 0 6px; color: var(--text); font-weight: 700; }
+  h1 { font-size: 24px; }
+  h2 { font-size: 19px; }
+  h3 { font-size: 16px; }
+
+  p { margin: 0 0 8px; }
+  ul, ol { margin: 6px 0 8px; padding-left: 20px; }
+  li { margin-bottom: 4px; }
+  strong { color: var(--text); font-weight: 700; }
+  hr { border: none; border-top: 1px solid var(--outline); margin: 20px 0; }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* 좁은 화면에서 표가 잘리지 않게 가로 스크롤을 준다. */
+  .table-scroll-wrap { overflow-x: auto; max-width: 100%; margin: 8px 0; }
+
+  table { width: auto; border-collapse: collapse; font-size: 13px; margin: 0; }
+  th, td {
+    padding: 6px 10px;
+    border: 1px solid var(--outline);
+    text-align: left;
+    word-break: break-word;
+  }
+  th { background: var(--surface-soft); color: var(--text); font-weight: 600; white-space: nowrap; }
+</style>
+</head>
+<body>
 
 <h1>사용 가능한 데이터</h1>
 
@@ -135,3 +186,6 @@
     </tbody>
   </table>
 </div>
+
+</body>
+</html>

@@ -2022,16 +2022,27 @@ function AlertModal({ message, onClose }) {
 
 /** 문서 모달. 사이드바 왼쪽 아래 "사용 가이드" 버튼으로 열린다.
  *
- *  내용은 docs/data.html 을 **마크다운 변환 없이 그대로** 심는다. 그래서 표·주석·
- *  레이아웃을 HTML 로 자유롭게 쓸 수 있다. 조각(fragment)이라 .insight-markdown 의
- *  스타일을 그대로 받고 라이트/네이비 전환도 따라온다 — 자세한 규칙은 그 파일 첫머리.
+ *  docs/data.html 을 **iframe 에 통째로** 띄운다. 그래서 그 파일은 <!DOCTYPE html>
+ *  부터 시작하는 **완전한 HTML 문서**이고, <style> 을 자기 안에 얼마든지 박아도 된다.
+ *  브라우저로 그 파일을 직접 열었을 때와 여기서 볼 때가 같은 모양이 된다.
+ *
+ *  왜 iframe 인가 — 직접 심어 보고 갈아탔다
+ *  ────────────────────────────────────────────────────────────────────────
+ *  예전엔 .insight-markdown 안에 dangerouslySetInnerHTML 로 심었다. 스타일 없는
+ *  조각이라면 앱 CSS 를 받아 잘 맞지만, **문서가 자기 CSS 를 들고 오면 무너진다**:
+ *    · 앱의 .insight-markdown 규칙(제목 색·th 배경·td 테두리 등 21개)과 충돌한다.
+ *    · innerHTML 로 들어간 <style> 도 브라우저가 적용하는데 **문서 전역에 먹는다** —
+ *      문서 안의 `body { background }` 한 줄이 Q:AI 화면 전체를 덮어쓴다(실측).
+ *  iframe 은 그 둘을 한 번에 없앤다. 대신 앱 테마(라이트/네이비) 전환은 따라오지
+ *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
+ *
+ *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업이
+ *     전부 막힌다. 메일 미리보기와 같은 규칙이다(HtmlPreviewModal 참고).
+ *     문서에 스크립트가 필요해지면 그때 풀되, allow-scripts 와 allow-same-origin 을
+ *     **함께** 주지 말 것 — 프레임이 자기 sandbox 를 지울 수 있어 격리가 무너진다.
  *
  *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
  *     (qai_utils/domain_context.py). 화면과 답변을 맞추려면 양쪽을 같이 고쳐야 한다.
- *
- *  ⚠️ dangerouslySetInnerHTML 을 쓰지만 **우리가 저장소에 직접 쓴 정적 파일**이라
- *     안전하다. 여기에 사용자 입력이나 LLM 이 만든 HTML 을 넣지 말 것 — 그건
- *     메일 미리보기처럼 sandbox iframe 으로 격리해야 한다(HtmlPreviewModal 참고).
  *
  *  페이지가 하나뿐이라 좌측 네비게이션은 두지 않는다. 문서가 여럿이 되면 그때
  *  다시 넣는다(예전 DOC_PAGES 구조).
@@ -2070,10 +2081,15 @@ function DocumentModal({ onClose }) {
           </button>
         </div>
 
-        {/* 본문 */}
-        <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
-          <div className="insight-markdown" dangerouslySetInnerHTML={{ __html: dataHtml }} />
-        </div>
+        {/* 본문 — 문서가 자기 CSS 를 그대로 쓰도록 iframe 에 통째로 띄운다.
+            스크롤은 문서 자신이 갖는다(여기서 overflow 를 잡으면 두 겹이 된다). */}
+        <iframe
+          style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={dataHtml}
+          title="사용 가이드"
+        />
       </div>
     </div>,
     document.body
