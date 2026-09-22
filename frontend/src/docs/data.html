@@ -1,0 +1,126 @@
+<!--
+  사용 가능 데이터 문서. 사이드바 왼쪽 아래 버튼으로 열린다.
+
+  ⚠️ 이 파일은 **HTML 조각**이다 — <!DOCTYPE>·<html>·<head>·<body> 를 쓰지 않는다.
+     App.jsx 의 DocumentModal 이 이 내용을 .insight-markdown 안에 그대로 심는다
+     (innerHTML 은 문서 태그를 무시하거나 지운다).
+
+  ⚠️ 표는 <div class="table-scroll-wrap"> 로 감싼다. 예전 마크다운 렌더러가
+     그렇게 감쌌고, styles.css 의 가로 스크롤이 그 클래스에 걸려 있다(1898줄).
+     안 감싸면 좁은 화면에서 표가 잘린다.
+
+  스타일은 앱의 .insight-markdown 규칙(styles.css 1785~)을 그대로 받는다 —
+  라이트/네이비 전환도 따라온다. 여기에 style 속성을 직접 박으면 그 전환에서
+  혼자 남으니, 색은 var(--text) 같은 토큰으로 쓰거나 styles.css 에 넣을 것.
+-->
+
+<h1>사용 가능한 데이터</h1>
+
+<h2>데이터베이스 연결 정보</h2>
+
+<p>현재 Q:AI는 아래 데이터베이스에 연결되어 있습니다.</p>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>항목</th><th>내용</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>DB 종류</td><td>Snowflake</td></tr>
+      <tr><td>스키마</td><td>QAI_SCHEMA</td></tr>
+      <tr><td>업데이트 주기</td><td>실시간</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<hr />
+
+<h2>주요 테이블 목록</h2>
+
+<h3>생산 / 품질</h3>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>테이블명</th><th>설명</th><th>주요 컬럼</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>PROD_RESULT</code></td><td>생산 실적</td><td>LOT_ID, PART_ID, QTY, PROD_DT</td></tr>
+      <tr><td><code>QC_DEFECT</code></td><td>불량 내역</td><td>LOT_ID, DEFECT_CODE, DEFECT_QTY, CHECK_DT</td></tr>
+      <tr><td><code>QC_SPC</code></td><td>SPC 측정 데이터</td><td>LOT_ID, PARAM_ID, VALUE, MEASURE_DT</td></tr>
+      <tr><td><code>INSPECTION</code></td><td>검사 결과</td><td>LOT_ID, INSP_TYPE, RESULT, INSP_DT</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>자재 / 재고</h3>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>테이블명</th><th>설명</th><th>주요 컬럼</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>MATERIAL</code></td><td>자재 마스터</td><td>MATERIAL_ID, NAME, UNIT, SPEC</td></tr>
+      <tr><td><code>INVENTORY</code></td><td>재고 현황</td><td>MATERIAL_ID, WAREHOUSE, QTY, AS_OF_DT</td></tr>
+      <tr><td><code>RECEIPT</code></td><td>입고 내역</td><td>RECEIPT_ID, MATERIAL_ID, QTY, RECEIPT_DT</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>설비</h3>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>테이블명</th><th>설명</th><th>주요 컬럼</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>EQUIPMENT</code></td><td>설비 마스터</td><td>EQP_ID, NAME, LINE, DEPT</td></tr>
+      <tr><td><code>EQP_DOWNTIME</code></td><td>설비 다운타임</td><td>EQP_ID, DOWN_DT, UP_DT, REASON</td></tr>
+      <tr><td><code>EQP_PM</code></td><td>예방보전 이력</td><td>EQP_ID, PM_DT, WORKER, RESULT</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>인사 / 조직</h3>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>테이블명</th><th>설명</th><th>주요 컬럼</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>EMPLOYEE</code></td><td>직원 마스터</td><td>EMP_ID, NAME, DEPT, POSITION</td></tr>
+      <tr><td><code>DEPT</code></td><td>부서 마스터</td><td>DEPT_ID, DEPT_NAME, PARENT_DEPT</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<hr />
+
+<h2>조회 시 참고 사항</h2>
+
+<ul>
+  <li>날짜 컬럼은 <code>YYYY-MM-DD</code> 형식으로 질문하세요.<br />
+      예) <em>"2024년 1월 불량 현황"</em>, <em>"지난 3개월 생산 실적"</em></li>
+  <li>테이블명을 몰라도 됩니다. 자연어로 질문하면 AI가 적절한 테이블을 선택합니다.</li>
+  <li>민감 정보(급여, 개인정보 등)는 권한에 따라 조회가 제한될 수 있습니다.</li>
+</ul>
+
+<hr />
+
+<h2>데이터 갱신 이력</h2>
+
+<div class="table-scroll-wrap">
+  <table>
+    <thead>
+      <tr><th>날짜</th><th>변경 내용</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>2024-01</td><td>QC_SPC 테이블 신규 추가</td></tr>
+      <tr><td>2024-03</td><td>INVENTORY 컬럼 구조 변경</td></tr>
+      <tr><td>2024-06</td><td>EQP_PM 테이블 신규 추가</td></tr>
+    </tbody>
+  </table>
+</div>

@@ -11,8 +11,9 @@ echarts.use([BarChart, LineChart, PieChart, ScatterChart, BoxplotChart, GridComp
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-import guideMarkdown from "./docs/guide.md?raw";
-import dataMarkdown from "./docs/data.md?raw";
+// 문서는 **HTML 조각**으로 쓴다(마크다운 변환 없이 그대로 심는다).
+// 조각인 이유와 표 래핑 규칙은 docs/data.html 첫머리 주석 참고.
+import dataHtml from "./docs/data.html?raw";
 
 marked.setOptions({ breaks: true });
 
@@ -2019,67 +2020,51 @@ function AlertModal({ message, onClose }) {
   );
 }
 
-const DOC_PAGES = [
-  { key: "guide", label: "사용 가이드", icon: "menu_book", content: guideMarkdown },
-  { key: "data",  label: "사용 가능 데이터", icon: "database", content: dataMarkdown },
-];
-
+/** 사용 가능 데이터 문서. 사이드바 왼쪽 아래 버튼으로 열린다.
+ *
+ *  내용은 docs/data.html 을 **마크다운 변환 없이 그대로** 심는다. 그래서 표·주석·
+ *  레이아웃을 HTML 로 자유롭게 쓸 수 있다. 조각(fragment)이라 .insight-markdown 의
+ *  스타일을 그대로 받고 라이트/네이비 전환도 따라온다 — 자세한 규칙은 그 파일 첫머리.
+ *
+ *  ⚠️ dangerouslySetInnerHTML 을 쓰지만 **우리가 저장소에 직접 쓴 정적 파일**이라
+ *     안전하다. 여기에 사용자 입력이나 LLM 이 만든 HTML 을 넣지 말 것 — 그건
+ *     메일 미리보기처럼 sandbox iframe 으로 격리해야 한다(HtmlPreviewModal 참고).
+ *
+ *  페이지가 하나뿐이라 좌측 네비게이션은 두지 않는다. 문서가 여럿이 되면 그때
+ *  다시 넣는다(예전 DOC_PAGES 구조).
+ */
 function DocumentModal({ onClose }) {
-  const [activePage, setActivePage] = useState("guide");
-
-  const current = DOC_PAGES.find((p) => p.key === activePage);
-
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           position: "relative",
-          width: "min(1400px, 95vw)", height: "calc(100vh - 48px)",
-          display: "flex", background: "var(--bg)", borderRadius: "20px",
-          overflow: "hidden", boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
+          width: "min(1100px, 95vw)", height: "calc(100vh - 48px)",
+          display: "flex", flexDirection: "column", background: "var(--bg)",
+          borderRadius: "20px", overflow: "hidden",
+          boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
         }}
       >
-        {/* X 버튼 — 오른쪽 상단 */}
-        <button type="button" className="icon-button" onClick={onClose}
-          style={{ position: "absolute", top: "20px", right: "20px", zIndex: 1 }}>
-          <span className="material-symbols-outlined">close</span>
-        </button>
-
-        {/* 왼쪽 사이드바 */}
+        {/* 제목 줄 */}
         <div style={{
-          width: "240px", flexShrink: 0, padding: "28px 20px",
-          borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
+          display: "flex", alignItems: "center", gap: "8px", flexShrink: 0,
+          padding: "24px 28px", borderBottom: "1px solid var(--border)",
         }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>사용 가이드</span>
-            
-          </div>
-          <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-            {DOC_PAGES.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => setActivePage(p.key)}
-                style={{
-                  display: "flex", alignItems: "center", gap: "10px",
-                  padding: "10px 14px", borderRadius: "10px", border: "none",
-                  background: activePage === p.key ? "var(--accent-soft, rgba(99,102,241,0.12))" : "transparent",
-                  color: activePage === p.key ? "var(--accent, #6366f1)" : "var(--text-muted)",
-                  fontWeight: activePage === p.key ? 600 : 400,
-                  fontSize: "14px", cursor: "pointer", textAlign: "left", transition: "all .15s",
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>{p.icon}</span>
-                {p.label}
-              </button>
-            ))}
-          </nav>
+          <span className="material-symbols-outlined"
+                style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>database</span>
+          <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>
+            사용 가능 데이터
+          </span>
+          <button type="button" className="icon-button" onClick={onClose}
+                  style={{ marginLeft: "auto" }}>
+            <span className="material-symbols-outlined">close</span>
+          </button>
         </div>
-        {/* 오른쪽 콘텐츠 */}
+
+        {/* 본문 */}
         <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
-          <MarkdownContent content={current.content} />
+          <div className="insight-markdown" dangerouslySetInnerHTML={{ __html: dataHtml }} />
         </div>
       </div>
     </div>,
@@ -4307,8 +4292,8 @@ const deleteThread = async (threadId) => {
           <div className="sidebar-footer">
             <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
-              <span className="material-symbols-outlined">menu_book</span>
-              <span>사용 가이드</span>
+              <span className="material-symbols-outlined">database</span>
+              <span>사용 가능 데이터</span>
             </button>
           </div>
         </aside>
