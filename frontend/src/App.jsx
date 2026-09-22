@@ -2062,24 +2062,30 @@ function DocumentModal({ onClose }) {
           boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
         }}
       >
-        {/* 제목 줄 */}
-        <div style={{
-          display: "flex", alignItems: "center", gap: "8px", flexShrink: 0,
-          padding: "24px 28px", borderBottom: "1px solid var(--border)",
-        }}>
-          {/* 아이콘도 제목과 같은 색으로 — 예전엔 --accent 라 혼자 튀었다.
-              #000 을 박지 않는 이유: 네이비 테마에서 --text 는 밝은 색(#f1f5f9)이라
-              검정을 고정하면 글자가 배경에 묻힌다. */}
-          <span className="material-symbols-outlined"
-                style={{ fontSize: "20px", color: "var(--text)" }}>menu_book</span>
-          <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>
-            사용 가이드
-          </span>
-          <button type="button" className="icon-button" onClick={onClose}
-                  style={{ marginLeft: "auto" }}>
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </div>
+        {/* 닫기 버튼 — 제목 줄을 없앤 대신 문서 **위에 떠 있다.**
+            · absolute 라 문서를 스크롤해도 제자리에 남는다(iframe 안이 스크롤된다).
+            · 배경·테두리·그림자를 준 이유: 그냥 얹으면 문서의 흰 바탕이나 표 위에서
+              아이콘이 묻힌다. 문서 CSS 를 우리가 정하지 않으므로(무슨 색이 깔릴지
+              모른다) 버튼 쪽에서 대비를 만든다.
+            · 색을 토큰이 아니라 고정값으로 둔 것도 같은 이유다 — iframe 안은 앱
+              테마를 안 따르므로 var(--text) 로 두면 네이비에서 흰 아이콘이
+              흰 문서 위에 얹힌다. */}
+        <button
+          type="button"
+          className="icon-button"
+          onClick={onClose}
+          aria-label="닫기"
+          style={{
+            position: "absolute", top: "14px", right: "14px", zIndex: 2,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            width: "36px", height: "36px",
+            background: "#ffffff", color: "#171717",
+            border: "1px solid rgba(10,10,10,0.12)", borderRadius: "10px",
+            boxShadow: "0 2px 10px rgba(10,10,10,0.16)", cursor: "pointer",
+          }}
+        >
+          <span className="material-symbols-outlined" style={{ fontSize: "20px" }}>close</span>
+        </button>
 
         {/* 본문 — 문서가 자기 CSS 를 그대로 쓰도록 iframe 에 통째로 띄운다.
             스크롤은 문서 자신이 갖는다(여기서 overflow 를 잡으면 두 겹이 된다). */}
