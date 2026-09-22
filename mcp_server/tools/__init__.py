@@ -369,6 +369,21 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
             result_id = str(payload.get("result_id") or "")
 
         # ── 외부 호출에만 다운로드 링크를 단다 ──────────────────────────────
+        #
+        # ⚠️ 여기서 빠지는 길이 넷인데 예전엔 셋이 **조용했다.** 외부 에이전트에는
+        #    표 카드가 없어 링크가 데이터를 받는 유일한 통로인데, 안 와도 이유를 알
+        #    방법이 없었다("붙였는데 링크를 안 준다"). 각 갈림길에 한 번씩 남긴다.
+        #    설정 전체를 한 번에 보려면 /api/diag/external-link.
+        if isinstance(payload, dict) and caller.kind != "external":
+            # internal(웹)은 카드에 다운로드 버튼이 있으니 정상이다. unknown 만 짚는다 —
+            # QAI_MCP_AUTH 를 끄면 **모든** 호출이 auth-disabled → unknown 이 되어
+            # 외부 클라이언트도 링크를 못 받는다(mcp_caller.from_decision 주석).
+            if caller.kind == "unknown" and result_id:
+                _warn_once("caller_unknown",
+                           f"[audit] ⚠️ 호출자 신원 unknown(reason={caller.reason!r}) — "
+                           "다운로드 링크를 싣지 않는다. QAI_MCP_AUTH 를 껐다면 외부 "
+                           "클라이언트도 링크를 못 받는다(auth-disabled 는 외부로 치지 않는다)")
+
         if result_id and caller.kind == "external" and isinstance(payload, dict):
             base = (os.getenv("QAI_PUBLIC_BASE_URL") or "").rstrip("/")
             try:
@@ -379,6 +394,12 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                     _warn_once("base_url",
                                "[audit] ⚠️ QAI_PUBLIC_BASE_URL 미설정 — 다운로드 링크를 "
                                "싣지 않는다(외부 클라이언트가 쓸 수 없는 상대경로가 된다)")
+                elif not s3_export.enabled():
+                    # 예전엔 이 갈림길이 통째로 조용했다 — S3 설정 하나만 빠져도
+                    # 링크가 사라지는데 로그가 없었다.
+                    _warn_once("s3_off",
+                               "[audit] ⚠️ S3 내보내기 설정이 비어 다운로드 링크를 싣지 "
+                               f"않는다 — 누락: {', '.join(s3_export.missing_config())}")
                 elif s3_export.enabled():
                     # xlsx 가 기본이다 — 화면 다운로드도 메일 첨부도 전부 xlsx 라
                     # 여기만 csv 로 두면 같은 결과가 경로에 따라 다른 형식으로 나간다.

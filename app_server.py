@@ -750,6 +750,60 @@ def diag_reference(limit: int = 200) -> dict:
     return _diag_safe("reference", _run)
 
 
+@app.get("/api/diag/external-link")
+def diag_external_link() -> dict:
+    """외부 MCP 클라이언트가 **다운로드 링크를 받을 수 있는 상태인가.**
+
+    외부 에이전트에는 표 카드가 없다 — 링크가 전체 데이터를 받는 유일한 통로다.
+    그런데 링크는 조건 네 개가 모두 맞아야 실리고(mcp_server/tools/__init__.py),
+    하나라도 빠지면 그냥 안 온다. Pod 에 셸이 없어 환경변수를 직접 볼 수 없으므로
+    앱이 대신 읽어 어디가 빠졌는지 알려준다.
+
+    ⚠️ 값은 싣지 않는다 — 있는지 없는지만 본다. 키·토큰이 진단 응답으로 새면 안 된다.
+    """
+    _diag_guard()
+
+    def _run():
+        from qai_utils import s3_export
+        base = (os.getenv("QAI_PUBLIC_BASE_URL") or "").strip()
+        missing_s3 = s3_export.missing_config()
+        auth_on = _mcp_auth.auth_enabled()
+        # 이름만 센다 — 토큰 값은 절대 싣지 않는다(service_tokens 는 토큰→이름 맵이다).
+        token_names = sorted(_mcp_auth.service_tokens().values())
+
+        blockers = []
+        if not auth_on:
+            blockers.append(
+                "QAI_MCP_AUTH 가 꺼져 있다 — 모든 호출이 auth-disabled 로 판정돼 "
+                "외부로 치지 않으므로 링크가 절대 안 나간다")
+        elif not token_names:
+            blockers.append(
+                "등록된 service token 이 없다 — 외부 클라이언트가 external 로 "
+                "판정되려면 Authorization: Bearer <등록된 토큰> 으로 붙어야 한다")
+        if not base:
+            blockers.append("QAI_PUBLIC_BASE_URL 미설정 — 절대 URL 을 만들 수 없다")
+        if missing_s3:
+            blockers.append(f"S3 설정 누락: {', '.join(missing_s3)}")
+
+        return {
+            "ready": not blockers,
+            "blockers": blockers,
+            "checks": {
+                "mcp_auth_enabled": auth_on,
+                "service_tokens": len(token_names),
+                "public_base_url": bool(base),
+                "s3_export_enabled": s3_export.enabled(),
+                "s3_missing": missing_s3,
+            },
+            "note": ("외부 클라이언트가 링크를 받을 수 있는 상태입니다."
+                     if not blockers else
+                     "위 blockers 를 채우기 전에는 외부 호출에 download_url 이 실리지 "
+                     "않습니다. 웹 UI 는 카드의 다운로드 버튼을 쓰므로 영향이 없습니다."),
+        }
+
+    return _diag_safe("external-link", _run)
+
+
 @app.post("/api/login")
 def login(payload: LoginRequest) -> dict:
     # admin id/pw 로그인은 SSO 권한체크를 우회하므로 기본 차단.
