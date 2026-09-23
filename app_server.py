@@ -1686,8 +1686,10 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
     #    **명시**했을 때만 그대로 지킨다.
     explicit = bool((fmt or "").strip())
     fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
-    if fmt not in ("csv", "xlsx"):
-        return _download_fail(html, 400, "형식은 csv 또는 xlsx 입니다.")
+    # json = 저장된 원본 구조 그대로. 외부 Agent 가 받아 분석하는 형식이다
+    # (xlsx 는 사람이 엑셀로 여는 용도 — s3_export._write_json 주석 참고).
+    if fmt not in ("csv", "xlsx", "json"):
+        return _download_fail(html, 400, "형식은 csv, xlsx, json 중 하나입니다.")
     try:
         target = _s3_export.export_url(result_id, fmt, strict=explicit)
     except FileNotFoundError:

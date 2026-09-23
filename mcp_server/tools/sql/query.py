@@ -58,6 +58,7 @@ from ... import _cancel
 from ..._shared import make_ref, post_artifact, relay_progress, to_ref
 from .._common import args_summary
 from ..artifact.reference_store import append_tool_execution
+from qai_utils.common import _tabs_sample
 from ..artifact.service_result_adapter import load_service_tabs
 from ._helpers import _discard, _is_failed
 
@@ -186,6 +187,7 @@ async def query_quality_data(
     # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
     # 실패한 조회는 카드를 만들지 않는다 — 사용자가 답으로 오해한다.
     meta = None
+    tabs = None          # 성공 경로에서 채운다 — 아래 summary 에 쓴다
     if not failed:
         await post_artifact(thread_id, ref, {
             "sql": result.get("final_sql"),
@@ -239,6 +241,14 @@ async def query_quality_data(
         # 그 값을 넣게 되는데, 가리킬 카드도 쓸 만한 표도 없다.
         # 결과가 여러 개일 때 어느 것인지 고르는 근거이기도 하다(title/rows).
         out.update({"ref": ref, "title": title, "rows": rows, "result_id": result_id})
+        # 표 샘플을 싣는다 — **다른 툴과 같은 모양**이다(_tabs_sample: 컬럼 이름,
+        # row_count, 앞 20행, 잘렸으면 경고까지).
+        #
+        # 이 툴만 이게 없었다. 우리 화면에는 표가 카드로 따로 뜨니 아쉬울 게 없지만,
+        # 외부 MCP 클라이언트에는 카드가 없어서 **조회 결과를 한 줄도 못 봤다** —
+        # 링크만 받고 내용을 몰라 요약도 연계도 못 하는 상태가 여기서 나왔다.
+        if tabs:
+            out["summary"] = _tabs_sample(tabs, 20)
     return json.dumps(out, ensure_ascii=False, default=str)
 
 

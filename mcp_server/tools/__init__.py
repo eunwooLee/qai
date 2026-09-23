@@ -414,16 +414,34 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                         thread_id=thread_id or None,
                         ttl_seconds=_download_ttl(),
                     )
-                    payload["download_url"] = f"{base}/api/download?t={raw}"
+                    # URL 을 **두 개** 준다. 토큰은 하나고 fmt 만 다르다 —
+                    # 발급도 업로드도 한 번뿐이다.
+                    #   download_url       사람용. 클릭하면 엑셀로 받아진다.
+                    #   download_data_url  Agent 용. 원본 구조 그대로(json).
+                    # 완성된 URL 을 각각 주는 이유: "뒤에 &fmt=json 을 붙이세요" 라고
+                    # 시키면 모델이 틀린다. 붙일 것 없이 그대로 쓰게 한다.
+                    base_url = f"{base}/api/download?t={raw}"
+                    payload["download_url"] = base_url
+                    payload["download_data_url"] = f"{base_url}&fmt=json"
                     payload["download_format"] = fmt
                     # ⚠️ 안내를 **응답에 실어 보낸다.** 링크를 넣어 주기만 해서는
                     #    모델이 답변에 안 옮긴다(실측: 사용자가 "링크 줘" 라고 따로
                     #    물어야 나왔다). 외부 클라이언트의 프롬프트는 우리가 못
                     #    고치므로, 모델에게 닿는 유일한 자리가 툴 응답 안이다.
+                    #
+                    # ⚠️ curl 에 **-L 이 없으면 안 받아진다.** /api/download 는 토큰을
+                    #    확인한 뒤 S3 presigned URL 로 302 를 보낸다(app_server 의
+                    #    "성공 응답은 반드시 302" 주석). -L 을 빼면 302 본문만 받는다.
                     payload["download_note"] = (
-                        "전체 데이터를 받을 수 있는 링크입니다. 사용자가 따로 요청하기를 "
-                        "기다리지 말고 답변에 이 URL 을 그대로 안내하세요. "
-                        "표가 하나인 대용량 결과는 URL 뒤에 &fmt=csv 를 붙이면 CSV 로 받습니다."
+                        "표는 요약만 실려 있습니다. **전체 데이터가 필요하면 직접 받아서 "
+                        "분석하세요** — 사용자에게 받아 보라고 미루지 마세요.\n"
+                        "  curl -sL '<download_data_url>' -o qai_result.json\n"
+                        "  import json, pandas as pd\n"
+                        "  doc = json.load(open('qai_result.json', encoding='utf-8'))\n"
+                        "  df = pd.DataFrame(doc['tabs'][0]['rows'])   # 표가 여럿이면 tabs 를 훑어 고른다\n"
+                        "(-L 은 필수입니다. 이 주소는 S3 로 302 리다이렉트됩니다.)\n"
+                        "사용자에게 파일을 건네야 할 때만 download_url 을 안내하세요 "
+                        "— 그쪽은 엑셀로 받아집니다."
                     )
                     result = json.dumps(payload, ensure_ascii=False) if was_str else payload
                     record_tool_call(

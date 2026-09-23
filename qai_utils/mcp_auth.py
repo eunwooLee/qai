@@ -182,6 +182,24 @@ def decide(
     if not auth_enabled():
         return True, "auth-disabled"
 
+    # ⚠️ 토큰을 **먼저** 본다. 루프백 통과를 앞에 두면 같은 PC 에서 도는 외부
+    #    클라이언트(OpenCode·Roo 등)가 토큰을 들고 와도 그걸 확인조차 못 하고
+    #    trusted-host(=internal)로 판정된다. 그러면 그 클라이언트는
+    #      · 다운로드 링크를 못 받고(external 에만 싣는다)
+    #      · reference_id 자동 생성도 못 받아 "reference_id 가 필요합니다" 를
+    #        몇 번 받다가 아무 값이나 지어 넣는다(실측).
+    #    신원을 **주소가 아니라 토큰으로** 정하면 같은 PC 에서도 깔끔히 갈린다:
+    #      웹 게이트웨이 = 토큰 없음 → 아래 루프백 통과 → internal
+    #      외부 Agent    = 토큰 있음 → service-token → external
+    #    틀린 토큰을 들고 오면 거부한다 — 예전에는 루프백이면 그냥 통과했으므로
+    #    이 순서가 더 엄격한 쪽이다.
+    token = extract_token(headers)
+    if token:
+        name = match_service_token(token)
+        if name is not None:
+            return True, f"service-token:{name}"
+        return False, "등록되지 않은 토큰 (QAI_MCP_TOKENS 확인)"
+
     # ⚠️ 루프백 통과에는 조건이 하나 더 있다.
     #    앞에 프록시(vite dev, nginx)가 있으면 그 프록시가 127.0.0.1 로 붙으므로
     #    **외부 요청이 루프백으로 위장**되어 인증을 통째로 건너뛴다.
@@ -191,12 +209,4 @@ def decide(
     if is_trusted(client_host) and not _via_proxy(headers):
         return True, "trusted-host"
 
-    token = extract_token(headers)
-    if not token:
-        return False, "토큰 없음 (Authorization: Bearer <토큰>)"
-
-    name = match_service_token(token)
-    if name is not None:
-        return True, f"service-token:{name}"
-
-    return False, "등록되지 않은 토큰 (QAI_MCP_TOKENS 확인)"
+    return False, "토큰 없음 (Authorization: Bearer <토큰>)"
