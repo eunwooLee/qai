@@ -64,8 +64,15 @@ from ..._shared import post_artifact
 
 TOOL_NAME = "qai_prepare_mail"
 TOOL_DISPLAY_NAME = "메일 발송 준비"
+# ⚠️ 이 툴은 **Q:AI 웹에서만 동작한다.** 발송이 화면의 확인 카드에 달려 있고
+#    본문 HTML 은 게이트웨이의 execute_code 로 만든다 — 외부 MCP 클라이언트
+#    (OpenCode·Roo 등)에는 둘 다 없다. 그 사실을 설명 첫 줄에 적어, 화면이 없는
+#    에이전트가 이 툴을 고르고 나서 헤매지 않게 한다.
 TOOL_DESCRIPTION = (
     "작성한 HTML 본문과 조회 결과를 붙여 **본인에게 보낼 메일을 준비**한다. "
+    "⚠️ Q:AI 웹 화면에서만 동작한다 — 화면이 없는 클라이언트(외부 MCP 연결)에서는 "
+    "확인 카드를 띄울 수 없으므로 이 도구를 쓰지 말고, 사용자에게 Q:AI 웹에서 "
+    "요청하라고 안내한다. "
     "이 도구는 메일을 보내지 않는다 — 제목·본문·첨부를 확인 카드로 띄우고, "
     "사용자가 화면에서 [보내기] 를 눌러야 실제로 발송된다. "
     "본문은 execute_code 로 /output 에 HTML 을 저장하면 받는 body_id 를 넘긴다"
