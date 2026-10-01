@@ -32,6 +32,31 @@ memory:
 sessions:
   auto_prune: true      # Hermes 기본값과 같다. 명시해 둔다 — 기본이 바뀌어도 우리 뜻이 남게
   retention_days: 7
+# 컨텍스트 압축. 기본값으로 두면 긴 대화에서
+# "Context length exceeded: max compression attempts (3) reached." 로 턴이 죽고,
+# 게이트웨이가 그 세션을 자동 리셋한다(hermes gateway/run_turn.py 의
+# compression_exhausted 경로). 사용자 입장에서는 답이 안 나오고 맥락이 날아간다.
+compression:
+  # 컨텍스트 초과 → 압축 → 재시도를 몇 번까지 하고 포기할지. Hermes 기본 3.
+  # 우리는 MCP 서버 3개에 툴이 36개라 **압축으로 못 줄이는 툴 스키마**가 크다.
+  # Hermes 쪽 주석도 "툴 스키마가 많은 세션은 올려라" 고 적고 있다. 상한 10.
+  max_attempts: 6
+  # 오래된 **툴 결과**를 LLM 없이 결정적으로 정리하는 패스의 발동선(토큰).
+  # 0 = 끔(기본). 이게 필요한 이유: 윈도우가 512K 미만인 모델은 요약 압축 기준선이
+  # 0.75 로 바닥 고정돼서(hermes agent/context_compressor.py 의
+  # _SMALL_CTX_THRESHOLD_PERCENT) 한참 뒤에야 처음 돈다 — 그 전까지 옛날 조회 표가
+  # 매 턴 그대로 재전송된다. 48K 에서 먼저 털어 두면 거기까지 안 간다.
+  #
+  # 하는 일: ① 바이트가 같은 툴 결과 중복 제거(무손실) ② 최근 20개 메시지 밖의
+  # 큰 툴 결과를 요약으로 교체 ③ 비대한 tool_call 인자 자르기 ④ 오래된 이미지 폐기.
+  # 대화 텍스트는 건드리지 않는다. 4096 토큰 이상 못 줄이면 커밋하지 않고,
+  # 한 번 돈 뒤에는 그만큼 다시 자랄 때까지 쉰다(prompt cache 보호).
+  proactive_prune_tokens: 48000
+  # ⚠️ 위 ②번은 **8000자 넘는** 툴 결과에만 걸린다(proactive_prune_min_result_chars
+  #    기본값). 우리 툴은 표를 앞 15행만 실어 보내므로 한 건이 8000자에 못 미치면
+  #    ②가 거의 안 걸리고 ①만 남는다. 실제 응답 크기를 재 보고 모자라면 이 값을
+  #    내린다(최소 200). 재 보기 전에 추측으로 내리지 말 것.
+
 skills:
   external_dirs:
     - ${HERMES_HOME}/plugins/quality_plugin/skills
