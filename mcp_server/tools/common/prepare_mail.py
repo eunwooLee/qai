@@ -192,12 +192,51 @@ async def prepare_mail_mcp(
 
     # ── 본문 ──────────────────────────────────────────────────────────────
     from qai_utils.mail_store import (
-        MAIL_BODY_LIMIT, body_title, load_body, save_pending,
+        MAIL_BODY_LIMIT, body_title, load_body, resolve_body_id, save_pending,
     )
 
+    # body_id 를 잘못 넘겨도(옮겨 적다 틀림·파일명을 넘김) 이 대화에서 만든 본문이면
+    # 잇는다 — 예전엔 "다시 만들라" 고만 해서, 있는 본문을 두고 한 바퀴를 더 돌았다
+    # (mail_store 의 "body_id 를 잘못 넘겼을 때 되찾기" 참고).
+    #
+    # ⚠️ 이어 붙였거나 못 찾았으면 **로그를 남긴다.** 드물게 일어나서 재현이 안 되는
+    #    문제라, 일어난 그 순간의 한 줄이 원인을 가리는 유일한 단서다.
+    body_id, how, candidates = resolve_body_id(args.body_id, thread_id)
+    body_note = ""
+    if body_id is None:
+        print(f"[qai-mail] body_id 를 못 찾음 given={args.body_id!r} thread={thread_id} "
+              f"후보={len(candidates)}개 ({how})", flush=True)
+        if candidates:
+            listing = "\n".join(
+                f"- body_id={c['body_id']}  ({c['title'] or '제목 없음'}, {c['age_min']}분 전)"
+                for c in candidates
+            )
+            return _err(
+                f"본문을 찾지 못했습니다: {args.body_id!r}",
+                retry="이 대화에서 만든 본문들입니다(최신순). 보내려는 본문의 body_id 를 "
+                      "그대로 복사해 다시 호출하세요. **본문을 다시 만들 필요는 없습니다.**\n"
+                      + listing,
+                candidates=[c["body_id"] for c in candidates],
+            )
+        return _err(
+            f"본문을 찾지 못했습니다: {args.body_id!r}",
+            retry="이 대화에서 만든 본문이 없습니다. qai-html-report 절차대로 execute_code "
+                  "로 QAI_OUTPUT_DIR 에 .html 을 저장하면 결과에 body_id 가 나옵니다. "
+                  "그 값을 넘기세요. 본문 HTML 을 인자로 적지 마세요.",
+        )
+    if how != "exact":
+        title = body_title(body_id) or "제목 없음"
+        print(f"[qai-mail] body_id 보정 given={args.body_id!r} → {body_id} ({how}) "
+              f"thread={thread_id}", flush=True)
+        body_note = (f"넘긴 body_id({args.body_id!r})가 없어 이 대화에서 만든 본문 "
+                     f"'{title}'({body_id})로 이었습니다. 다음부터는 결과에 나온 "
+                     f"body_id 를 그대로 복사해 넘기세요.")
+    args.body_id = body_id     # 아래(대기 건·카드)는 실제 본문 id 를 써야 한다
+
     try:
-        body_html = load_body(args.body_id)
+        body_html = load_body(body_id)
     except (FileNotFoundError, ValueError) as e:
+        # resolve 와 load 사이에 보관기간 청소가 지웠을 때뿐이다.
         return _err(
             f"본문을 찾지 못했습니다: {e}",
             retry="execute_code 로 /output 에 .html 을 저장하면 결과에 body_id 가 "
@@ -324,6 +363,7 @@ async def prepare_mail_mcp(
         "external_recipients": external,
         "attachments": [a["filename"] for a in attachments],
         "body_bytes": body_bytes,
+        **({"body_note": body_note} if body_note else {}),
         "notice": "메일은 아직 발송되지 않았습니다. 확인 카드를 화면에 띄웠고, "
                   "사용자가 [보내기] 를 눌러야 발송됩니다.",
         "tell_user": "발신자·수신자·제목·첨부를 확인하고 보내달라고 안내하세요. "

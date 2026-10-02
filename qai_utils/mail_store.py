@@ -80,7 +80,7 @@ def _write_atomic(path: Path, data: str) -> None:
 
 # ── 본문 HTML ────────────────────────────────────────────────────────────────
 
-def save_body(html: str, *, title: str = "") -> dict[str, Any]:
+def save_body(html: str, *, title: str = "", thread_id: str = "") -> dict[str, Any]:
     """본문 HTML 을 저장하고 {body_id, bytes, over_limit} 을 돌려준다.
 
     ⚠️ HTML 을 **손대지 않는다.** 정리하거나 다듬으면 화면 미리보기와 실제 메일이
@@ -90,13 +90,21 @@ def save_body(html: str, *, title: str = "") -> dict[str, Any]:
     크기 제한을 넘어도 여기서 막지 않는다 — 저장은 하고 over_limit 으로 알린다.
     자르면 미리보기와 실제 메일이 어긋나고, 거절하면 LLM 이 얼마나 넘었는지 모른 채
     헤맨다.
+
+    thread_id 를 같이 적어 두는 이유는 `resolve_body_id` 참고 — 모델이 body_id 를
+    잘못 넘겼을 때 "이 대화에서 만든 본문" 으로 되찾으려면 어느 대화 것인지 알아야 한다.
     """
     raw = (html or "").encode("utf-8")
     body_id = _new_id("mailbody")
     _write_atomic(BODY_DIR / f"{body_id}.html", html or "")
+    meta: dict[str, str] = {}
     if title:
+        meta["title"] = title
+    if thread_id:
+        meta["thread_id"] = str(thread_id)
+    if meta:
         _write_atomic(BODY_DIR / f"{body_id}.meta.json",
-                      json.dumps({"title": title}, ensure_ascii=False))
+                      json.dumps(meta, ensure_ascii=False))
     return {
         "body_id": body_id,
         "bytes": len(raw),
@@ -120,6 +128,119 @@ def body_title(body_id: str) -> str:
         return str(json.loads(path.read_text(encoding="utf-8")).get("title") or "")
     except Exception:                                             # noqa: BLE001
         return ""
+
+
+# ── body_id 를 잘못 넘겼을 때 되찾기 ─────────────────────────────────────────
+#
+# 무엇을 푸는가: 메일을 요청하면 가끔 "본문을 못 찾는다" 로 한 바퀴를 더 돌았다.
+# body_id 는 `mailbody_20261002_153012_a1b2c3d4e5f6` 처럼 길어서 모델이 옮겨 적다
+# 틀리거나, id 대신 파일명(`메일본문.html`)을 넘긴다. 그런데 예전 안내는 "execute_code
+# 로 다시 만들라" 뿐이라, **이미 만든 본문**을 두고 처음부터 다시 만들었다.
+#
+# 그래서 같은 대화에서 만든 본문으로 잇는다. 아무 본문이나 잡지 않도록 조건을 좁힌다:
+#
+#     1) 넘긴 id 가 그대로 있으면 그것                       "exact"
+#     2) 이 대화의 본문 중 제목(=파일명) 이 같은 것이 하나   "title"
+#     3) 이 대화에서 최근 ONLY_WINDOW_MIN 안에 만든 본문이
+#        딱 하나                                             "only"
+#
+# 3) 의 창을 짧게 두는 이유: 오늘 새 본문을 만들다 실패했는데 어제 만든 본문이 하나
+# 있다고 그걸 잡으면 엉뚱한 메일이 준비된다. 메일 요청은 보통 "본문 생성 → 바로
+# 발송 준비" 라 몇 분 안이다. 그 밖이거나 후보가 여럿이면 잇지 않고 **후보 목록을
+# 돌려줘** 모델이 골라 다시 부르게 한다(다시 만들 필요는 없다).
+#
+# 어느 경우든 사용자는 확인 카드에서 렌더된 본문을 보고 [보내기] 를 누른다 —
+# 잘못 이어졌으면 거기서 걸린다.
+
+CANDIDATE_WINDOW_HOURS = 24
+ONLY_WINDOW_MIN = 30
+_BODY_NAME_RE = re.compile(r"^mailbody_(\d{8}_\d{6})_[0-9a-f]{12}$")
+
+
+def _body_created(body_id: str) -> datetime | None:
+    m = _BODY_NAME_RE.match(body_id)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").replace(tzinfo=KST)
+    except ValueError:
+        return None
+
+
+def recent_bodies(thread_id: str, *, within_hours: float = CANDIDATE_WINDOW_HOURS,
+                  limit: int = 5, now: datetime | None = None) -> list[dict[str, Any]]:
+    """이 대화에서 만든 본문, 최신순. [{body_id, title, created, age_min}].
+
+    파일 이름이 시간순이라 최신부터 훑다가 창 밖으로 나가면 멈춘다 — 보관기간
+    동안 쌓인 본문을 전부 읽지 않는다.
+    """
+    thread_id = str(thread_id or "").strip()
+    if not thread_id or not BODY_DIR.is_dir():
+        return []
+    now = now or datetime.now(KST)
+    cutoff = now - timedelta(hours=within_hours)
+    names = sorted((p.name[:-len(".meta.json")] for p in BODY_DIR.glob("mailbody_*.meta.json")),
+                   reverse=True)
+    found: list[dict[str, Any]] = []
+    for body_id in names:
+        created = _body_created(body_id)
+        if created is None:
+            continue
+        if created < cutoff:
+            break
+        try:
+            meta = json.loads((BODY_DIR / f"{body_id}.meta.json").read_text(encoding="utf-8"))
+        except Exception:                                         # noqa: BLE001
+            continue
+        if str(meta.get("thread_id") or "") != thread_id:
+            continue
+        if not (BODY_DIR / f"{body_id}.html").is_file():
+            continue
+        found.append({
+            "body_id": body_id,
+            "title": str(meta.get("title") or ""),
+            "created": created.isoformat(),
+            "age_min": max(0, int((now - created).total_seconds() // 60)),
+        })
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _as_title(value: str) -> str:
+    """'/output/메일본문.html' · '메일본문.html' · '메일본문' → '메일본문'."""
+    name = str(value or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+    for ext in (".html", ".htm"):
+        if name.lower().endswith(ext):
+            name = name[: -len(ext)]
+    return name.strip().casefold()
+
+
+def resolve_body_id(given: str, thread_id: str, *,
+                    now: datetime | None = None) -> tuple[str | None, str, list[dict[str, Any]]]:
+    """넘겨받은 body_id 를 실제 본문으로 잇는다. (id 또는 None, 어떻게, 후보).
+
+    **예외를 내지 않는다** — 형식이 틀린 값(파일명·경로)도 되찾기 대상이다.
+    """
+    given = str(given or "").strip()
+    if _ID_RE.fullmatch(given) and (BODY_DIR / f"{given}.html").is_file():
+        return given, "exact", []
+
+    now = now or datetime.now(KST)
+    candidates = recent_bodies(thread_id, now=now)
+    if not candidates:
+        return None, "none", []
+
+    want = _as_title(given)
+    if want:
+        same = [c for c in candidates if _as_title(c["title"]) == want]
+        if len(same) == 1:
+            return same[0]["body_id"], "title", candidates
+
+    fresh = [c for c in candidates if c["age_min"] < ONLY_WINDOW_MIN]
+    if len(fresh) == 1:
+        return fresh[0]["body_id"], "only", candidates
+    return None, "ambiguous", candidates
 
 
 # ── 발송 대기 ────────────────────────────────────────────────────────────────

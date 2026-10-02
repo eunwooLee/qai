@@ -382,7 +382,7 @@ def on_transform_tool_result(
     # execute_code 는 QAI 툴이 아니지만(접두가 없다) 우리가 /output 을 붙여 줬으므로
     # 결과를 걷어 오는 것도 우리 일이다. 여기가 실행 후 우리에게 돌아오는 유일한 지점이다.
     if _is_execute_code(tool_name):
-        return _collect_execute_code_output(result, task_id, kwargs)
+        return _collect_execute_code_output(result, task_id, kwargs, arguments)
 
     del task_id, kwargs
     if not _is_qai_tool(tool_name):
@@ -546,6 +546,10 @@ def _prepare_output_dir(task_id: str, session_id: str, reference_id: str) -> dic
                        session_id=session_id, reference_id=reference_id)
         return {"output_dir": True}
     except Exception as e:                                       # noqa: BLE001
+        # 디버그 파일에만 남기면 운영에서 못 본다(셸이 없다). 이게 실패하면 그 실행의
+        # 표·메일 본문이 통째로 수거되지 않으므로 stdout 에 한 줄 남긴다.
+        print(f"[qai-data-reference] ⚠️ 출력 폴더 준비 실패 task={str(task_id or '')[:8]}: "
+              f"{type(e).__name__}: {e}"[:300], flush=True)
         return {"output_dir": False,
                 "output_error": f"{type(e).__name__}: {e}"[:200]}
 
@@ -675,8 +679,23 @@ def _post_artifact_background(thread_id: str, artifact_id: str, artifact: dict) 
     return True
 
 
+_HTML_WRITE_HINTS = (".html", ".htm")
+
+
+def _code_writes_html(arguments: dict[str, Any] | None) -> bool:
+    """실행한 코드가 HTML 파일을 쓰려던 것인가 — 수거가 비었을 때 안내할지 가르는 데만 쓴다.
+
+    문자열에 '.html' 이 있는지만 본다. 틀려도 손해는 안내 한 줄이고, 놓치면 예전처럼
+    조용할 뿐이라 정교하게 만들 이유가 없다.
+    """
+    code = str((arguments or {}).get("code") or "")
+    lowered = code.lower()
+    return any(h in lowered for h in _HTML_WRITE_HINTS)
+
+
 def _collect_execute_code_output(result: str, task_id: str | None,
-                                 kwargs: dict[str, Any]) -> str | None:
+                                 kwargs: dict[str, Any],
+                                 arguments: dict[str, Any] | None = None) -> str | None:
     """샌드박스가 /output 에 쓴 표를 걷어 화면 카드로 띄우고, LLM 에게 알린다.
 
     반환은 transform_tool_result 의 규약 그대로 — 바꿀 게 없으면 None(원본 유지),
@@ -690,12 +709,22 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         from qai_utils.exec_handoff import pop_output_context
         from qai_utils.exec_output import collect
 
+        wrote_html = _code_writes_html(arguments)
         context = pop_output_context(str(task_id or ""))
-        if not context:
-            return None                    # 폴더를 못 만들었거나 우리가 붙이지 않은 호출
+        if not context or not str(context.get("path") or ""):
+            # 폴더를 못 만들었거나 우리가 붙이지 않은 호출. 보통은 할 말이 없지만,
+            # **메일 본문을 쓰려던 코드**라면 조용히 넘기면 안 된다 — 모델은 body_id 가
+            # 왜 안 나오는지 모른 채 헤맨다(메일 요청이 가끔 "본문을 못 찾는" 원인 후보).
+            if not wrote_html:
+                return None
+            print(f"[qai-data-reference] ⚠️ HTML 을 쓰는 코드인데 출력 폴더가 없다 "
+                  f"task={str(task_id or '')[:8]} — 본문 수거·body_id 불가", flush=True)
+            return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
+                    "출력 폴더(QAI_OUTPUT_DIR)가 준비되지 않아 HTML 을 수거하지 못했습니다 — "
+                    "body_id 가 없어 메일을 준비할 수 없습니다. 같은 코드를 한 번 더 "
+                    "실행해 보고, 또 이 안내가 나오면 사용자에게 지금은 메일 본문을 만들 "
+                    "수 없다고 알리세요.\n[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
         path = str(context.get("path") or "")
-        if not path:
-            return None
 
         report = collect(path)
         tabs = report.get("tabs") or []
@@ -713,6 +742,19 @@ def _collect_execute_code_output(result: str, task_id: str | None,
 
         if not tabs and not docs:
             _debug_log("EXEC_CODE_OUTPUT", **record)
+            if not skipped and wrote_html:
+                # .html 을 쓰는 코드였는데 /output 에 아무것도 없다 → 다른 곳에 저장했다
+                # (/work·/tmp 는 실행이 끝나면 사라진다). 조용히 넘기면 모델은 "썼는데
+                # body_id 가 안 나온다" 로 헤맨다.
+                print(f"[qai-data-reference] ⚠️ HTML 을 쓰는 코드인데 /output 수거 0건 "
+                      f"task={str(task_id or '')[:8]} — QAI_OUTPUT_DIR 밖에 저장한 것으로 보임",
+                      flush=True)
+                return (f"{result}\n\n[QAI_EXECUTE_CODE_OUTPUT_RESULT]\n"
+                        "HTML 을 쓴 것 같은데 수거된 파일이 없습니다 — QAI_OUTPUT_DIR 밖에 "
+                        "저장하면 실행이 끝날 때 사라집니다. 아래처럼 저장해 다시 실행하세요:\n"
+                        "  out = os.environ['QAI_OUTPUT_DIR']\n"
+                        "  open(os.path.join(out, '메일본문.html'), 'w', encoding='utf-8').write(doc)\n"
+                        "[/QAI_EXECUTE_CODE_OUTPUT_RESULT]")
             if not skipped:
                 return None                # 아무것도 안 내보냈다 — 정상이다(할 말 없음)
             # ⚠️ 이건 터미널에 남겨야 한다. 내보내긴 했는데 하나도 못 읽은 상황이라,
@@ -761,8 +803,11 @@ def _collect_execute_code_output(result: str, task_id: str | None,
         for doc in docs:
             try:
                 from qai_utils.mail_store import save_body
+                # thread_id 를 같이 적는다 — 모델이 body_id 를 잘못 넘겨도 qai_prepare_mail
+                # 이 "이 대화에서 만든 본문" 으로 되찾을 수 있게(mail_store.resolve_body_id).
                 saved = save_body(doc.get("html") or "",
-                                  title=str(doc.get("title") or ""))
+                                  title=str(doc.get("title") or ""),
+                                  thread_id=thread_id)
                 doc["body_id"] = saved["body_id"]
             except Exception as e:                               # noqa: BLE001
                 record.setdefault("body_save_errors", []).append(
