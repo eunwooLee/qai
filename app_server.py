@@ -264,6 +264,8 @@ async def _lifespan(_app):
     # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
     print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
+    # 결과 캐시 상한이 실제로 몇 MB 로 잡혔는지(메모리 한도의 25% — 자동 감지).
+    print(_RESULT_CACHE.describe_limit(), flush=True)
     asyncio.create_task(_diag_monitor())
 
     # 보관기간이 지난 결과 파일 정리. qai_result 는 지금까지 지우는 코드가 사용자의

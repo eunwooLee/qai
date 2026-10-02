@@ -158,23 +158,113 @@ def test_idle_zero_means_size_cap_only():
     assert c.sweep() == 0, "유휴 만료를 껐는데 버렸다"
 
 
-def test_env_parsing():
-    saved = {k: os.environ.get(k) for k in (rc.ENV_MB, rc.ENV_IDLE)}
-    try:
-        c = rc.ResultCache(log=lambda line: None)
-        for raw, want in (("", rc.DEFAULT_MB), ("abc", rc.DEFAULT_MB),
-                          ("-5", rc.DEFAULT_MB), ("0", 0.0), ("256", 256.0)):
-            os.environ[rc.ENV_MB] = raw
-            got = c.limit_bytes() / MB
-            assert got == want, f"{rc.ENV_MB}={raw!r} → {got}MB, 기대 {want}MB"
-        os.environ[rc.ENV_IDLE] = "90"
-        assert c.idle_sec() == 90.0, "유휴 만료 값을 환경변수에서 못 읽었다"
-    finally:
-        for k, v in saved.items():
+class _Env:
+    """환경변수와 메모리 한도 감지를 잠깐 갈아 끼운다."""
+
+    def __init__(self, memory=None, **env):
+        self.env = env
+        self.memory = memory
+
+    def __enter__(self):
+        self.saved_env = {k: os.environ.get(k) for k in (rc.ENV_MB, rc.ENV_IDLE)}
+        for k in (rc.ENV_MB, rc.ENV_IDLE):
+            os.environ.pop(k, None)
+        os.environ.update(self.env)
+        self.saved_detect = rc.detect_memory_limit
+        if self.memory is not None:
+            rc.detect_memory_limit = lambda: self.memory
+        return self
+
+    def __exit__(self, *exc):
+        rc.detect_memory_limit = self.saved_detect
+        for k, v in self.saved_env.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
+
+
+def test_auto_limit_is_25_percent_of_memory():
+    with _Env(memory=(16 * 1024 * MB, "container limit")):
+        c = rc.ResultCache(log=lambda line: None)
+        assert c.limit_bytes() == 4 * 1024 * MB, f"16GB 의 25% 가 아니다: {c.limit_bytes() / MB}MB"
+        assert "25% of container limit" in c.describe_limit(), c.describe_limit()
+
+
+def test_env_overrides_auto_and_bad_values_fall_back_to_auto():
+    auto = (8 * 1024 * MB, "physical RAM")
+    for raw, want_mb in (("", 2048), ("abc", 2048), ("-5", 2048), ("0", 0), ("256", 256)):
+        with _Env(memory=auto, **({rc.ENV_MB: raw} if raw else {})):
+            got = rc.ResultCache(log=lambda line: None).limit_bytes() / MB
+            assert got == want_mb, f"{rc.ENV_MB}={raw!r} → {got}MB, 기대 {want_mb}MB"
+    with _Env(memory=auto, **{rc.ENV_IDLE: "90"}):
+        assert rc.ResultCache().idle_sec() == 90.0, "유휴 만료 값을 환경변수에서 못 읽었다"
+
+
+def test_unknown_memory_falls_back_to_default():
+    with _Env(memory=(0, "unknown")):
+        c = rc.ResultCache(log=lambda line: None)
+        assert c.limit_bytes() == int(rc.DEFAULT_MB * MB), "한도를 모를 때 기본값이 아니다"
+        assert "unknown" in c.describe_limit(), c.describe_limit()
+
+
+def test_memory_limit_is_read_only_once():
+    """요청마다 cgroup 파일을 읽으면 안 된다 — 한도는 실행 중에 안 바뀐다."""
+    counts = {"cgroup": 0, "physical": 0}
+    saved = (rc._cgroup_limit, rc._physical_ram)
+
+    def fake_cgroup(paths=rc.CGROUP_LIMIT_FILES):
+        counts["cgroup"] += 1
+        return 4 * 1024 * MB
+
+    def fake_physical():
+        counts["physical"] += 1
+        return 16 * 1024 * MB
+
+    rc._cgroup_limit, rc._physical_ram = fake_cgroup, fake_physical
+    rc.detect_memory_limit.cache_clear()
+    try:
+        with _Env():
+            c = _cache(limit_mb=None, logs=[])
+            c._sizer = lambda value: value["nbytes"]
+            calls: list = []
+            for i in range(200):
+                c.get_or_load(f"r{i % 5}", 1, _loader(1, calls))
+                c.limit_bytes()
+            c.sweep()
+            c.describe_limit()
+        assert counts == {"cgroup": 1, "physical": 1}, f"한도를 여러 번 읽었다: {counts}"
+    finally:
+        rc._cgroup_limit, rc._physical_ram = saved
+        rc.detect_memory_limit.cache_clear()
+
+
+def test_pick_smaller_of_container_and_physical():
+    G = 1024 * MB
+    assert rc._pick_memory_limit(4 * G, 16 * G) == (4 * G, "container limit")
+    assert rc._pick_memory_limit(64 * G, 16 * G) == (16 * G, "physical RAM"), \
+        "컨테이너 한도가 물리 RAM 보다 크면 의미가 없다"
+    assert rc._pick_memory_limit(4 * G, 0) == (4 * G, "container limit")
+    assert rc._pick_memory_limit(0, 16 * G) == (16 * G, "physical RAM")
+    assert rc._pick_memory_limit(0, 0) == (0, "unknown")
+
+
+def test_cgroup_file_parsing():
+    import tempfile
+    d = Path(tempfile.mkdtemp(prefix="qai_cgroup_test_"))
+
+    def f(name, text):
+        p = d / name
+        p.write_text(text, encoding="ascii")
+        return str(p)
+
+    missing = str(d / "nope")
+    assert rc._cgroup_limit((f("v2", "max\n"),)) == 0, "v2 'max' 는 한도 없음이다"
+    assert rc._cgroup_limit((f("v1", "9223372036854771712\n"),)) == 0, "v1 거대수는 한도 없음이다"
+    assert rc._cgroup_limit((f("ok", "8589934592\n"),)) == 8589934592
+    assert rc._cgroup_limit((missing, f("ok2", "1073741824"))) == 1073741824, "없는 파일 다음을 안 봤다"
+    assert rc._cgroup_limit((f("junk", "garbage"), f("ok3", "2147483648"))) == 2147483648
+    assert rc._cgroup_limit((missing,)) == 0
 
 
 def test_byte_accounting_never_drifts():
