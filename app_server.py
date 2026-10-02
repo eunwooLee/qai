@@ -190,6 +190,13 @@ async def _diag_monitor() -> None:
                   f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
         # 약 10초(20틱)마다 요약 (주석처리: 로그 소음 감소. 즉시 WARN 은 위에서 계속 동작)
         if count >= 20:
+            # 결과 캐시 유휴 만료 — 화면을 아무도 안 쓰고 외부 MCP 호출만 몰릴 때가
+            # 바로 메모리가 필요한 때다. 접근할 때만 청소하면 그때 안 빠진다.
+            # 큰 DataFrame 해제는 수십 ms 걸릴 수 있어 루프 밖(스레드)에서 한다.
+            try:
+                await asyncio.to_thread(_RESULT_CACHE.sweep)
+            except Exception as _e:                                  # noqa: BLE001
+                print(f"[DIAG][WARN] result cache sweep failed: {_e!r}", flush=True)
             # print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
             #       f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
             max_lag = 0.0
@@ -1302,8 +1309,12 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 
 PREVIEW_LIMIT = 200
 
-# result_id -> (mtime, raw_tabs(meta only, no rows), [DataFrame per tab])
-_RESULT_CACHE: dict[str, tuple[float, list, list]] = {}
+# result_id -> (meta_tabs, [DataFrame per tab]). 상한(크기·유휴)이 있다 —
+# 예전 dict 는 지우는 코드가 없어 메모리가 계단식으로 올라 내려오지 않았다
+# (qai_utils/result_cache.py 머리말). _diag_monitor 가 주기적으로 sweep 한다.
+from qai_utils.result_cache import ResultCache as _ResultCache  # noqa: E402
+
+_RESULT_CACHE = _ResultCache()
 
 
 def _result_path(result_id: str) -> Path:
@@ -1322,19 +1333,17 @@ def _read_tabs(path: Path) -> list:
 
 def _load_cached(result_id: str, path: Path) -> tuple[list, list]:
     """tabs(메타: title/columns만) + tab별 DataFrame을 캐싱해서 반환."""
-    mtime = path.stat().st_mtime
-    cached = _RESULT_CACHE.get(result_id)
-    if cached and cached[0] == mtime:
-        return cached[1], cached[2]
 
-    raw_tabs = _read_tabs(path)
-    dfs = [pd.DataFrame(t.get("rows", [])) for t in raw_tabs]
-    meta_tabs = [
-        {"title": t.get("title"), "columns": t.get("columns", [])}
-        for t in raw_tabs
-    ]
-    _RESULT_CACHE[result_id] = (mtime, meta_tabs, dfs)
-    return meta_tabs, dfs
+    def _load() -> tuple[list, list]:
+        raw_tabs = _read_tabs(path)
+        dfs = [pd.DataFrame(t.get("rows", [])) for t in raw_tabs]
+        meta_tabs = [
+            {"title": t.get("title"), "columns": t.get("columns", [])}
+            for t in raw_tabs
+        ]
+        return meta_tabs, dfs
+
+    return _RESULT_CACHE.get_or_load(result_id, path.stat().st_mtime, _load)
 
 
 def _json_safe(obj):
