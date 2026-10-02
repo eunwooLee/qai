@@ -179,14 +179,46 @@ const initialState = {
   activeThread: null,
 };
 
+// 서버가 응답을 안 줄 때 쓰는 문구. 시간 초과와 연결 실패를 같은 말로 알린다 —
+// 사용자에게는 둘 다 "지금 서버에 닿지 않는다" 이고, 할 일(잠시 후 다시 시도)도 같다.
+const SERVER_UNREACHABLE_MSG = "서버 응답이 없습니다. 잠시 후 다시 시도해 주세요.";
+
+// 서버에 닿지 못한 실패인가(시간 초과·연결 실패). 권한 오류와 구분해야 한다 —
+// 권한 오류는 SSO 로 다시 보내지만, 서버가 안 받는데 SSO 로 보내 봐야 소용없다.
+// ⚠️ api() 가 fetch 자체의 실패에만 붙이는 표시로 판정한다. TypeError 로 가르면
+//    우리 코드의 버그(undefined 접근 등)까지 "서버 응답 없음" 으로 오인한다.
+function isUnreachable(error) {
+  return Boolean(error?.unreachable);
+}
+
 function api(token, path, options = {}) {
+  // timeoutMs 를 주면 그 안에 답이 없을 때 포기한다. 기본은 없음(기존 동작 그대로) —
+  // 오래 걸리는 게 정상인 요청도 있어서 전역으로 걸지 않는다.
+  const { timeoutMs, ...fetchOptions } = options;
+  let timer = null;
+  if (timeoutMs && !fetchOptions.signal) {
+    const ctrl = new AbortController();
+    fetchOptions.signal = ctrl.signal;
+    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  }
   return fetch(path, {
-    ...options,
+    ...fetchOptions,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { "X-Session-Token": token } : {}),
-      ...(options.headers || {}),
+      ...(fetchOptions.headers || {}),
     },
+  }).catch((error) => {
+    // 호출한 쪽이 직접 취소한 것(자기 signal)은 그대로 넘긴다 — 그쪽이 AbortError 로 가른다.
+    if (error?.name === "AbortError" && timer === null) throw error;
+    // 여기까지 온 것은 fetch 자체의 실패다 = 서버에 닿지 못했다(연결 실패·시간 초과).
+    const err = new Error(SERVER_UNREACHABLE_MSG);
+    err.unreachable = true;
+    err.timeout = error?.name === "AbortError";
+    err.cause = error;
+    throw err;
+  }).finally(() => {
+    if (timer !== null) clearTimeout(timer);
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -3336,7 +3368,7 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   );
 }
 
-function LoginOverlay({ error, onRetry }) {
+function LoginOverlay({ error, onRetry, retryLabel = "다시 로그인" }) {
   // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
   // 에러가 없으면 SSO 처리 중을 의미하므로 로딩 표시,
   // 권한 없음/만료 등 에러가 있으면 에러 메시지와 다시 로그인 버튼을 보여준다.
@@ -3354,7 +3386,7 @@ function LoginOverlay({ error, onRetry }) {
             <div className="login-error login-error--blocking">{error}</div>
             {onRetry ? (
               <button type="button" className="login-retry" onClick={onRetry}>
-                다시 로그인
+                {retryLabel}
               </button>
             ) : null}
           </>
@@ -3372,6 +3404,9 @@ function LoginOverlay({ error, onRetry }) {
 export default function App() {
   const [session, setSession] = useState(initialState);
   const [loginError, setLoginError] = useState("");
+  // 서버가 응답하지 않아 생긴 오류면 "다시 시도" 가 새로고침이어야 한다.
+  // 권한 오류처럼 SSO 로 보내면, 서버가 안 받는 동안은 다시 같은 화면으로 돌아온다.
+  const [loginUnreachable, setLoginUnreachable] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   // 토큰이 있으면 api/me 완료 전까지 초기화 중으로 간주 (hero 화면 깜빡임 방지)
   const [initializing, setInitializing] = useState(() => !!localStorage.getItem("qai_token"));
@@ -3590,7 +3625,10 @@ export default function App() {
     if (didInitAuthRef.current) return;
     didInitAuthRef.current = true;
 
-    api("", "/api/config").then((cfg) => {
+    // ⚠️ 예전엔 이 요청의 실패를 삼켰다(.catch(() => {})). 그래서 서버가 멈추거나
+    //    죽어도 "로그인 중입니다..." 만 무한히 돌았고, 화면만 보고는 원인을 가릴 수
+    //    없었다. 시간 제한을 걸고, 실패하면 그렇다고 보여 준다.
+    api("", "/api/config", { timeoutMs: 15000 }).then((cfg) => {
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
@@ -3636,7 +3674,12 @@ export default function App() {
           deptname: "IT개발팀",
         });
       }
-    }).catch(() => {});
+    }).catch((error) => {
+      setLoginUnreachable(isUnreachable(error));
+      setLoginError(isUnreachable(error)
+        ? SERVER_UNREACHABLE_MSG
+        : (error?.message || "로그인을 준비하지 못했습니다. 잠시 후 다시 시도해 주세요."));
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -3648,7 +3691,7 @@ export default function App() {
 
     (async () => {
       try {
-        const data = await api(token, "/api/me");
+        const data = await api(token, "/api/me", { timeoutMs: 20000 });
         sessionStorage.removeItem("qai_relogin_attempted");   // 유효 토큰 확인 → 가드 리셋
         const threads = data.threads || [];
         const exists = savedThreadId && threads.some((t) => t.id === savedThreadId);
@@ -3758,6 +3801,13 @@ if (activeThread) {
           }
         }
       } catch (error) {
+        // 서버에 닿지 못한 것이면 저장된 로그인은 **그대로 둔다** — 토큰이 잘못된 게
+        // 아니다. 지우면 서버가 돌아온 뒤에도 SSO 를 다시 거쳐야 한다.
+        if (isUnreachable(error)) {
+          setLoginUnreachable(true);
+          setLoginError(SERVER_UNREACHABLE_MSG);
+          return;
+        }
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
         // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
@@ -4328,7 +4378,11 @@ const deleteThread = async (threadId) => {
   // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고,
   // SSO에서 막 돌아온 직후(처리 중)에는 로딩 표시 없이 빈 화면만 유지하다가 바로 메인으로 넘어간다.
   if (!session.token) {
-    if (loginError) return <LoginOverlay error={loginError} onRetry={retryLogin} />;
+    if (loginError) {
+      return loginUnreachable
+        ? <LoginOverlay error={loginError} onRetry={() => window.location.reload()} retryLabel="다시 시도" />
+        : <LoginOverlay error={loginError} onRetry={retryLogin} />;
+    }
     const returningFromSso = new URLSearchParams(window.location.search).has("token");
     return returningFromSso ? null : <LoginOverlay error="" />;
   }

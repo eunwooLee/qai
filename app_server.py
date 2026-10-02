@@ -450,8 +450,24 @@ SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
 SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
 
 
-def _verify_sso_token(sso_token: str) -> tuple[str, str]:
-    """SSO 토큰 유효성 검증. (permission, reason) 반환."""
+# SSO 재검증 시간 제한(초). 로그인 콜백(sso_callback)과 같은 값이다.
+SSO_VERIFY_TIMEOUT = 5
+
+
+def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
+    """SSO 토큰 재검증. (permission, reason) — permission 은 "Y" / "N" / None.
+
+    None 은 **답을 못 들었다**는 뜻이다(연결 실패·시간 초과·5xx·JSON 이 아닌 응답).
+    "권한 없음"(N)과 다르다 — 호출부(/api/me)가 둘을 다르게 다룬다.
+
+    ⚠️ 시간 제한이 꼭 있어야 한다. 예전엔 없어서, SSO 서버나 사내 프록시가 잠깐 응답을
+       안 주면 이 요청이 **영원히** 기다렸다. /api/me 는 동기(def) 엔드포인트라 FastAPI
+       작업 스레드(기본 40개)를 하나씩 물고 있는데, 페이지를 열 때마다 하나씩 더 묶여
+       40개가 다 차면 동기 엔드포인트 전부(/api/config 포함)가 멈췄다. 화면은 "로그인
+       중입니다..." 만 무한히 돌고, MCP(비동기·별도 스레드)는 멀쩡해서 서버가 살아 있는
+       것처럼 보였다. 붙잡힌 요청은 끝나지 않으므로 SSO 가 금방 돌아와도 **재시작 전까지**
+       풀리지 않았고, 프로세스는 살아 있어 Docker 재시작 정책에도 안 걸렸다.
+    """
     print('_verify_sso_token🤩')
     print(sso_token)
     query_dict = {"token": sso_token}
@@ -462,14 +478,22 @@ def _verify_sso_token(sso_token: str) -> tuple[str, str]:
             api_url,
             headers={'Content-Type': 'application/json'},
             data=json_data,
+            timeout=SSO_VERIFY_TIMEOUT,
             verify=False  # 운영 시 True
         )
-
+    except requests.exceptions.RequestException as exc:
+        return None, f"검증 서버 연결 실패: {type(exc).__name__}: {exc}"
+    if resp.status_code >= 500:
+        return None, f"검증 서버 오류: HTTP {resp.status_code}"
+    try:
         result = resp.json()
-        print(result)
-        return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
-    except Exception as exc:
-        return "N", f"검증 서버 연결 실패: {exc}"
+    except ValueError:
+        # 사내 프록시가 JSON 대신 차단 안내 HTML 을 돌려준 적이 있다 — SSO 의 답이 아니다.
+        return None, f"검증 서버 응답이 JSON 이 아님: HTTP {resp.status_code} {resp.text[:80]!r}"
+    if not isinstance(result, dict):
+        return None, f"검증 서버 응답 형식이 다름: {type(result).__name__}"
+    print(result)
+    return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
 
 
 class LoginRequest(BaseModel):
@@ -920,7 +944,15 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
     # SSO 사용자인 경우 앱 진입 시 토큰 재검증
     if user.get("sso_token"):
         permission, reason = _verify_sso_token(user["sso_token"])
-        if permission != "Y":
+        if permission is None:
+            # 답을 못 들었다 — "권한 없음" 이 아니다. 로그인할 때 이미 검증을 통과한
+            # 세션이므로 이번 재검증만 건너뛰고, 다음에 페이지를 열 때 다시 묻는다.
+            # 여기서 로그아웃시키면 SSO 가 흔들릴 때마다 페이지를 연 사람이 전부 튕기고,
+            # 다시 들어오려 해도 로그인 자체가 SSO 를 거쳐야 해서 못 들어온다.
+            # SSO 가 명확히 N 이라고 답한 경우는 아래에서 그대로 로그아웃시킨다.
+            print(f"[SSO] 재검증 건너뜀(세션 유지) "
+                  f"user={user.get('loginid') or user.get('id')}: {reason}", flush=True)
+        elif permission != "Y":
             delete_session(x_session_token)
             raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
