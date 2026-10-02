@@ -15,6 +15,48 @@ auxiliary:
     language: ko
 memory:
   memory_enabled: false
+# 대화 세션 보관기간. Hermes 기본은 90일인데, 우리 대화 목록은 7일(QAI_THREAD_WINDOW_DAYS)
+# 이 지나면 화면에서 사라지고 표 파일도 7일에 지워진다(qai_utils/retention.py) —
+# 세션만 90일을 들고 있으면 보이지도 않는 대화의 이력을 83일 더 쌓는 셈이다.
+#
+# ⚠️ 이 값은 **무활동 기간**이다. 쓰고 있는 대화는 지워지지 않고, 마지막 활동에서
+#    7일이 지난 것만 대상이 된다. active 세션은 애초에 삭제 대상이 아니며
+#    (auto_prune 은 ended 만 지운다) api_server 소스의 오래된 세션은 스윕이
+#    startup_orphan_reap 으로 먼저 닫는다.
+#
+# ⚠️ 스윕은 **게이트웨이가 뜰 때** 돈다. 오래 안 내리면 그동안은 정리되지 않는다.
+#
+# ⚠️ 즐겨찾기 대화는 우리 DB 에서는 기간과 무관하게 남지만(qai_store.list_threads)
+#    세션 이력은 여기 기준으로 정리된다. 7일 넘게 묵힌 즐겨찾기 대화를 다시 열어
+#    이어 물으면 앞 맥락이 없다(표도 이미 retention 으로 지워진 뒤다).
+sessions:
+  auto_prune: true      # Hermes 기본값과 같다. 명시해 둔다 — 기본이 바뀌어도 우리 뜻이 남게
+  retention_days: 7
+# 컨텍스트 압축. 기본값으로 두면 긴 대화에서
+# "Context length exceeded: max compression attempts (3) reached." 로 턴이 죽고,
+# 게이트웨이가 그 세션을 자동 리셋한다(hermes gateway/run_turn.py 의
+# compression_exhausted 경로). 사용자 입장에서는 답이 안 나오고 맥락이 날아간다.
+compression:
+  # 컨텍스트 초과 → 압축 → 재시도를 몇 번까지 하고 포기할지. Hermes 기본 3.
+  # 우리는 MCP 서버 3개에 툴이 36개라 **압축으로 못 줄이는 툴 스키마**가 크다.
+  # Hermes 쪽 주석도 "툴 스키마가 많은 세션은 올려라" 고 적고 있다. 상한 10.
+  max_attempts: 6
+  # 오래된 **툴 결과**를 LLM 없이 결정적으로 정리하는 패스의 발동선(토큰).
+  # 0 = 끔(기본). 이게 필요한 이유: 윈도우가 512K 미만인 모델은 요약 압축 기준선이
+  # 0.75 로 바닥 고정돼서(hermes agent/context_compressor.py 의
+  # _SMALL_CTX_THRESHOLD_PERCENT) 한참 뒤에야 처음 돈다 — 그 전까지 옛날 조회 표가
+  # 매 턴 그대로 재전송된다. 48K 에서 먼저 털어 두면 거기까지 안 간다.
+  #
+  # 하는 일: ① 바이트가 같은 툴 결과 중복 제거(무손실) ② 최근 20개 메시지 밖의
+  # 큰 툴 결과를 요약으로 교체 ③ 비대한 tool_call 인자 자르기 ④ 오래된 이미지 폐기.
+  # 대화 텍스트는 건드리지 않는다. 4096 토큰 이상 못 줄이면 커밋하지 않고,
+  # 한 번 돈 뒤에는 그만큼 다시 자랄 때까지 쉰다(prompt cache 보호).
+  proactive_prune_tokens: 48000
+  # ⚠️ 위 ②번은 **8000자 넘는** 툴 결과에만 걸린다(proactive_prune_min_result_chars
+  #    기본값). 우리 툴은 표를 앞 15행만 실어 보내므로 한 건이 8000자에 못 미치면
+  #    ②가 거의 안 걸리고 ①만 남는다. 실제 응답 크기를 재 보고 모자라면 이 값을
+  #    내린다(최소 200). 재 보기 전에 추측으로 내리지 말 것.
+
 skills:
   external_dirs:
     - ${HERMES_HOME}/plugins/quality_plugin/skills

@@ -11,8 +11,9 @@ echarts.use([BarChart, LineChart, PieChart, ScatterChart, BoxplotChart, GridComp
 import { marked } from "marked";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
-import guideMarkdown from "./docs/guide.md?raw";
-import dataMarkdown from "./docs/data.md?raw";
+// 문서는 **HTML 조각**으로 쓴다(마크다운 변환 없이 그대로 심는다).
+// 조각인 이유와 표 래핑 규칙은 docs/data.html 첫머리 주석 참고.
+import dataHtml from "./docs/data.html?raw";
 
 marked.setOptions({ breaks: true });
 
@@ -236,6 +237,42 @@ function valueForField(field, value) {
     return Number(value).toFixed(6);
   }
   return String(value ?? "");
+}
+
+/** 셀 값이 URL 하나뿐인가.
+ *
+ *  공백이 없어야 한다 — "자세히는 https://... 참고" 같은 문장까지 링크로 바꾸면
+ *  본문이 사라진다. 값 전체가 주소일 때만 줄인다.
+ */
+const CELL_URL_RE = /^https?:\/\/[^\s]+$/i;
+
+/** 표에 그릴 **글자**. 폭 계산과 화면 표시가 같은 값을 봐야 한다.
+ *
+ *  URL 은 200자를 넘기도 하는데, 그대로 두면 colWidths 가 그 길이를 재서 컬럼
+ *  하나가 표를 밀어낸다(상한 420px 까지 늘어난다). 주소 전체를 읽을 일은 없으니
+ *  "Link" 로 줄이고, 원문은 링크의 href·title 로 남긴다.
+ */
+function cellText(field, value) {
+  const text = valueForField(field, value);
+  return CELL_URL_RE.test(text.trim()) ? "Link" : text;
+}
+
+/** 표 한 칸. URL 이면 새 탭으로 여는 "Link" 로 줄여 그린다.
+ *
+ *  ⚠️ rel="noopener noreferrer" — 새 탭이 window.opener 로 이 페이지를 조작하지
+ *     못하게 한다. 표 값은 조회 결과라 우리가 고른 주소가 아니다.
+ *  검색·정렬·엑셀 내려받기는 **원래 값** 그대로다(여기는 표시만 바꾼다).
+ */
+function CellValue({ field, value }) {
+  const text = valueForField(field, value);
+  const url = text.trim();
+  if (!CELL_URL_RE.test(url)) return <>{text}</>;
+  return (
+    <a className="cell-link" href={url} title={url}
+       target="_blank" rel="noopener noreferrer">
+      Link
+    </a>
+  );
 }
 
 function SplitLabel({ value }) {
@@ -1523,20 +1560,63 @@ function SqlCard({ sql }) {
   );
 }
 
+/** 표 헤더 한 칸 — 정렬·필터 드롭다운을 연다.
+ *
+ *  메뉴를 **portal 로 body 에 띄운다.** 헤더 안에 그대로 두면 조상의 overflow 에
+ *  잘린다:
+ *      .explorer-thead-wrap { overflow: hidden }   (styles.css 4044) — 가상 스크롤
+ *          모드에서 헤더만 담는 래퍼다. 높이가 헤더 한 줄이라 메뉴가 거의 다 잘린다.
+ *      .explorer-table-wrap { overflow: auto }     (3733) — 행이 적으면 컨테이너가
+ *          짧아 아래가 잘린다.
+ *  두 overflow 는 헤더 가로 스크롤을 본문과 맞추려고 있는 것이라 풀 수 없다.
+ *
+ *  portal 이므로 좌표를 직접 잡는다(position: fixed). 화면 아래 여유가 모자라면
+ *  위로 뒤집고, 오른쪽으로 넘치면 안으로 당긴다.
+ */
+const TH_MENU_W = 220;          // .th-menu 의 min-width 와 같아야 한다
+const TH_MENU_MAX_H = 260;      // 정렬 해제 항목까지 있을 때의 대략 높이
+
 function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggle, onSort, onClearSort, onFilterChange }) {
+  const anchorRef = useRef(null);
   const menuRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  // 열릴 때 버튼 위치를 재서 좌표를 잡는다.
+  useLayoutEffect(() => {
+    if (!isOpen || !anchorRef.current) { setPos(null); return; }
+    const r = anchorRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - r.bottom;
+    const flip = spaceBelow < TH_MENU_MAX_H && r.top > spaceBelow;
+    setPos({
+      left: Math.max(8, Math.min(r.left + 12, window.innerWidth - TH_MENU_W - 8)),
+      top: flip ? undefined : r.bottom + 4,
+      bottom: flip ? window.innerHeight - r.top + 4 : undefined,
+    });
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return undefined;
-    const handler = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) onToggle(null);
+    // 바깥 클릭 — 메뉴가 portal 이라 헤더 안에 없다. 둘 다 본다.
+    const onDown = (e) => {
+      if (anchorRef.current?.contains(e.target)) return;
+      if (menuRef.current?.contains(e.target)) return;
+      onToggle(null);
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
+    // 스크롤·리사이즈에는 닫는다. 좌표를 따라 움직이게 하려면 표·모달·창의 스크롤을
+    // 전부 따라다녀야 하는데, 메뉴는 원래 오래 열어 두는 것이 아니다.
+    const onMove = () => onToggle(null);
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onMove, true);   // capture: 안쪽 스크롤도 잡는다
+    window.addEventListener("resize", onMove);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
   }, [isOpen, onToggle]);
 
   return (
-    <div className="th-content" ref={menuRef}>
+    <div className="th-content" ref={anchorRef}>
       <span className="th-label">{column.label}</span>
       {sortIndex >= 0 ? (
         <span className={`sort-badge ${sortDir}`}>
@@ -1548,8 +1628,9 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
       <button type="button" className="th-menu-btn" onClick={() => onToggle(isOpen ? null : column.field)}>
         <span className="material-symbols-outlined">arrow_drop_down</span>
       </button>
-      {isOpen ? (
-        <div className="th-menu">
+      {isOpen && pos ? createPortal(
+        <div className="th-menu" ref={menuRef}
+             style={{ position: "fixed", left: pos.left, top: pos.top, bottom: pos.bottom }}>
           <button type="button" className="th-menu-item" onClick={() => onSort("asc")}>
             <span className="material-symbols-outlined">arrow_upward</span>
             오름차순 정렬
@@ -1580,11 +1661,13 @@ function ColumnHeader({ column, sortIndex, sortDir, filterValue, isOpen, onToggl
               </button>
             ) : null}
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
     </div>
   );
 }
+
 
 const PAGE_SIZE_OPTIONS = [500, 1000, 5000];
 const VIRTUAL_ROW_THRESHOLD = 80;
@@ -1707,7 +1790,7 @@ function TableModal({ table, tabs, initialTab, resultId, token, onExcelDownload,
       let maxLen = (col.label || col.field).length;
       const sampleSize = Math.min(processed.length, 50);
       for (let i = 0; i < sampleSize; i++) {
-        const v = valueForField(col.field, processed[i][col.field]);
+        const v = cellText(col.field, processed[i][col.field]);
         const len = String(v ?? "").length;
         if (len > maxLen) maxLen = len;
       }
@@ -1911,7 +1994,7 @@ return (
                       >
                         {currentTable.columns.map((column, ci) => (
                           <div key={column.field} className="explorer-vcell" style={{ width: colWidths[ci] }}>
-                            {valueForField(column.field, row[column.field])}
+                            <CellValue field={column.field} value={row[column.field]} />
                           </div>
                         ))}
                       </div>
@@ -1954,7 +2037,7 @@ return (
                 {processed.map((row, rowIndex) => (
                   <tr key={row.id || rowIndex}>
                     {currentTable.columns.map((column) => (
-                      <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                      <td key={column.field}><CellValue field={column.field} value={row[column.field]} /></td>
                     ))}
                   </tr>
                 ))}
@@ -2019,68 +2102,66 @@ function AlertModal({ message, onClose }) {
   );
 }
 
-const DOC_PAGES = [
-  { key: "guide", label: "사용 가이드", icon: "menu_book", content: guideMarkdown },
-  { key: "data",  label: "사용 가능 데이터", icon: "database", content: dataMarkdown },
-];
-
+/** 문서 모달. 사이드바 왼쪽 아래 "사용 가이드" 버튼으로 열린다.
+ *
+ *  docs/data.html 을 **iframe 에 통째로** 띄운다. 그래서 그 파일은 <!DOCTYPE html>
+ *  부터 시작하는 **완전한 HTML 문서**이고, <style> 을 자기 안에 얼마든지 박아도 된다.
+ *  브라우저로 그 파일을 직접 열었을 때와 여기서 볼 때가 같은 모양이 된다.
+ *
+ *  왜 iframe 인가 — 직접 심어 보고 갈아탔다
+ *  ────────────────────────────────────────────────────────────────────────
+ *  예전엔 .insight-markdown 안에 dangerouslySetInnerHTML 로 심었다. 스타일 없는
+ *  조각이라면 앱 CSS 를 받아 잘 맞지만, **문서가 자기 CSS 를 들고 오면 무너진다**:
+ *    · 앱의 .insight-markdown 규칙(제목 색·th 배경·td 테두리 등 21개)과 충돌한다.
+ *    · innerHTML 로 들어간 <style> 도 브라우저가 적용하는데 **문서 전역에 먹는다** —
+ *      문서 안의 `body { background }` 한 줄이 Q:AI 화면 전체를 덮어쓴다(실측).
+ *  iframe 은 그 둘을 한 번에 없앤다. 대신 앱 테마(라이트/네이비) 전환은 따라오지
+ *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
+ *
+ *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업이
+ *     전부 막힌다. 메일 미리보기와 같은 규칙이다(HtmlPreviewModal 참고).
+ *     문서에 스크립트가 필요해지면 그때 풀되, allow-scripts 와 allow-same-origin 을
+ *     **함께** 주지 말 것 — 프레임이 자기 sandbox 를 지울 수 있어 격리가 무너진다.
+ *
+ *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
+ *     (qai_utils/domain_context.py). 화면과 답변을 맞추려면 양쪽을 같이 고쳐야 한다.
+ *
+ *  페이지가 하나뿐이라 좌측 네비게이션은 두지 않는다. 문서가 여럿이 되면 그때
+ *  다시 넣는다(예전 DOC_PAGES 구조).
+ */
 function DocumentModal({ onClose }) {
-  const [activePage, setActivePage] = useState("guide");
-
-  const current = DOC_PAGES.find((p) => p.key === activePage);
-
   return createPortal(
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          position: "relative",
-          width: "min(1400px, 95vw)", height: "calc(100vh - 48px)",
-          display: "flex", background: "var(--bg)", borderRadius: "20px",
-          overflow: "hidden", boxShadow: "0 30px 80px rgba(10,10,10,0.18)",
-        }}
-      >
-        {/* X 버튼 — 오른쪽 상단 */}
-        <button type="button" className="icon-button" onClick={onClose}
-          style={{ position: "absolute", top: "20px", right: "20px", zIndex: 1 }}>
-          <span className="material-symbols-outlined">close</span>
-        </button>
-
-        {/* 왼쪽 사이드바 */}
-        <div style={{
-          width: "240px", flexShrink: 0, padding: "28px 20px",
-          borderRight: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 0,
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "28px" }}>
-            <span className="material-symbols-outlined" style={{ fontSize: "20px", color: "var(--accent, #000000)" }}>menu_book</span>
-            <span style={{ fontWeight: 700, fontSize: "20px", color: "var(--text)" }}>사용 가이드</span>
-            
+    // 표의 Fullscreen 모달과 **같은 껍데기**를 쓴다 — .explorer-modal /
+    // .explorer-header / .explorer-eyebrow / .explorer-btn(styles.css 3530~).
+    // 인라인으로 베끼지 않는 이유: 베끼면 한쪽을 손볼 때 두 모달이 조용히 어긋난다.
+    <div className="modal-backdrop"
+         onClick={(event) => event.target === event.currentTarget && onClose()}>
+      <div className="explorer-modal">
+        <header className="explorer-header">
+          {/* 제목은 eyebrow 한 줄뿐이다(h1 없음) — 문서가 자기 제목을 이미 갖고
+              있어서 두 번 나오면 군더더기다. h1 을 뺀 만큼 eyebrow 아래 여백도
+              지운다(클래스 기본값 15px 은 h1 과 띄우려던 간격이다). */}
+          <div className="explorer-eyebrow" style={{ marginBottom: 0 }}>
+            <span className="material-symbols-outlined">menu_book</span>
+            <span>사용 가이드</span>
           </div>
-          <nav style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
-            {DOC_PAGES.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => setActivePage(p.key)}
-                style={{
-                  display: "flex", alignItems: "center", gap: "10px",
-                  padding: "10px 14px", borderRadius: "10px", border: "none",
-                  background: activePage === p.key ? "var(--accent-soft, rgba(99,102,241,0.12))" : "transparent",
-                  color: activePage === p.key ? "var(--accent, #6366f1)" : "var(--text-muted)",
-                  fontWeight: activePage === p.key ? 600 : 400,
-                  fontSize: "14px", cursor: "pointer", textAlign: "left", transition: "all .15s",
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: "18px" }}>{p.icon}</span>
-                {p.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-        {/* 오른쪽 콘텐츠 */}
-        <div style={{ flex: 1, overflowY: "auto", padding: "32px 40px" }}>
-          <MarkdownContent content={current.content} />
-        </div>
+          <div className="explorer-actions">
+            <button type="button" className="explorer-btn primary" onClick={onClose}>
+              <span className="material-symbols-outlined">close</span>
+              Exit View
+            </button>
+          </div>
+        </header>
+
+        {/* 헤더 바로 아래부터 문서. 스크롤은 문서 자신이 갖는다
+            (여기서 overflow 를 잡으면 두 겹이 된다). */}
+        <iframe
+          style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
+          sandbox=""
+          referrerPolicy="no-referrer"
+          srcDoc={dataHtml}
+          title="사용 가이드"
+        />
       </div>
     </div>,
     document.body
@@ -2231,7 +2312,7 @@ return (
               {previewRows.map((row, rowIndex) => (
                 <tr key={row.id || rowIndex}>
                   {table.columns.map((column) => (
-                    <td key={column.field}>{valueForField(column.field, row[column.field])}</td>
+                    <td key={column.field}><CellValue field={column.field} value={row[column.field]} /></td>
                   ))}
                 </tr>
               ))}
@@ -4394,7 +4475,7 @@ const deleteThread = async (threadId) => {
                       { label: "Normal · Web ", title: "일반 대화", desc: "일반적인 대화 또는 일상 질문", icon: "chat", q: "안녕하세요 반갑습니다!" },
                       { label: "SQL", title: "테이블 검색", desc: "SQL Query를 사용하여 테이블 직접 검색", icon: "database", q: "SNOWMAN의 PART ID 테이블에서 찾아줘" },
                       { label: "API · Tool", title: "API · Tool 활용", desc: "업무용 API 또는 Tool을 활용하여 답변", icon: "build", q: "NXT12 랏 이력 검색해줘" },
-                      { label: "RAG", title: "문서 검색", desc: "표준문서 등 저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "표준에서 SPC 심각에 대해 찾아 간단히 알려줘" },
+                      { label: "RAG", title: "문서 검색", desc: "저장된 문서에 대한 검색에 활용", icon: "auto_stories", q: "RACB에 대해 용어사전에서 찾아줘" },
                     ].map((item) => (
                       <button
                         key={item.q}

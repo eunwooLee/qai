@@ -164,7 +164,30 @@ def _write_xlsx(tabs: list[dict], dest: Path) -> None:
     dest.write_bytes(tabs_to_xlsx_bytes(tabs))
 
 
-_WRITERS = {"csv": _write_csv, "xlsx": _write_xlsx}
+def _write_json(tabs: list[dict], dest: Path) -> None:
+    """저장된 결과를 **원본 구조 그대로** 내보낸다 — Agent 가 받아 쓰는 형식.
+
+    왜 따로 두나
+    ───────────────────────────────────────────────────────────────────────────
+    xlsx 는 사람이 엑셀로 여는 용도다. 외부 Agent(OpenCode·Roo 등)가 받아서
+    분석하려면 바이너리라 openpyxl 이 있어야 하고, 내용을 눈으로 확인할 수도 없다.
+    csv 는 표를 하나밖에 못 담는다.
+
+    json 은 둘 다 없다 — 표준 라이브러리로 읽히고, 표 여러 개가 그대로 들어가고,
+    타입이 보존된다(csv 는 LOT_ID '007' 이 숫자 7 이 된다).
+
+    구조는 qai_result/*.json 과 **같다**: {"tabs": [{title, columns, rows}, ...]}
+    받는 쪽은 json.load 한 번이면 되고, 표 하나를 DataFrame 으로 만들려면
+    pd.DataFrame(doc["tabs"][0]["rows"]) 로 끝난다.
+    """
+    import json as _json
+    dest.write_text(
+        _json.dumps({"tabs": tabs}, ensure_ascii=False, default=str),
+        encoding="utf-8",
+    )
+
+
+_WRITERS = {"csv": _write_csv, "xlsx": _write_xlsx, "json": _write_json}
 
 
 # ── 업로드 + 링크 ─────────────────────────────────────────────────────────────
@@ -183,6 +206,7 @@ def _exists(client, bucket: str, key: str) -> bool:
 _CONTENT_TYPES = {
     "csv": "text/csv; charset=utf-8",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "json": "application/json; charset=utf-8",
 }
 
 
@@ -215,7 +239,7 @@ def export_url(result_id: str, fmt: str = "xlsx", *, strict: bool = True,
     """
     fmt = (fmt or "xlsx").lower()
     if fmt not in _WRITERS:
-        raise ValueError(f"지원하지 않는 형식입니다: {fmt} (csv, xlsx)")
+        raise ValueError(f"지원하지 않는 형식입니다: {fmt} (csv, xlsx, json)")
     if not enabled():
         raise RuntimeError(f"오브젝트 스토리지 설정이 없습니다: {', '.join(missing_config())}")
 

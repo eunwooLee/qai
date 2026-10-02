@@ -58,6 +58,7 @@ from ... import _cancel
 from ..._shared import make_ref, post_artifact, relay_progress, to_ref
 from .._common import args_summary
 from ..artifact.reference_store import append_tool_execution
+from qai_utils.common import _tabs_sample
 from ..artifact.service_result_adapter import load_service_tabs
 from ._helpers import _discard, _is_failed
 
@@ -67,11 +68,17 @@ from ._helpers import _discard, _is_failed
 TOOL_NAME = "query_quality_data"
 
 # LLM 이 읽는 문구 — 이 툴을 고를지 판단하는 근거다(아래 함수 docstring 은 개발자용).
+# ⚠️ 이 글은 **우리 UI 가 아닌 곳에서도 읽힌다.** 외부 MCP 클라이언트
+#    (OpenCode·Roo 등)에는 화면도 카드도 없다. 예전에는 여기에 "표는 화면에
+#    카드로 렌더된다" 고 적혀 있었고, 그걸 읽은 외부 에이전트가 사용자에게
+#    "표가 화면에 떠 있습니다" 라고 답했다(실측). 화면이 없는데도.
+#    → **응답에 실제로 들어 있는 것만** 적는다. 화면 얘기는 하지 않는다.
 _DESCRIPTION = (
     "품질 데이터를 자연어 질문으로 조회한다 — SQL 생성·검증·실행·해석까지 한 번에 수행한다. "
-    "표와 SQL 은 화면에 카드로 따로 렌더되므로 반환값에는 요약과 손잡이(ref)만 담긴다. "
-    "조회 결과를 더 파고들 때는 반환된 ref 를 analyze_result 에 넘긴다 — "
-    "이미 조회한 데이터를 다시 보려고 이 툴을 또 부르지 않는다(느리고 DB 에 부하가 간다)."
+    "응답에는 해석(answer), 실행된 SQL, 표 요약(summary: 컬럼·전체 행수·앞 20행), "
+    "결과 손잡이(ref)가 담긴다. 전체 행이 필요하면 응답의 download_data_url 을 받거나 "
+    "ref 를 analyze_result 에 넘긴다 — 같은 데이터를 다시 보려고 이 툴을 또 부르지 "
+    "않는다(느리고 DB 에 부하가 간다)."
 )
 
 
@@ -186,6 +193,7 @@ async def query_quality_data(
     # ref 가 슬롯 키 — 한 턴에 여러 번 불려도 카드가 각각 뜬다.
     # 실패한 조회는 카드를 만들지 않는다 — 사용자가 답으로 오해한다.
     meta = None
+    tabs = None          # 성공 경로에서 채운다 — 아래 summary 에 쓴다
     if not failed:
         await post_artifact(thread_id, ref, {
             "sql": result.get("final_sql"),
@@ -239,6 +247,14 @@ async def query_quality_data(
         # 그 값을 넣게 되는데, 가리킬 카드도 쓸 만한 표도 없다.
         # 결과가 여러 개일 때 어느 것인지 고르는 근거이기도 하다(title/rows).
         out.update({"ref": ref, "title": title, "rows": rows, "result_id": result_id})
+        # 표 샘플을 싣는다 — **다른 툴과 같은 모양**이다(_tabs_sample: 컬럼 이름,
+        # row_count, 앞 20행, 잘렸으면 경고까지).
+        #
+        # 이 툴만 이게 없었다. 우리 화면에는 표가 카드로 따로 뜨니 아쉬울 게 없지만,
+        # 외부 MCP 클라이언트에는 카드가 없어서 **조회 결과를 한 줄도 못 봤다** —
+        # 링크만 받고 내용을 몰라 요약도 연계도 못 하는 상태가 여기서 나왔다.
+        if tabs:
+            out["summary"] = _tabs_sample(tabs, 20)
     return json.dumps(out, ensure_ascii=False, default=str)
 
 

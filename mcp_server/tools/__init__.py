@@ -369,6 +369,21 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
             result_id = str(payload.get("result_id") or "")
 
         # ── 외부 호출에만 다운로드 링크를 단다 ──────────────────────────────
+        #
+        # ⚠️ 여기서 빠지는 길이 넷인데 예전엔 셋이 **조용했다.** 외부 에이전트에는
+        #    표 카드가 없어 링크가 데이터를 받는 유일한 통로인데, 안 와도 이유를 알
+        #    방법이 없었다("붙였는데 링크를 안 준다"). 각 갈림길에 한 번씩 남긴다.
+        #    설정 전체를 한 번에 보려면 /api/diag/external-link.
+        if isinstance(payload, dict) and caller.kind != "external":
+            # internal(웹)은 카드에 다운로드 버튼이 있으니 정상이다. unknown 만 짚는다 —
+            # QAI_MCP_AUTH 를 끄면 **모든** 호출이 auth-disabled → unknown 이 되어
+            # 외부 클라이언트도 링크를 못 받는다(mcp_caller.from_decision 주석).
+            if caller.kind == "unknown" and result_id:
+                _warn_once("caller_unknown",
+                           f"[audit] ⚠️ 호출자 신원 unknown(reason={caller.reason!r}) — "
+                           "다운로드 링크를 싣지 않는다. QAI_MCP_AUTH 를 껐다면 외부 "
+                           "클라이언트도 링크를 못 받는다(auth-disabled 는 외부로 치지 않는다)")
+
         if result_id and caller.kind == "external" and isinstance(payload, dict):
             base = (os.getenv("QAI_PUBLIC_BASE_URL") or "").rstrip("/")
             try:
@@ -379,6 +394,12 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                     _warn_once("base_url",
                                "[audit] ⚠️ QAI_PUBLIC_BASE_URL 미설정 — 다운로드 링크를 "
                                "싣지 않는다(외부 클라이언트가 쓸 수 없는 상대경로가 된다)")
+                elif not s3_export.enabled():
+                    # 예전엔 이 갈림길이 통째로 조용했다 — S3 설정 하나만 빠져도
+                    # 링크가 사라지는데 로그가 없었다.
+                    _warn_once("s3_off",
+                               "[audit] ⚠️ S3 내보내기 설정이 비어 다운로드 링크를 싣지 "
+                               f"않는다 — 누락: {', '.join(s3_export.missing_config())}")
                 elif s3_export.enabled():
                     # xlsx 가 기본이다 — 화면 다운로드도 메일 첨부도 전부 xlsx 라
                     # 여기만 csv 로 두면 같은 결과가 경로에 따라 다른 형식으로 나간다.
@@ -393,16 +414,42 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                         thread_id=thread_id or None,
                         ttl_seconds=_download_ttl(),
                     )
-                    payload["download_url"] = f"{base}/api/download?t={raw}"
+                    # URL 을 **세 개** 준다. 토큰은 하나고 fmt 만 다르다 —
+                    # 발급은 한 번뿐이고, 업로드는 실제로 받아 간 형식만 일어난다.
+                    #   download_url       사람용. 클릭하면 엑셀로 받아진다.
+                    #   download_data_url  Agent 용. 원본 구조 그대로(json).
+                    #   download_csv_url   사람용. 사용자가 CSV 를 원할 때.
+                    #                      표가 하나일 때만 받아진다 — 여럿이면 첫 표만
+                    #                      나가고 나머지가 조용히 사라지므로 서버가
+                    #                      "xlsx 로 요청하세요" 오류를 돌려준다
+                    #                      (s3_export._write_csv).
+                    # 완성된 URL 을 각각 주는 이유: "뒤에 &fmt=json 을 붙이세요" 라고
+                    # 시키면 모델이 틀린다. 붙일 것 없이 그대로 쓰게 한다.
+                    base_url = f"{base}/api/download?t={raw}"
+                    payload["download_url"] = base_url
+                    payload["download_data_url"] = f"{base_url}&fmt=json"
+                    payload["download_csv_url"] = f"{base_url}&fmt=csv"
                     payload["download_format"] = fmt
                     # ⚠️ 안내를 **응답에 실어 보낸다.** 링크를 넣어 주기만 해서는
                     #    모델이 답변에 안 옮긴다(실측: 사용자가 "링크 줘" 라고 따로
                     #    물어야 나왔다). 외부 클라이언트의 프롬프트는 우리가 못
                     #    고치므로, 모델에게 닿는 유일한 자리가 툴 응답 안이다.
+                    #
+                    # ⚠️ curl 에 **-L 이 없으면 안 받아진다.** /api/download 는 토큰을
+                    #    확인한 뒤 S3 presigned URL 로 302 를 보낸다(app_server 의
+                    #    "성공 응답은 반드시 302" 주석). -L 을 빼면 302 본문만 받는다.
                     payload["download_note"] = (
-                        "전체 데이터를 받을 수 있는 링크입니다. 사용자가 따로 요청하기를 "
-                        "기다리지 말고 답변에 이 URL 을 그대로 안내하세요. "
-                        "표가 하나인 대용량 결과는 URL 뒤에 &fmt=csv 를 붙이면 CSV 로 받습니다."
+                        "표는 요약만 실려 있습니다. **전체 데이터가 필요하면 직접 받아서 "
+                        "분석하세요** — 사용자에게 받아 보라고 미루지 마세요.\n"
+                        "  curl -sL '<download_data_url>' -o qai_result.json\n"
+                        "  import json, pandas as pd\n"
+                        "  doc = json.load(open('qai_result.json', encoding='utf-8'))\n"
+                        "  df = pd.DataFrame(doc['tabs'][0]['rows'])   # 표가 여럿이면 tabs 를 훑어 고른다\n"
+                        "(-L 은 필수입니다. 이 주소는 S3 로 302 리다이렉트됩니다.)\n"
+                        "사용자에게 파일을 건네야 할 때만 download_url 을 안내하세요 "
+                        "— 그쪽은 엑셀로 받아집니다. 사용자가 CSV 를 원하면 "
+                        "download_csv_url 을 안내하세요(표가 하나일 때만 받아집니다 — "
+                        "여럿이면 download_url 의 엑셀로)."
                     )
                     result = json.dumps(payload, ensure_ascii=False) if was_str else payload
                     record_tool_call(

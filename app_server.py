@@ -190,6 +190,13 @@ async def _diag_monitor() -> None:
                   f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
         # 약 10초(20틱)마다 요약 (주석처리: 로그 소음 감소. 즉시 WARN 은 위에서 계속 동작)
         if count >= 20:
+            # 결과 캐시 유휴 만료 — 화면을 아무도 안 쓰고 외부 MCP 호출만 몰릴 때가
+            # 바로 메모리가 필요한 때다. 접근할 때만 청소하면 그때 안 빠진다.
+            # 큰 DataFrame 해제는 수십 ms 걸릴 수 있어 루프 밖(스레드)에서 한다.
+            try:
+                await asyncio.to_thread(_RESULT_CACHE.sweep)
+            except Exception as _e:                                  # noqa: BLE001
+                print(f"[DIAG][WARN] result cache sweep failed: {_e!r}", flush=True)
             # print(f"[DIAG] loop_lag_max={max_lag*1000:.0f}ms "
             #       f"active_streams={len(_active_sessions)} mem={_read_mem_ratio()}", flush=True)
             max_lag = 0.0
@@ -257,6 +264,8 @@ async def _lifespan(_app):
     # 프로세스 재시작 마커 — 이 줄이 다시 뜨면 프로세스가 죽었다가 살아난 것(크래시/OOM 의심).
     print(f"[DIAG] ===== QAI server started pid={os.getpid()} at "
           f"{_time.strftime('%Y-%m-%d %H:%M:%S')} mem={_read_mem_ratio()} =====", flush=True)
+    # 결과 캐시 상한이 실제로 몇 MB 로 잡혔는지(메모리 한도의 25% — 자동 감지).
+    print(_RESULT_CACHE.describe_limit(), flush=True)
     asyncio.create_task(_diag_monitor())
 
     # 보관기간이 지난 결과 파일 정리. qai_result 는 지금까지 지우는 코드가 사용자의
@@ -748,6 +757,60 @@ def diag_reference(limit: int = 200) -> dict:
         }
         return report
     return _diag_safe("reference", _run)
+
+
+@app.get("/api/diag/external-link")
+def diag_external_link() -> dict:
+    """외부 MCP 클라이언트가 **다운로드 링크를 받을 수 있는 상태인가.**
+
+    외부 에이전트에는 표 카드가 없다 — 링크가 전체 데이터를 받는 유일한 통로다.
+    그런데 링크는 조건 네 개가 모두 맞아야 실리고(mcp_server/tools/__init__.py),
+    하나라도 빠지면 그냥 안 온다. Pod 에 셸이 없어 환경변수를 직접 볼 수 없으므로
+    앱이 대신 읽어 어디가 빠졌는지 알려준다.
+
+    ⚠️ 값은 싣지 않는다 — 있는지 없는지만 본다. 키·토큰이 진단 응답으로 새면 안 된다.
+    """
+    _diag_guard()
+
+    def _run():
+        from qai_utils import s3_export
+        base = (os.getenv("QAI_PUBLIC_BASE_URL") or "").strip()
+        missing_s3 = s3_export.missing_config()
+        auth_on = _mcp_auth.auth_enabled()
+        # 이름만 센다 — 토큰 값은 절대 싣지 않는다(service_tokens 는 토큰→이름 맵이다).
+        token_names = sorted(_mcp_auth.service_tokens().values())
+
+        blockers = []
+        if not auth_on:
+            blockers.append(
+                "QAI_MCP_AUTH 가 꺼져 있다 — 모든 호출이 auth-disabled 로 판정돼 "
+                "외부로 치지 않으므로 링크가 절대 안 나간다")
+        elif not token_names:
+            blockers.append(
+                "등록된 service token 이 없다 — 외부 클라이언트가 external 로 "
+                "판정되려면 Authorization: Bearer <등록된 토큰> 으로 붙어야 한다")
+        if not base:
+            blockers.append("QAI_PUBLIC_BASE_URL 미설정 — 절대 URL 을 만들 수 없다")
+        if missing_s3:
+            blockers.append(f"S3 설정 누락: {', '.join(missing_s3)}")
+
+        return {
+            "ready": not blockers,
+            "blockers": blockers,
+            "checks": {
+                "mcp_auth_enabled": auth_on,
+                "service_tokens": len(token_names),
+                "public_base_url": bool(base),
+                "s3_export_enabled": s3_export.enabled(),
+                "s3_missing": missing_s3,
+            },
+            "note": ("외부 클라이언트가 링크를 받을 수 있는 상태입니다."
+                     if not blockers else
+                     "위 blockers 를 채우기 전에는 외부 호출에 download_url 이 실리지 "
+                     "않습니다. 웹 UI 는 카드의 다운로드 버튼을 쓰므로 영향이 없습니다."),
+        }
+
+    return _diag_safe("external-link", _run)
 
 
 @app.post("/api/login")
@@ -1248,8 +1311,12 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 
 PREVIEW_LIMIT = 200
 
-# result_id -> (mtime, raw_tabs(meta only, no rows), [DataFrame per tab])
-_RESULT_CACHE: dict[str, tuple[float, list, list]] = {}
+# result_id -> (meta_tabs, [DataFrame per tab]). 상한(크기·유휴)이 있다 —
+# 예전 dict 는 지우는 코드가 없어 메모리가 계단식으로 올라 내려오지 않았다
+# (qai_utils/result_cache.py 머리말). _diag_monitor 가 주기적으로 sweep 한다.
+from qai_utils.result_cache import ResultCache as _ResultCache  # noqa: E402
+
+_RESULT_CACHE = _ResultCache()
 
 
 def _result_path(result_id: str) -> Path:
@@ -1268,19 +1335,17 @@ def _read_tabs(path: Path) -> list:
 
 def _load_cached(result_id: str, path: Path) -> tuple[list, list]:
     """tabs(메타: title/columns만) + tab별 DataFrame을 캐싱해서 반환."""
-    mtime = path.stat().st_mtime
-    cached = _RESULT_CACHE.get(result_id)
-    if cached and cached[0] == mtime:
-        return cached[1], cached[2]
 
-    raw_tabs = _read_tabs(path)
-    dfs = [pd.DataFrame(t.get("rows", [])) for t in raw_tabs]
-    meta_tabs = [
-        {"title": t.get("title"), "columns": t.get("columns", [])}
-        for t in raw_tabs
-    ]
-    _RESULT_CACHE[result_id] = (mtime, meta_tabs, dfs)
-    return meta_tabs, dfs
+    def _load() -> tuple[list, list]:
+        raw_tabs = _read_tabs(path)
+        dfs = [pd.DataFrame(t.get("rows", [])) for t in raw_tabs]
+        meta_tabs = [
+            {"title": t.get("title"), "columns": t.get("columns", [])}
+            for t in raw_tabs
+        ]
+        return meta_tabs, dfs
+
+    return _RESULT_CACHE.get_or_load(result_id, path.stat().st_mtime, _load)
 
 
 def _json_safe(obj):
@@ -1632,8 +1697,10 @@ def download_by_token(request: Request, t: str = "", fmt: str = ""):
     #    **명시**했을 때만 그대로 지킨다.
     explicit = bool((fmt or "").strip())
     fmt = (fmt or str(row.get("fmt") or "xlsx")).lower()
-    if fmt not in ("csv", "xlsx"):
-        return _download_fail(html, 400, "형식은 csv 또는 xlsx 입니다.")
+    # json = 저장된 원본 구조 그대로. 외부 Agent 가 받아 분석하는 형식이다
+    # (xlsx 는 사람이 엑셀로 여는 용도 — s3_export._write_json 주석 참고).
+    if fmt not in ("csv", "xlsx", "json"):
+        return _download_fail(html, 400, "형식은 csv, xlsx, json 중 하나입니다.")
     try:
         target = _s3_export.export_url(result_id, fmt, strict=explicit)
     except FileNotFoundError:

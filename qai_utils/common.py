@@ -117,11 +117,35 @@ def _tabs_sample(tabs: list[dict], n: int = 15) -> list[dict]:
         }
         if len(rows) > limit:
             item["truncated"] = True
-            item["warning"] = (
-                f"⚠️ 전체 {len(rows)}행 중 앞 {limit}행만 실었습니다. "
-                "이 샘플로 개수를 세거나 조건에 맞는 행을 찾지 마세요 — 틀립니다. "
-                "전수 계산·필터링·집계·비교는 execute_code 로 스테이징된 전체 파일을 "
-                "읽어서 하세요(QAI_EXECUTE_CODE_DATA 참고)."
-            )
+            item["warning"] = _truncation_hint(len(rows), limit)
         out.append(item)
     return out
+
+
+def _truncation_hint(total: int, limit: int) -> str:
+    """잘렸을 때 **무엇을 하라고** 할지는 호출자에 따라 다르다.
+
+    예전엔 누구에게나 "execute_code 로 스테이징된 전체 파일을 읽어라" 라고 했다.
+    그건 우리 게이트웨이 안에서만 참이다 — 외부 MCP 클라이언트에는 execute_code 도
+    QAI_EXECUTE_CODE_DATA 도 없다. 그래서 외부 에이전트는 없는 도구를 찾다가
+    **포기하고 샘플로 답했다**(실측: "I don't have execute_code tool available").
+
+    지금은 갈라서 말한다. 외부에는 같은 응답에 실려 나가는 download_data_url 을
+    가리킨다 — 그쪽이 그 환경에서 실제로 할 수 있는 유일한 길이다.
+    """
+    head = (f"⚠️ 전체 {total}행 중 앞 {limit}행만 실었습니다. "
+            "이 샘플로 개수를 세거나 조건에 맞는 행을 찾지 마세요 — 틀립니다. ")
+    try:
+        from qai_utils import mcp_caller
+        if mcp_caller.is_external():
+            return head + (
+                "전수 계산·필터링·집계·비교가 필요하면 **이 응답의 download_data_url 을 "
+                "받아서** 하세요. 사용자에게 받아 보라고 미루지 마세요:\n"
+                "  curl -sL '<download_data_url>' -o qai_result.json\n"
+                "  doc = json.load(open('qai_result.json', encoding='utf-8'))\n"
+                "  df = pd.DataFrame(doc['tabs'][0]['rows'])"
+            )
+    except Exception:                                             # noqa: BLE001
+        pass                    # 판정 불가 = 내부로 본다(mcp_caller 의 닫히는 기본값)
+    return head + ("전수 계산·필터링·집계·비교는 execute_code 로 스테이징된 전체 파일을 "
+                   "읽어서 하세요(QAI_EXECUTE_CODE_DATA 참고).")

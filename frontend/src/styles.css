@@ -3897,12 +3897,14 @@ tbody tr:last-child td {
 }
 
 /* 사용자가 직접 연 드롭다운이라 입력창(15)보다 위여야 한다 — 아래로 길게 펼쳐지면
-   입력창에 가려 항목을 못 고른다. */
+   입력창에 가려 항목을 못 고른다.
+
+   ⚠️ position·top·left 는 **App.jsx 의 ColumnHeader 가 인라인으로** 준다.
+      메뉴는 portal 로 body 에 떠 있고(헤더 안에 두면 .explorer-thead-wrap 의
+      overflow:hidden 에 잘린다) 좌표는 버튼 위치에서 계산하기 때문이다.
+      여기서 position 을 다시 잡지 말 것. z-index 는 body 기준이라 더 높여 둔다. */
 .th-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 12px;
-  z-index: 25;
+  z-index: 60;
   min-width: 220px;
   background: #fff;
   border: 1px solid rgba(229, 229, 229, 0.6);
@@ -4512,4 +4514,19 @@ tbody tr:last-child td {
 .load-more--threads {
   margin: 6px 10px 0;
   width: auto;
+}
+
+/* 표 셀의 URL — 주소 전체 대신 "Link" 한 단어로 줄여 그린다(App.jsx 의 CellValue).
+   주소가 200자를 넘으면 컬럼 폭이 그 길이를 따라가 표를 밀어내기 때문이다.
+   원문은 링크의 href·title 에 그대로 있고, 검색·정렬·엑셀은 원래 값을 쓴다.
+   색은 토큰이라 라이트/네이비 전환을 따라간다. */
+.cell-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.cell-link:hover {
+  opacity: 0.75;
 }

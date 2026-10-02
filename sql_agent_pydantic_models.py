@@ -244,7 +244,25 @@ def model_to_dict(model: BaseModel) -> Dict[str, Any]:
 
     Returns:
         Dictionary representation
+
+    with_structured_output 은 항상 모델 인스턴스를 주지는 않는다:
+      · 스키마를 채우지 못하면 **None** 을 돌려줄 수 있다 → .model_dump() 가 터져
+        "'NoneType' object has no attribute 'model_dump'" 만 남는다. 무엇이 잘못됐는지
+        (LLM 이 빈 답을 줬다는 사실이) 그 메시지에는 없다.
+      · method 에 따라 **dict** 로 올 수도 있다 → 그때도 터진다.
+    두 경우를 여기서 말이 되는 메시지로 바꾼다. 노드마다 같은 방어를 흩어 놓지 않는다.
     """
+    if model is None:
+        raise ValueError(
+            "구조화 출력이 비어 있다 — LLM 이 스키마를 채우지 못했다"
+            "(응답이 비었거나 스키마를 거절당했을 수 있다)"
+        )
+    if isinstance(model, dict):
+        return model
+    if not hasattr(model, "model_dump"):
+        raise ValueError(
+            f"구조화 출력이 모델 인스턴스가 아니다: {type(model).__name__}"
+        )
     return model.model_dump()
 
 

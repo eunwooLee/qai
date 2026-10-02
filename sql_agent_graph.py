@@ -397,6 +397,34 @@ def create_structured_llm(base_llm: ChatOpenAI, pydantic_model: type) -> ChatOpe
     return base_llm.with_structured_output(pydantic_model)
 
 
+def _response_text(response) -> str:
+    """LLM 평문 응답에서 텍스트를 뽑는다.
+
+    generator 만 구조화 출력이 아니라 평문을 받는데, message.content 는 게이트웨이에
+    따라 문자열이 아닐 수 있다 — 블록 배열([{"type":"text","text":...}, ...])로 오는
+    경우가 있다. 그때 `.strip()` 을 바로 부르면 AttributeError 가 나고, 로그에는
+    "'list' object has no attribute 'strip'" 만 남아 SQL 이 왜 없는지 알 수 없다.
+    """
+    content = getattr(response, "content", None)
+
+    if isinstance(content, str):
+        return content
+
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                # text 키가 표준이고, 일부 게이트웨이는 content 키를 쓴다
+                text = block.get("text") or block.get("content")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts)
+
+    return "" if content is None else str(content)
+
+
 # =========================================================
 # 3. Prompt Factory
 # =========================================================
@@ -1126,11 +1154,19 @@ async def table_validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("table_validator", "start", {"question": question, "use_core_tables": use_core_tables})
 
     if not selector_output:
+        # selector_output 이 None 인 것은 selector 가 **예외로 죽었다**는 뜻이다
+        # (성공 경로는 테이블을 하나도 못 찾아도 dict 를 돌려준다). 그 예외 메시지가
+        # state["error"] 에 있으므로 덮지 않는다 — 덮으면 "No selector output
+        # available" 만 남아, 원인이 인증 오류인지 토큰 초과인지 알 수 없다.
+        upstream_error = state.get("error")
         if logger:
-            logger.log("table_validator", "error", {"error": "No selector output available"})
+            logger.log("table_validator", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     # Get selected tables
@@ -1265,7 +1301,10 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
 
     question = state["question"]
     selector_output = state["selector_output"]
-    table_validator_output = state.get("table_validator_output", {})
+    # 초기 state 에 None 으로 들어 있는 키라 get 의 기본값({})이 먹지 않는다.
+    # table_validator 를 건너뛴 패스에서는 None 그대로 와 아래 reduced_tables 조회가
+    # 터진다(가드가 없는 유일한 자리다).
+    table_validator_output = state.get("table_validator_output") or {}
     keyword_collector_output = state.get("keyword_collector_output", {})
     validator_output = state.get("validator_output", {})
     result_evaluator_output = state.get("result_evaluator_output", {})
@@ -1275,11 +1314,17 @@ async def column_selector_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("column_selector", "start", {"question": question})
 
     if not selector_output:
+        # selector 가 예외로 죽었다는 뜻이다 — 그 원인을 덮지 않는다(table_validator
+        # 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("column_selector", "error", {"error": "No selector output available"})
+            logger.log("column_selector", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     # Get selected tables - use reduced_tables if available, otherwise use all selected tables
@@ -1434,11 +1479,17 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("generator", "start", {"question": question})
 
     if not selector_output:
+        # selector 가 예외로 죽었다는 뜻이다 — 그 원인을 덮지 않는다(table_validator
+        # 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("generator", "error", {"error": "No selector output available"})
+            logger.log("generator", "error", {
+                "error": "No selector output available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output available",
+            "error": upstream_error or "No selector output available",
         }
 
     print('sql_agent_start_time', state.get("sql_agent_start_time"))
@@ -1554,7 +1605,27 @@ async def generator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             HumanMessage(content=user_prompt)
         ])
 
-        sql = response.content.strip()
+        # 이 노드만 구조화 출력이 아니라 평문을 받는다. content 가 문자열이 아닐 수
+        # 있어(게이트웨이가 블록 배열로 주는 경우) 텍스트를 뽑아낸다 — 예전엔
+        # .strip() 이 바로 터져 "Generator error: 'list' object has no attribute
+        # 'strip'" 으로만 남았다.
+        sql = _response_text(response).strip()
+
+        # 빈 응답을 조용히 넘기지 않는다. 예전엔 sql="" 이 그대로 state 에 들어가
+        # (로그에도 success 로 찍혔다) 뒤의 executor 가 "No SQL query available" 로
+        # 실패했다. 그러면 사용자에게 남는 것은 SQL 이 없다는 증상뿐이고, 정작
+        # LLM 이 빈 답을 줬다는 사실은 어디에도 없다.
+        if not sql:
+            if logger:
+                logger.log("generator", "empty_response", {
+                    "error": "LLM 이 빈 SQL 을 돌려줬다",
+                    "raw_content": repr(getattr(response, "content", None))[:500],
+                    "finish_reason": (getattr(response, "response_metadata", None) or {}).get("finish_reason"),
+                })
+            return {
+                **state,
+                "error": "Generator error: LLM 이 빈 SQL 을 돌려줬다(응답 본문이 비어 있음)",
+            }
 
         if logger:
             logger.log("generator", "llm_response", {"sql_length": len(sql)})
@@ -1595,11 +1666,16 @@ async def validator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("validator", "start", {"sql_query": sql_query})
 
     if not selector_output or not sql_query:
+        # 앞 노드가 남긴 원인을 덮지 않는다(table_validator 의 같은 가드 주석 참고).
+        upstream_error = state.get("error")
         if logger:
-            logger.log("validator", "error", {"error": "No selector output or SQL query available"})
+            logger.log("validator", "error", {
+                "error": "No selector output or SQL query available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No selector output or SQL query available",
+            "error": upstream_error or "No selector output or SQL query available",
         }
 
     selected_table_names = [t.get("table_name", "") for t in (selector_output.get("selected_tables") or [])]
@@ -2046,13 +2122,21 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         logger.log("executor", "start", {"sql_query": sql_query})
 
     if not sql_query:
+        # SQL 이 없다는 것은 결과가 아니라 증상이다 — 앞 노드(selector·generator 등)가
+        # 이미 error 에 진짜 원인을 적어 두었으면 그것을 덮지 않는다. 덮어쓰면
+        # "No SQL query available" 만 사용자에게 도달해, 400·인증 오류 같은 원인이
+        # 답변과 로그 양쪽에서 사라진다.
+        upstream_error = state.get("error")
         if logger:
-            logger.log("executor", "error", {"error": "No SQL query available"})
+            logger.log("executor", "error", {
+                "error": "No SQL query available",
+                "upstream_error": upstream_error,
+            })
         return {
             **state,
-            "error": "No SQL query available",
+            "error": upstream_error or "No SQL query available",
             "execution_success": False,
-            "execution_error": "No SQL query",
+            "execution_error": f"No SQL query ({upstream_error})" if upstream_error else "No SQL query",
             "dataframe": None,
             "data_profile": {"exists": False},
         }
@@ -3037,8 +3121,10 @@ def should_retry_selector(state: SQLAgentGraphState) -> str:
         return "selector"
 
     # 선택된 테이블이 없으면 다시 selector로
-    selector_output = state.get("selector_output", {})
-    selected_tables = selector_output.get("selected_tables", [])
+    # (초기 state 에 None 으로 깔려 있어 get 기본값 {} 는 먹지 않는다 — 위 가드가
+    #  이미 걸러주지만, 패턴 자체를 남기지 않는다.)
+    selector_output = state.get("selector_output") or {}
+    selected_tables = selector_output.get("selected_tables") or []
     if not selected_tables:
         return "selector"
 
@@ -3074,8 +3160,18 @@ def should_validate_tables(state: SQLAgentGraphState) -> str:
 
 def should_execute_one_table_sql(state: SQLAgentGraphState) -> str:
     """Decide not validate and directly execute for one table sql"""
-    selector_output = state["selector_output"]
-    selected_table_names = [t.get("table_name", "") for t in selector_output.get("selected_tables", [])]
+    # selector 가 실패하면 selector_output 이 None 인 채로 여기까지 온다
+    # (column_selector·generator 는 각자 가드로 error 만 남기고 state 를 그대로
+    # 흘려보낸다). 예전엔 그 None 에 .get() 을 걸어 라우터가 터졌고, 그래프 전체가
+    # "Graph execution error: 'NoneType' object has no attribute 'get'" 로 끝났다.
+    # SQL 이 없으니 executor 로 보낸다 — executor 가 빈 SQL 을 정상적으로 걸러
+    # result_evaluator → concluder 로 이어지고, 사용자는 진짜 원인(selector 오류)을
+    # 답으로 받는다.
+    selector_output = state.get("selector_output")
+    if not isinstance(selector_output, dict):
+        return 'executor'
+
+    selected_table_names = [t.get("table_name", "") for t in (selector_output.get("selected_tables") or [])]
     if len(selected_table_names)==1 :
         return 'executor'
 
@@ -3191,10 +3287,12 @@ def route_after_evaluator_with_send(state: SQLAgentGraphState) -> List[Send]:
     - Exclude "concluder" and "stop" routes from gotchas update targets
     - Exclude "queue full" errors (not LLM errors)
     """
-    result_eval = state.get("result_eval", {})
+    # 초기 state 에 이 키들이 None 으로 들어 있어 get 의 기본값({})이 먹지 않는다.
+    # 라우터에서 터지면 그래프 전체가 죽으므로 dict 가 아니면 빈 dict 로 받는다.
+    result_eval = state.get("result_eval") or {}
     route = result_eval.get("route", "stop")
     execution_error = state.get("execution_error", "")
-    data_profile = state.get("data_profile", {})
+    data_profile = state.get("data_profile") or {}
     execution_success = state.get("execution_success", False)
     logger = state.get("logger")
 
@@ -3607,6 +3705,22 @@ def initialize_sql_agent_graph(model: str = DEFAULT_MODEL_NAME):
     # 두 번 부르면 uuid 도 새로 생긴다.
     llm_kwargs = build_llm_kwargs(model)
     print(llm_kwargs["model"], llm_kwargs["base_url"])
+
+    # 주소나 모델 이름이 비어 있으면 **여기서 멈춘다.** 그대로 두면 base_url=None 인
+    # ChatOpenAI 가 만들어져 사내 게이트웨이가 아니라 api.openai.com 으로 나가고,
+    # 모든 노드가 인증 오류로 실패한다. 그 결과 사용자에게 도달하는 것은 "SQL 이
+    # 없다" 는 증상뿐이다 — 정작 원인(.env 변수 누락)은 프로세스당 한 번 찍히는
+    # 경고에만 있어서, 서버를 띄운 뒤 한참 지나 조회하면 아무 흔적도 남지 않는다.
+    if not llm_kwargs.get("base_url") or not llm_kwargs.get("model"):
+        from qai_utils.llm_conn import MODEL_ENV, resolve
+        cfg = MODEL_ENV[resolve(model)]
+        need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
+        raise RuntimeError(
+            f"{resolve(model)} 접속 설정이 비어 있다 — .env 에 {need} 이 필요하다"
+            f"(base_url={llm_kwargs.get('base_url')!r}, model={llm_kwargs.get('model')!r}). "
+            f"이 값이 없으면 사내 게이트웨이가 아니라 api.openai.com 으로 나간다."
+        )
+
     llm = ChatOpenAI(**llm_kwargs)
     validator_llm = ChatOpenAI(**build_llm_kwargs(model))
 
@@ -3893,7 +4007,11 @@ async def _run_sql_agent_graph_inner(
             "title": final_state.get("title", ""),
         }
     except Exception as e:
-        logger.log("graph", "error", {"error": str(e)})
+        # traceback 을 함께 남긴다 — 이게 없으면 툴 응답에 남는 건 예외 메시지 한 줄뿐이라
+        # ("'NoneType' object has no attribute 'get'") 어느 노드에서 터졌는지 추적할 수 없다.
+        tb = traceback.format_exc()
+        logger.log("graph", "error", {"error": str(e), "traceback": tb})
+        print(f"[sql_agent_graph] 그래프 실행 중단: {e!r}\n{tb}", flush=True)
         logger.save_json()
         # Read saved SQL and DataFrame
         saved_sql = logger.read_sql()

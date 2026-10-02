@@ -123,13 +123,23 @@ doc = f"""<table width="100%" cellpadding="0" cellspacing="0" border="0"
 </td></tr></table>"""
 
 out = os.environ.get("QAI_OUTPUT_DIR")
-if out:
-    with open(os.path.join(out, "메일본문.html"), "w", encoding="utf-8") as f:
+if not out:
+    # 조용히 넘어가면 body_id 가 안 나오는 이유를 아무도 모른다.
+    print("⚠️ QAI_OUTPUT_DIR 이 없어 본문을 저장하지 못했습니다 — 메일을 준비할 수 "
+          "없습니다. 이 사실을 그대로 사용자에게 알리세요.")
+else:
+    path = os.path.join(out, "메일본문.html")
+    with open(path, "w", encoding="utf-8") as f:
         f.write(doc)
-    print("본문 작성 완료", len(doc.encode("utf-8")), "bytes")
+    print("본문 저장 완료:", path, len(doc.encode("utf-8")), "bytes")
 ```
 
 ## Pitfalls
+- **반드시 `QAI_OUTPUT_DIR` 에 저장한다.** `/work`·`/tmp` 에 쓰거나 `write_file` 도구로
+  쓰면 수거되지 않아 `body_id` 가 안 나온다(실행이 끝나면 그 폴더는 사라진다).
+- **`body_id` 는 결과에 나온 값을 그대로 복사한다.** 파일명(`메일본문.html`)이나 경로를
+  넣지 않는다. 틀렸으면 `qai_prepare_mail` 이 이 대화의 본문 목록을 돌려주니, 거기서
+  골라 다시 부르면 된다 — **본문을 다시 만들 필요는 없다.**
 - **표를 통째로 넣지 않는다.** 본문 상한은 1MB 이고, 넘으면 `qai_prepare_mail` 이
   거절한다. 수백 행이면 상위 몇 행만 넣고 나머지는 첨부로 보낸다.
 - **값을 반드시 이스케이프한다**(`esc`). LOT ID·항목명에 `<`, `&` 가 들어오면
