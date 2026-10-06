@@ -206,7 +206,10 @@ def _dedup_reasoning(parts: list, answer: str) -> list:
 # 기본 모델로 답하므로, 값이 뭐든 보내도 안전하다(A2 config 전에도 무해).
 _MODEL_ALIAS = {
     "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
-    "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4", "gauss": "gausso4",
+    "gausso3": "gausso3", "gausso3.7": "gausso3", "gausso3-7": "gausso3",
+    "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4",
+    # 버전 없이 "Gauss" 라고만 오면 기본 모델(3.7)로 보낸다.
+    "gauss": "gausso3",
     # CodeLLM 계열의 route 키는 **대문자 그대로**다(config.yaml 의 model_routes).
     # 소문자로 낮춰서 보내면 route 를 못 찾아 조용히 기본 모델로 답한다.
     "codellmmax": "CodeLLMMax", "codellm-max": "CodeLLMMax", "codellm": "CodeLLMMax",

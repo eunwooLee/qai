@@ -1111,7 +1111,7 @@ async def post_message_stream(
     user_id = user["id"]
     # 기본 모델은 sql_agent_graph.DEFAULT_MODEL_NAME 과 같아야 한다 — 다르면
     # "고르지 않았을 때" 웹 답변과 SQL 이 서로 다른 모델로 돈다.
-    selected_model = payload.model or "GaussO4.1"
+    selected_model = payload.model or "GaussO3.7"
     # SQL 생성은 MCP 툴 안에서 별도 LLM 을 띄우므로 게이트웨이 세션의 모델 선택이
     # 닿지 않는다. 같은 프로세스이니 thread_id 로 넘겨 준다 — 안 하면 툴이
     # run_sql_agent_graph 의 기본값으로 돌아, UI 에서 무엇을 골라도 SQL 은 늘

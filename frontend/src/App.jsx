@@ -179,6 +179,40 @@ const initialState = {
   activeThread: null,
 };
 
+// 이름은 백엔드와 **글자 그대로** 맞아야 한다 — qai_utils/llm_conn.MODEL_ENV 의 키,
+// .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
+// 기본 모델로 답한다(에러가 안 난다).
+const MODELS = ["GaussO3.7", "GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
+// 아무것도 안 골랐을 때의 모델. qai_utils/llm_conn.DEFAULT_MODEL_NAME 과 같아야 한다
+// (tests/test_model_list.py 가 검사한다).
+const DEFAULT_MODEL = "GaussO3.7";
+// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=이번 변경 전) 경우의 옛 기본값.
+const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
+
+// 처음 열 때 고를 모델.
+// ⚠️ 저장 effect 는 처음 열 때도 현재 값을 써서, 브라우저에 남은 옛 기본값은 "일부러
+//    고른 것" 인지 "그냥 기본값이라 저장된 것" 인지 구분이 안 된다. 그대로 두면 기본
+//    모델을 바꿔도 기존 사용자는 영영 옛 모델에 남는다. 그래서 기본값이 바뀐 뒤 **처음
+//    한 번만**, 저장된 값이 옛 기본값이면 새 기본값으로 옮긴다. 다른 모델(일부러 고른
+//    것)은 그대로 두고, 옮긴 뒤 다시 옛 모델을 고르면 그다음부터는 그대로 기억한다.
+//    다음에 기본값을 또 바꿀 때도 DEFAULT_MODEL 만 바꾸면 같은 방식으로 옮겨진다.
+function initialModel() {
+  try {
+    const saved = localStorage.getItem("qai_model");
+    const seenDefault = localStorage.getItem("qai_model_default");
+    if (seenDefault !== DEFAULT_MODEL) {
+      localStorage.setItem("qai_model_default", DEFAULT_MODEL);
+      const oldDefaults = seenDefault ? [seenDefault] : PREVIOUS_DEFAULT_MODELS;
+      if (!saved || oldDefaults.includes(saved)) return DEFAULT_MODEL;
+    }
+    // 목록에서 빠진 모델이 남아 있으면 기본값으로 — 고를 수 없는 이름을 계속 보내면
+    // 서버가 조용히 기본 모델로 답해, 화면 표시와 실제 모델이 어긋난다.
+    return saved && MODELS.includes(saved) ? saved : DEFAULT_MODEL;
+  } catch {
+    return DEFAULT_MODEL;     // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
+  }
+}
+
 // 서버가 응답을 안 줄 때 쓰는 문구. 시간 초과와 연결 실패를 같은 말로 알린다 —
 // 사용자에게는 둘 다 "지금 서버에 닿지 않는다" 이고, 할 일(잠시 후 다시 시도)도 같다.
 const SERVER_UNREACHABLE_MSG = "서버 응답이 없습니다. 잠시 후 다시 시도해 주세요.";
@@ -3422,9 +3456,7 @@ export default function App() {
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [selectedModel, setSelectedModel] = useState(
-    () => localStorage.getItem("qai_model") || "GaussO4.1",
-  );
+  const [selectedModel, setSelectedModel] = useState(initialModel);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
@@ -3548,10 +3580,6 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  // 이름은 백엔드와 **글자 그대로** 맞아야 한다 — sql_agent_graph.MODEL_ENV 의 키,
-  // .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
-  // 기본 모델로 답한다(에러가 안 난다).
-  const MODELS = ["GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {

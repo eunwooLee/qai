@@ -1,17 +1,20 @@
+# ⚠️ GaussO3.7 의 APIGW 주소는 **임시값**이다(model-XX). 실제 주소로 아래 두 곳
+#    (model.base_url, custom_providers 의 GaussO3.7)을 채운다. 채우지 않으면 기본
+#    모델이 답을 못 한다 — tests/test_model_list.py 가 임시값이 남아 있으면 실패한다.
 model:
-  default: GaussO4.1
+  default: GaussO3.7
   provider: custom
   extra_headers:
     x-dep-ticket: ${CREDENTIAL_KEY}
     Send-System-Name: ${SEND_SYSTEM_NAME}
     User-Id: ${USER_ID}
     User-Type: ${USER_ID}
-  base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+  base_url: http://apigw.samsungds.net:8000/model-XX/1/gausso3-7/v1
   api_key: ${OPENAI_API_KEY}
 auxiliary:
   title_generation:
-    provider: custom:GaussO4.1
-    model: GaussO4.1
+    provider: custom:GaussO3.7
+    model: GaussO3.7
     language: ko
 memory:
   memory_enabled: false
@@ -84,6 +87,16 @@ plugins:
       # 대체하지 않는다 → 권한을 주지 않는다.
       allow_tool_override: false
 custom_providers:
+  - name: GaussO3.7
+    base_url: http://apigw.samsungds.net:8000/model-XX/1/gausso3-7/v1
+    key_env: OPENAI_API_KEY
+    extra_headers:
+      x-dep-ticket: ${CREDENTIAL_KEY}
+      Send-System-Name: ${SEND_SYSTEM_NAME}
+      User-Id: ${USER_ID}
+      User-Type: ${USER_ID}
+    model: GaussO3.7
+  # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
   - name: GaussO4.1
     base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
     key_env: OPENAI_API_KEY
@@ -144,6 +157,9 @@ platforms:
         CodeLLMMax:
           model: CodeLLMMax
           provider: custom:CodeLLMMax
+        gausso3:
+          model: GaussO3.7
+          provider: custom:GaussO3.7
         gausso4:
           model: GaussO4.1
           provider: custom:GaussO4.1
