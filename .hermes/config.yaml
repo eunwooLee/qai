@@ -35,30 +35,40 @@ memory:
 sessions:
   auto_prune: true      # Hermes 기본값과 같다. 명시해 둔다 — 기본이 바뀌어도 우리 뜻이 남게
   retention_days: 7
-# 컨텍스트 압축. 기본값으로 두면 긴 대화에서
-# "Context length exceeded: max compression attempts (3) reached." 로 턴이 죽고,
-# 게이트웨이가 그 세션을 자동 리셋한다(hermes gateway/run_turn.py 의
-# compression_exhausted 경로). 사용자 입장에서는 답이 안 나오고 맥락이 날아간다.
+# 컨텍스트 압축.
+#
+# ⚠️ 운영 Hermes 는 0.19.0 이다(docs/hermes-0.21-upgrade.md). 0.19 에서 실제로 먹는 키는
+#    threshold · target_ratio · protect_last_n · protect_first_n · abort_on_summary_failure
+#    · hygiene_hard_message_limit 뿐이다. 압축 재시도 횟수는 코드에 3 으로 박혀 있다
+#    (agent/conversation_loop.py 의 max_compression_attempts = 3) — 그래서 아래
+#    max_attempts 를 넣어도 "Context length exceeded: max compression attempts (3)" 이
+#    그대로 떴다.
+#
+# 긴 대화에서 그 오류가 난 진짜 이유는 압축이 아니라 **판정**이다. 0.19 는 "일반 400 +
+# 큰 대화" 를 길이 초과로 짐작하는데(agent/error_classifier.py), 창 크기를 모르면 256K 로
+# 잡고, 256K 이하 모델은 **메시지 80개만 넘어도** "큰 대화" 다. 툴을 쓰는 질문 하나에
+# 메시지가 6~10개씩 쌓이니 질문 10개쯤이면 넘는다. 그 뒤로 APIGW 가 짧은 400 을 한 번만
+# 줘도 길이 초과로 판정되고, 압축으로는 못 고치는 오류라 세 번 실패한다.
+# → custom_providers 에 모델별 창 크기(context_length)를 적어서 고친다(아래 참고).
+#   4.1 의 260K 는 판정 기준 256000 을 넘어서, 그때부터는 토큰이 실제로 창의 40% 를
+#   넘을 때만 길이 초과로 본다.
 compression:
-  # 컨텍스트 초과 → 압축 → 재시도를 몇 번까지 하고 포기할지. Hermes 기본 3.
-  # 우리는 MCP 서버 3개에 툴이 36개라 **압축으로 못 줄이는 툴 스키마**가 크다.
-  # Hermes 쪽 주석도 "툴 스키마가 많은 세션은 올려라" 고 적고 있다. 상한 10.
-  max_attempts: 6
-  # 오래된 **툴 결과**를 LLM 없이 결정적으로 정리하는 패스의 발동선(토큰).
-  # 0 = 끔(기본). 이게 필요한 이유: 윈도우가 512K 미만인 모델은 요약 압축 기준선이
-  # 0.75 로 바닥 고정돼서(hermes agent/context_compressor.py 의
-  # _SMALL_CTX_THRESHOLD_PERCENT) 한참 뒤에야 처음 돈다 — 그 전까지 옛날 조회 표가
-  # 매 턴 그대로 재전송된다. 48K 에서 먼저 털어 두면 거기까지 안 간다.
+  # 최근 메시지를 압축하지 않고 원문으로 두는 개수(0.19 기본 20). 툴을 많이 쓰는 우리
+  # 대화에선 20개가 질문 3~5개 분량이고 툴 결과 표까지 통째로 들어 있어, 압축해도 잘
+  # 안 줄었다. 요약에 요지는 남는다.
+  protect_last_n: 10
+  # 대화 맨 앞에서 항상 원문으로 두는 메시지 수(0.19 기본 3). 첫 질문 하나면 된다.
+  protect_first_n: 1
+
+  # ── 아래 둘은 Hermes 0.21 부터 적용된다. 0.19 에서는 **무시된다.** ──────────
+  # 0.21 업그레이드 때 다시 검토할 것(그때는 재시도 상한·사전 정리가 실제로 먹는다).
   #
-  # 하는 일: ① 바이트가 같은 툴 결과 중복 제거(무손실) ② 최근 20개 메시지 밖의
-  # 큰 툴 결과를 요약으로 교체 ③ 비대한 tool_call 인자 자르기 ④ 오래된 이미지 폐기.
-  # 대화 텍스트는 건드리지 않는다. 4096 토큰 이상 못 줄이면 커밋하지 않고,
-  # 한 번 돈 뒤에는 그만큼 다시 자랄 때까지 쉰다(prompt cache 보호).
+  # 압축 재시도 상한(0.21 기본 3, 상한 10). 툴 스키마가 큰 세션은 올리라고 Hermes 가 권한다.
+  max_attempts: 6
+  # 오래된 툴 결과를 LLM 없이 정리하는 패스의 발동선(토큰, 0 = 끔). 8000자 넘는 툴
+  # 결과에만 걸린다(proactive_prune_min_result_chars) — 우리 툴은 표를 앞 15행만 실어서
+  # 한 건이 그보다 작을 수 있다. 0.21 에서 실제 응답 크기를 재 보고 정한다.
   proactive_prune_tokens: 48000
-  # ⚠️ 위 ②번은 **8000자 넘는** 툴 결과에만 걸린다(proactive_prune_min_result_chars
-  #    기본값). 우리 툴은 표를 앞 15행만 실어 보내므로 한 건이 8000자에 못 미치면
-  #    ②가 거의 안 걸리고 ①만 남는다. 실제 응답 크기를 재 보고 모자라면 이 값을
-  #    내린다(최소 200). 재 보기 전에 추측으로 내리지 말 것.
 
 skills:
   external_dirs:
@@ -96,6 +106,16 @@ custom_providers:
       User-Id: ${USER_ID}
       User-Type: ${USER_ID}
     model: GaussO3.7
+    # 창 크기. Hermes 0.19 는 **models.<모델이름>.context_length** 만 읽는다(provider 바로
+    # 아래에 적으면 못 읽는다 — hermes_cli/config.get_custom_provider_context_length).
+    # base_url 과 모델 이름이 둘 다 맞아야 적용되므로, 위 base_url 과 맨 위 model.base_url
+    # 은 **글자 그대로 같아야** 한다.
+    # ⚠️ 맨 위 model: 블록에 context_length 를 적지 않는다 — 그건 어떤 모델로 바꿔 쓰든
+    #    무조건 우선 적용되고, 있으면 여기 모델별 값을 아예 안 본다. 100만을 거기 적으면
+    #    4.1(26만)·CodeLLM 대화도 100만으로 착각한다.
+    models:
+      GaussO3.7:
+        context_length: 1000000
   # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
   - name: GaussO4.1
     base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
@@ -106,6 +126,9 @@ custom_providers:
       User-Id: ${USER_ID}
       User-Type: ${USER_ID}
     model: GaussO4.1
+    models:
+      GaussO4.1:
+        context_length: 260000
   # ⚠️ CodeLLM 계열은 접속 방식이 GaussO4.1 과 **다르다.** APIGW 가 아니라 별도
   #    게이트웨이이고, x-dep-ticket 이 아니라 JWT(Authorization) + X-Client-API-Key
   #    로 인증하며 TLS 검증을 끈다. 직접 호출하는 쪽(sql_agent_graph.MODEL_ENV)도
