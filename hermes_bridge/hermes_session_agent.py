@@ -375,7 +375,19 @@ async def stream_agent(
         {"event":"stage",  "node","icon","label"}
         {"event":"token",  "delta"}
         {"event":"reasoning","delta"}
+        {"event":"answer_reset"}            ← 툴 호출 직전의 중간 말을 추론으로 옮겼다
         {"event":"done",   "answer","payload","last_node"}
+
+    중간 말 처리 — 왜 추론 패널로 옮기나
+    ───────────────────────────────────────────────────────────────────────────
+    한 질문 안에서 모델은 여러 번 말한다("조회해 보겠습니다" → 툴 → … → 최종 답변).
+    Hermes 는 그 말들을 전부 assistant.delta 로 이어서 흘리고, 끝에는 assistant.completed
+    로 **마지막 답변만** 준다. 그래서 진행 중에는 해석 칸에 중간 말이 보이다가 done 에서
+    최종 답변으로 바뀌는 순간 사라졌다.
+
+    툴이 시작되면 그 직전까지 쌓인 말은 중간 말이 확실하다. 그 조각을 추론에 붙이고
+    (reasoning 이벤트 — 재접속 때 replay 되고, done 에서 영속된다) 화면에는
+    answer_reset 을 보내 해석 칸을 비운다. 해석 칸에는 최종 답변만 남는다.
     """
     # 세션 id = thread_id (상관키). fine_progress(quality_plugin) 도 이 값으로 되쏜다.
     session_id = thread_id or f"qai_{int(time.time())}_{uuid.uuid4().hex[:8]}"
@@ -392,7 +404,9 @@ async def stream_agent(
     if alias:
         body["model"] = alias
 
-    state = {"answer": "", "answer_stream": "", "reasoning_stream": "", "usage": {}, "errored": None}
+    # segment = 마지막 툴 이후로 쌓인 답변 델타. 툴이 시작되면 중간 말로 보고 추론에 옮긴다.
+    state = {"answer": "", "answer_stream": "", "segment": "", "reasoning_stream": "",
+             "usage": {}, "errored": None}
     reasoning_parts: list = []          # tool.progress 완결본 폴백용
     artifacts: list = []                # 툴이 되쏜 답변 카드 재료(툴 호출당 1개)
     last_node_box = {"v": None}
@@ -433,6 +447,7 @@ async def stream_agent(
                                     delta = evt.get("delta")
                                     if delta:
                                         state["answer_stream"] += delta
+                                        state["segment"] += delta
                                         await merged.put({"event": "token", "delta": delta})
                                 elif etype == "tool.progress":
                                     # tool.progress 는 두 종류로 온다(tool_name 으로 구분):
@@ -446,6 +461,15 @@ async def stream_agent(
                                         reasoning_parts.append(delta)
                                         await merged.put({"event": "reasoning", "delta": delta})
                                 elif etype == "tool.started":
+                                    # 툴 직전까지의 말 = 중간 말 → 추론으로 옮기고 해석 칸을 비운다.
+                                    interim = state["segment"].strip()
+                                    state["segment"] = ""
+                                    if interim:
+                                        moved = f"\n\n{interim}\n\n"
+                                        state["reasoning_stream"] += moved
+                                        reasoning_parts.append(moved)
+                                        await merged.put({"event": "reasoning", "delta": moved})
+                                        await merged.put({"event": "answer_reset"})
                                     tool = evt.get("tool_name") or ""   # 세션은 tool_name 필드
                                     icon, label = _TOOL_STAGE.get(tool, _DEFAULT_TOOL_STAGE)
                                     last_node_box["v"] = tool or last_node_box["v"]
@@ -520,7 +544,9 @@ async def stream_agent(
                     detail=str(state["errored"]), model=model, last_node=last_node_box["v"])
         return
 
-    answer = state["answer"] or state["answer_stream"] or "분석 완료"
+    # completed 가 비었을 때의 폴백은 **마지막 조각**이다. answer_stream 은 중간 말까지
+    # 다 이어 붙인 것이라, 그걸 쓰면 추론으로 옮긴 말이 답변에 다시 들어간다.
+    answer = state["answer"] or state["segment"].strip() or "분석 완료"
     # 추론 패널 영속본: 스트리밍으로 누적한 추론. 답변과 중복인 조각(완결본 echo)은 제거.
     reasoning_final = None
     if state["reasoning_stream"].strip():

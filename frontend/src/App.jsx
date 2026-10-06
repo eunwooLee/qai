@@ -3540,6 +3540,12 @@ export default function App() {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
+          } else if (evt.event === "answer_reset") {
+            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: "" } };
+            });
           } else if (evt.event === "artifact") {
             // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
             setStreamingByThread((prev) => {
@@ -3791,6 +3797,12 @@ if (activeThread) {
                         setStreamingByThread((prev) => {
                           const cur = prev[threadId] || {};
                           return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+                        });
+                      } else if (evt.event === "answer_reset") {
+                        // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, answer: "" } };
                         });
                       } else if (evt.event === "artifact") {
                         // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
@@ -4216,6 +4228,12 @@ const deleteThread = async (threadId) => {
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
+          } else if (evt.event === "answer_reset") {
+            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: "" } };
             });
           } else if (evt.event === "artifact") {
             // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.

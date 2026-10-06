@@ -1068,7 +1068,7 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "reasoning":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
-        elif event["event"] == "token":
+        elif event["event"] in ("token", "answer_reset"):
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "artifact":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
@@ -1147,7 +1147,10 @@ async def post_message_stream(
                     stream_session.put(event)
                 elif event["event"] == "reasoning":
                     stream_session.put(event)
-                elif event["event"] == "token":
+                elif event["event"] in ("token", "answer_reset"):
+                    # answer_reset 은 token 처럼 버퍼링하지 않는다(재접속 replay 대상 아님) —
+                    # 옮겨진 말은 reasoning 으로 이미 replay 되고, 지난 reset 을 다시 틀면
+                    # 재접속 전부터 보이던 현재 답변까지 지운다.
                     stream_session.put(event)
                 elif event["event"] == "artifact":
                     stream_session.put(event)
