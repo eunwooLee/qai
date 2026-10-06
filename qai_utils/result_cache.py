@@ -42,6 +42,9 @@
 
 실제로 잡힌 값은 서버 기동 로그에 `[RESULT_CACHE] limit=…` 로 한 줄 남는다.
 
+⚠️ 상한은 **프로세스가 실제로 잡는 메모리** 기준이다. DataFrame 의 deep 측정값을
+   그대로 세면 실제의 1/3~1/4 만 센다 — FOOTPRINT_FACTOR 참고.
+
 ⚠️ 방금 넣은 항목은 혼자 상한을 넘어도 남긴다. 지금 그 표를 넘겨 보는 사람이
    있다는 뜻이고, 그 사람에게 페이지마다 수백 MB JSON 을 다시 파싱시키는 쪽이
    더 나쁘다. 대신 **나머지는 전부 비우고**, 그 항목도 유휴 만료로 빠진다.
@@ -154,6 +157,21 @@ def detect_memory_limit() -> tuple[int, str]:
     return _pick_memory_limit(_cgroup_limit(), _physical_ram())
 
 
+# 캐시 항목 하나가 프로세스 메모리(RSS)를 실제로 잡는 크기 ÷ DataFrame deep 측정값.
+#
+# deep 측정은 DataFrame 이 들고 있는 객체만 센다. 그런데 문자열 칸은 작은 객체 수십만
+# 개라 메모리 곳곳에 흩어지고, 그 사이사이에 JSON 파싱 때 쓰고 버린 공간이 끼어 있다.
+# 캐시가 그 문자열들을 붙들고 있는 한 그 공간은 OS 로 돌아가지 못한다. 스레드풀에서
+# 여러 결과를 동시에 열면(운영이 그렇다) 더 심하다.
+#
+# 실측(20만 행 × 문자열 4칸, 스레드 8개로 12개 결과를 3바퀴):
+#     deep 그대로 셈      상한 300MB → 캐시 deep 244MB, 프로세스 +1087MB   (3.6배 초과)
+#     deep × 3 으로 셈    상한 300MB → 캐시 deep  61MB, 프로세스  +273MB   (상한 안)
+#     캐시를 다 비우면    프로세스 +65MB 로 돌아온다 — 붙들던 것이 캐시였다
+# 예전 계산으로는 16GB 서버에서 "4GB 까지" 가 실제로는 14GB 넘게 잡혔다.
+FOOTPRINT_FACTOR = 3.0
+
+
 def frames_nbytes(frames: list) -> int:
     """DataFrame 들이 실제로 잡고 있는 바이트(문자열 객체까지 deep 으로)."""
     total = 0
@@ -189,7 +207,7 @@ class ResultCache:
         limit_mb: Optional[float] = None,
         idle_sec: Optional[float] = None,
         clock: Callable[[], float] = time.monotonic,
-        sizer: Callable[[Any], int] = lambda value: frames_nbytes(value[1]),
+        sizer: Callable[[Any], int] = lambda value: int(frames_nbytes(value[1]) * FOOTPRINT_FACTOR),
         log: Callable[[str], None] = lambda line: print(line, flush=True),
     ):
         self._limit_mb = limit_mb
