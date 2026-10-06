@@ -213,6 +213,9 @@ function initialModel() {
   }
 }
 
+// 스트리밍 중 해석 칸에 말을 보여 주기 시작하는 길이(글자). App 의 pendingAnswer 참고.
+const ANSWER_HOLD_CHARS = 120;
+
 // 서버가 응답을 안 줄 때 쓰는 문구. 시간 초과와 연결 실패를 같은 말로 알린다 —
 // 사용자에게는 둘 다 "지금 서버에 닿지 않는다" 이고, 할 일(잠시 후 다시 시도)도 같다.
 const SERVER_UNREACHABLE_MSG = "서버 응답이 없습니다. 잠시 후 다시 시도해 주세요.";
@@ -3628,7 +3631,13 @@ export default function App() {
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
-  const pendingAnswer = activeStreaming?.answer ?? "";
+  // 해석 칸은 지금 말이 ANSWER_HOLD_CHARS 를 넘어야 보여 준다. 툴 직전의 중간 말
+  // ("조회해 보겠습니다.")은 대개 한 줄이라, 여기 안 걸리고 툴이 시작될 때 서버가
+  // 추론으로 옮긴다(answer_reset) — 해석 칸에 떴다 사라지는 깜빡임이 없다. 최종
+  // 답변은 이만큼 쌓인 뒤부터 실시간으로 흐른다. 같은 말 안에서는 길이가 줄지 않으니
+  // 한 번 보이면 계속 보인다. 이보다 짧은 답변은 done 에서 저장본으로 나타난다.
+  const pendingAnswerRaw = activeStreaming?.answer ?? "";
+  const pendingAnswer = pendingAnswerRaw.length >= ANSWER_HOLD_CHARS ? pendingAnswerRaw : "";
   // 스트리밍 중 도착한 결과 카드들(툴 호출 순서). 완료되면 done payload 의 artifacts[] 로 대체된다.
   const pendingArtifacts = activeStreaming?.artifacts ?? null;
   const hasPendingResult = !!pendingArtifacts?.length;

@@ -154,6 +154,20 @@ def test_프론트_스트림_처리_세_곳이_모두_answer_reset_을_안다():
     assert tokens == resets == 3, f"token 처리 {tokens}곳, answer_reset 처리 {resets}곳"
 
 
+
+def test_프론트는_짧은_말을_해석칸에_바로_띄우지_않는다():
+    """중간 말은 대개 한 줄이다. 일정 길이 전에는 해석 칸에 안 띄워야 깜빡이지 않는다."""
+    import re
+    src = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    m = re.search(r"const ANSWER_HOLD_CHARS = (\d+);", src)
+    assert m, "해석 칸 보류 길이가 없다"
+    assert 60 <= int(m.group(1)) <= 300, f"보류 길이가 이상하다: {m.group(1)}"
+    assert "pendingAnswerRaw.length >= ANSWER_HOLD_CHARS" in src, \
+        "해석 칸이 길이와 상관없이 바로 뜬다 — 중간 말이 떴다 사라진다"
+    # 짧은 중간 말 예시가 실제로 보류 길이보다 짧아야 의미가 있다.
+    assert len("SPC 데이터를 조회해 보겠습니다.") < int(m.group(1))
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
