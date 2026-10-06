@@ -53,6 +53,12 @@ from qai_store import upsert_sso_user
 # stream_agent 는 async generator 로 stage/token/reasoning/artifact/done 을 낸다.
 # load_dotenv() 는 아래 import 들이 env 를 읽기 전에 .env 를 확실히 로드한다(멱등).
 load_dotenv()
+
+# requests 기본 시간 제한(안전망). .env 를 읽은 직후, MCP 툴·사내 모듈이 올라오기
+# **전에** 건다. timeout 없는 외부 호출 하나가 스레드를 영원히 물어 서버가 멈춘 적이
+# 있다(qai_utils/http_timeout.py 머리말).
+from qai_utils import http_timeout as _http_timeout  # noqa: E402
+_http_timeout.install()
 from hermes_bridge.hermes_session_agent import stream_agent
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
