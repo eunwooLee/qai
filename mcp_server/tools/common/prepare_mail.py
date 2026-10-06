@@ -78,6 +78,7 @@ TOOL_DESCRIPTION = (
     "본문은 execute_code 로 /output 에 HTML 을 저장하면 받는 body_id 를 넘긴다"
     "(본문 HTML 을 인자로 다시 적지 말 것). "
     "첨부는 조회 결과의 result_id 로 지정하면 엑셀로 변환해 붙는다. "
+    "본문 HTML 은 따로 지정하지 않아도 **항상 .html 파일로도 첨부된다.** "
     "⚠️ 지금은 **로그인한 본인에게만** 보낼 수 있다. 발신자도 수신자도 로그인 계정으로 "
     "자동 지정되므로 받는 사람을 묻거나 지정하지 않는다. 사용자가 다른 사람에게 "
     "보내달라고 하면, 지금은 본인에게만 보낼 수 있다고 알리고 받은 메일을 "
@@ -192,7 +193,8 @@ async def prepare_mail_mcp(
 
     # ── 본문 ──────────────────────────────────────────────────────────────
     from qai_utils.mail_store import (
-        MAIL_BODY_LIMIT, body_title, load_body, resolve_body_id, save_pending,
+        MAIL_BODY_LIMIT, body_attachment_name, body_title, load_body,
+        resolve_body_id, save_pending,
     )
 
     # body_id 를 잘못 넘겨도(옮겨 적다 틀림·파일명을 넘김) 이 대화에서 만든 본문이면
@@ -309,6 +311,12 @@ async def prepare_mail_mcp(
             "rows": sum(len(t.get("rows") or []) for t in tabs),
         })
 
+    # ── 본문도 첨부로 ────────────────────────────────────────────────────
+    # 사용자 요청과 무관하게 **항상** 붙인다(mail_store "본문을 첨부로도 붙이기").
+    # 실제 파일은 발송할 때 app_server 가 같은 본문으로 만든다. 여기서는 이름만
+    # 정해 카드에 보여 준다 — 무엇이 붙는지 사용자가 누르기 전에 알아야 한다.
+    body_attachment = {"filename": body_attachment_name(subject), "kind": "body"}
+
     # ── 발송 대기 등록 ────────────────────────────────────────────────────
     recipients = (
         [{"emailAddress": a, "recipientType": "TO"} for a in to]
@@ -327,6 +335,7 @@ async def prepare_mail_mcp(
         "body_id": args.body_id,
         "body_bytes": body_bytes,
         "attachments": attachments,
+        "body_attachment": body_attachment,
         "doc_secu_type": args.doc_secu_type,
     })
 
@@ -345,7 +354,7 @@ async def prepare_mail_mcp(
             "cc": cc,
             "bcc": bcc,
             "external": external,
-            "attachments": attachments,
+            "attachments": [body_attachment, *attachments],
             "body_html": body_html,
             "body_bytes": body_bytes,
             "doc_secu_type": args.doc_secu_type,
@@ -361,7 +370,8 @@ async def prepare_mail_mcp(
         "subject": subject,
         "to": to, "cc": cc, "bcc": bcc,
         "external_recipients": external,
-        "attachments": [a["filename"] for a in attachments],
+        "attachments": [body_attachment["filename"]] + [a["filename"] for a in attachments],
+        "body_attached_as_file": True,
         "body_bytes": body_bytes,
         **({"body_note": body_note} if body_note else {}),
         "notice": "메일은 아직 발송되지 않았습니다. 확인 카드를 화면에 띄웠고, "

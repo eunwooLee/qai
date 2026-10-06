@@ -395,6 +395,150 @@ def test_전송여부가_불명하면_권리를_안_돌려준다():
     assert "release_pending" in body, "거절 시 재시도를 아예 못 하게 막고 있다"
 
 
+
+# ── 본문 HTML 은 항상 첨부로도 붙는다 ────────────────────────────────────────
+
+def test_카드와_대기건에_본문_첨부가_실린다():
+    """사용자가 [보내기] 를 누르기 전에 무엇이 붙는지 카드에서 보여야 한다."""
+    posted = _setup()
+    body = save_body("<h1>8월</h1>")
+    rid = _make_result([{"title": "부적합", "columns": [{"field": "lot", "label": "LOT"}],
+                         "rows": [{"lot": "A1"}]}])
+    res = _call(subject="8월 부적합: 현황/요약", body_id=body["body_id"],
+                attachments=[pm.Attachment(result_id=rid, filename="8월_부적합")])
+
+    card = posted[-1][2]["mail"]["attachments"]
+    assert card[0] == {"filename": "8월 부적합_ 현황_요약.html", "kind": "body"}, card[0]
+    assert card[1]["filename"] == "8월_부적합.xlsx", "표 첨부가 밀려났다"
+    assert res["attachments"] == ["8월 부적합_ 현황_요약.html", "8월_부적합.xlsx"]
+
+    rec = load_pending(res["pending_id"])
+    assert rec["body_attachment"]["filename"] == "8월 부적합_ 현황_요약.html"
+    assert [a["filename"] for a in rec["attachments"]] == ["8월_부적합.xlsx"], \
+        "대기 건의 attachments 는 result_id 만 담아야 한다 — 발송 경로가 result_id 로 읽는다"
+
+
+def test_첨부할_표가_없어도_본문은_붙는다():
+    posted = _setup()
+    body = save_body("<p>x</p>")
+    res = _call(body_id=body["body_id"])
+    assert [a.get("kind") for a in posted[-1][2]["mail"]["attachments"]] == ["body"]
+    assert res["attachments"] == ["8월 부적합 현황.html"]
+
+
+def test_본문_첨부는_혼자_열어도_한글이_안_깨진다():
+    from qai_utils.mail_store import body_as_attachment
+
+    frag = body_as_attachment("<div>불량률 3.2%</div>", title="8월 <요약>").decode("utf-8")
+    assert frag.lower().startswith("<!doctype html>") and '<meta charset="utf-8">' in frag
+    assert "<title>8월 &lt;요약&gt;</title>" in frag and "<div>불량률 3.2%</div>" in frag
+
+    no_meta = body_as_attachment("<html><head><title>t</title></head><body>가</body></html>")
+    assert no_meta.decode("utf-8").startswith('<html><head><meta charset="utf-8"><title>')
+
+    no_head = body_as_attachment("<html><body>가</body></html>").decode("utf-8")
+    assert no_head.startswith('<html><head><meta charset="utf-8"></head><body>')
+
+    kept = '<html><head><meta charset="euc-kr"></head><body>가</body></html>'
+    assert body_as_attachment(kept).decode("utf-8") == kept, "작성자가 정한 문서를 바꿨다"
+
+
+def test_본문_첨부_파일명이_안전하다():
+    from qai_utils.mail_store import body_attachment_name
+
+    assert body_attachment_name('a/b\\c:d*e?"f<g>h|i') == "a_b_c_d_e__f_g_h_i.html"
+    assert body_attachment_name("") == "메일본문.html"
+    assert body_attachment_name("...") == "메일본문.html"
+    assert len(body_attachment_name("가" * 300)) == 80 + len(".html")
+
+
+def _run_send(record: dict) -> list:
+    """app_server 의 send_pending_mail 을 **소스 그대로** 떼어 돌린다.
+
+    app_server 는 SQLAlchemy 등을 끌어와 이 환경에서 import 할 수 없다. 발송은
+    가짜 send_mail 이 받아, 그 순간 첨부 파일의 (이름, 바이트) 를 기록한다 —
+    임시 폴더는 발송이 끝나면 지워지므로 호출 안에서 읽어야 한다.
+    """
+    import ast
+    from typing import Optional
+
+    from fastapi import Header, HTTPException
+    from fastapi.responses import JSONResponse
+
+    import qai_utils.knox_mail_api as knox
+    from qai_utils.common import RESULT_DIR
+    from qai_utils.mail_store import save_pending
+
+    app = Path(__file__).resolve().parent.parent / "app_server.py"
+    tree = ast.parse(app.read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body
+              if isinstance(n, ast.FunctionDef) and n.name == "send_pending_mail")
+    fn.decorator_list = []
+
+    sent: list = []
+
+    def fake_send(**kw):
+        sent.append([(Path(p).name, Path(p).read_bytes()) for p in kw["attachments"]])
+        return {"result": "success", "mailId": "m-1"}
+
+    def read_tabs(path):
+        return json.loads(Path(path).read_text(encoding="utf-8")).get("tabs") or []
+
+    ns = {
+        "Optional": Optional, "Header": Header, "HTTPException": HTTPException,
+        "JSONResponse": JSONResponse, "json": json, "print": lambda *a, **k: None,
+        "current_user": lambda t: {"id": "u-1", "loginid": "eunwooo.lee"},
+        "utc_now": lambda: "2026-10-06T00:00:00Z",
+        "_result_path": lambda rid: RESULT_DIR / f"{rid}.json",
+        "_read_tabs": read_tabs,
+    }
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(app), "exec"), ns)
+
+    saved = knox.send_mail
+    knox.send_mail = fake_send
+    try:
+        pid = save_pending({"status": "pending", "user_id": "u-1",
+                            "recipients": [{"emailAddress": "eunwooo.lee@samsung.com",
+                                            "recipientType": "TO"}],
+                            **record})
+        ns["send_pending_mail"](pid, "session-token")
+    finally:
+        knox.send_mail = saved
+    assert len(sent) == 1, "한 번 나가야 한다"
+    return sent[0]
+
+
+def test_발송할_때_본문이_첫_첨부로_붙는다():
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    body = save_body("<div>8월 불량률</div>")
+    rid = _make_result([{"title": "부적합", "columns": [{"field": "lot", "label": "LOT"}],
+                         "rows": [{"lot": "A1"}]}])
+    files = _run_send({
+        "subject": "8월 현황", "body_id": body["body_id"],
+        "body_attachment": {"filename": "8월 현황.html", "kind": "body"},
+        "attachments": [{"result_id": rid, "filename": "부적합.xlsx"}],
+    })
+    assert [n for n, _ in files] == ["8월 현황.html", "부적합.xlsx"], files
+    html = files[0][1].decode("utf-8")
+    assert "<div>8월 불량률</div>" in html and 'charset="utf-8"' in html
+
+
+def test_예전에_준비된_건도_본문이_붙는다():
+    """이 기능 전에 준비된 대기 건(body_attachment 없음)도 제목에서 이름을 만들어 붙인다."""
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    body = save_body("<p>예전 건</p>")
+    files = _run_send({"subject": "예전/건", "body_id": body["body_id"], "attachments": []})
+    assert [n for n, _ in files] == ["예전_건.html"], files
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

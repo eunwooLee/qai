@@ -1575,7 +1575,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     from pathlib import Path as _Path
 
     from qai_utils.excel import tabs_to_xlsx_bytes
-    from qai_utils.mail_store import load_body
+    from qai_utils.mail_store import body_as_attachment, body_attachment_name, load_body
 
     try:
         body_html = load_body(str(record.get("body_id") or ""))
@@ -1588,7 +1588,14 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     # 않게 TemporaryDirectory 안에서만 존재한다(Knox 클라이언트가 경로를 받는다).
     try:
         with tempfile.TemporaryDirectory(prefix="qai_mail_") as tmp:
-            paths: list[str] = []
+            # 본문 HTML 은 **항상** 첫 첨부로도 붙인다(mail_store "본문을 첨부로도
+            # 붙이기"). 대기 건에 이름이 없으면(이 기능 이전에 준비된 건) 제목에서
+            # 만든다 — 예전 건도 똑같이 붙어 나간다.
+            body_name = str((record.get("body_attachment") or {}).get("filename") or "") \
+                or body_attachment_name(str(record.get("subject") or ""))
+            body_file = _Path(tmp) / _Path(body_name).name
+            body_file.write_bytes(body_as_attachment(body_html, title=str(record.get("subject") or "")))
+            paths: list[str] = [str(body_file)]
             for att in record.get("attachments") or []:
                 rid = str(att.get("result_id") or "")
                 src = _result_path(rid)                     # 형식 검증 + 존재 확인
@@ -1612,7 +1619,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
                 sender_email=f"{loginid}@samsung.com",
                 content_type="HTML",
                 doc_secu_type=str(record.get("doc_secu_type") or "PERSONAL"),
-                attachments=paths or None,
+                attachments=paths,
             )
     except HTTPException:
         # 첨부를 만들다 실패한 경우 — 아직 API 를 부르기 전이다.
@@ -1656,7 +1663,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     )
     print(f"[mail] 발송 성공 pending={pending_id} sender={loginid} "
           f"수신 {len(record.get('recipients') or [])}명 "
-          f"첨부 {len(record.get('attachments') or [])}개", flush=True)
+          f"첨부 {len(record.get('attachments') or []) + 1}개(본문 HTML 포함)", flush=True)
 
     return JSONResponse({
         "result": "success",
