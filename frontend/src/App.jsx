@@ -3074,71 +3074,104 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
+// 진행 중인 전체 다운로드 — **버튼이 아니라 여기**에 둔다. key = 결과 id 묶음.
+//
+// 버튼(컴포넌트) 안에 두면, 다른 대화창에 다녀오는 순간 그 답변 화면이 내려가며
+// 상태가 같이 사라졌다. 요청은 계속 돌아 파일은 나중에 받아지는데 화면은 처음
+// 상태로 보여서, 다시 누르면 같은 파일을 **한 번 더** 만들고 받았다(실제로 겪음).
+// 여기 두면 돌아왔을 때 "만드는 중 · N초" 가 이어서 보이고, 진행 중엔 다시 눌러도
+// 새로 시작하지 않는다. 새로고침하면 사라진다 — 그때는 요청도 끊긴다.
+const bulkDownloads = new Map();      // key → { started, error }
+const bulkListeners = new Set();
+function notifyBulk() {
+  bulkListeners.forEach((fn) => fn());
+}
+
+function startBulkDownload(key, ids, token) {
+  if (bulkDownloads.get(key)?.started) return;          // 이미 진행 중 — 중복 금지
+  bulkDownloads.set(key, { started: Date.now(), error: null });
+  notifyBulk();
+  const qs = new URLSearchParams({ ids: ids.join(","), fmt: "csvzip" });
+  // 무한히 돌지 않게 시간 제한을 둔다. 수백만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
+  const ctrl = new AbortController();
+  const limit = setTimeout(() => ctrl.abort(), 180000);
+  let error = null;
+  fetch(`/api/results/excel?${qs.toString()}`, {
+    headers: { "X-Session-Token": token },
+    signal: ctrl.signal,
+  })
+    .then(async (res) => {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `다운로드 실패 (${res.status})`);
+      }
+      return res.blob();
+    })
+    .then((blob) => {
+      // 버튼이 화면에 없어도(다른 대화창) 받는다 — 문서에 직접 링크를 꽂는다.
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      link.href = url;
+      link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    })
+    .catch((e) => {
+      error = e?.name === "AbortError"
+        ? "3분 안에 파일을 만들지 못해 중단했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "다운로드에 실패했습니다.");
+    })
+    .finally(() => {
+      clearTimeout(limit);
+      // 실패는 남겨 둔다 — 그 답변으로 돌아왔을 때 알려야 한다(보여 주면 지운다).
+      if (error) bulkDownloads.set(key, { started: 0, error });
+      else bulkDownloads.delete(key);
+      notifyBulk();
+    });
+}
+
 /** 한 답변의 표를 **전부** 파일 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
  *  zip 하나에 탭마다 CSV 파일, 맨 앞에 00_목록.csv(qai_utils/excel.write_tabs_csv_zip).
  *  엑셀이 아니라 CSV 인 이유: 수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만
  *  행)도 넘는다. CSV 는 10배 넘게 빠르고 한도가 없다. 카드별 Excel 은 그대로 xlsx 다.
- *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다.
- *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action). */
+ *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action).
+ *  진행 상태는 bulkDownloads 에 있다 — 위 주석 참고. */
 function ResultsDownloadButton({ artifacts, token }) {
-  const [downloading, setDownloading] = useState(false);
-  const [alertMsg, setAlertMsg] = useState(null);
-  // 만드는 동안 지난 시간(초). 큰 결과가 여럿이면 원본을 전부 읽어 엑셀로 바꾸느라
-  // 수십 초 걸릴 수 있다 — 숫자가 올라가야 멈춘 게 아니라 일하는 중인 줄 안다.
-  const [elapsed, setElapsed] = useState(0);
+  const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
+  const key = ids.join(",");
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    const fn = () => rerender((n) => n + 1);
+    bulkListeners.add(fn);
+    return () => bulkListeners.delete(fn);
+  }, []);
+  const entry = bulkDownloads.get(key);
+  const downloading = Boolean(entry?.started);
+  // 지난 시간(초) — 1초마다 다시 그린다. 시작 시각이 밖에 있어서 다녀와도 이어진다.
   useEffect(() => {
     if (!downloading) return undefined;
-    setElapsed(0);
-    const started = Date.now();
-    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    const timer = setInterval(() => rerender((n) => n + 1), 1000);
     return () => clearInterval(timer);
   }, [downloading]);
-  const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
   if (ids.length < 2) return null;
-
-  const download = () => {
-    if (downloading) return;
-    setDownloading(true);
-    const qs = new URLSearchParams({ ids: ids.join(","), fmt: "csvzip" });
-    // 무한히 돌지 않게 시간 제한을 둔다. 수십만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
-    const ctrl = new AbortController();
-    const limit = setTimeout(() => ctrl.abort(), 180000);
-    fetch(`/api/results/excel?${qs.toString()}`, {
-      headers: { "X-Session-Token": token },
-      signal: ctrl.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body.detail || `다운로드 실패 (${res.status})`);
-        }
-        return res.blob();
-      })
-      .then((blob) => {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        const d = new Date();
-        const pad = (n) => String(n).padStart(2, "0");
-        link.href = url;
-        link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      })
-      .catch((e) => setAlertMsg(e?.name === "AbortError"
-        ? "3분 안에 파일을 만들지 못해 중단했습니다. 잠시 후 다시 시도해 주세요."
-        : (e.message || "다운로드에 실패했습니다.")))
-      .finally(() => { clearTimeout(limit); setDownloading(false); });
-  };
+  const elapsed = downloading ? Math.floor((Date.now() - entry.started) / 1000) : 0;
 
   return (
     <>
-      {alertMsg && <AlertModal message={alertMsg} onClose={() => setAlertMsg(null)} />}
+      {entry?.error && (
+        <AlertModal
+          message={entry.error}
+          onClose={() => { bulkDownloads.delete(key); notifyBulk(); }}
+        />
+      )}
       <button
         type="button"
         className="results-download-btn"
-        onClick={download}
+        onClick={() => startBulkDownload(key, ids, token)}
         disabled={downloading}
         title={`이 답변의 표 ${ids.length}개를 zip 하나로 받습니다(탭마다 CSV 파일, 맨 앞에 목록)`}
       >
