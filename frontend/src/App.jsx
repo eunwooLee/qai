@@ -2231,7 +2231,7 @@ function DocumentModal({ onClose }) {
           style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={dataHtml}
+          srcDoc={withSandboxShim(dataHtml)}
           title="사용 가이드"
         />
       </div>
@@ -2452,6 +2452,30 @@ return (
  */
 const MAIL_BODY_LIMIT = 1024 * 1024;
 
+/** iframe(sandbox="allow-scripts", allow-same-origin 없음) 안에서 문서 스크립트가 죽지
+ *  않게 하는 보정. srcDoc 맨 앞에 끼운다 — 화면에서만 쓰고, 실제 메일·첨부에는 안 들어간다.
+ *
+ *  왜 필요한가: 칸막이 안은 origin 이 불투명해서 localStorage·sessionStorage·document.cookie
+ *  를 **읽기만 해도** 예외가 나고, history.replaceState 도 예외가 난다. LLM 이 만드는 탭
+ *  코드는 "마지막에 본 탭 기억" 때문에 이걸 흔히 쓰는데, 설정 코드 중간에서 예외가 나면
+ *  그 뒤의 addEventListener 까지 같이 멈춰 **탭이 안 눌린다**(브라우저로 재현함 —
+ *  파일을 직접 열면 멀쩡해서 더 헷갈렸다). 여기서 그 넷을 메모리 대체물로 바꿔 둔다.
+ *  격리는 그대로다 — Q:AI 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다. */
+const SANDBOX_SHIM = "<script>(function(){function m(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}"
+  + "[\"localStorage\",\"sessionStorage\"].forEach(function(n){try{window[n].getItem(\"_\")}catch(e){try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}});"
+  + "try{document.cookie}catch(e){try{Object.defineProperty(document,\"cookie\",{get:function(){return\"\"},set:function(){},configurable:true})}catch(_){}}"
+  + "[\"pushState\",\"replaceState\"].forEach(function(n){var f=history[n];history[n]=function(){try{return f.apply(history,arguments)}catch(e){}}});})();<\/script>";
+
+/** 문서의 다른 스크립트보다 먼저 돌도록 <head> 바로 뒤(없으면 맨 앞)에 보정을 끼운다. */
+function withSandboxShim(html) {
+  const doc = String(html || "");
+  const head = doc.match(/<head[^>]*>/i);
+  if (head) return doc.slice(0, head.index + head[0].length) + SANDBOX_SHIM + doc.slice(head.index + head[0].length);
+  const root = doc.match(/<html[^>]*>/i);
+  if (root) return doc.slice(0, root.index + root[0].length) + SANDBOX_SHIM + doc.slice(root.index + root[0].length);
+  return SANDBOX_SHIM + doc;
+}
+
 /** 사람이 읽는 크기. 1MB 짜리를 "1,048,576바이트" 로 쓰면 눈에 안 들어온다. */
 function formatBytes(n) {
   if (n < 1024) return `${n}바이트`;
@@ -2485,10 +2509,10 @@ function HtmlPreviewModal({ doc, onClose }) {
         <header className="explorer-header">
           <div>
             <div className="explorer-eyebrow">
-              <span className="material-symbols-outlined">mail</span>
-              <span>메일 본문 미리보기</span>
+              <span className="material-symbols-outlined">article</span>
+              <span>보고서</span>
             </div>
-            <h1>{doc?.title || "메일 본문"}</h1>
+            <h1>{doc?.title || "보고서"}</h1>
           </div>
           <div className="explorer-actions">
             <span className={over ? "html-preview-size over" : "html-preview-size"}>
@@ -2505,8 +2529,8 @@ function HtmlPreviewModal({ doc, onClose }) {
           className="html-preview-frame is-full"
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={doc?.html || ""}
-          title={doc?.title || "메일 본문 미리보기"}
+          srcDoc={withSandboxShim(doc?.html)}
+          title={doc?.title || "보고서"}
         />
       </div>
     </div>
@@ -2525,8 +2549,8 @@ function HtmlPreviewCard({ docs }) {
       <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
         <div className="card-top-accent"></div>
         <div className="html-preview-head">
-          <span className="material-symbols-outlined">mail</span>
-          <span className="html-preview-title">{doc?.title || "메일 본문"}</span>
+          <span className="material-symbols-outlined">article</span>
+          <span className="html-preview-title">{doc?.title || "보고서"}</span>
           <span className={over ? "html-preview-size over" : "html-preview-size"}>
             {formatBytes(bytes)}
             {over ? " · 1MB 초과" : ""}
@@ -2543,8 +2567,8 @@ function HtmlPreviewCard({ docs }) {
           className="html-preview-frame"
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={doc?.html || ""}
-          title={doc?.title || "메일 본문 미리보기"}
+          srcDoc={withSandboxShim(doc?.html)}
+          title={doc?.title || "보고서"}
         />
         {openIndex === i ? (
           <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
@@ -2699,7 +2723,7 @@ function MailCard({ mail, token }) {
           className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={mail.body_html || ""}
+          srcDoc={withSandboxShim(mail.body_html)}
           title="메일 본문 미리보기"
         />
       </div>

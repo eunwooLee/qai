@@ -987,6 +987,8 @@ def test_frontend_renders_html_in_a_locked_iframe():
         assert 'sandbox="allow-scripts"' in attrs, f"sandbox 가 allow-scripts 만이 아니다: {attrs}"
         assert "allow-popups" not in attrs and "allow-forms" not in attrs \
             and "allow-top-navigation" not in attrs, f"스크립트 외의 권한까지 풀었다: {attrs}"
+        # 칸막이 안에서 localStorage 등을 읽으면 예외가 나 탭 코드가 멈춘다 — 보정을 끼운다.
+        assert "srcDoc={withSandboxShim(" in attrs, f"보정(withSandboxShim) 없이 띄운다: {attrs}"
         guide_frames += 1
     assert guide_frames == 4, f"iframe 수가 다르다(가이드·카드·전체화면·메일 = 4): {guide_frames}"
     assert "메일 프로그램이 막습니다" in body, "메일 본문에서는 스크립트가 안 돈다는 안내가 없다"
