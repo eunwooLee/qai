@@ -1634,8 +1634,8 @@ button {
   gap: 8px;
 }
 
-/* 답변 상태줄 오른쪽 — 답변 전체에 걸리는 동작(ResultsDownloadButton) */
-.assistant-status-actions {
+/* 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝 — 답변 전체에 걸리는 동작 */
+.feedback-bar-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
@@ -1647,9 +1647,9 @@ button {
   align-items: center;
   gap: 6px;
   height: 32px;
-  padding: 0 6px 0 12px;
+  padding: 0 6px 0 10px;
   border: 1px solid var(--outline);
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
   background: var(--surface);
   color: var(--text-soft);
   font-size: 12.5px;
@@ -1679,7 +1679,7 @@ button {
   padding: 0 6px;
   display: inline-grid;
   place-items: center;
-  border-radius: var(--radius-pill);
+  border-radius: 6px;
   background: var(--primary-soft);
   color: var(--primary);
   font-size: 11.5px;

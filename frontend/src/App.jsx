@@ -2836,7 +2836,7 @@ function InsightCard({ insights }) {
   );
 }
 
-function AssistantStatus({ status, action = null }) {
+function AssistantStatus({ status }) {
   if (!status) return null;
   return (
     <div className="assistant-status">
@@ -2855,14 +2855,11 @@ function AssistantStatus({ status, action = null }) {
           </span>
         </div>
       </div>
-      {/* 답변 전체에 걸리는 동작(표 전체 다운로드 등)은 상태줄 오른쪽에 둔다 —
-          카드 묶음 안에 끼우면 카드 사이 간격이 벌어져 묶음이 깨져 보인다. */}
-      {action ? <div className="assistant-status-actions">{action}</div> : null}
     </div>
   );
 }
 
-function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
+function FeedbackBar({ messageId, token, initialReaction, initialComment, action = null }) {
   const [reaction, setReaction] = useState(initialReaction ?? null);
   const [showComment, setShowComment] = useState(false);
   const [comment, setComment] = useState(initialComment ?? "");
@@ -2921,6 +2918,10 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
       >
         <span className="material-symbols-outlined">{hasComment ? "check" : "comment"}</span>
       </button>
+
+      {/* 답변 전체에 걸리는 동작(표 전체 다운로드 등)은 이 줄 오른쪽 끝에 둔다 —
+          카드 묶음 안에 끼우면 카드 사이 간격이 벌어져 묶음이 깨져 보인다. */}
+      {action ? <div className="feedback-bar-actions">{action}</div> : null}
 
       {showComment && (
         <div className="feedback-comment-box">
@@ -3076,7 +3077,7 @@ function ArtifactCards({ artifacts, token }) {
 /** 한 답변의 표를 **전부** 엑셀 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
  *  카드마다 시트로 들어가고 맨 앞에 "목록" 시트가 붙는다(qai_utils/excel.combine_result_tabs).
  *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다.
- *  자리는 답변 상태줄 오른쪽이다(AssistantStatus 의 action). */
+ *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action). */
 function ResultsDownloadButton({ artifacts, token }) {
   const [downloading, setDownloading] = useState(false);
   const [alertMsg, setAlertMsg] = useState(null);
@@ -3142,10 +3143,7 @@ function AssistantMessageImpl({ message, token }) {
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
   return (
     <article className="assistant-message">
-      <AssistantStatus
-        status={effectiveStatus}
-        action={<ResultsDownloadButton artifacts={artifacts} token={token} />}
-      />
+      <AssistantStatus status={effectiveStatus} />
       {hasAnswerGroup ? (
         <div className="answer-group">
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
@@ -3167,6 +3165,7 @@ function AssistantMessageImpl({ message, token }) {
         token={token}
         initialReaction={message.reaction ?? null}
         initialComment={message.comment ?? ""}
+        action={<ResultsDownloadButton artifacts={artifacts} token={token} />}
       />
     </article>
   );
