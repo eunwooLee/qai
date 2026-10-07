@@ -3074,8 +3074,10 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
-/** 한 답변의 표를 **전부** 엑셀 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
- *  카드마다 시트로 들어가고 맨 앞에 "목록" 시트가 붙는다(qai_utils/excel.combine_result_tabs).
+/** 한 답변의 표를 **전부** 파일 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
+ *  zip 하나에 탭마다 CSV 파일, 맨 앞에 00_목록.csv(qai_utils/excel.write_tabs_csv_zip).
+ *  엑셀이 아니라 CSV 인 이유: 수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만
+ *  행)도 넘는다. CSV 는 10배 넘게 빠르고 한도가 없다. 카드별 Excel 은 그대로 xlsx 다.
  *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다.
  *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action). */
 function ResultsDownloadButton({ artifacts, token }) {
@@ -3097,7 +3099,7 @@ function ResultsDownloadButton({ artifacts, token }) {
   const download = () => {
     if (downloading) return;
     setDownloading(true);
-    const qs = new URLSearchParams({ ids: ids.join(",") });
+    const qs = new URLSearchParams({ ids: ids.join(","), fmt: "csvzip" });
     // 무한히 돌지 않게 시간 제한을 둔다. 수십만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
     const ctrl = new AbortController();
     const limit = setTimeout(() => ctrl.abort(), 180000);
@@ -3118,14 +3120,14 @@ function ResultsDownloadButton({ artifacts, token }) {
         const d = new Date();
         const pad = (n) => String(n).padStart(2, "0");
         link.href = url;
-        link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+        link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
       .catch((e) => setAlertMsg(e?.name === "AbortError"
-        ? "3분 안에 엑셀을 만들지 못해 중단했습니다. 결과가 매우 크면 카드별 Excel 로 받아 주세요."
+        ? "3분 안에 파일을 만들지 못해 중단했습니다. 잠시 후 다시 시도해 주세요."
         : (e.message || "다운로드에 실패했습니다.")))
       .finally(() => { clearTimeout(limit); setDownloading(false); });
   };
@@ -3138,12 +3140,12 @@ function ResultsDownloadButton({ artifacts, token }) {
         className="results-download-btn"
         onClick={download}
         disabled={downloading}
-        title={`이 답변의 표 ${ids.length}개를 엑셀 한 파일로 받습니다(결과마다 시트, 맨 앞에 목록)`}
+        title={`이 답변의 표 ${ids.length}개를 zip 하나로 받습니다(탭마다 CSV 파일, 맨 앞에 목록)`}
       >
         {downloading
           ? <span className="results-download-spinner" aria-hidden="true" />
           : <span className="material-symbols-outlined">download</span>}
-        {downloading ? `엑셀 만드는 중 · ${elapsed}초` : "전체 엑셀"}
+        {downloading ? `만드는 중 · ${elapsed}초` : "전체 CSV"}
         {!downloading ? <span className="results-download-count">{ids.length}</span> : null}
       </button>
     </>

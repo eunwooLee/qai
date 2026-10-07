@@ -163,18 +163,78 @@ _xlsx_slots = _threading.BoundedSemaphore(XLSX_WORKERS)
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+# ── CSV 묶음(zip) ──────────────────────────────────────────────────────────
+#
+# 엑셀은 시트 하나에 1,048,576행까지이고, 쓰는 속도가 초당 약 17만 셀이라 수백만 행
+# 결과(원시 측정값 탭 등)는 수 분이 걸린다. CSV 는 같은 데이터를 10배 넘게 빨리 쓰고
+# 행 수 제한이 없다. 표가 여럿이라 CSV 하나에 못 담으므로 **탭마다 CSV 파일 하나**를
+# zip 으로 묶는다. 이름과 목록은 엑셀의 시트·"목록" 과 같은 규칙이다.
+#
+#   · 한글이 엑셀에서 안 깨지게 UTF-8 BOM(utf-8-sig) 으로 쓴다
+#   · 행 단위로 흘려 쓴다 — 메모리가 결과 크기에 비례해 늘지 않는다(읽은 원본만큼)
+#   · 압축은 가장 빠른 단계(1). 크기는 1/5 쯤으로 줄고 시간은 거의 안 든다
+
+_FILENAME_BAD = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def _csv_name(title: str, used: set[str]) -> str:
+    base = _FILENAME_BAD.sub("_", str(title or "").strip()).strip(" .") or "표"
+    name, n = f"{base}.csv", 2
+    while name.lower() in used:
+        name = f"{base}_{n}.csv"
+        n += 1
+    used.add(name.lower())
+    return name
+
+
+def _csv_cell(v: Any) -> Any:
+    if v is None:
+        return ""
+    if isinstance(v, (dict, list)):
+        return json.dumps(v, ensure_ascii=False, default=str)
+    return v
+
+
+def write_tabs_csv_zip(tabs: list[dict[str, Any]], out_path: Path) -> None:
+    """tabs → zip(탭마다 CSV). combine_result_tabs 결과의 "목록" 은 맨 앞 00_목록.csv."""
+    import csv
+    import zipfile
+
+    if not tabs:
+        raise ValueError("CSV 로 만들 표가 없습니다.")
+    used: set[str] = set()
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for i, tab in enumerate(tabs):
+            title = str(tab.get("title") or f"표{i + 1}")
+            name = _csv_name("00_" + title if (i == 0 and title == "목록") else title, used)
+            columns = tab.get("columns") or []
+            fields = [c["field"] for c in columns]
+            with z.open(name, "w", force_zip64=True) as raw:
+                text = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
+                w = csv.writer(text)
+                w.writerow([c.get("label", c["field"]) for c in columns])
+                for row in tab.get("rows") or []:
+                    w.writerow([_csv_cell(row.get(f)) for f in fields])
+                text.flush()
+                text.detach()
+
+
 class NoTablesError(ValueError):
     """받을 표가 하나도 없다(파일이 모두 지워졌거나 비었다)."""
 
 
-def build_xlsx_file(results: list[tuple[str, str | None]], out_path: Path) -> dict[str, Any]:
-    """[(result_id, 결과 json 경로 또는 None)] → out_path 에 xlsx. 별도 프로세스에서 만든다.
+def build_xlsx_file(results: list[tuple[str, str | None]], out_path: Path,
+                    fmt: str = "xlsx") -> dict[str, Any]:
+    """[(result_id, 결과 json 경로 또는 None)] → out_path 에 파일. 별도 프로세스에서 만든다.
 
-    결과가 하나면 그 결과의 시트 그대로, 여럿이면 목록 + 번호 붙은 시트.
+    fmt="xlsx"   결과가 하나면 그 결과의 시트 그대로, 여럿이면 목록 + 번호 붙은 시트.
+    fmt="csvzip" 같은 구성을 탭마다 CSV 파일로, zip 하나에(write_tabs_csv_zip).
     반환은 {"rows", "sheets", "read_s", "build_s", "bytes", "wait_s"}.
     표가 없으면 NoTablesError, 그 밖의 실패는 RuntimeError.
     """
-    req = json.dumps({"out": str(out_path),
+    if fmt not in ("xlsx", "csvzip"):
+        raise ValueError(f"지원하지 않는 형식: {fmt}")
+    req = json.dumps({"out": str(out_path), "fmt": fmt,
                       "results": [[rid, str(p) if p else None] for rid, p in results]})
     t0 = time.monotonic()
     with _xlsx_slots:

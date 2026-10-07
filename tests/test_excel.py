@@ -24,6 +24,7 @@ from __future__ import annotations
 import datetime
 import io
 import sys
+import time
 import tracemalloc
 from pathlib import Path
 
@@ -216,20 +217,21 @@ def test_combined_endpoint_returns_one_workbook():
     made = [save_result([_tab("result", 2)], node="test_xl"),
             save_result([_tab("result", 3), _tab("raw", 1)], node="test_xl")]
     try:
-        res = ns["download_excel_combined"](",".join(made + [made[0], "tool_gone_1"]), "tok")
+        res = ns["download_excel_combined"](",".join(made + [made[0], "tool_gone_1"]),
+                                            x_session_token="tok")
         wb = openpyxl.load_workbook(io.BytesIO(res.body), read_only=True)
         assert wb.sheetnames == ["목록", "1_result", "2_result", "2_raw"], wb.sheetnames
         assert 'filename="qai_results_' in res.headers["content-disposition"]
 
         for bad in ("", "../x", ",".join(f"r{i}" for i in range(31))):
             try:
-                ns["download_excel_combined"](bad, "tok")
+                ns["download_excel_combined"](bad, x_session_token="tok")
             except HTTPException as e:
                 assert e.status_code == 400, (bad, e.status_code)
             else:
                 raise AssertionError(f"막아야 할 입력을 받았다: {bad[:30]!r}")
         try:
-            ns["download_excel_combined"]("tool_gone_1,tool_gone_2", "tok")
+            ns["download_excel_combined"]("tool_gone_1,tool_gone_2", x_session_token="tok")
         except HTTPException as e:
             assert e.status_code == 404
         else:
@@ -348,6 +350,100 @@ def test_server_paths_use_the_worker():
         body = body[:body.index("\n@app.")] if "\n@app." in body else body
         assert "tabs_to_xlsx_bytes" not in body, f"{fn} 이 서버 안에서 엑셀을 만든다"
     assert "build_xlsx_file(" in src
+
+
+
+# ── 전체 다운로드: 탭마다 CSV, zip 하나 ──────────────────────────────────────
+
+def test_csv_zip_has_one_csv_per_tab_and_an_index():
+    import csv
+    import tempfile
+    import zipfile
+    from qai_utils.excel import combine_result_tabs, write_tabs_csv_zip
+
+    combined = combine_result_tabs([
+        ("r1", [_tab("result", 2), {"title": "raw:data", "columns": [{"field": "v", "label": "값"}],
+                                    "rows": [{"v": 1.5}, {"v": None}, {"v": {"a": 1}}]}]),
+        ("r2", None),
+        ("r3", [_tab("result", 3)]),
+    ])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "o.zip"
+        write_tabs_csv_zip(combined, out)
+        with zipfile.ZipFile(out) as z:
+            names = z.namelist()
+            assert names == ["00_목록.csv", "1_result.csv", "1_raw_data.csv", "3_result.csv"], names
+            raw = z.read("1_raw_data.csv")
+            assert raw.startswith(b"\xef\xbb\xbf"), "BOM 이 없으면 엑셀에서 한글이 깨진다"
+            rows = list(csv.reader(raw.decode("utf-8-sig").splitlines()))
+            assert rows == [["값"], ["1.5"], [""], ['{"a": 1}']], rows
+            index = list(csv.reader(z.read("00_목록.csv").decode("utf-8-sig").splitlines()))
+            assert index[0] == ["카드", "시트", "표 제목", "행 수", "result_id", "비고"]
+            assert any("파일 없음" in r[-1] for r in index[1:]), "지워진 결과를 목록에 안 알렸다"
+            res = list(csv.reader(z.read("3_result.csv").decode("utf-8-sig").splitlines()))
+            assert res[0] == ["LOT"] and len(res) == 4
+
+
+def test_csv_zip_is_much_faster_than_xlsx_for_big_tables():
+    import tempfile
+    from qai_utils.excel import write_tabs_csv_zip
+    tabs = [{"title": "big", "columns": [{"field": f"c{i}", "label": f"c{i}"} for i in range(8)],
+             "rows": [{f"c{i}": f"v{r}_{i}" for i in range(8)} for r in range(60_000)]}]
+    with tempfile.TemporaryDirectory() as tmp:
+        t = time.perf_counter()
+        write_tabs_csv_zip(tabs, Path(tmp) / "o.zip")
+        t_zip = time.perf_counter() - t
+    t = time.perf_counter()
+    tabs_to_xlsx_bytes(tabs)
+    t_xlsx = time.perf_counter() - t
+    assert t_zip * 3 < t_xlsx, f"CSV zip {t_zip:.2f}s 가 엑셀 {t_xlsx:.2f}s 보다 충분히 빠르지 않다"
+
+
+def test_combined_endpoint_serves_csv_zip_through_the_worker():
+    import ast
+    import re as _re
+    import zipfile
+    from typing import Optional
+    try:
+        from fastapi import Header, HTTPException
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    from qai_utils.common import RESULT_DIR
+
+    app = REPO_ROOT / "app_server.py"
+    tree = ast.parse(app.read_text(encoding="utf-8"))
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+           and n.name in ("download_excel_combined", "_xlsx_response")]
+    for fn in fns:
+        fn.decorator_list = []
+    ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
+          "current_user": lambda t: {"id": "u"}, "RESULT_DIR": RESULT_DIR,
+          "_RESULT_ID_RE": _re.compile(r"^[a-zA-Z0-9_-]+$"), "print": lambda *a, **k: None}
+    exec(compile(ast.Module(body=fns, type_ignores=[]), str(app), "exec"), ns)
+
+    rids = [_save_tmp([_tab("result", 2)]), _save_tmp([_tab("result", 3), _tab("raw", 1)])]
+    try:
+        res = ns["download_excel_combined"](",".join(rids), "csvzip", "tok")
+        assert res.media_type == "application/zip"
+        assert 'filename="qai_results_' in res.headers["content-disposition"]
+        assert res.headers["content-disposition"].rstrip('"').endswith(".zip")
+        with zipfile.ZipFile(io.BytesIO(res.body)) as z:
+            assert z.namelist() == ["00_목록.csv", "1_result.csv", "2_result.csv", "2_raw.csv"]
+        try:
+            ns["download_excel_combined"](",".join(rids), "pdf", "tok")
+        except HTTPException as e:
+            assert e.status_code == 400
+        else:
+            raise AssertionError("모르는 형식을 받았다")
+    finally:
+        _drop(rids)
+
+
+def test_frontend_combined_button_asks_for_csv_zip():
+    src = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    assert 'fmt: "csvzip"' in src, "전체 다운로드가 CSV zip 을 요청하지 않는다"
+    assert '"전체 CSV"' in src
 
 
 def main() -> int:

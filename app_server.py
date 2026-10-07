@@ -1702,7 +1702,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     })
 
 
-def _xlsx_response(results: list, filename: str, label: str):
+def _xlsx_response(results: list, filename: str, label: str, fmt: str = "xlsx"):
     """[(result_id, 경로 또는 None)] → xlsx 응답. **엑셀은 별도 프로세스에서 만든다.**
 
     서버 안에서 만들면 그동안 화면 전체가 버벅였다(qai_utils/excel_worker.py 머리말).
@@ -1717,9 +1717,9 @@ def _xlsx_response(results: list, filename: str, label: str):
     src_mb = sum(p.stat().st_size for _, p in results if p and p.exists()) / 1048576
     print(f"[excel] {label} 시작 결과 {len(results)}개 · 원본 {src_mb:.1f}MB", flush=True)
     with tempfile.TemporaryDirectory(prefix="qai_xlsx_") as tmp:
-        out = Path(tmp) / "out.xlsx"
+        out = Path(tmp) / ("out.zip" if fmt == "csvzip" else "out.xlsx")
         try:
-            info = build_xlsx_file(results, out)
+            info = build_xlsx_file(results, out, fmt=fmt)
         except NoTablesError:
             print(f"[excel] {label} — 받을 표 없음 {[r for r, _ in results]}", flush=True)
             raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 지워졌거나 비었습니다).")
@@ -1730,9 +1730,11 @@ def _xlsx_response(results: list, filename: str, label: str):
     print(f"[excel] {label} 완료 · {info.get('rows', 0):,}행 · 대기 {info.get('wait_s', 0)}s · "
           f"읽기 {info.get('read_s', 0)}s · 엑셀 {info.get('build_s', 0)}s · "
           f"합계 {_t.monotonic() - t0:.1f}s · 파일 {len(data) / 1048576:.1f}MB", flush=True)
+    media = ("application/zip" if fmt == "csvzip"
+             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return Response(
         content=data,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
@@ -1747,14 +1749,20 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
 
 
 @app.get("/api/results/excel")
-def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Header(default=None)):
-    """답변 하나의 표 전부를 엑셀 하나로(카드마다 시트, 맨 앞에 목록). ids=쉼표로 구분.
+def download_excel_combined(ids: str = "", fmt: str = "xlsx",
+                            x_session_token: Optional[str] = Header(default=None)):
+    """답변 하나의 표 전부를 파일 하나로. ids=쉼표로 구분.
 
+    fmt=xlsx    엑셀 하나(카드마다 시트, 맨 앞에 목록)
+    fmt=csvzip  zip 하나(탭마다 CSV, 맨 앞에 00_목록.csv) — 화면의 "전체 CSV" 버튼.
+                수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만 행)도 넘는다.
     qai_utils.excel.combine_result_tabs 참고. 개별 다운로드와 같은 경로로 만든다.
     """
     current_user(x_session_token)
     from qai_utils.excel import MAX_COMBINED_RESULTS
 
+    if fmt not in ("xlsx", "csvzip"):
+        raise HTTPException(status_code=400, detail="형식은 xlsx 또는 csvzip 입니다.")
     wanted: list[str] = []
     for rid in (ids or "").split(","):
         rid = rid.strip()
@@ -1774,6 +1782,8 @@ def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Head
 
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
+    if fmt == "csvzip":
+        return _xlsx_response(results, f"qai_results_{stamp}.zip", "전체 CSV", fmt="csvzip")
     return _xlsx_response(results, f"qai_results_{stamp}.xlsx", "전체 엑셀")
 
 
