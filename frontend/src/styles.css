@@ -1634,6 +1634,11 @@ button {
   gap: 8px;
 }
 
+/* 답변 하나의 표 전체 다운로드(ResultsDownloadBar) — 카드 묶음 위 오른쪽 */
+.results-download {
+  justify-content: flex-end;
+}
+
 .secondary-button,
 .ghost-action {
   padding: 10px 14px;

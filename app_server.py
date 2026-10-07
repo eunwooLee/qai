@@ -1722,6 +1722,49 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
         raise HTTPException(status_code=501, detail="openpyxl not installed")
 
 
+@app.get("/api/results/excel")
+def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Header(default=None)):
+    """답변 하나의 표 전부를 엑셀 하나로(카드마다 시트, 맨 앞에 목록). ids=쉼표로 구분.
+
+    qai_utils.excel.combine_result_tabs 참고. 개별 다운로드와 같은 변환 함수를 쓴다.
+    """
+    current_user(x_session_token)
+    from qai_utils.excel import MAX_COMBINED_RESULTS, combine_result_tabs, tabs_to_xlsx_bytes
+
+    wanted: list[str] = []
+    for rid in (ids or "").split(","):
+        rid = rid.strip()
+        if rid and rid not in wanted:
+            wanted.append(rid)
+    if not wanted:
+        raise HTTPException(status_code=400, detail="받을 결과가 없습니다.")
+    if len(wanted) > MAX_COMBINED_RESULTS:
+        raise HTTPException(status_code=400,
+                            detail=f"한 번에 {MAX_COMBINED_RESULTS}개 결과까지 받을 수 있습니다.")
+
+    results: list[tuple[str, Optional[list]]] = []
+    for rid in wanted:
+        if not _RESULT_ID_RE.fullmatch(rid) or ".." in rid:
+            raise HTTPException(status_code=400, detail="Invalid result_id")
+        path = RESULT_DIR / f"{rid}.json"
+        results.append((rid, _read_tabs(path) if path.exists() else None))
+
+    tabs = combine_result_tabs(results)
+    if not tabs:
+        raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 모두 지워졌습니다).")
+    try:
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        from fastapi.responses import Response
+        stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
+        return Response(
+            content=tabs_to_xlsx_bytes(tabs),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="qai_results_{stamp}.xlsx"'},
+        )
+    except ImportError:
+        raise HTTPException(status_code=501, detail="openpyxl not installed")
+
+
 @app.get("/api/download")
 def download_by_token(request: Request, t: str = "", fmt: str = ""):
     """토큰으로 결과를 받는다 — 로그인 없이. 밖으로 나가는 유일한 다운로드 경로다.

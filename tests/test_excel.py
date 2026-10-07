@@ -145,6 +145,107 @@ def test_same_errors_as_before_on_bad_input():
         raise AssertionError(f"{err.__name__} 가 안 났다: {tabs!r:.60}")
 
 
+
+# ── 답변 하나의 표 전체 다운로드 ─────────────────────────────────────────────
+
+def _tab(title, n):
+    return {"title": title, "columns": [{"field": "lot", "label": "LOT"}],
+            "rows": [{"lot": f"L{i}"} for i in range(n)]}
+
+
+def test_combine_single_result_is_unchanged():
+    from qai_utils.excel import combine_result_tabs
+    tabs = [_tab("result", 2), _tab("rawdata", 3)]
+    assert combine_result_tabs([("r1", tabs)]) == tabs, "결과가 하나면 개별 다운로드와 같아야 한다"
+
+
+def test_combine_numbers_sheets_and_adds_index():
+    import openpyxl
+    from qai_utils.excel import combine_result_tabs
+    combined = combine_result_tabs([
+        ("r1", [_tab("result", 2), _tab("rawdata", 3)]),
+        ("r2", None),                                   # 보관기간이 지나 지워진 결과
+        ("r3", [_tab("result", 4)]),
+    ])
+    titles = [t["title"] for t in combined]
+    assert titles == ["목록", "1_result", "1_rawdata", "3_result"], titles
+
+    index = combined[0]["rows"]
+    assert [(r["카드"], r["시트"], r["행 수"]) for r in index] == [
+        (1, "1_result", 2), (1, "1_rawdata", 3), (2, "", None), (3, "3_result", 4)]
+    assert "파일 없음" in index[2]["비고"], "지워진 결과를 목록에 안 알렸다"
+
+    wb = openpyxl.load_workbook(io.BytesIO(tabs_to_xlsx_bytes(combined)), read_only=True)
+    assert wb.sheetnames == titles
+    rows = list(wb["3_result"].iter_rows(values_only=True))
+    assert rows[0] == ("LOT",) and len(rows) == 5
+
+
+def test_combine_all_missing_is_empty():
+    from qai_utils.excel import combine_result_tabs
+    assert combine_result_tabs([("r1", None), ("r2", [])]) == []
+
+
+def test_combined_endpoint_returns_one_workbook():
+    """app_server 의 엔드포인트를 소스 그대로 떼어 실제 결과 파일로 돌린다."""
+    import ast
+    import json as _json
+    import re as _re
+    from typing import Optional
+
+    import openpyxl
+    try:
+        from fastapi import Header, HTTPException
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    from qai_utils.common import RESULT_DIR, RESULT_HEAD_DIR, save_result
+
+    app = REPO_ROOT / "app_server.py"
+    tree = ast.parse(app.read_text(encoding="utf-8"))
+    fn = next(n for n in tree.body
+              if isinstance(n, ast.FunctionDef) and n.name == "download_excel_combined")
+    fn.decorator_list = []
+    ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException,
+          "current_user": lambda t: {"id": "u"}, "RESULT_DIR": RESULT_DIR,
+          "_RESULT_ID_RE": _re.compile(r"^[a-zA-Z0-9_-]+$"),
+          "_read_tabs": lambda path: _json.loads(path.read_text(encoding="utf-8"))["tabs"]}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(app), "exec"), ns)
+
+    made = [save_result([_tab("result", 2)], node="test_xl"),
+            save_result([_tab("result", 3), _tab("raw", 1)], node="test_xl")]
+    try:
+        res = ns["download_excel_combined"](",".join(made + [made[0], "tool_gone_1"]), "tok")
+        wb = openpyxl.load_workbook(io.BytesIO(res.body), read_only=True)
+        assert wb.sheetnames == ["목록", "1_result", "2_result", "2_raw"], wb.sheetnames
+        assert 'filename="qai_results_' in res.headers["content-disposition"]
+
+        for bad in ("", "../x", ",".join(f"r{i}" for i in range(31))):
+            try:
+                ns["download_excel_combined"](bad, "tok")
+            except HTTPException as e:
+                assert e.status_code == 400, (bad, e.status_code)
+            else:
+                raise AssertionError(f"막아야 할 입력을 받았다: {bad[:30]!r}")
+        try:
+            ns["download_excel_combined"]("tool_gone_1,tool_gone_2", "tok")
+        except HTTPException as e:
+            assert e.status_code == 404
+        else:
+            raise AssertionError("받을 표가 없는데 빈 엑셀을 줬다")
+    finally:
+        for rid in made:
+            for d in (RESULT_DIR, RESULT_HEAD_DIR):
+                (d / f"{rid}.json").unlink(missing_ok=True)
+
+
+def test_frontend_shows_combined_button_only_for_two_or_more_results():
+    src = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    assert "<ResultsDownloadBar artifacts={artifacts} token={token} />" in src, "버튼이 답변에 배선되지 않았다"
+    assert "if (ids.length < 2) return null;" in src, "카드 한 장일 때도 버튼이 뜬다"
+    assert "/api/results/excel?" in src
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

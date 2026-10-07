@@ -3070,6 +3070,55 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
+/** 한 답변의 표를 **전부** 엑셀 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
+ *  카드마다 시트로 들어가고 맨 앞에 "목록" 시트가 붙는다(qai_utils/excel.combine_result_tabs).
+ *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다. */
+function ResultsDownloadBar({ artifacts, token }) {
+  const [downloading, setDownloading] = useState(false);
+  const [alertMsg, setAlertMsg] = useState(null);
+  const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
+  if (ids.length < 2) return null;
+
+  const download = () => {
+    if (downloading) return;
+    setDownloading(true);
+    const qs = new URLSearchParams({ ids: ids.join(",") });
+    fetch(`/api/results/excel?${qs.toString()}`, { headers: { "X-Session-Token": token } })
+      .then(async (res) => {
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body.detail || `다운로드 실패 (${res.status})`);
+        }
+        return res.blob();
+      })
+      .then((blob) => {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        const d = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        link.href = url;
+        link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.xlsx`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      })
+      .catch((e) => setAlertMsg(e.message || "다운로드에 실패했습니다."))
+      .finally(() => setDownloading(false));
+  };
+
+  return (
+    <>
+      {alertMsg && <AlertModal message={alertMsg} onClose={() => setAlertMsg(null)} />}
+      <div className="table-actions results-download">
+        <button type="button" className="secondary-button" onClick={download} disabled={downloading}>
+          {downloading ? "만드는 중..." : `표 전체 다운로드 (${ids.length}개 결과)`}
+        </button>
+      </div>
+    </>
+  );
+}
+
 function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
@@ -3092,6 +3141,7 @@ function AssistantMessageImpl({ message, token }) {
           ) : null}
           {hasGroupContent ? (
             <>
+              <ResultsDownloadBar artifacts={artifacts} token={token} />
               <ArtifactCards artifacts={artifacts} token={token} />
               <InsightCard insights={payload.insights} />
             </>

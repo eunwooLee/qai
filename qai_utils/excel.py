@@ -96,3 +96,49 @@ def tabs_to_xlsx_bytes(tabs: list[dict[str, Any]]) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+# ── 답변 하나의 표 전부를 엑셀 하나로 ─────────────────────────────────────────
+#
+# 연계 질문을 하면 한 답변에 카드(결과)가 여러 장 뜨고, 카드마다 탭이 여럿일 수도
+# 있다. 카드마다 따로 받으면 파일이 여러 개라, 한 파일에 시트로 모은다.
+#
+#   · 시트 이름 앞에 카드 순서를 붙인다("1_결과", "2_rawdata"). 툴마다 탭 제목이
+#     "result"·"rawdata" 처럼 겹치는 일이 흔해서, 붙이지 않으면 "_2" 가 붙어 어느
+#     카드의 것인지 알 수 없다.
+#   · 맨 앞에 "목록" 시트를 둔다 — 시트마다 어느 카드의 어떤 표인지, 몇 행인지.
+#   · 보관기간이 지나 지워진 결과는 목록에 "파일 없음" 으로 남기고 건너뛴다.
+#     하나가 없다고 전체 다운로드를 실패시키지 않는다.
+
+MAX_COMBINED_RESULTS = 30
+
+
+def combine_result_tabs(results: list[tuple[str, list[dict[str, Any]] | None]]) -> list[dict[str, Any]]:
+    """[(result_id, tabs 또는 None=파일 없음), ...] → 목록 시트 + 번호 붙은 시트들.
+
+    결과가 하나뿐이면 목록 없이 그 결과의 tabs 를 그대로 돌려준다(개별 다운로드와 같다).
+    """
+    found = [(rid, tabs) for rid, tabs in results if tabs]
+    if len(results) == 1 and found:
+        return list(found[0][1])
+
+    index_rows: list[dict[str, Any]] = []
+    sheets: list[dict[str, Any]] = []
+    for n, (rid, tabs) in enumerate(results, start=1):
+        if not tabs:
+            index_rows.append({"카드": n, "시트": "", "표 제목": "",
+                               "행 수": None, "result_id": rid,
+                               "비고": "파일 없음(보관기간이 지났거나 삭제됨)"})
+            continue
+        for i, tab in enumerate(tabs):
+            title = str(tab.get("title") or f"표{i + 1}")
+            sheet = _sheet_title(f"{n}_{title}", f"{n}_표{i + 1}")
+            sheets.append({**tab, "title": sheet})
+            index_rows.append({"카드": n, "시트": sheet, "표 제목": title,
+                               "행 수": len(tab.get("rows") or []), "result_id": rid,
+                               "비고": ""})
+    if not sheets:
+        return []
+    columns = [{"field": f, "label": f} for f in ("카드", "시트", "표 제목", "행 수", "result_id", "비고")]
+    return [{"title": "목록", "columns": columns, "rows": index_rows}, *sheets]
+
