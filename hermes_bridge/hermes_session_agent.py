@@ -113,6 +113,12 @@ _TOOL_STAGE = {
     # ── 변경점/검증 ───────────────────────────────────────────────────────
     "quality_change_racb_info":             ("manage_history", "RACB 변경점 조회 중"),
     "quality_validation_column_check":      ("fact_check",   "컬럼값 검증 중"),
+    # TTTM(Tool-To-Tool Matching) 검증 — 데이터 종류마다 아이콘을 달리 둔다.
+    "quality_validation_apc_tttm":          ("settings_suggest",       "APC TTTM 검증 데이터 조회 중"),
+    "quality_validation_alarm_tttm":        ("notification_important", "ALARM TTTM 검증 데이터 조회 중"),
+    "quality_validation_ec_tttm":           ("settings_applications",  "EC TTTM 검증 데이터 조회 중"),
+    "quality_validation_fdc_tttm":          ("monitor_heart",          "FDC TTTM 검증 데이터 조회 중"),
+    "quality_validation_mcc_tttm":          ("developer_board",        "MCC TTTM 검증 데이터 조회 중"),
     # 라벨이 "발송 중" 이면 안 된다 — 이 툴은 보내지 않는다. 확인 카드를 띄울 뿐이고
     # 실제 발송은 사용자가 [보내기] 를 누른 뒤 app_server 가 한다.
     "qai_prepare_mail":             ("outgoing_mail",        "메일 준비 중"),
