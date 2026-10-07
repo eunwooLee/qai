@@ -2188,9 +2188,8 @@ function AlertModal({ message, onClose }) {
  *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
  *
  *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트가 돈다.
- *     HTML 카드(HtmlPreviewCard·HtmlPreviewModal)도 같은 allow-scripts 다.
- *     메일 카드(MailCard)의 본문 미리보기만 sandbox="" — 메일 프로그램이 스크립트를
- *     실행하지 않으므로 받는 사람이 보는 그대로 보여 준다.
+ *     HTML 카드(HtmlPreviewCard·HtmlPreviewModal)·메일 카드(MailCard)도 같은
+ *     allow-scripts 다(우리 HTML 은 .html 첨부로 나가 브라우저에서 스크립트가 돈다).
  *     allow-same-origin 은 **절대 함께 주지 않는다** — 둘이 같이 있으면 프레임이
  *     자기 sandbox 를 지울 수 있어 격리가 무너진다. allow-same-origin 이 없으므로
  *     문서 스크립트는 Q:AI 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
@@ -2442,8 +2441,9 @@ return (
  *     스크립트가 Q:AI 의 쿠키·localStorage(로그인 토큰)·화면에 닿지 못한다.
  *     allow-same-origin 은 **절대** 함께 주지 않는다(프레임이 자기 sandbox 를 지울 수
  *     있어 격리가 통째로 무너진다).
- *  ⚠️ 메일 카드(MailCard)의 본문 미리보기는 sandbox="" 그대로다 — 메일 프로그램은 본문의
- *     스크립트를 실행하지 않으므로, 거기서 탭이 돌면 받는 사람 화면과 달라진다.
+ *  ⚠️ 메일 카드(MailCard)의 본문 미리보기도 같은 allow-scripts 다. 메일 프로그램은 본문의
+ *     스크립트를 실행하지 않지만, 같은 HTML 이 .html 첨부로 나가므로 그 모습을 보여 주고
+ *     본문에 <script> 가 있으면 카드에 "메일 본문에서는 안 된다" 고 안내한다.
  *
  *  사내 메일 API 의 본문 제한(1MB)을 넘었는지 눈에 띄게 보여준다 — 넘으면 메일이
  *  거절당하므로, 보내기 전에 알아야 하는 값이다.
@@ -2686,8 +2686,8 @@ function MailCard({ mail, token }) {
 
       <div className="mail-preview-wrap">
         <div className="mail-preview-label">본문 미리보기</div>
-        {/* 메일 프로그램은 본문의 스크립트를 실행하지 않는다 — 그래서 이 미리보기도 막아
-            둔다(받는 사람이 보는 그대로). 대신 같은 HTML 이 .html 첨부로 붙으니 거기서는 돈다. */}
+        {/* 미리보기에서는 스크립트가 돌지만(같은 HTML 이 .html 첨부로 나가 거기서 돈다),
+            메일 프로그램은 **본문**의 스크립트를 실행하지 않는다 — 그 차이를 알린다. */}
         {/<script[\s>]/i.test(mail.body_html || "") ? (
           <p className="mail-script-note">
             <span className="material-symbols-outlined">info</span>
@@ -2697,7 +2697,7 @@ function MailCard({ mail, token }) {
         ) : null}
         <iframe
           className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={mail.body_html || ""}
           title="메일 본문 미리보기"
