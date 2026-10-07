@@ -2281,15 +2281,16 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
     if (!resultId || !token || downloading) return;
     setDownloading(true);
     fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } })
-      .then((res) => {
+      .then(async (res) => {
         if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
-        return res.blob();
+        // 5만 행이 넘는 탭이 있으면 서버가 xlsx+CSV zip 으로 준다 — 형식을 응답에서 읽는다.
+        return { blob: await res.blob(), ext: downloadExt(res) };
       })
-      .then((blob) => {
+      .then(({ blob, ext }) => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `${resultId}.xlsx`;
+        link.download = `${resultId}.${ext}`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -3118,6 +3119,12 @@ function ArtifactCards({ artifacts, token }) {
   ));
 }
 
+/** 다운로드 응답이 xlsx 인지 zip 인지. 서버는 5만 행(QAI_XLSX_MAX_ROWS) 넘는 탭이 있으면
+ *  작은 탭은 xlsx, 큰 탭은 CSV 로 나눠 zip 으로 준다(qai_utils/excel.write_download). */
+function downloadExt(res) {
+  return /zip/i.test(res.headers.get("Content-Type") || "") ? "zip" : "xlsx";
+}
+
 // 진행 중인 전체 다운로드 — **버튼이 아니라 여기**에 둔다. key = 결과 id 묶음.
 //
 // 버튼(컴포넌트) 안에 두면, 다른 대화창에 다녀오는 순간 그 답변 화면이 내려가며
@@ -3135,7 +3142,7 @@ function startBulkDownload(key, ids, token) {
   if (bulkDownloads.get(key)?.started) return;          // 이미 진행 중 — 중복 금지
   bulkDownloads.set(key, { started: Date.now(), error: null });
   notifyBulk();
-  const qs = new URLSearchParams({ ids: ids.join(","), fmt: "csvzip" });
+  const qs = new URLSearchParams({ ids: ids.join(","), fmt: "auto" });
   // 무한히 돌지 않게 시간 제한을 둔다. 수백만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
   const ctrl = new AbortController();
   const limit = setTimeout(() => ctrl.abort(), 180000);
@@ -3149,16 +3156,16 @@ function startBulkDownload(key, ids, token) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.detail || `다운로드 실패 (${res.status})`);
       }
-      return res.blob();
+      return { blob: await res.blob(), ext: downloadExt(res) };
     })
-    .then((blob) => {
+    .then(({ blob, ext }) => {
       // 버튼이 화면에 없어도(다른 대화창) 받는다 — 문서에 직접 링크를 꽂는다.
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       const d = new Date();
       const pad = (n) => String(n).padStart(2, "0");
       link.href = url;
-      link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`;
+      link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -3179,9 +3186,9 @@ function startBulkDownload(key, ids, token) {
 }
 
 /** 한 답변의 표를 **전부** 파일 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
- *  zip 하나에 탭마다 CSV 파일, 맨 앞에 00_목록.csv(qai_utils/excel.write_tabs_csv_zip).
- *  엑셀이 아니라 CSV 인 이유: 수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만
- *  행)도 넘는다. CSV 는 10배 넘게 빠르고 한도가 없다. 카드별 Excel 은 그대로 xlsx 다.
+ *  모든 탭이 5만 행 이하면 xlsx 하나(카드마다 시트, 맨 앞에 목록), 넘는 탭이 있으면
+ *  그 탭만 CSV 로 빼서 xlsx+CSV 를 zip 하나로(qai_utils/excel.write_download) — 엑셀은
+ *  큰 탭에서 수 분이 걸리고 시트 한도(104만 행)도 있다. 카드별 Excel 도 같은 규칙이다.
  *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action).
  *  진행 상태는 bulkDownloads 에 있다 — 위 주석 참고. */
 function ResultsDownloadButton({ artifacts, token }) {
@@ -3217,12 +3224,12 @@ function ResultsDownloadButton({ artifacts, token }) {
         className="results-download-btn"
         onClick={() => startBulkDownload(key, ids, token)}
         disabled={downloading}
-        title={`이 답변의 표 ${ids.length}개를 zip 하나로 받습니다(탭마다 CSV 파일, 맨 앞에 목록)`}
+        title={`이 답변의 표 ${ids.length}개를 한 번에 받습니다 — 엑셀 하나(5만 행 넘는 표가 있으면 그 표만 CSV 로 나눠 zip)`}
       >
         {downloading
           ? <span className="results-download-spinner" aria-hidden="true" />
           : <span className="material-symbols-outlined">download</span>}
-        {downloading ? `만드는 중 · ${elapsed}초` : "전체 CSV"}
+        {downloading ? `만드는 중 · ${elapsed}초` : "전체 다운로드"}
         {!downloading ? <span className="results-download-count">{ids.length}</span> : null}
       </button>
     </>

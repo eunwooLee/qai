@@ -1702,8 +1702,12 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     })
 
 
-def _xlsx_response(results: list, filename: str, label: str, fmt: str = "xlsx"):
-    """[(result_id, 경로 또는 None)] → xlsx 응답. **엑셀은 별도 프로세스에서 만든다.**
+def _xlsx_response(results: list, basename: str, label: str, fmt: str = "auto"):
+    """[(result_id, 경로 또는 None)] → 다운로드 응답. **별도 프로세스에서 만든다.**
+
+    fmt="auto"(기본) — 큰 탭(QAI_XLSX_MAX_ROWS, 기본 5만 행 초과)이 없으면 xlsx 하나,
+    있으면 xlsx(작은 탭)+CSV(큰 탭) zip. 무엇을 만들었는지에 따라 확장자·형식이 정해진다
+    (qai_utils.excel.write_download). basename 은 확장자 없는 파일 이름.
 
     서버 안에서 만들면 그동안 화면 전체가 버벅였다(qai_utils/excel_worker.py 머리말).
     단계별 시간을 로그로 남긴다 — 줄 서서 기다린 시간(wait)·읽기·엑셀 쓰기.
@@ -1717,7 +1721,7 @@ def _xlsx_response(results: list, filename: str, label: str, fmt: str = "xlsx"):
     src_mb = sum(p.stat().st_size for _, p in results if p and p.exists()) / 1048576
     print(f"[excel] {label} 시작 결과 {len(results)}개 · 원본 {src_mb:.1f}MB", flush=True)
     with tempfile.TemporaryDirectory(prefix="qai_xlsx_") as tmp:
-        out = Path(tmp) / ("out.zip" if fmt == "csvzip" else "out.xlsx")
+        out = Path(tmp) / "out.bin"
         try:
             info = build_xlsx_file(results, out, fmt=fmt)
         except NoTablesError:
@@ -1730,12 +1734,13 @@ def _xlsx_response(results: list, filename: str, label: str, fmt: str = "xlsx"):
     print(f"[excel] {label} 완료 · {info.get('rows', 0):,}행 · 대기 {info.get('wait_s', 0)}s · "
           f"읽기 {info.get('read_s', 0)}s · 엑셀 {info.get('build_s', 0)}s · "
           f"합계 {_t.monotonic() - t0:.1f}s · 파일 {len(data) / 1048576:.1f}MB", flush=True)
-    media = ("application/zip" if fmt == "csvzip"
+    kind = info.get("kind") or ("zip" if fmt == "csvzip" else "xlsx")
+    media = ("application/zip" if kind == "zip"
              else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     return Response(
         content=data,
         media_type=media,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": f'attachment; filename="{basename}.{kind}"'},
     )
 
 
@@ -1745,14 +1750,15 @@ def download_excel(result_id: str, x_session_token: Optional[str] = Header(defau
     #    여러 곳에 같은 변환을 적어 두면 한쪽만 고쳐져 서로 다른 엑셀이 나간다.
     current_user(x_session_token)
     path = _result_path(result_id)
-    return _xlsx_response([(result_id, path)], f"{result_id}.xlsx", "카드 엑셀")
+    return _xlsx_response([(result_id, path)], result_id, "카드 엑셀")
 
 
 @app.get("/api/results/excel")
-def download_excel_combined(ids: str = "", fmt: str = "xlsx",
+def download_excel_combined(ids: str = "", fmt: str = "auto",
                             x_session_token: Optional[str] = Header(default=None)):
     """답변 하나의 표 전부를 파일 하나로. ids=쉼표로 구분.
 
+    fmt=auto    (기본) 큰 탭이 없으면 엑셀 하나, 있으면 엑셀+CSV zip — _xlsx_response 참고
     fmt=xlsx    엑셀 하나(카드마다 시트, 맨 앞에 목록)
     fmt=csvzip  zip 하나(탭마다 CSV, 맨 앞에 00_목록.csv) — 화면의 "전체 CSV" 버튼.
                 수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만 행)도 넘는다.
@@ -1761,8 +1767,8 @@ def download_excel_combined(ids: str = "", fmt: str = "xlsx",
     current_user(x_session_token)
     from qai_utils.excel import MAX_COMBINED_RESULTS
 
-    if fmt not in ("xlsx", "csvzip"):
-        raise HTTPException(status_code=400, detail="형식은 xlsx 또는 csvzip 입니다.")
+    if fmt not in ("auto", "xlsx", "csvzip"):
+        raise HTTPException(status_code=400, detail="형식은 auto, xlsx, csvzip 중 하나입니다.")
     wanted: list[str] = []
     for rid in (ids or "").split(","):
         rid = rid.strip()
@@ -1782,9 +1788,7 @@ def download_excel_combined(ids: str = "", fmt: str = "xlsx",
 
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
-    if fmt == "csvzip":
-        return _xlsx_response(results, f"qai_results_{stamp}.zip", "전체 CSV", fmt="csvzip")
-    return _xlsx_response(results, f"qai_results_{stamp}.xlsx", "전체 엑셀")
+    return _xlsx_response(results, f"qai_results_{stamp}", "전체 다운로드", fmt=fmt)
 
 
 @app.get("/api/download")

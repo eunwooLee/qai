@@ -440,10 +440,117 @@ def test_combined_endpoint_serves_csv_zip_through_the_worker():
         _drop(rids)
 
 
-def test_frontend_combined_button_asks_for_csv_zip():
+def test_frontend_downloads_use_auto_format():
     src = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
-    assert 'fmt: "csvzip"' in src, "전체 다운로드가 CSV zip 을 요청하지 않는다"
-    assert '"전체 CSV"' in src
+    assert 'fmt: "auto"' in src, "전체 다운로드가 자동 형식(xlsx 또는 xlsx+CSV zip)을 요청하지 않는다"
+    assert '"전체 다운로드"' in src
+    # 두 버튼 모두 응답 형식으로 확장자를 정한다 — xlsx 로 박아 두면 zip 이 .xlsx 로 저장된다.
+    assert src.count("ext: downloadExt(res)") == 2, "카드별·전체 다운로드가 응답 형식을 안 읽는다"
+    assert "link.download = `${resultId}.${ext}`;" in src
+
+
+# ── 자동 형식: 작으면 xlsx 하나, 5만 행 넘는 탭은 CSV 로 빼서 zip ─────────────────
+
+def _with_max_rows(n):
+    import qai_utils.excel as xl
+
+    class _Ctx:
+        def __enter__(self):
+            self.saved = xl.XLSX_MAX_ROWS
+            xl.XLSX_MAX_ROWS = n
+        def __exit__(self, *exc):
+            xl.XLSX_MAX_ROWS = self.saved
+    return _Ctx()
+
+
+def test_auto_small_tabs_make_one_xlsx():
+    import tempfile
+    import openpyxl
+    from qai_utils.excel import combine_result_tabs, write_download
+    tabs = combine_result_tabs([("r1", [_tab("result", 3)]), ("r2", [_tab("raw", 4)])])
+    with _with_max_rows(10), tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "o"
+        assert write_download(tabs, out) == "xlsx"
+        wb = openpyxl.load_workbook(io.BytesIO(out.read_bytes()), read_only=True)
+        assert wb.sheetnames == ["목록", "1_result", "2_raw"]
+
+
+def test_auto_big_tab_goes_to_csv_in_a_zip():
+    import csv
+    import tempfile
+    import zipfile
+    import openpyxl
+    from qai_utils.excel import SPLIT_XLSX_NAME, combine_result_tabs, write_download
+    tabs = combine_result_tabs([("r1", [_tab("result", 3), _tab("rawdata", 12)]),
+                                ("r2", [_tab("result", 2)])])
+    with _with_max_rows(10), tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "o"
+        assert write_download(tabs, out) == "zip"
+        with zipfile.ZipFile(out) as z:
+            assert z.namelist() == [SPLIT_XLSX_NAME, "1_rawdata.csv"], z.namelist()
+            wb = openpyxl.load_workbook(io.BytesIO(z.read(SPLIT_XLSX_NAME)), read_only=True)
+            assert wb.sheetnames == ["목록", "1_result", "2_result"], "큰 탭이 엑셀에 남았거나 작은 탭이 빠졌다"
+            index = list(wb["목록"].iter_rows(values_only=True))
+            big_row = next(r for r in index if r[1] == "1_rawdata")
+            assert "1_rawdata.csv" in (big_row[-1] or ""), f"목록에 CSV 로 빠졌다고 안 적었다: {big_row}"
+            rows = list(csv.reader(z.read("1_rawdata.csv").decode("utf-8-sig").splitlines()))
+            assert rows[0] == ["LOT"] and len(rows) == 13, "CSV 에 행이 다 안 들어갔다"
+
+
+def test_auto_single_result_all_big_is_csv_only():
+    import tempfile
+    import zipfile
+    from qai_utils.excel import write_download
+    with _with_max_rows(10), tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "o"
+        assert write_download([_tab("rawdata", 20)], out) == "zip"
+        with zipfile.ZipFile(out) as z:
+            assert z.namelist() == ["rawdata.csv"]
+
+
+def test_card_excel_endpoint_switches_to_zip_for_big_tabs():
+    """카드별 Excel 도 같은 규칙 — 워커(별도 프로세스)를 거쳐 형식·파일 이름이 정해진다."""
+    import ast
+    import os as _os
+    import re as _re
+    import zipfile
+    from typing import Optional
+    try:
+        from fastapi import Header, HTTPException
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    from qai_utils.common import RESULT_DIR
+
+    app = REPO_ROOT / "app_server.py"
+    tree = ast.parse(app.read_text(encoding="utf-8"))
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+           and n.name in ("download_excel", "_xlsx_response")]
+    for fn in fns:
+        fn.decorator_list = []
+    ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
+          "current_user": lambda t: {"id": "u"}, "print": lambda *a, **k: None,
+          "_result_path": lambda rid: RESULT_DIR / f"{rid}.json"}
+    exec(compile(ast.Module(body=fns, type_ignores=[]), str(app), "exec"), ns)
+
+    small = _save_tmp([_tab("result", 3)])
+    big = _save_tmp([_tab("result", 3), _tab("rawdata", 30)])
+    saved = _os.environ.get("QAI_XLSX_MAX_ROWS")
+    _os.environ["QAI_XLSX_MAX_ROWS"] = "10"                     # 워커(자식 프로세스)가 읽는다
+    try:
+        r1 = ns["download_excel"](small, "tok")
+        assert r1.headers["content-disposition"].endswith(f'{small}.xlsx"')
+        r2 = ns["download_excel"](big, "tok")
+        assert r2.media_type == "application/zip"
+        assert r2.headers["content-disposition"].endswith(f'{big}.zip"')
+        with zipfile.ZipFile(io.BytesIO(r2.body)) as z:
+            assert z.namelist() == ["결과_엑셀.xlsx", "rawdata.csv"], z.namelist()
+    finally:
+        if saved is None:
+            _os.environ.pop("QAI_XLSX_MAX_ROWS", None)
+        else:
+            _os.environ["QAI_XLSX_MAX_ROWS"] = saved
+        _drop([small, big])
 
 
 def main() -> int:

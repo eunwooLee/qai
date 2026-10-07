@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import time
 from pathlib import Path
@@ -219,6 +220,65 @@ def write_tabs_csv_zip(tabs: list[dict[str, Any]], out_path: Path) -> None:
                 text.detach()
 
 
+# ── 다운로드 자동 형식: 작으면 xlsx 하나, 큰 탭은 CSV 로 빼서 zip ─────────────────
+#
+# 엑셀이 편하지만 쓰는 데 초당 약 17만 셀이라 큰 탭은 느리고, 시트 한도(1,048,576행)도
+# 있다. 그래서 탭마다 정한다:
+#
+#     XLSX_MAX_ROWS 행 이하   → xlsx 의 시트
+#     넘는 탭                 → 따로 CSV 파일
+#
+# 넘는 탭이 하나도 없으면 xlsx **파일 하나**로 준다(지금까지와 같다). 하나라도 있으면
+# zip 하나에 "결과_엑셀.xlsx"(목록 + 작은 탭) 와 큰 탭마다 CSV 를 넣는다. 목록 시트의
+# 비고에 어느 탭이 어느 CSV 로 빠졌는지 적는다.
+
+XLSX_MAX_ROWS = max(1, int(os.environ.get("QAI_XLSX_MAX_ROWS", "50000") or "50000"))
+SPLIT_XLSX_NAME = "결과_엑셀.xlsx"
+
+
+def write_download(tabs: list[dict[str, Any]], out_path: Path) -> str:
+    """tabs → out_path. 돌려주는 값은 만든 형식 — "xlsx" 또는 "zip"."""
+    import csv
+    import zipfile
+
+    if not tabs:
+        raise ValueError("만들 표가 없습니다.")
+    big = [t for t in tabs if len(t.get("rows") or []) > XLSX_MAX_ROWS]
+    if not big:
+        out_path.write_bytes(tabs_to_xlsx_bytes(tabs))
+        return "xlsx"
+
+    used: set[str] = {SPLIT_XLSX_NAME.lower()}
+    csv_names = {id(t): _csv_name(str(t.get("title") or "표"), used) for t in big}
+    small = []
+    for t in tabs:
+        if id(t) in csv_names:
+            continue
+        if t.get("title") == "목록":                      # combine_result_tabs 의 목록 시트
+            rows = []
+            for r in t.get("rows") or []:
+                hit = next((csv_names[id(b)] for b in big if b.get("title") == r.get("시트")), None)
+                rows.append({**r, "비고": f"CSV 파일로 분리({XLSX_MAX_ROWS:,}행 초과): {hit}"} if hit else r)
+            t = {**t, "rows": rows}
+        small.append(t)
+
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        if small:
+            z.writestr(SPLIT_XLSX_NAME, tabs_to_xlsx_bytes(small))
+        for t in big:
+            columns = t.get("columns") or []
+            fields = [c["field"] for c in columns]
+            with z.open(csv_names[id(t)], "w", force_zip64=True) as raw:
+                text = io.TextIOWrapper(raw, encoding="utf-8-sig", newline="")
+                w = csv.writer(text)
+                w.writerow([c.get("label", c["field"]) for c in columns])
+                for row in t.get("rows") or []:
+                    w.writerow([_csv_cell(row.get(f)) for f in fields])
+                text.flush()
+                text.detach()
+    return "zip"
+
+
 class NoTablesError(ValueError):
     """받을 표가 하나도 없다(파일이 모두 지워졌거나 비었다)."""
 
@@ -229,10 +289,11 @@ def build_xlsx_file(results: list[tuple[str, str | None]], out_path: Path,
 
     fmt="xlsx"   결과가 하나면 그 결과의 시트 그대로, 여럿이면 목록 + 번호 붙은 시트.
     fmt="csvzip" 같은 구성을 탭마다 CSV 파일로, zip 하나에(write_tabs_csv_zip).
-    반환은 {"rows", "sheets", "read_s", "build_s", "bytes", "wait_s"}.
+    fmt="auto"   큰 탭(XLSX_MAX_ROWS 초과)이 없으면 xlsx 하나, 있으면 xlsx+CSV zip(write_download).
+    반환은 {"kind"("xlsx"|"zip"), "rows", "sheets", "read_s", "build_s", "bytes", "wait_s"}.
     표가 없으면 NoTablesError, 그 밖의 실패는 RuntimeError.
     """
-    if fmt not in ("xlsx", "csvzip"):
+    if fmt not in ("xlsx", "csvzip", "auto"):
         raise ValueError(f"지원하지 않는 형식: {fmt}")
     req = json.dumps({"out": str(out_path), "fmt": fmt,
                       "results": [[rid, str(p) if p else None] for rid, p in results]})

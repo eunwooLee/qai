@@ -13,9 +13,9 @@ json.loads 는 아예 GIL 을 놓지 않는다.
 
 입출력
 ───────────────────────────────────────────────────────────────────────────────
-    stdin   {"out": "<쓸 경로>", "fmt": "xlsx"|"csvzip",
+    stdin   {"out": "<쓸 경로>", "fmt": "xlsx"|"csvzip"|"auto",
              "results": [["<result_id>", "<json 경로 또는 null>"], ...]}
-    stdout  {"rows": N, "sheets": N, "read_s": x, "build_s": y, "bytes": z}
+    stdout  {"kind": "xlsx"|"zip", "rows": N, "sheets": N, "read_s": x, "build_s": y, "bytes": z}
     종료코드 0 성공 / 3 받을 표 없음 / 그 외 실패(stderr 에 이유)
 
 결과가 하나면 그 결과의 시트 그대로, 여럿이면 목록 시트 + 번호 붙은 시트
@@ -37,7 +37,8 @@ def main() -> int:
     req = json.loads(sys.stdin.read() or "{}")
     out = Path(req["out"])
 
-    from qai_utils.excel import combine_result_tabs, tabs_to_xlsx_bytes, write_tabs_csv_zip
+    from qai_utils.excel import (combine_result_tabs, tabs_to_xlsx_bytes, write_download,
+                                 write_tabs_csv_zip)
     fmt = req.get("fmt") or "xlsx"
 
     t0 = time.monotonic()
@@ -58,13 +59,18 @@ def main() -> int:
     tmp = out.with_name(out.name + ".tmp")
     if fmt == "csvzip":
         write_tabs_csv_zip(tabs, tmp)
+        kind = "zip"
+    elif fmt == "auto":
+        kind = write_download(tabs, tmp)
     else:
         tmp.write_bytes(tabs_to_xlsx_bytes(tabs))
+        kind = "xlsx"
     size = tmp.stat().st_size
     tmp.replace(out)
     t2 = time.monotonic()
 
     print(json.dumps({
+        "kind": kind,
         "rows": sum(len(t.get("rows") or []) for t in tabs),
         "sheets": len(tabs),
         "read_s": round(t1 - t0, 2),
