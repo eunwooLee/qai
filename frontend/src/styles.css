@@ -1674,6 +1674,23 @@ button {
   padding-right: 12px;
 }
 
+/* 메일 카드: 본문에 스크립트가 있을 때 "메일에서는 안 돈다" 안내 */
+.mail-script-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.mail-script-note .material-symbols-outlined {
+  font-size: 16px;
+  margin-top: 1px;
+  color: var(--primary);
+}
+
 /* 만드는 중 — 도는 원(아이콘 자리와 같은 크기) */
 .results-download-spinner {
   width: 14px;

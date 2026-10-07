@@ -2188,8 +2188,9 @@ function AlertModal({ message, onClose }) {
  *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
  *
  *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트가 돈다.
- *     메일 미리보기(HtmlPreviewModal)는 sandbox="" 그대로다. 그쪽은 LLM 이 만든
- *     HTML 이고, 이쪽은 우리가 레포에 넣은 고정 파일이라 다르게 둔다.
+ *     HTML 카드(HtmlPreviewCard·HtmlPreviewModal)도 같은 allow-scripts 다.
+ *     메일 카드(MailCard)의 본문 미리보기만 sandbox="" — 메일 프로그램이 스크립트를
+ *     실행하지 않으므로 받는 사람이 보는 그대로 보여 준다.
  *     allow-same-origin 은 **절대 함께 주지 않는다** — 둘이 같이 있으면 프레임이
  *     자기 sandbox 를 지울 수 있어 격리가 무너진다. allow-same-origin 이 없으므로
  *     문서 스크립트는 Q:AI 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
@@ -2435,10 +2436,14 @@ return (
  *     우리 페이지 스타일이 상속되지 않아 메일 클라이언트와 같은 조건이 된다.
  *     같은 HTML 을 우리 카드 안에 심으면 우리 CSS 가 먹어서 실제와 달라 보인다.
  *
- *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업·
- *     top 이동이 전부 막히고 origin 이 불투명해진다.
- *     allow-scripts 와 allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox
- *     속성을 지울 수 있어 격리가 통째로 무너진다 — 둘 다 주지 않는다.
+ *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트는 돈다. 이 HTML 은
+ *     .html 첨부 파일로도 나가고(브라우저로 열면 스크립트가 돈다) 그 모습을 보여 준다.
+ *     폼·팝업·top 이동은 막히고 origin 은 불투명하다 — allow-same-origin 이 **없으므로**
+ *     스크립트가 Q:AI 의 쿠키·localStorage(로그인 토큰)·화면에 닿지 못한다.
+ *     allow-same-origin 은 **절대** 함께 주지 않는다(프레임이 자기 sandbox 를 지울 수
+ *     있어 격리가 통째로 무너진다).
+ *  ⚠️ 메일 카드(MailCard)의 본문 미리보기는 sandbox="" 그대로다 — 메일 프로그램은 본문의
+ *     스크립트를 실행하지 않으므로, 거기서 탭이 돌면 받는 사람 화면과 달라진다.
  *
  *  사내 메일 API 의 본문 제한(1MB)을 넘었는지 눈에 띄게 보여준다 — 넘으면 메일이
  *  거절당하므로, 보내기 전에 알아야 하는 값이다.
@@ -2456,8 +2461,8 @@ function formatBytes(n) {
 
 /** 메일 본문을 크게 본다. 표의 TableModal 과 같은 껍데기(modal-backdrop)를 쓴다.
  *
- *  ⚠️ 카드의 iframe 과 **같은 sandbox="" 여야 한다.** 크게 보여주자고 격리를 풀면
- *     여기가 구멍이 된다 — 확대 보기는 더 안전할 이유가 아니라 화면만 넓은 것이다.
+ *  ⚠️ 카드의 iframe 과 **같은 sandbox 여야 한다**(allow-scripts 만). 크게 보여주자고
+ *     격리를 더 풀면 여기가 구멍이 된다 — 확대 보기는 화면만 넓은 것이다.
  */
 function HtmlPreviewModal({ doc, onClose }) {
   useEffect(() => {
@@ -2498,7 +2503,7 @@ function HtmlPreviewModal({ doc, onClose }) {
         </header>
         <iframe
           className="html-preview-frame is-full"
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={doc?.html || ""}
           title={doc?.title || "메일 본문 미리보기"}
@@ -2536,7 +2541,7 @@ function HtmlPreviewCard({ docs }) {
         </div>
         <iframe
           className="html-preview-frame"
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={doc?.html || ""}
           title={doc?.title || "메일 본문 미리보기"}
@@ -2681,6 +2686,15 @@ function MailCard({ mail, token }) {
 
       <div className="mail-preview-wrap">
         <div className="mail-preview-label">본문 미리보기</div>
+        {/* 메일 프로그램은 본문의 스크립트를 실행하지 않는다 — 그래서 이 미리보기도 막아
+            둔다(받는 사람이 보는 그대로). 대신 같은 HTML 이 .html 첨부로 붙으니 거기서는 돈다. */}
+        {/<script[\s>]/i.test(mail.body_html || "") ? (
+          <p className="mail-script-note">
+            <span className="material-symbols-outlined">info</span>
+            탭 전환 같은 동작은 메일 본문에서는 되지 않습니다(메일 프로그램이 막습니다).
+            함께 붙는 .html 첨부 파일을 열면 동작합니다.
+          </p>
+        ) : null}
         <iframe
           className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
           sandbox=""

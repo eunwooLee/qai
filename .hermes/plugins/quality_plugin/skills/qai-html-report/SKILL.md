@@ -20,6 +20,7 @@ description: 메일 본문 HTML을 만들 때의 규칙과 템플릿. 메일 발
 | `background-image` | Outlook 에서 안 나옴 | 단색 `bgcolor` |
 | `rem` / `vw` | 불안정 | `px` 고정 |
 | 외부 CSS/JS | 차단 | 없이 만든다 |
+| `<script>`(탭 전환 등) | **실행 안 됨** | 본문은 스크립트 없이 읽히게. 탭은 첨부 .html 에서만 돈다 |
 
 ## Procedure
 1. **본문에 넣을 것을 고른다.** 표 전체를 넣지 않는다 — 결론과 핵심 수치, 그리고
