@@ -976,12 +976,21 @@ def test_frontend_renders_html_in_a_locked_iframe():
     #    "크게 보여주자" 며 격리를 푸는 것이 정확히 이 기능의 위험한 실수다.
     frames = re.findall(r"<iframe\b[^>]*/>", body, re.S)
     assert frames, "미리보기가 iframe 이 아니다 — 우리 페이지에 직접 심으면 안 된다"
+    guide_frames = 0
     for attrs in frames:
-        assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
         # 이 둘을 함께 주면 프레임이 자기 sandbox 속성을 지울 수 있어 격리가 무너진다.
+        # allow-same-origin 은 **어떤 iframe 에도** 두지 않는다.
         assert "allow-same-origin" not in attrs, f"allow-same-origin 이 있다: {attrs}"
-        assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
         assert "srcDoc" in attrs, f"srcDoc 이 아니다: {attrs}"
+        if "srcDoc={dataHtml}" in attrs:
+            # 사용 가이드 — 레포에 넣은 고정 파일이라 탭 전환 등 스크립트만 허용한다.
+            assert 'sandbox="allow-scripts"' in attrs, f"가이드 iframe sandbox 가 다르다: {attrs}"
+            guide_frames += 1
+            continue
+        # 그 외(LLM 이 만든 메일 본문 등)는 최대 제한 그대로.
+        assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
+        assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
+    assert guide_frames <= 1, "스크립트를 허용한 iframe 이 가이드 말고도 있다"
 
 
 def test_html_preview_can_be_opened_fullscreen():

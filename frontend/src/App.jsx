@@ -2187,10 +2187,13 @@ function AlertModal({ message, onClose }) {
  *  iframe 은 그 둘을 한 번에 없앤다. 대신 앱 테마(라이트/네이비) 전환은 따라오지
  *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
  *
- *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업이
- *     전부 막힌다. 메일 미리보기와 같은 규칙이다(HtmlPreviewModal 참고).
- *     문서에 스크립트가 필요해지면 그때 풀되, allow-scripts 와 allow-same-origin 을
- *     **함께** 주지 말 것 — 프레임이 자기 sandbox 를 지울 수 있어 격리가 무너진다.
+ *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트가 돈다.
+ *     메일 미리보기(HtmlPreviewModal)는 sandbox="" 그대로다. 그쪽은 LLM 이 만든
+ *     HTML 이고, 이쪽은 우리가 레포에 넣은 고정 파일이라 다르게 둔다.
+ *     allow-same-origin 은 **절대 함께 주지 않는다** — 둘이 같이 있으면 프레임이
+ *     자기 sandbox 를 지울 수 있어 격리가 무너진다. allow-same-origin 이 없으므로
+ *     문서 스크립트는 Q:AI 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
+ *     문서 자신도 localStorage 를 못 쓴다(쓰면 예외가 난다 — try 로 감쌀 것).
  *
  *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
  *     (qai_utils/domain_context.py). 화면과 답변을 맞추려면 양쪽을 같이 고쳐야 한다.
@@ -2226,7 +2229,7 @@ function DocumentModal({ onClose }) {
             (여기서 overflow 를 잡으면 두 겹이 된다). */}
         <iframe
           style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={dataHtml}
           title="사용 가이드"
