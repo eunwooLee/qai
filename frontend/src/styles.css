@@ -1634,9 +1634,56 @@ button {
   gap: 8px;
 }
 
-/* 답변 하나의 표 전체 다운로드(ResultsDownloadBar) — 카드 묶음 위 오른쪽 */
-.results-download {
-  justify-content: flex-end;
+/* 답변 상태줄 오른쪽 — 답변 전체에 걸리는 동작(ResultsDownloadButton) */
+.assistant-status-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.results-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.results-download-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.results-download-btn:hover:not(:disabled) {
+  color: var(--primary);
+  border-color: var(--primary-soft);
+  background: var(--surface-soft);
+}
+
+.results-download-btn:disabled {
+  cursor: progress;
+  padding-right: 12px;
+}
+
+.results-download-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
 .secondary-button,

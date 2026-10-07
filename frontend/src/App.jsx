@@ -2836,7 +2836,7 @@ function InsightCard({ insights }) {
   );
 }
 
-function AssistantStatus({ status }) {
+function AssistantStatus({ status, action = null }) {
   if (!status) return null;
   return (
     <div className="assistant-status">
@@ -2855,6 +2855,9 @@ function AssistantStatus({ status }) {
           </span>
         </div>
       </div>
+      {/* 답변 전체에 걸리는 동작(표 전체 다운로드 등)은 상태줄 오른쪽에 둔다 —
+          카드 묶음 안에 끼우면 카드 사이 간격이 벌어져 묶음이 깨져 보인다. */}
+      {action ? <div className="assistant-status-actions">{action}</div> : null}
     </div>
   );
 }
@@ -3072,8 +3075,9 @@ function ArtifactCards({ artifacts, token }) {
 
 /** 한 답변의 표를 **전부** 엑셀 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
  *  카드마다 시트로 들어가고 맨 앞에 "목록" 시트가 붙는다(qai_utils/excel.combine_result_tabs).
- *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다. */
-function ResultsDownloadBar({ artifacts, token }) {
+ *  한 장뿐이면 카드의 기존 다운로드 버튼과 같아서 띄우지 않는다.
+ *  자리는 답변 상태줄 오른쪽이다(AssistantStatus 의 action). */
+function ResultsDownloadButton({ artifacts, token }) {
   const [downloading, setDownloading] = useState(false);
   const [alertMsg, setAlertMsg] = useState(null);
   const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
@@ -3110,11 +3114,19 @@ function ResultsDownloadBar({ artifacts, token }) {
   return (
     <>
       {alertMsg && <AlertModal message={alertMsg} onClose={() => setAlertMsg(null)} />}
-      <div className="table-actions results-download">
-        <button type="button" className="secondary-button" onClick={download} disabled={downloading}>
-          {downloading ? "만드는 중..." : `표 전체 다운로드 (${ids.length}개 결과)`}
-        </button>
-      </div>
+      <button
+        type="button"
+        className="results-download-btn"
+        onClick={download}
+        disabled={downloading}
+        title={`이 답변의 표 ${ids.length}개를 엑셀 한 파일로 받습니다(결과마다 시트, 맨 앞에 목록)`}
+      >
+        <span className="material-symbols-outlined">
+          {downloading ? "hourglass_top" : "download"}
+        </span>
+        {downloading ? "만드는 중…" : "전체 엑셀"}
+        {!downloading ? <span className="results-download-count">{ids.length}</span> : null}
+      </button>
     </>
   );
 }
@@ -3130,7 +3142,10 @@ function AssistantMessageImpl({ message, token }) {
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
   return (
     <article className="assistant-message">
-      <AssistantStatus status={effectiveStatus} />
+      <AssistantStatus
+        status={effectiveStatus}
+        action={<ResultsDownloadButton artifacts={artifacts} token={token} />}
+      />
       {hasAnswerGroup ? (
         <div className="answer-group">
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
@@ -3141,7 +3156,6 @@ function AssistantMessageImpl({ message, token }) {
           ) : null}
           {hasGroupContent ? (
             <>
-              <ResultsDownloadBar artifacts={artifacts} token={token} />
               <ArtifactCards artifacts={artifacts} token={token} />
               <InsightCard insights={payload.insights} />
             </>

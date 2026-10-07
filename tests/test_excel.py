@@ -241,7 +241,8 @@ def test_combined_endpoint_returns_one_workbook():
 
 def test_frontend_shows_combined_button_only_for_two_or_more_results():
     src = (REPO_ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
-    assert "<ResultsDownloadBar artifacts={artifacts} token={token} />" in src, "버튼이 답변에 배선되지 않았다"
+    assert "action={<ResultsDownloadButton artifacts={artifacts} token={token} />}" in src, \
+        "버튼이 답변 상태줄에 배선되지 않았다"
     assert "if (ids.length < 2) return null;" in src, "카드 한 장일 때도 버튼이 뜬다"
     assert "/api/results/excel?" in src
 
