@@ -202,6 +202,7 @@ _SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "tests", "
 
 def test_async_함수_안에서_save_result_를_그냥_부르지_않는다():
     """이벤트 루프 스레드가 직접 쓰면 쓰는 내내 서버 전체가 멈춘다 — save_result_async 를 쓴다.
+    asyncio.run 도 찾는다 — async 함수 안에서는 부르는 즉시 RuntimeError 다.
 
     asyncio.to_thread(save_result, ...) 처럼 **넘기는** 것은 괜찮다(호출이 아니다).
     async 함수 안에 정의된 동기 함수에서 부르는 것도 괜찮다(그 함수는 스레드에서 돈다).
@@ -231,12 +232,20 @@ def test_async_함수_안에서_save_result_를_그냥_부르지_않는다():
                         name = f.id if isinstance(f, ast.Name) else (
                             f.attr if isinstance(f, ast.Attribute) else "")
                         if name in names:
-                            bad.append(f"{rel}:{child.lineno}")
+                            bad.append(f"{rel}:{child.lineno} save_result → "
+                                       f"await save_result_async(...)")
+                        # async 함수 안의 asyncio.run 은 **매번** RuntimeError 다
+                        # ("cannot be called from a running event loop").
+                        # 바깥 try 가 삼키면 툴이 조용히 실패한다.
+                        if (isinstance(f, ast.Attribute) and f.attr == "run"
+                                and isinstance(f.value, ast.Name) and f.value.id == "asyncio"):
+                            bad.append(f"{rel}:{child.lineno} asyncio.run → "
+                                       f"await 로 직접 부를 것(예: await _to_tabs(...))")
                     walk(child, in_async)
 
         walk(tree, False)
-    assert not bad, ("async 함수 안에서 save_result 를 그냥 부른다 — "
-                     "await save_result_async(...) 로 바꿀 것:\n          " + "\n          ".join(bad))
+    assert not bad, ("async 함수 안에서 이벤트 루프를 막거나 깨뜨리는 호출:\n          "
+                     + "\n          ".join(bad))
 
 
 def test_save_result_async_는_같은_파일을_쓴다():
