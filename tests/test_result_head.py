@@ -258,6 +258,54 @@ def test_save_result_async_는_같은_파일을_쓴다():
         _cleanup()
 
 
+
+def test_재조회로_버린_결과는_앞부분_파일도_지운다():
+    from hermes_bridge import fine_progress
+    from mcp_server.tools.sql._helpers import _discard
+    try:
+        rid = _save([{"title": "t", "rows": _rows(3)}], node="sql")
+        fine_progress.upsert_artifact("thread-head", "refA", {"result_id": rid})
+        _discard("thread-head", "refA")
+        assert not (common.RESULT_DIR / f"{rid}.json").exists()
+        assert not (common.RESULT_HEAD_DIR / f"{rid}.json").exists(), \
+            "원본만 지우고 앞부분 파일을 남겼다"
+    finally:
+        fine_progress.pop_artifacts("thread-head")
+        _cleanup()
+
+
+def test_메일_첨부_행수는_앞부분이_아니라_전체_행수다():
+    """메일 툴은 앞부분 파일로 표를 센다 — 200행에서 멈추면 카드에 틀린 행수가 뜬다."""
+    import types
+    from mcp_server.tools.common import prepare_mail as pm
+    from qai_utils.mail_store import load_pending, save_body
+
+    stub = types.ModuleType("qai_store")
+    stub.get_thread_owner = lambda tid: {"user_id": "u-1", "loginid": "eunwooo.lee"}
+    saved_store = sys.modules.get("qai_store")
+    sys.modules["qai_store"] = stub
+
+    async def fake_post(*a, **k):
+        return None
+    saved_post, pm.post_artifact = pm.post_artifact, fake_post
+    try:
+        rid = _save([{"title": "부적합", "columns": [{"field": "lot"}], "rows": _rows(500)}])
+        body = save_body("<p>x</p>")
+        args = pm.PrepareMailArgs(subject="s", body_id=body["body_id"],
+                                  attachments=[pm.Attachment(result_id=rid)])
+        res = json.loads(asyncio.run(pm.prepare_mail_mcp(args, "thread-head+REF_1")))
+        rec = load_pending(res["pending_id"])
+        assert rec["attachments"][0]["rows"] == 500, rec["attachments"][0]
+        assert rec["attachments"][0]["filename"] == "부적합.xlsx"
+    finally:
+        pm.post_artifact = saved_post
+        if saved_store is None:
+            sys.modules.pop("qai_store", None)
+        else:
+            sys.modules["qai_store"] = saved_store
+        _cleanup()
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

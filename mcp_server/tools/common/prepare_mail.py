@@ -52,6 +52,7 @@ AGENTS.md 가 파일시스템 접근을 금지한다. 첨부는 조회 결과 �
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import traceback
@@ -282,7 +283,7 @@ async def prepare_mail_mcp(
     if len(args.attachments) > MAX_ATTACHMENTS:
         return _err(f"첨부는 {MAX_ATTACHMENTS}개까지입니다.")
 
-    from qai_utils.common import RESULT_DIR
+    from qai_utils.common import RESULT_DIR, load_result_head
 
     attachments: list[dict[str, Any]] = []
     for att in args.attachments:
@@ -294,8 +295,14 @@ async def prepare_mail_mcp(
                 retry="result_id 는 QAI Tool 응답에 나온 값을 그대로 써야 합니다. "
                       "지어내지 마세요.",
             )
+        # 표 개수·행 수·제목만 필요하다 — 앞부분 파일을 읽는다. 원본 전체를 여기서
+        # 파싱하면(async 함수 안, 이벤트 루프 위) 큰 결과에서 그동안 서버 전체가 멈춘다.
+        # 앞부분 파일이 없는 예전 결과만 원본을 스레드에서 읽는다.
         try:
-            tabs = json.loads(path.read_text(encoding="utf-8")).get("tabs") or []
+            tabs = load_result_head(rid)
+            if tabs is None:
+                tabs = await asyncio.to_thread(
+                    lambda: json.loads(path.read_text(encoding="utf-8")).get("tabs") or [])
         except Exception as e:                                    # noqa: BLE001
             return _err(f"첨부 결과를 읽지 못했습니다({rid}): {type(e).__name__}: {e}")
         if not tabs:
@@ -308,7 +315,7 @@ async def prepare_mail_mcp(
             "result_id": rid,
             "filename": f"{name}.xlsx",
             "tables": len(tabs),
-            "rows": sum(len(t.get("rows") or []) for t in tabs),
+            "rows": sum(int(t.get("total_rows") or len(t.get("rows") or [])) for t in tabs),
         })
 
     # ── 본문도 첨부로 ────────────────────────────────────────────────────
