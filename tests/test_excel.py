@@ -203,14 +203,15 @@ def test_combined_endpoint_returns_one_workbook():
 
     app = REPO_ROOT / "app_server.py"
     tree = ast.parse(app.read_text(encoding="utf-8"))
-    fn = next(n for n in tree.body
-              if isinstance(n, ast.FunctionDef) and n.name == "download_excel_combined")
-    fn.decorator_list = []
-    ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException,
+    fns = [n for n in tree.body if isinstance(n, ast.FunctionDef)
+           and n.name in ("download_excel_combined", "_xlsx_response")]
+    for fn in fns:
+        fn.decorator_list = []
+    ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
           "current_user": lambda t: {"id": "u"}, "RESULT_DIR": RESULT_DIR,
           "_RESULT_ID_RE": _re.compile(r"^[a-zA-Z0-9_-]+$"),
-          "_read_tabs": lambda path: _json.loads(path.read_text(encoding="utf-8"))["tabs"]}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(app), "exec"), ns)
+          "print": lambda *a, **k: None}
+    exec(compile(ast.Module(body=fns, type_ignores=[]), str(app), "exec"), ns)
 
     made = [save_result([_tab("result", 2)], node="test_xl"),
             save_result([_tab("result", 3), _tab("raw", 1)], node="test_xl")]
@@ -247,6 +248,106 @@ def test_frontend_shows_combined_button_only_for_two_or_more_results():
         "버튼 자리가 좋아요·싫어요 줄이 아니다"
     assert "if (ids.length < 2) return null;" in src, "카드 한 장일 때도 버튼이 뜬다"
     assert "/api/results/excel?" in src
+
+
+
+# ── 엑셀은 별도 프로세스에서 만든다 ──────────────────────────────────────────
+
+def _save_tmp(tabs):
+    from qai_utils.common import save_result
+    return save_result(tabs, node="test_xl")
+
+
+def _drop(rids):
+    from qai_utils.common import RESULT_DIR, RESULT_HEAD_DIR
+    for rid in rids:
+        for d in (RESULT_DIR, RESULT_HEAD_DIR):
+            (d / f"{rid}.json").unlink(missing_ok=True)
+
+
+def test_worker_builds_the_same_workbook_as_in_process():
+    import openpyxl
+    import tempfile
+    from qai_utils.common import RESULT_DIR
+    from qai_utils.excel import build_xlsx_file, combine_result_tabs
+
+    rids = [_save_tmp([_tab("result", 3), _tab("raw", 2)]), _save_tmp([_tab("result", 4)])]
+    try:
+        for chosen in (rids[:1], rids):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "o.xlsx"
+                info = build_xlsx_file([(r, RESULT_DIR / f"{r}.json") for r in chosen], out)
+                got = openpyxl.load_workbook(out, read_only=True)
+                import json as _json
+                tabs = combine_result_tabs([(r, _json.loads((RESULT_DIR / f"{r}.json")
+                                            .read_text(encoding="utf-8"))["tabs"]) for r in chosen])
+                want = openpyxl.load_workbook(io.BytesIO(tabs_to_xlsx_bytes(tabs)), read_only=True)
+                assert got.sheetnames == want.sheetnames
+                for name in got.sheetnames:
+                    assert list(got[name].iter_rows(values_only=True)) == \
+                        list(want[name].iter_rows(values_only=True)), name
+                assert info["rows"] == sum(len(t["rows"]) for t in tabs) and info["bytes"] > 0
+    finally:
+        _drop(rids)
+
+
+def test_worker_reports_no_tables():
+    import tempfile
+    from qai_utils.excel import NoTablesError, build_xlsx_file
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            build_xlsx_file([("gone", None)], Path(tmp) / "o.xlsx")
+        except NoTablesError:
+            return
+    raise AssertionError("표가 없는데 실패로 알리지 않았다")
+
+
+def test_server_stays_responsive_while_building():
+    """서버 안(스레드)에서 만들면 그동안 이벤트 루프가 버벅였다 — 별도 프로세스면 안 막힌다."""
+    import asyncio
+    import tempfile
+    from qai_utils.common import RESULT_DIR
+    from qai_utils.excel import build_xlsx_file
+
+    rows = [{"lot": f"LOT_{r:07d}", "step": f"S{r % 500}", "val": r * 0.1, "desc": f"설명 {r}"}
+            for r in range(150_000)]
+    rid = _save_tmp([{"title": "big", "columns": [{"field": k, "label": k} for k in rows[0]],
+                      "rows": rows}])
+    del rows
+
+    async def go(tmp):
+        gaps, stop = [], asyncio.Event()
+
+        async def tick():
+            last = time.perf_counter()
+            while not stop.is_set():
+                await asyncio.sleep(0.01)
+                now = time.perf_counter()
+                gaps.append(now - last)
+                last = now
+        t = asyncio.create_task(tick())
+        await asyncio.to_thread(build_xlsx_file, [(rid, RESULT_DIR / f"{rid}.json")],
+                                Path(tmp) / "o.xlsx")
+        stop.set()
+        await t
+        return max(gaps)
+
+    import time
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            worst = asyncio.run(go(tmp))
+        assert worst < 0.2, f"엑셀을 만드는 동안 이벤트 루프가 {worst:.2f}s 멈췄다"
+    finally:
+        _drop([rid])
+
+
+def test_server_paths_use_the_worker():
+    src = (REPO_ROOT / "app_server.py").read_text(encoding="utf-8")
+    for fn in ("def download_excel(", "def download_excel_combined(", "def send_pending_mail("):
+        body = src[src.index(fn):]
+        body = body[:body.index("\n@app.")] if "\n@app." in body else body
+        assert "tabs_to_xlsx_bytes" not in body, f"{fn} 이 서버 안에서 엑셀을 만든다"
+    assert "build_xlsx_file(" in src
 
 
 def main() -> int:

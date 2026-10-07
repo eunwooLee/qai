@@ -36,7 +36,10 @@ write-only 는 행을 받는 대로 임시 파일에 흘려 쓰므로 행 수와
 from __future__ import annotations
 
 import io
+import json
 import re
+import time
+from pathlib import Path
 from typing import Any
 
 # openpyxl 이 시트 제목에 금지하는 문자들.
@@ -141,4 +144,52 @@ def combine_result_tabs(results: list[tuple[str, list[dict[str, Any]] | None]]) 
         return []
     columns = [{"field": f, "label": f} for f in ("카드", "시트", "표 제목", "행 수", "result_id", "비고")]
     return [{"title": "목록", "columns": columns, "rows": index_rows}, *sheets]
+
+
+# ── 별도 프로세스에서 만들기 ─────────────────────────────────────────────────
+#
+# qai_utils/excel_worker.py 머리말 참고 — 서버 안(스레드)에서 만들면 그동안 화면 전체가
+# 버벅인다. 동시에 몇 개까지 돌릴지 묶어 둔다: 한 건이 수백 MB 를 쓸 수 있어, 여러 명이
+# 동시에 누르면 프로세스가 그만큼 늘어 메모리를 같이 올린다. 넘는 요청은 줄을 선다.
+
+import os as _os
+import subprocess as _subprocess
+import sys as _sys
+import threading as _threading
+
+XLSX_WORKERS = max(1, int(_os.environ.get("QAI_XLSX_WORKERS", "2") or "2"))
+XLSX_TIMEOUT_SEC = float(_os.environ.get("QAI_XLSX_TIMEOUT_SEC", "600") or "600")
+_xlsx_slots = _threading.BoundedSemaphore(XLSX_WORKERS)
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class NoTablesError(ValueError):
+    """받을 표가 하나도 없다(파일이 모두 지워졌거나 비었다)."""
+
+
+def build_xlsx_file(results: list[tuple[str, str | None]], out_path: Path) -> dict[str, Any]:
+    """[(result_id, 결과 json 경로 또는 None)] → out_path 에 xlsx. 별도 프로세스에서 만든다.
+
+    결과가 하나면 그 결과의 시트 그대로, 여럿이면 목록 + 번호 붙은 시트.
+    반환은 {"rows", "sheets", "read_s", "build_s", "bytes", "wait_s"}.
+    표가 없으면 NoTablesError, 그 밖의 실패는 RuntimeError.
+    """
+    req = json.dumps({"out": str(out_path),
+                      "results": [[rid, str(p) if p else None] for rid, p in results]})
+    t0 = time.monotonic()
+    with _xlsx_slots:
+        waited = time.monotonic() - t0
+        proc = _subprocess.run(
+            [_sys.executable, "-m", "qai_utils.excel_worker"],
+            input=req, capture_output=True, text=True, encoding="utf-8",
+            cwd=str(_REPO_ROOT), timeout=XLSX_TIMEOUT_SEC,
+        )
+    if proc.returncode == 3:
+        raise NoTablesError("받을 표가 없습니다.")
+    if proc.returncode != 0:
+        tail = (proc.stderr or "").strip().splitlines()[-3:]
+        raise RuntimeError("엑셀 생성 실패: " + (" | ".join(tail) or f"종료코드 {proc.returncode}"))
+    info = json.loads((proc.stdout or "{}").strip().splitlines()[-1])
+    info["wait_s"] = round(waited, 2)
+    return info
 

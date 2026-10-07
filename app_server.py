@@ -1599,7 +1599,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     import tempfile
     from pathlib import Path as _Path
 
-    from qai_utils.excel import tabs_to_xlsx_bytes
+    from qai_utils.excel import NoTablesError, build_xlsx_file
     from qai_utils.mail_store import body_as_attachment, body_attachment_name, load_body
 
     try:
@@ -1624,14 +1624,19 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
             for att in record.get("attachments") or []:
                 rid = str(att.get("result_id") or "")
                 src = _result_path(rid)                     # 형식 검증 + 존재 확인
-                tabs = _read_tabs(src)
-                if not tabs:
+                out = _Path(tmp) / str(att.get("filename") or f"{rid}.xlsx")
+                # 화면 다운로드와 같은 경로 — 별도 프로세스에서 만든다(서버가 안 버벅인다).
+                try:
+                    build_xlsx_file([(rid, src)], out)
+                except NoTablesError:
                     raise HTTPException(
                         status_code=409,
                         detail=f"첨부할 표가 비었습니다: {att.get('filename') or rid}",
                     )
-                out = _Path(tmp) / str(att.get("filename") or f"{rid}.xlsx")
-                out.write_bytes(tabs_to_xlsx_bytes(tabs))
+                except Exception as e:                       # noqa: BLE001
+                    # 아직 아무것도 안 보냈다 — HTTPException 으로 올려 발송 권리를 돌려준다.
+                    raise HTTPException(status_code=500,
+                                        detail=f"첨부 엑셀을 만들지 못했습니다({rid}): {e}")
                 paths.append(str(out))
 
             from qai_utils.knox_mail_api import send_mail
@@ -1697,39 +1702,58 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     })
 
 
+def _xlsx_response(results: list, filename: str, label: str):
+    """[(result_id, 경로 또는 None)] → xlsx 응답. **엑셀은 별도 프로세스에서 만든다.**
+
+    서버 안에서 만들면 그동안 화면 전체가 버벅였다(qai_utils/excel_worker.py 머리말).
+    단계별 시간을 로그로 남긴다 — 줄 서서 기다린 시간(wait)·읽기·엑셀 쓰기.
+    """
+    import tempfile
+    import time as _t
+    from fastapi.responses import Response
+    from qai_utils.excel import NoTablesError, build_xlsx_file
+
+    t0 = _t.monotonic()
+    src_mb = sum(p.stat().st_size for _, p in results if p and p.exists()) / 1048576
+    print(f"[excel] {label} 시작 결과 {len(results)}개 · 원본 {src_mb:.1f}MB", flush=True)
+    with tempfile.TemporaryDirectory(prefix="qai_xlsx_") as tmp:
+        out = Path(tmp) / "out.xlsx"
+        try:
+            info = build_xlsx_file(results, out)
+        except NoTablesError:
+            print(f"[excel] {label} — 받을 표 없음 {[r for r, _ in results]}", flush=True)
+            raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 지워졌거나 비었습니다).")
+        except Exception as e:                                     # noqa: BLE001
+            print(f"[excel] {label} 실패: {type(e).__name__}: {e}", flush=True)
+            raise HTTPException(status_code=500, detail=f"엑셀을 만들지 못했습니다: {e}")
+        data = out.read_bytes()
+    print(f"[excel] {label} 완료 · {info.get('rows', 0):,}행 · 대기 {info.get('wait_s', 0)}s · "
+          f"읽기 {info.get('read_s', 0)}s · 엑셀 {info.get('build_s', 0)}s · "
+          f"합계 {_t.monotonic() - t0:.1f}s · 파일 {len(data) / 1048576:.1f}MB", flush=True)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
-
+    # ⚠️ 메일 첨부·전체 엑셀과 **같은 경로**(qai_utils.excel.build_xlsx_file)로 만든다.
+    #    여러 곳에 같은 변환을 적어 두면 한쪽만 고쳐져 서로 다른 엑셀이 나간다.
     current_user(x_session_token)
     path = _result_path(result_id)
-    tabs = _read_tabs(path)
-    if not tabs:
-        raise HTTPException(status_code=404, detail="No data")
-
-    try:
-        from fastapi.responses import Response
-
-        # ⚠️ 메일 첨부와 **같은 함수**를 쓴다. 두 곳에 같은 변환을 적어 두면 한쪽만
-        #    고쳐져서, 화면에서 받은 엑셀과 메일에 붙은 엑셀이 달라진다.
-        from qai_utils.excel import tabs_to_xlsx_bytes
-
-        return Response(
-            content=tabs_to_xlsx_bytes(tabs),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{result_id}.xlsx"'},
-        )
-    except ImportError:
-        raise HTTPException(status_code=501, detail="openpyxl not installed")
+    return _xlsx_response([(result_id, path)], f"{result_id}.xlsx", "카드 엑셀")
 
 
 @app.get("/api/results/excel")
 def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Header(default=None)):
     """답변 하나의 표 전부를 엑셀 하나로(카드마다 시트, 맨 앞에 목록). ids=쉼표로 구분.
 
-    qai_utils.excel.combine_result_tabs 참고. 개별 다운로드와 같은 변환 함수를 쓴다.
+    qai_utils.excel.combine_result_tabs 참고. 개별 다운로드와 같은 경로로 만든다.
     """
     current_user(x_session_token)
-    from qai_utils.excel import MAX_COMBINED_RESULTS, combine_result_tabs, tabs_to_xlsx_bytes
+    from qai_utils.excel import MAX_COMBINED_RESULTS
 
     wanted: list[str] = []
     for rid in (ids or "").split(","):
@@ -1741,48 +1765,16 @@ def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Head
     if len(wanted) > MAX_COMBINED_RESULTS:
         raise HTTPException(status_code=400,
                             detail=f"한 번에 {MAX_COMBINED_RESULTS}개 결과까지 받을 수 있습니다.")
-
-    # 단계별 시간을 남긴다 — "작은데 안 끝난다" 를 추측으로 쫓지 않게. 이 줄들이
-    # 아예 안 찍히면 요청이 서버에 닿지 않은 것이다(프록시·이전 버전 서버).
-    import time as _t
-    t0 = _t.monotonic()
-    total_bytes = 0
+    results = []
     for rid in wanted:
         if not _RESULT_ID_RE.fullmatch(rid) or ".." in rid:
             raise HTTPException(status_code=400, detail="Invalid result_id")
-    print(f"[excel] 전체 엑셀 시작 결과 {len(wanted)}개", flush=True)
-
-    results: list[tuple[str, Optional[list]]] = []
-    for rid in wanted:
         path = RESULT_DIR / f"{rid}.json"
-        if path.exists():
-            total_bytes += path.stat().st_size
-            results.append((rid, _read_tabs(path)))
-        else:
-            results.append((rid, None))
-    t1 = _t.monotonic()
+        results.append((rid, path if path.exists() else None))
 
-    tabs = combine_result_tabs(results)
-    rows = sum(len(t.get("rows") or []) for t in tabs)
-    if not tabs:
-        print(f"[excel] 전체 엑셀 — 받을 표 없음(파일 모두 없음) {wanted}", flush=True)
-        raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 모두 지워졌습니다).")
-    try:
-        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
-        from fastapi.responses import Response
-        stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
-        data = tabs_to_xlsx_bytes(tabs)
-        t2 = _t.monotonic()
-        print(f"[excel] 전체 엑셀 완료 결과 {len(wanted)}개 · 원본 {total_bytes / 1048576:.1f}MB · "
-              f"{rows:,}행 · 읽기 {t1 - t0:.1f}s · 엑셀 {t2 - t1:.1f}s · "
-              f"파일 {len(data) / 1048576:.1f}MB", flush=True)
-        return Response(
-            content=data,
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="qai_results_{stamp}.xlsx"'},
-        )
-    except ImportError:
-        raise HTTPException(status_code=501, detail="openpyxl not installed")
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
+    return _xlsx_response(results, f"qai_results_{stamp}.xlsx", "전체 엑셀")
 
 
 @app.get("/api/download")
