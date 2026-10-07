@@ -2460,11 +2460,17 @@ const MAIL_BODY_LIMIT = 1024 * 1024;
  *  코드는 "마지막에 본 탭 기억" 때문에 이걸 흔히 쓰는데, 설정 코드 중간에서 예외가 나면
  *  그 뒤의 addEventListener 까지 같이 멈춰 **탭이 안 눌린다**(브라우저로 재현함 —
  *  파일을 직접 열면 멀쩡해서 더 헷갈렸다). 여기서 그 넷을 메모리 대체물로 바꿔 둔다.
- *  격리는 그대로다 — Q:AI 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다. */
+ *  격리는 그대로다 — Q:AI 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다.
+ *
+ *  문서 안 링크(<a href="#3장">, 목차)도 여기서 고친다. srcDoc 문서는 주소가 없어서
+ *  "#3장" 이 **Q:AI 페이지 주소** 기준으로 해석되고, 문서 안에서 내려가는 대신 그 주소로
+ *  이동하려다 막힌다(재현: 스크롤 0 그대로). 그런 링크를 눌렀을 때 대신 그 위치로 스크롤한다. */
 const SANDBOX_SHIM = "<script>(function(){function m(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}"
   + "[\"localStorage\",\"sessionStorage\"].forEach(function(n){try{window[n].getItem(\"_\")}catch(e){try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}});"
   + "try{document.cookie}catch(e){try{Object.defineProperty(document,\"cookie\",{get:function(){return\"\"},set:function(){},configurable:true})}catch(_){}}"
-  + "[\"pushState\",\"replaceState\"].forEach(function(n){var f=history[n];history[n]=function(){try{return f.apply(history,arguments)}catch(e){}}});})();<\/script>";
+  + "[\"pushState\",\"replaceState\"].forEach(function(n){var f=history[n];history[n]=function(){try{return f.apply(history,arguments)}catch(e){}}});"
+  + "document.addEventListener(\"click\",function(e){var a=e.target&&e.target.closest?e.target.closest(\"a[href^='#']\"):null;if(!a||e.defaultPrevented)return;var id=decodeURIComponent(a.getAttribute(\"href\").slice(1));e.preventDefault();if(!id){window.scrollTo(0,0);return;}var t=document.getElementById(id)||document.getElementsByName(id)[0];if(t)t.scrollIntoView({behavior:\"smooth\",block:\"start\"});});"
+  + "})();<\/script>";
 
 /** 문서의 다른 스크립트보다 먼저 돌도록 <head> 바로 뒤(없으면 맨 앞)에 보정을 끼운다. */
 function withSandboxShim(html) {
@@ -2510,9 +2516,9 @@ function HtmlPreviewModal({ doc, onClose }) {
           <div>
             <div className="explorer-eyebrow">
               <span className="material-symbols-outlined">article</span>
-              <span>보고서</span>
+              <span>레포트</span>
             </div>
-            <h1>{doc?.title || "보고서"}</h1>
+            <h1>{doc?.title || "레포트"}</h1>
           </div>
           <div className="explorer-actions">
             <span className={over ? "html-preview-size over" : "html-preview-size"}>
@@ -2530,7 +2536,7 @@ function HtmlPreviewModal({ doc, onClose }) {
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={withSandboxShim(doc?.html)}
-          title={doc?.title || "보고서"}
+          title={doc?.title || "레포트"}
         />
       </div>
     </div>
@@ -2550,7 +2556,7 @@ function HtmlPreviewCard({ docs }) {
         <div className="card-top-accent"></div>
         <div className="html-preview-head">
           <span className="material-symbols-outlined">article</span>
-          <span className="html-preview-title">{doc?.title || "보고서"}</span>
+          <span className="html-preview-title">{doc?.title || "레포트"}</span>
           <span className={over ? "html-preview-size over" : "html-preview-size"}>
             {formatBytes(bytes)}
             {over ? " · 1MB 초과" : ""}
@@ -2568,7 +2574,7 @@ function HtmlPreviewCard({ docs }) {
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={withSandboxShim(doc?.html)}
-          title={doc?.title || "보고서"}
+          title={doc?.title || "레포트"}
         />
         {openIndex === i ? (
           <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
