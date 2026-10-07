@@ -79,6 +79,17 @@ def _write_head(filename: str, tabs: list[dict]) -> None:
     tmp.replace(path)
 
 
+async def save_result_async(tabs: list[dict], node: str = "tool") -> str:
+    """async 툴은 이걸 쓴다 — save_result 를 스레드에서 돌린다.
+
+    ⚠️ async 함수 안에서 save_result 를 **그냥** 부르면 쓰는 내내 이벤트 루프가 멈춘다.
+       이벤트 루프 스레드가 직접 쓰고 있으니 나눠 쓰기도 소용없다 — 웹 요청·다른
+       사람의 스트리밍·다른 툴이 전부 기다린다(100만 행이면 2~6초).
+       tests/test_result_head.py 가 레포 전체에서 이 실수를 찾는다.
+    """
+    return await asyncio.to_thread(save_result, tabs, node)
+
+
 def load_result_head(result_id: str) -> list[dict] | None:
     """결과의 앞부분만. 탭마다 rows(앞 RESULT_HEAD_ROWS 행)와 total_rows 가 있다.
 

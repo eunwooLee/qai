@@ -38,7 +38,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from db_connect import read_table
-from qai_utils.common import _tabs_sample, _to_tabs, save_result
+from qai_utils.common import _tabs_sample, _to_tabs, save_result_async
 
 from .... import _cancel
 from ...._shared import post_stage
@@ -330,7 +330,7 @@ async def get_lot_info_service(
             **empty,
         }
 
-    result_id = save_result(tabs, node="lot")
+    result_id = await save_result_async(tabs, node="lot")
 
     return {
         "content": (

@@ -195,6 +195,60 @@ def test_보관기간_청소가_앞부분_폴더까지_지운다():
         _cleanup()
 
 
+
+_SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "venv", "tests", "frontend",
+              "scripts"}   # scripts/ 는 손으로 돌리는 시험 스크립트 — 서버에서 안 돈다
+
+
+def test_async_함수_안에서_save_result_를_그냥_부르지_않는다():
+    """이벤트 루프 스레드가 직접 쓰면 쓰는 내내 서버 전체가 멈춘다 — save_result_async 를 쓴다.
+
+    asyncio.to_thread(save_result, ...) 처럼 **넘기는** 것은 괜찮다(호출이 아니다).
+    async 함수 안에 정의된 동기 함수에서 부르는 것도 괜찮다(그 함수는 스레드에서 돈다).
+    """
+    import ast
+
+    names = {"save_result", "_save_result"}
+    bad: list[str] = []
+    for path in REPO_ROOT.rglob("*.py"):
+        rel = path.relative_to(REPO_ROOT)
+        if any(part in _SKIP_DIRS for part in rel.parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+
+        def walk(node, in_async):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, ast.AsyncFunctionDef):
+                    walk(child, True)
+                elif isinstance(child, (ast.FunctionDef, ast.Lambda)):
+                    walk(child, False)
+                else:
+                    if in_async and isinstance(child, ast.Call):
+                        f = child.func
+                        name = f.id if isinstance(f, ast.Name) else (
+                            f.attr if isinstance(f, ast.Attribute) else "")
+                        if name in names:
+                            bad.append(f"{rel}:{child.lineno}")
+                    walk(child, in_async)
+
+        walk(tree, False)
+    assert not bad, ("async 함수 안에서 save_result 를 그냥 부른다 — "
+                     "await save_result_async(...) 로 바꿀 것:\n          " + "\n          ".join(bad))
+
+
+def test_save_result_async_는_같은_파일을_쓴다():
+    try:
+        rid = asyncio.run(common.save_result_async([{"title": "t", "rows": _rows(5)}], "test_head"))
+        _CREATED.append(rid)
+        assert (common.RESULT_DIR / f"{rid}.json").is_file()
+        assert common.load_result_head(rid)[0]["total_rows"] == 5
+    finally:
+        _cleanup()
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

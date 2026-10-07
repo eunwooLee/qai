@@ -33,7 +33,7 @@ from ._espec_utils import (
     get_layer_info,
     LINE_MAP,
 )
-from qai_utils.common import _to_tabs, save_result, _tabs_sample
+from qai_utils.common import _to_tabs, save_result_async, _tabs_sample
 
 
 # 기록명(reference_store meta)과 등록명(register 의 name=)이 반드시 같아야 한다 —
@@ -401,7 +401,7 @@ async def espec_process_flow_pro_id_service(
                         + (f": {proplan_error}" if proplan_error else "")
                         + ". 인자를 바꿔 재시도하지 마세요 — 같은 결과입니다.)")
 
-    result_id = save_result(tabs, node="espec")  # node 는 도메인 이름으로(진단 도구가 이 접두로 분류한다)
+    result_id = await save_result_async(tabs, node="espec")  # node 는 도메인 이름으로(진단 도구가 이 접두로 분류한다)
 
     return {
         "content": message,
