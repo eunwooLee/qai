@@ -3098,7 +3098,13 @@ function ResultsDownloadButton({ artifacts, token }) {
     if (downloading) return;
     setDownloading(true);
     const qs = new URLSearchParams({ ids: ids.join(",") });
-    fetch(`/api/results/excel?${qs.toString()}`, { headers: { "X-Session-Token": token } })
+    // 무한히 돌지 않게 시간 제한을 둔다. 수십만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
+    const ctrl = new AbortController();
+    const limit = setTimeout(() => ctrl.abort(), 180000);
+    fetch(`/api/results/excel?${qs.toString()}`, {
+      headers: { "X-Session-Token": token },
+      signal: ctrl.signal,
+    })
       .then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
@@ -3118,8 +3124,10 @@ function ResultsDownloadButton({ artifacts, token }) {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       })
-      .catch((e) => setAlertMsg(e.message || "다운로드에 실패했습니다."))
-      .finally(() => setDownloading(false));
+      .catch((e) => setAlertMsg(e?.name === "AbortError"
+        ? "3분 안에 엑셀을 만들지 못해 중단했습니다. 결과가 매우 크면 카드별 Excel 로 받아 주세요."
+        : (e.message || "다운로드에 실패했습니다.")))
+      .finally(() => { clearTimeout(limit); setDownloading(false); });
   };
 
   return (

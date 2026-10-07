@@ -1742,22 +1742,42 @@ def download_excel_combined(ids: str = "", x_session_token: Optional[str] = Head
         raise HTTPException(status_code=400,
                             detail=f"한 번에 {MAX_COMBINED_RESULTS}개 결과까지 받을 수 있습니다.")
 
-    results: list[tuple[str, Optional[list]]] = []
+    # 단계별 시간을 남긴다 — "작은데 안 끝난다" 를 추측으로 쫓지 않게. 이 줄들이
+    # 아예 안 찍히면 요청이 서버에 닿지 않은 것이다(프록시·이전 버전 서버).
+    import time as _t
+    t0 = _t.monotonic()
+    total_bytes = 0
     for rid in wanted:
         if not _RESULT_ID_RE.fullmatch(rid) or ".." in rid:
             raise HTTPException(status_code=400, detail="Invalid result_id")
+    print(f"[excel] 전체 엑셀 시작 결과 {len(wanted)}개", flush=True)
+
+    results: list[tuple[str, Optional[list]]] = []
+    for rid in wanted:
         path = RESULT_DIR / f"{rid}.json"
-        results.append((rid, _read_tabs(path) if path.exists() else None))
+        if path.exists():
+            total_bytes += path.stat().st_size
+            results.append((rid, _read_tabs(path)))
+        else:
+            results.append((rid, None))
+    t1 = _t.monotonic()
 
     tabs = combine_result_tabs(results)
+    rows = sum(len(t.get("rows") or []) for t in tabs)
     if not tabs:
+        print(f"[excel] 전체 엑셀 — 받을 표 없음(파일 모두 없음) {wanted}", flush=True)
         raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 모두 지워졌습니다).")
     try:
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         from fastapi.responses import Response
         stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
+        data = tabs_to_xlsx_bytes(tabs)
+        t2 = _t.monotonic()
+        print(f"[excel] 전체 엑셀 완료 결과 {len(wanted)}개 · 원본 {total_bytes / 1048576:.1f}MB · "
+              f"{rows:,}행 · 읽기 {t1 - t0:.1f}s · 엑셀 {t2 - t1:.1f}s · "
+              f"파일 {len(data) / 1048576:.1f}MB", flush=True)
         return Response(
-            content=tabs_to_xlsx_bytes(tabs),
+            content=data,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             headers={"Content-Disposition": f'attachment; filename="qai_results_{stamp}.xlsx"'},
         )
