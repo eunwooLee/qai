@@ -1674,6 +1674,21 @@ button {
   padding-right: 12px;
 }
 
+/* 만드는 중 — 도는 원(아이콘 자리와 같은 크기) */
+.results-download-spinner {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px;
+  border: 2px solid var(--primary-soft);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spinner-rotate 0.8s linear infinite;
+}
+
+.results-download-btn:disabled {
+  color: var(--primary);
+}
+
 .results-download-count {
   min-width: 20px;
   height: 20px;

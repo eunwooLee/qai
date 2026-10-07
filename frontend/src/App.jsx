@@ -3081,6 +3081,16 @@ function ArtifactCards({ artifacts, token }) {
 function ResultsDownloadButton({ artifacts, token }) {
   const [downloading, setDownloading] = useState(false);
   const [alertMsg, setAlertMsg] = useState(null);
+  // 만드는 동안 지난 시간(초). 큰 결과가 여럿이면 원본을 전부 읽어 엑셀로 바꾸느라
+  // 수십 초 걸릴 수 있다 — 숫자가 올라가야 멈춘 게 아니라 일하는 중인 줄 안다.
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!downloading) return undefined;
+    setElapsed(0);
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [downloading]);
   const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
   if (ids.length < 2) return null;
 
@@ -3122,10 +3132,10 @@ function ResultsDownloadButton({ artifacts, token }) {
         disabled={downloading}
         title={`이 답변의 표 ${ids.length}개를 엑셀 한 파일로 받습니다(결과마다 시트, 맨 앞에 목록)`}
       >
-        <span className="material-symbols-outlined">
-          {downloading ? "hourglass_top" : "download"}
-        </span>
-        {downloading ? "만드는 중…" : "전체 엑셀"}
+        {downloading
+          ? <span className="results-download-spinner" aria-hidden="true" />
+          : <span className="material-symbols-outlined">download</span>}
+        {downloading ? `엑셀 만드는 중 · ${elapsed}초` : "전체 엑셀"}
         {!downloading ? <span className="results-download-count">{ids.length}</span> : null}
       </button>
     </>
