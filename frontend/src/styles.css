@@ -1648,9 +1648,11 @@ button {
   gap: 6px;
   height: 32px;
   padding: 0 6px 0 10px;
-  border: 1px solid var(--outline);
+  /* 평소엔 테두리·배경 없이 글자만 — 옆의 좋아요·싫어요 버튼과 같은 결.
+     테두리는 투명으로 두어 hover 때 크기가 흔들리지 않게 한다. */
+  border: 1px solid transparent;
   border-radius: 10px;
-  background: var(--surface);
+  background: transparent;
   color: var(--text-soft);
   font-size: 12.5px;
   font-weight: 600;
@@ -1664,8 +1666,7 @@ button {
 
 .results-download-btn:hover:not(:disabled) {
   color: var(--primary);
-  border-color: var(--primary-soft);
-  background: var(--surface-soft);
+  background: var(--surface-mid);
 }
 
 .results-download-btn:disabled {
