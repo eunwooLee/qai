@@ -1,0 +1,221 @@
+"""큰 결과가 서버 전체를 멈추지 않는가 — 나눠 쓰기와 앞부분 파일.
+
+무엇을 푸는가
+───────────────────────────────────────────────────────────────────────────────
+데이터를 뽑는 동안 다른 버튼이 하나도 안 들었다. 운영 로그:
+
+    [DIAG][WARN] event loop stalled ~4.36s ...
+    "GET /api/result/tool_20261007_094629_... HTTP/1.1" 200 OK
+
+json.dumps / json.loads 는 C 로 돌며 GIL 을 놓지 않는다. 스레드에 넘겨도 그동안
+이벤트 루프와 다른 스레드가 전부 멈춘다. 카드 하나 띄울 때마다(GET /api/result)
+결과 전체를 파싱했고, SQL 툴도 방금 쓴 파일을 제목 몇 개 얻으려고 통째로 다시 읽었다.
+
+여기서 확인하는 것
+    · 나눠 쓴 파일이 예전 한 번에 쓴 것과 **같은 데이터**인가(묶음 경계·빈 표·rows 없는 탭)
+    · 큰 결과를 쓰는 동안 이벤트 루프가 오래 멈추지 않는가
+    · 앞부분 파일에 앞 N행과 전체 행수가 있고, 없거나 이상한 id 면 None 인가
+    · 툴 응답 요약(_tabs_sample)이 앞부분 파일로도 전체 행수·잘림 경고를 맞게 내는가
+    · 카드 미리보기와 SQL 툴이 앞부분 파일을 먼저 읽는가
+    · 보관기간 청소가 앞부분 폴더까지 지우는가
+
+실행
+───────────────────────────────────────────────────────────────────────────────
+    python3 tests/test_result_head.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import os
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from qai_utils import common  # noqa: E402
+from qai_utils.json_encoder import SafeEncoder  # noqa: E402
+
+_CREATED: list[str] = []
+
+
+def _save(tabs, node="test_head") -> str:
+    rid = common.save_result(tabs, node=node)
+    _CREATED.append(rid)
+    return rid
+
+
+def _cleanup():
+    for rid in _CREATED:
+        for p in (common.RESULT_DIR / f"{rid}.json", common.RESULT_HEAD_DIR / f"{rid}.json"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    _CREATED.clear()
+
+
+def _rows(n, start=0):
+    return [{"lot": f"LOT_{i:06d}", "v": i * 0.5, "note": f"측정 {i}"} for i in range(start, start + n)]
+
+
+def _old_way(tabs) -> object:
+    """예전 save_result 가 쓰던 내용 — 한 번에 json.dumps."""
+    return json.loads(json.dumps({"tabs": tabs}, ensure_ascii=False, cls=SafeEncoder))
+
+
+def test_나눠_쓴_파일이_예전과_같은_데이터다():
+    b = common.RESULT_WRITE_BATCH
+    cases = [
+        [],
+        [{"title": "빈 표", "columns": [], "rows": []}],
+        [{"title": "rows 없음", "columns": [{"field": "a"}]}],
+        [{"rows": _rows(3)}],                                        # rows 만 있는 탭
+        [{"title": "경계", "columns": [{"field": "lot"}], "rows": _rows(b)}],
+        [{"title": "경계+1", "rows": _rows(b + 1)},
+         {"title": "둘째", "rows": _rows(2 * b + 7, start=10)}],
+        [{"title": "특수값", "rows": [{"nan": float("nan"), "dt": datetime(2026, 10, 7, 9, 57),
+                                     "q": 'a"b\\c', "nl": "x\ny"}]}],
+    ]
+    try:
+        for tabs in cases:
+            rid = _save(tabs)
+            got = json.loads((common.RESULT_DIR / f"{rid}.json").read_text(encoding="utf-8"))
+            assert got == _old_way(tabs), f"데이터가 달라졌다: {str(tabs)[:80]}"
+    finally:
+        _cleanup()
+
+
+def test_반쯤_쓰인_파일을_남기지_않는다():
+    try:
+        rid = _save([{"title": "t", "rows": _rows(10)}])
+        leftovers = [p.name for p in common.RESULT_DIR.glob(f"{rid}*.tmp")]
+        leftovers += [p.name for p in common.RESULT_HEAD_DIR.glob(f"{rid}*.tmp")]
+        assert not leftovers, f"임시 파일이 남았다: {leftovers}"
+    finally:
+        _cleanup()
+
+
+def test_큰_결과를_쓰는_동안_서버가_오래_멈추지_않는다():
+    """예전(한 번에 json.dumps)은 같은 크기에서 1초 넘게 멈췄다."""
+    tabs = [{"title": "big", "columns": [], "rows": [
+        {"lot": f"LOT_{r:07d}", "step": f"STEP_{r % 500:03d}", "item": f"ITEM_{r % 97}",
+         "val": r * 0.1, "desc": f"설명 텍스트 {r} 번째 측정값"} for r in range(400_000)]}]
+
+    async def go():
+        gaps: list[float] = []
+        stop = asyncio.Event()
+
+        async def ticker():
+            last = time.perf_counter()
+            while not stop.is_set():
+                await asyncio.sleep(0.01)
+                now = time.perf_counter()
+                gaps.append(now - last)
+                last = now
+
+        t = asyncio.create_task(ticker())
+        rid = await asyncio.to_thread(common.save_result, tabs, "test_head")
+        stop.set()
+        await t
+        return rid, max(gaps)
+
+    try:
+        rid, worst = asyncio.run(go())
+        _CREATED.append(rid)
+        assert worst < 0.5, f"쓰는 동안 이벤트 루프가 {worst:.2f}s 멈췄다"
+    finally:
+        _cleanup()
+
+
+def test_앞부분_파일에_앞_N행과_전체_행수가_있다():
+    try:
+        n = common.RESULT_HEAD_ROWS
+        rid = _save([{"title": "큰 표", "columns": [{"field": "lot"}], "rows": _rows(n + 50)},
+                     {"title": "작은 표", "rows": _rows(3)}])
+        head = common.load_result_head(rid)
+        assert head is not None
+        assert [t["title"] for t in head] == ["큰 표", "작은 표"]
+        assert head[0]["total_rows"] == n + 50 and len(head[0]["rows"]) == n
+        assert head[0]["columns"] == [{"field": "lot"}]
+        assert head[1]["total_rows"] == 3 and len(head[1]["rows"]) == 3
+    finally:
+        _cleanup()
+
+
+def test_앞부분_파일이_없거나_id_가_이상하면_None():
+    assert common.load_result_head("tool_20200101_000000_nope") is None
+    for bad in ("", "../x", "a/b", "a\\b", None):
+        assert common.load_result_head(bad) is None, bad
+
+
+def test_요약이_앞부분_파일로도_전체_행수를_맞게_낸다():
+    try:
+        rid = _save([{"title": "t", "columns": [{"field": "lot"}], "rows": _rows(500)}])
+        sample = common._tabs_sample(common.load_result_head(rid), 20)[0]
+        assert sample["row_count"] == 500, "앞부분 행수(200)를 전체로 알렸다 — 잘린 표를 전부로 오해한다"
+        assert sample["truncated"] is True and "500" in sample["warning"]
+        assert len(sample["rows"]) == 20
+        # 원래 전체 tabs 로 만든 요약과 같아야 한다.
+        full = common._tabs_sample([{"title": "t", "columns": [{"field": "lot"}],
+                                     "rows": _rows(500)}], 20)[0]
+        assert sample == json.loads(json.dumps(full, ensure_ascii=False))
+    finally:
+        _cleanup()
+
+
+def test_카드_미리보기와_SQL_툴이_앞부분_파일을_먼저_읽는다():
+    app = (REPO_ROOT / "app_server.py").read_text(encoding="utf-8")
+    body = app[app.index("def get_result(result_id"):app.index('@app.get("/api/result/{result_id}/rows")')]
+    assert body.index("_load_result_head(") < body.index("_load_cached("), \
+        "카드 미리보기가 전체 파일부터 읽는다 — 그동안 서버 전체가 멈춘다"
+    limit = int(app.split("PREVIEW_LIMIT = ")[1].split()[0])
+    assert limit <= common.RESULT_HEAD_ROWS, "미리보기 행수가 앞부분 파일보다 많다"
+
+    query = (REPO_ROOT / "mcp_server/tools/sql/query.py").read_text(encoding="utf-8")
+    assert query.index("load_result_head, result_id") < query.index("await load_service_tabs(result_id)")
+
+
+def test_보관기간_청소가_앞부분_폴더까지_지운다():
+    from qai_utils import retention
+    try:
+        rid = _save([{"title": "t", "rows": _rows(2)}])
+        head = common.RESULT_HEAD_DIR / f"{rid}.json"
+        old = time.time() - 30 * 86400
+        os.utime(head, (old, old))
+        found = retention._expired_files(common.RESULT_DIR, time.time() - 7 * 86400)
+        assert head in found, "앞부분 파일이 청소 대상에서 빠졌다 — 무한히 쌓인다"
+    finally:
+        _cleanup()
+
+
+def main() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:                                    # noqa: BLE001
+            failed += 1
+            import traceback as _tb
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+            for _frame in _tb.format_tb(e.__traceback__)[1:][-2:]:
+                for _line in _frame.rstrip().splitlines():
+                    print(f"        {_line.strip()}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -58,7 +58,7 @@ from ... import _cancel
 from ..._shared import make_ref, post_artifact, relay_progress, to_ref
 from .._common import args_summary
 from ..artifact.reference_store import append_tool_execution
-from qai_utils.common import _tabs_sample
+from qai_utils.common import _tabs_sample, load_result_head
 from ..artifact.service_result_adapter import load_service_tabs
 from ._helpers import _discard, _is_failed
 
@@ -209,7 +209,11 @@ async def query_quality_data(
         # 있게 한다. run_sql_agent_graph 는 tabs 를 돌려주지 않으므로 방금 저장한
         # 파일을 다시 읽어 제목만 취한다(행 데이터는 meta 기록에 필요 없다).
         try:
-            tabs = await load_service_tabs(result_id)
+            # 앞부분 파일만 읽는다 — 제목·컬럼·앞 20행·전체 행수면 충분하다. 전체 파일을
+            # 다시 파싱하면 그동안 GIL 이 잡혀 서버 전체가 멈춘다(qai_utils.common 참고).
+            tabs = await asyncio.to_thread(load_result_head, result_id)
+            if tabs is None:
+                tabs = await load_service_tabs(result_id)
             meta = await append_tool_execution(
                 reference_id=reference_id,
                 tool_name=TOOL_NAME,

@@ -13,15 +13,100 @@ RESULT_DIR.mkdir(exist_ok=True)
 from qai_utils.json_encoder import SafeEncoder
 
 
+# ── 큰 결과가 서버 전체를 멈추지 않게 ─────────────────────────────────────────
+#
+# json.dumps / json.loads 는 C 로 돌면서 **GIL 을 놓지 않는다.** asyncio.to_thread 로
+# 스레드에 넘겨도 그 사이 다른 스레드와 이벤트 루프가 전부 멈춘다 — 웹 요청도, 다른
+# 사람의 스트리밍도, MCP 툴도. 실측(스레드에서 돌리는 동안 이벤트 루프가 멈춘 최장):
+#
+#     100만 행(156MB)   json.dumps 한 번에  3.1s   json.loads 4.9s
+#     운영 로그         "event loop stalled ~4.36s" 가 GET /api/result 와 함께 찍혔다
+#
+# 그래서 두 가지를 한다.
+#   · 쓸 때 행을 RESULT_WRITE_BATCH 개씩 나눠 인코딩한다 — 묶음 사이에 다른 스레드가
+#     돈다. 파일 내용(JSON 의미)은 같다.
+#   · 앞부분(RESULT_HEAD_ROWS 행 + 전체 행수)을 작은 파일로 따로 둔다. 카드 미리보기와
+#     툴 응답 요약은 이것만 읽는다 — 결과 하나 띄우려고 수백 MB 를 파싱하지 않는다.
+#     (예전엔 카드가 뜰 때마다 전체를 읽고 DataFrame 으로 올려 캐시에까지 넣었다.)
+RESULT_HEAD_DIR = RESULT_DIR / "_head"      # retention 은 하위 폴더까지 쓸어낸다
+RESULT_HEAD_ROWS = 200                     # app_server.PREVIEW_LIMIT 과 같다
+RESULT_WRITE_BATCH = 2000
+
+
+def _dumps(obj) -> str:
+    return json.dumps(obj, ensure_ascii=False, cls=SafeEncoder)
+
+
+def _write_tabs_json(path: Path, tabs: list[dict]) -> None:
+    """{"tabs": [...]} 를 행 묶음 단위로 나눠 쓴다. 다 쓴 뒤에 이름을 바꾼다 —
+    쓰는 데 시간이 걸리므로 읽는 쪽이 반쯤 쓰인 파일을 보면 안 된다."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write('{"tabs": [')
+        for i, tab in enumerate(tabs):
+            if i:
+                f.write(", ")
+            if not isinstance(tab, dict) or "rows" not in tab:
+                f.write(_dumps(tab))
+                continue
+            head = {k: v for k, v in tab.items() if k != "rows"}
+            f.write(_dumps(head)[:-1])                  # 닫는 } 는 rows 뒤에
+            f.write(', "rows": [' if head else '"rows": [')
+            rows = tab.get("rows") or []
+            for start in range(0, len(rows), RESULT_WRITE_BATCH):
+                if start:
+                    f.write(", ")
+                f.write(_dumps(rows[start:start + RESULT_WRITE_BATCH])[1:-1])
+            f.write("]}")
+        f.write("]}")
+    tmp.replace(path)
+
+
+def _write_head(filename: str, tabs: list[dict]) -> None:
+    heads = []
+    for tab in tabs:
+        if not isinstance(tab, dict):
+            continue
+        rows = tab.get("rows") or []
+        item = {k: v for k, v in tab.items() if k != "rows"}
+        item["rows"] = rows[:RESULT_HEAD_ROWS]
+        item["total_rows"] = len(rows)
+        heads.append(item)
+    RESULT_HEAD_DIR.mkdir(exist_ok=True)
+    path = RESULT_HEAD_DIR / f"{filename}.json"
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(_dumps({"tabs": heads}), encoding="utf-8")
+    tmp.replace(path)
+
+
+def load_result_head(result_id: str) -> list[dict] | None:
+    """결과의 앞부분만. 탭마다 rows(앞 RESULT_HEAD_ROWS 행)와 total_rows 가 있다.
+
+    앞부분 파일이 없으면(이 기능 이전 결과, 또는 쓰다 실패) None — 호출부가 전체를 읽는다.
+    """
+    name = str(result_id or "").strip()
+    if not name or "/" in name or "\\" in name or ".." in name:
+        return None
+    path = RESULT_HEAD_DIR / f"{name}.json"
+    try:
+        tabs = json.loads(path.read_text(encoding="utf-8")).get("tabs")
+    except (OSError, ValueError):
+        return None
+    return tabs if isinstance(tabs, list) else None
+
+
 def save_result(tabs: list[dict], node: str = "tool") -> str:
     """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
     rid = str(uuid.uuid4())
     KST = timezone(timedelta(hours=9))
     ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
-    (RESULT_DIR / f"{filename}.json").write_text(
-        json.dumps({"tabs": tabs}, ensure_ascii=False, cls=SafeEncoder), encoding="utf-8"
-    )
+    _write_tabs_json(RESULT_DIR / f"{filename}.json", tabs)
+    try:
+        _write_head(filename, tabs)
+    except Exception as e:                                        # noqa: BLE001
+        # 앞부분 파일은 빠르게 띄우기 위한 것뿐이다 — 없으면 전체를 읽는다.
+        print(f"[result] 앞부분 파일 저장 실패(무시) {filename}: {e!r}", flush=True)
     return filename
 
 
@@ -109,15 +194,19 @@ def _tabs_sample(tabs: list[dict], n: int = 15) -> list[dict]:
     out: list[dict] = []
     for tab in tabs or []:
         rows = tab.get("rows") or []
+        # 앞부분 파일(load_result_head)에서 온 탭은 rows 가 잘려 있고 전체 행수는
+        # total_rows 에 있다.
+        total = tab.get("total_rows")
+        total = total if isinstance(total, int) and total >= len(rows) else len(rows)
         item = {
             "title":     tab.get("title"),
             "columns":   [str(c.get("field")) for c in (tab.get("columns") or [])],
-            "row_count": len(rows),
+            "row_count": total,
             "rows":      rows[:limit],
         }
-        if len(rows) > limit:
+        if total > limit:
             item["truncated"] = True
-            item["warning"] = _truncation_hint(len(rows), limit)
+            item["warning"] = _truncation_hint(total, limit)
         out.append(item)
     return out
 

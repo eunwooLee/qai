@@ -1370,6 +1370,9 @@ def _result_path(result_id: str) -> Path:
     return path
 
 
+from qai_utils.common import load_result_head as _load_result_head
+
+
 def _read_tabs(path: Path) -> list:
     return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
@@ -1407,6 +1410,25 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
     """탭별 메타데이터 + 상위 N건 미리보기만 반환 (전체 rows는 /rows 페이지네이션 API로 조회)."""
     current_user(x_session_token)
     path = _result_path(result_id)
+
+    # 미리보기는 앞부분 파일만 읽는다(qai_utils.common "큰 결과가 서버 전체를 멈추지
+    # 않게"). 예전엔 카드 하나 띄울 때마다 전체 JSON 을 파싱했고, 그동안 GIL 이 잡혀
+    # **서버 전체가** 수 초씩 멈췄다 — 다른 버튼이 하나도 안 듣던 원인이다. 전체를
+    # DataFrame 으로 캐시에 넣지도 않는다 — 표 탐색기(/rows)를 열 때만 올린다.
+    head = _load_result_head(result_id)
+    if head is not None:
+        tabs = []
+        for t in head:
+            df = pd.DataFrame(t.get("rows") or [])
+            tabs.append({
+                "title":      t.get("title"),
+                "columns":    t.get("columns", []),
+                "rows":       df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else [],
+                "total_rows": int(t.get("total_rows") or len(df)),
+            })
+        return JSONResponse(_json_safe({"tabs": tabs}))
+
+    # 앞부분 파일이 없는 예전 결과 — 전체를 읽는다(예전과 같다).
     meta_tabs, dfs = _load_cached(result_id, path)
 
     tabs = []
