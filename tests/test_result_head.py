@@ -248,6 +248,53 @@ def test_async_함수_안에서_save_result_를_그냥_부르지_않는다():
                      + "\n          ".join(bad))
 
 
+# await 해야 값이 나오는 우리 함수들. await 를 빼먹으면 값 대신 **코루틴 객체**가
+# 돌아오고, 그게 결과 dict 에 실려 저장되는 순간
+#     "Object of type coroutine is not JSON serializable"
+# 로 터진다 — 실수한 자리와 한참 떨어진 곳(응답 저장)에서 터져서 찾기 어렵다.
+_NEEDS_AWAIT = {
+    "save_result_async", "_to_tabs", "load_service_tabs", "save_service_tabs",
+    "finish_tool_execution", "append_tool_execution", "prepare_source_data",
+    "load_data_refs", "post_artifact", "bdq_getData", "run_sql_agent_graph",
+}
+# 코루틴을 **넘겨받아** 대신 돌려 주는 것들 — 여기 인자로 쓴 건 정상이다.
+_RUNS_COROUTINE = {"run", "ensure_future", "create_task", "gather", "wait_for",
+                   "shield", "run_coroutine_threadsafe", "run_until_complete"}
+
+
+def test_await_해야_하는_함수를_await_없이_부르지_않는다():
+    import ast
+
+    bad: list[str] = []
+    for path in REPO_ROOT.rglob("*.py"):
+        rel = path.relative_to(REPO_ROOT)
+        if any(part in _SKIP_DIRS for part in rel.parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        ok: set[int] = set()
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Await):
+                ok.add(id(n.value))
+            elif isinstance(n, ast.Call):
+                f = n.func
+                runner = f.attr if isinstance(f, ast.Attribute) else (
+                    f.id if isinstance(f, ast.Name) else "")
+                if runner in _RUNS_COROUTINE:
+                    ok.update(id(a) for a in n.args)
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call) or id(n) in ok:
+                continue
+            f = n.func
+            name = f.id if isinstance(f, ast.Name) else (f.attr if isinstance(f, ast.Attribute) else "")
+            if name in _NEEDS_AWAIT:
+                bad.append(f"{rel}:{n.lineno} {name}(...) — await 가 없다 "
+                           f"(동기 함수 안이면 동기 버전을 쓴다: _to_tabs_sync / save_result)")
+    assert not bad, "값 대신 코루틴 객체가 돌아온다:\n          " + "\n          ".join(bad)
+
+
 def test_save_result_async_는_같은_파일을_쓴다():
     try:
         rid = asyncio.run(common.save_result_async([{"title": "t", "rows": _rows(5)}], "test_head"))

@@ -4081,7 +4081,9 @@ def sql_agent_graph_node(state: Dict[str, Any]) -> Dict[str, Any]:
         }
 
     # Run the SQL agent graph
-    result = run_sql_agent_graph(question)
+    # run_sql_agent_graph 는 async 다 — 그냥 부르면 결과 대신 코루틴이 와서 아래
+    # result.get 에서 터진다. 이 노드는 동기(LangGraph 동기 노드)라 asyncio.run 으로 돌린다.
+    result = asyncio.run(run_sql_agent_graph(question))
 
     # Return updated state
     return {
