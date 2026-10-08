@@ -33,8 +33,9 @@
   --accent-soft: rgba(245, 165, 36, 0.14);
   --text: #edeef0;
   --text-soft: #b0b4ba;
-  --text-muted: #777b84;
-  --outline: #2a2c30;
+  --text-muted: #8b8f98;                    /* 카드 위에서도 4.5:1 이상 */
+  --outline: #3a3d43;                       /* 카드·입력칸 테두리 — 면과 확실히 갈리게 */
+  --outline-soft: #2a2c30;                  /* 표 셀 사이처럼 촘촘한 선은 한 단계 연하게 */
   --success: #3dd68c;
   --warning: #f5a524;
   --danger: #f2555a;
@@ -63,8 +64,8 @@
   --primary-soft: rgba(107, 132, 245, 0.18);
   --text: #edeef0;
   --text-soft: #a3a8b0;
-  --text-muted: #6b7078;
-  --outline: #222427;
+  --text-muted: #8a8f97;
+  --outline: #2e3135;
   box-shadow: none;
 }
 
@@ -111,16 +112,38 @@
 
 [data-theme="dark"] .assistant-badge {
   background: var(--primary-soft);
+  border-color: rgba(107, 132, 245, 0.3);
 }
 
-/* 회색 선(#d4d4d4)·hover 바탕 */
-[data-theme="dark"] .primary-nav:hover,
-[data-theme="dark"] .meta-link:hover,
-[data-theme="dark"] .studio-select-compact:hover,
-[data-theme="dark"] .explorer-search input:hover,
+/* 라이트용 연회색 테두리(#d4d4d4·rgba(229,229,229,…))가 박혀 있던 곳 → 테두리 토큰.
+   그대로 두면 다크 바탕에서 흰 줄로 튄다. */
+[data-theme="dark"] .topbar-search,
+[data-theme="dark"] .user-menu,
+[data-theme="dark"] .table-preview-footer,
+[data-theme="dark"] .studio-sidebar,
+[data-theme="dark"] .studio-section,
+[data-theme="dark"] .studio-select-dropdown,
+[data-theme="dark"] .studio-select-compact,
+[data-theme="dark"] .studio-select-option-muted,
+[data-theme="dark"] .limit-col-select,
+[data-theme="dark"] .limit-col-dropdown,
+[data-theme="dark"] .studio-chart-shell,
+[data-theme="dark"] .limit-add input,
+[data-theme="dark"] .limit-add select,
+[data-theme="dark"] .explorer-btn,
+[data-theme="dark"] .explorer-table-wrap,
+[data-theme="dark"] .th-menu,
 [data-theme="dark"] .reasoning-panel,
 [data-theme="dark"] .reasoning-panel--live {
   border-color: var(--outline);
+}
+
+/* hover 는 한 단계 더 밝게 — 올렸을 때 테두리가 살아나 보이게 */
+[data-theme="dark"] .primary-nav:hover,
+[data-theme="dark"] .meta-link:hover,
+[data-theme="dark"] .studio-select-compact:hover,
+[data-theme="dark"] .explorer-search input:hover {
+  border-color: #4c5058;
 }
 
 [data-theme="dark"] .reasoning-body {
@@ -169,7 +192,7 @@
 
 [data-theme="dark"] th,
 [data-theme="dark"] td {
-  border-color: var(--outline);
+  border-color: var(--outline-soft);
 }
 
 /* 오른쪽 위 사용자 칩 — 밝은 회색 바탕(rgba(245,245,245,.92))이 박혀 있었다 */
@@ -206,7 +229,7 @@
 
 [data-theme="dark"] .x-field-pill:hover,
 [data-theme="dark"] .y-field-pill:hover {
-  border-color: var(--surface-strong);
+  border-color: #4c5058;
   box-shadow: none;
 }
 
@@ -218,4 +241,41 @@
 [data-theme="dark"] .studio-toolbar-btn:hover:not(:disabled) {
   background: var(--surface-strong);
   color: var(--text);
+}
+
+/* Reasoning 머리줄 — 라이트용 진회색(#404040·#6b6b6b)이 박혀 있어 거의 안 보였다 */
+[data-theme="dark"] .reasoning-title {
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .reasoning-caret,
+[data-theme="dark"] .reasoning-icon {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .reasoning-toggle:hover .reasoning-title {
+  color: var(--text);
+}
+
+/* 가는 구분선 — 라이트용 연회색 바탕이라 흰 줄로 보였다 */
+[data-theme="dark"] .explorer-divider,
+[data-theme="dark"] .studio-subdivider,
+[data-theme="dark"] .th-menu-divider {
+  background: var(--outline);
+}
+
+/* 답변 생성 중 배지 깜빡임 — 라이트용 연파랑(#eff4ff↔#dbe1ff)이 다크에서 번쩍였다 */
+[data-theme="dark"] .assistant-badge.pending {
+  animation-name: pulse-bg-dark;
+}
+
+@keyframes pulse-bg-dark {
+  0%, 100% {
+    background: rgba(107, 132, 245, 0.14);
+    box-shadow: 0 0 0 0 rgba(107, 132, 245, 0.28);
+  }
+  50% {
+    background: rgba(107, 132, 245, 0.26);
+    box-shadow: 0 0 0 6px rgba(107, 132, 245, 0);
+  }
 }
