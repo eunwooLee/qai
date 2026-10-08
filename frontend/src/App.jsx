@@ -2797,12 +2797,6 @@ function MailCard({ mail, token }) {
 const UI_STORAGE_KEY = "qai-ui";
 // 사이드바를 자동으로 접는 화면 폭 — styles.css 의 "@media (max-width: 700px)" 과 맞물린다.
 const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
-// 버튼 하나로 오간다. 아이콘·라벨은 **누르면 바뀔 쪽**을 보여 준다(지금 다크면 해 아이콘).
-const UI_SWITCH = {
-  v2: { next: "dark", icon: "dark_mode", label: "다크 모드" },
-  dark: { next: "v2", icon: "light_mode", label: "라이트 모드" },
-};
-
 function useUiVariant() {
   // 기본은 라이트(v2)다. index.html 이 이미 data-ui="v2" 로 시작해 두므로 여기 기본값도
   // 그것과 같아야 한다 — 어긋나면 첫 렌더에서 버튼 표시와 실제 화면이 다르게 보인다.
@@ -2853,19 +2847,29 @@ function useUiVariant() {
 
 function UiVariantToggle() {
   const [ui, setUi] = useUiVariant();
-  // 모양은 .meta-link(사용 가이드)와 같다 — 펼치면 아이콘+글자, 접으면 사이드바의 접힘
-  // 규칙(.sidebar.collapsed .meta-link span:last-child)이 글자를 숨겨 아이콘만 남는다.
-  const sw = UI_SWITCH[ui] || UI_SWITCH.v2;
+  const dark = ui === "dark";
+  // 좌우 토글 스위치 — 손잡이 위치가 **지금 상태**다(왼쪽 ☀ 라이트 / 오른쪽 ☾ 다크).
+  // 예전엔 "누르면 바뀔 쪽" 아이콘을 띄웠더니, 라이트에서 🌙 다크 모드가 떠 지금이
+  // 다크인 것처럼 읽혔다. 펼치면 "다크 모드 [스위치]", 접으면 스위치만 남는다.
   return (
     <button
       type="button"
-      className="meta-link ui-variant-icon"
-      title={`${sw.label}로 바꾸기`}
-      aria-label={`${sw.label}로 바꾸기`}
-      onClick={() => setUi(sw.next)}
+      role="switch"
+      aria-checked={dark}
+      aria-label="다크 모드"
+      title={dark ? "라이트 모드로 바꾸기" : "다크 모드로 바꾸기"}
+      className={dark ? "theme-toggle is-on" : "theme-toggle"}
+      onClick={() => setUi(dark ? "v2" : "dark")}
     >
-      <span className="material-symbols-outlined">{sw.icon}</span>
-      <span>{sw.label}</span>
+      <span className="theme-toggle-label">
+        <span className="material-symbols-outlined">contrast</span>
+        <span>다크 모드</span>
+      </span>
+      <span className="theme-switch" aria-hidden="true">
+        <span className="theme-switch-knob">
+          <span className="material-symbols-outlined">{dark ? "dark_mode" : "light_mode"}</span>
+        </span>
+      </span>
     </button>
   );
 }
