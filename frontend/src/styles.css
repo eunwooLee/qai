@@ -4188,7 +4188,11 @@ tbody tr:last-child td {
   font-weight: 700;
 }
 
-@media (max-width: 1100px) {
+/* 휴대폰 폭에서만 사이드바를 위, 본문을 아래로 쌓는다. 예전엔 1100px 부터 이랬는데,
+   PC 에서 창을 화면 반으로 줄이기만 해도 사이드바가 위쪽 40% 높이 블록이 돼 "중간까지만
+   오는" 것처럼 보였다. 701~1100px 은 사이드바를 그대로 두고 아이콘 모드로 접는다
+   (App.jsx 의 MID_WIDTH_QUERY). */
+@media (max-width: 700px) {
   .app-shell {
     display: flex;
     flex-direction: column;
@@ -4530,6 +4534,12 @@ tbody tr:last-child td {
   font-size: 11px;
   color: var(--text-soft);
   vertical-align: 1px;
+}
+
+/* 접힌 사이드바의 디자인 전환 — 아이콘 하나(UiVariantToggle collapsed). 모양은
+   .meta-link(사용 가이드)를 그대로 따르고, 접힘 규칙이 글자를 숨긴다. */
+.ui-variant-icon {
+  margin-bottom: 4px;
 }
 
 /* ── 화면 디자인 전환 스위치 ─────────────────────────────────────────────────

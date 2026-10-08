@@ -2790,6 +2790,8 @@ function MailCard({ mail, token }) {
       계정 설정으로 올리려면 그때 서버에 넣으면 된다.
    ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
 const UI_STORAGE_KEY = "qai-ui";
+// 사이드바를 자동으로 접는 화면 폭 — styles.css 의 "@media (max-width: 700px)" 과 맞물린다.
+const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
 // 라벨은 **생김새**로 부른다. "새 디자인 / 기존" 은 시간이 지나면 뜻을 잃는다 —
 // 새 디자인이 1년 되면 뭐가 새 것인지 알 수 없고, 나중에 하나를 더 넣을 자리도 없다.
 // 값(v2/classic)은 localStorage 에 저장된 것이라 그대로 둔다.
@@ -2845,8 +2847,27 @@ function useUiVariant() {
   return [ui, setUi];
 }
 
-function UiVariantToggle() {
+function UiVariantToggle({ collapsed = false }) {
   const [ui, setUi] = useUiVariant();
+  // 사이드바를 접으면 두 칸짜리 스위치가 72px 폭 밖으로 튀어나간다 — 아이콘 하나로
+  // 줄인다. 누르면 다른 쪽으로 바뀌고, 아이콘은 **바뀔 쪽**을 보여 준다(네이비면 해,
+  // 라이트면 달). 무엇으로 바뀌는지는 툴팁으로 알린다.
+  if (collapsed) {
+    const next = ui === "v2" ? "classic" : "v2";
+    const nextLabel = UI_VARIANTS.find(([v]) => v === next)?.[1] || "";
+    return (
+      <button
+        type="button"
+        className="meta-link ui-variant-icon"
+        title={`${nextLabel}로 바꾸기`}
+        aria-label={`화면 디자인: ${nextLabel}로 바꾸기`}
+        onClick={() => setUi(next)}
+      >
+        <span className="material-symbols-outlined">{ui === "v2" ? "light_mode" : "dark_mode"}</span>
+        <span>{nextLabel}</span>
+      </button>
+    );
+  }
   return (
     <div className="ui-variant" role="group" aria-label="화면 디자인">
       {UI_VARIANTS.map(([value, label]) => (
@@ -3633,7 +3654,19 @@ export default function App() {
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // 창을 반쯤으로 줄이면(701~1100px) 사이드바를 아이콘 모드로 접는다 — 펼친 채로 두면
+  // 본문이 너무 좁아진다. 폭이 그 구간을 드나들 때만 바꾸므로, 그 안에서 사용자가 직접
+  // 펼치거나 접은 것은 그대로 둔다. 700px 이하(휴대폰)는 styles.css 의 위아래 배치가 맡는다.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return window.matchMedia(MID_WIDTH_QUERY).matches; } catch { return false; }
+  });
+  useEffect(() => {
+    let mq;
+    try { mq = window.matchMedia(MID_WIDTH_QUERY); } catch { return undefined; }
+    const onChange = (e) => setSidebarCollapsed(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
   const [selectedModel, setSelectedModel] = useState(initialModel);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
@@ -4670,7 +4703,7 @@ const deleteThread = async (threadId) => {
           </div>
 
           <div className="sidebar-footer">
-            <UiVariantToggle />
+            <UiVariantToggle collapsed={sidebarCollapsed} />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
               <span>사용 가이드</span>
