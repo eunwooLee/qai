@@ -2843,32 +2843,32 @@ function useUiVariant() {
   return [ui, setUi];
 }
 
+// 라이트·다크 두 칸짜리 스위치 — 지금 고른 칸이 눌려 있다. 글자 없이 아이콘만 둔다(해/달).
+const UI_VARIANTS = [
+  ["v2", "light_mode", "라이트 모드"],
+  ["dark", "dark_mode", "다크 모드"],
+];
+
 function UiVariantToggle() {
   const [ui, setUi] = useUiVariant();
-  const dark = ui === "dark";
-  // 좌우 토글 스위치 — 손잡이 위치가 **지금 상태**다(왼쪽 ☀ 라이트 / 오른쪽 ☾ 다크).
-  // 예전엔 "누르면 바뀔 쪽" 아이콘을 띄웠더니, 라이트에서 🌙 다크 모드가 떠 지금이
-  // 다크인 것처럼 읽혔다. 펼치면 "다크 모드 [스위치]", 접으면 스위치만 남는다.
+  // 아이콘만이라 사이드바를 접어도(72px) 그대로 들어간다 — 접힘 규칙이 칸만 조금 좁힌다.
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={dark}
-      aria-label="다크 모드"
-      title={dark ? "라이트 모드로 바꾸기" : "다크 모드로 바꾸기"}
-      className={dark ? "theme-toggle is-on" : "theme-toggle"}
-      onClick={() => setUi(dark ? "v2" : "dark")}
-    >
-      <span className="theme-toggle-label">
-        <span className="material-symbols-outlined">contrast</span>
-        <span>다크 모드</span>
-      </span>
-      <span className="theme-switch" aria-hidden="true">
-        <span className="theme-switch-knob">
-          <span className="material-symbols-outlined">{dark ? "dark_mode" : "light_mode"}</span>
-        </span>
-      </span>
-    </button>
+    <div className="ui-variant" role="group" aria-label="화면 테마">
+      {UI_VARIANTS.map(([value, icon, label]) => (
+        <button
+          key={value}
+          type="button"
+          className={ui === value ? "ui-variant-btn is-active" : "ui-variant-btn"}
+          // 아이콘만 있으므로 이름은 툴팁·스크린리더로 알린다. 선택 상태도 색으로만 알리지 않는다.
+          title={label}
+          aria-label={label}
+          aria-pressed={ui === value}
+          onClick={() => setUi(value)}
+        >
+          <span className="material-symbols-outlined">{icon}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

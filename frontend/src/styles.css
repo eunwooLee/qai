@@ -4561,100 +4561,62 @@ tbody tr:last-child td {
   vertical-align: 1px;
 }
 
-/* ── 테마 토글(라이트 ↔ 다크) — UiVariantToggle ─────────────────────────────
-   줄 모양은 .meta-link(사용 가이드)와 맞추고, 오른쪽에 좌우 스위치를 둔다. 손잡이
-   위치가 지금 상태다(왼쪽 라이트 / 오른쪽 다크). 색은 토큰만 쓰므로 라이트(네이비
-   사이드바)·다크 어느 쪽에서도 그대로 맞는다. 사이드바를 접으면 글자를 숨기고 스위치만 둔다. */
-.theme-toggle {
+/* ── 테마 스위치(라이트 / 다크) — UiVariantToggle ───────────────────────────
+   두 칸짜리 알약. 고른 칸이 떠 보인다. 글자 없이 아이콘(해/달)만 둔다.
+   색은 토큰만 쓰므로 라이트(네이비 사이드바)·다크 어느 쪽에서도 그대로 맞는다. */
+.ui-variant {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  margin-bottom: 4px;
-  padding: 9px 12px 9px 14px;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 8px;
   border: 1px solid var(--outline);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.theme-toggle:hover {
+  border-radius: 999px;
   background: var(--surface-soft);
 }
 
-.theme-toggle:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: 2px;
-}
-
-/* 앞 아이콘·글자 간격은 .meta-link(사용 가이드)와 같게 — 두 줄의 글자가 세로로 맞는다 */
-.theme-toggle-label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.theme-toggle-label .material-symbols-outlined {
+.ui-variant-btn {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 4px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
   color: var(--text-soft);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.ui-variant-btn .material-symbols-outlined {
   font-size: 18px;
 }
 
-.theme-switch {
-  position: relative;
-  flex: none;
-  width: 46px;
-  height: 26px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.3);
-  transition: background 0.2s ease;
+.ui-variant-btn:hover:not(.is-active) {
+  color: var(--text);
 }
 
-.theme-toggle.is-on .theme-switch {
-  background: var(--primary);
+.ui-variant-btn.is-active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow);
 }
 
-.theme-switch-knob {
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 20px;
-  height: 20px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  transition: transform 0.2s ease;
+.ui-variant-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
-.theme-toggle.is-on .theme-switch-knob {
-  transform: translateX(20px);
+/* 접힌 사이드바(72px)에서는 가로로 두면 두 칸이 비좁아 고른 칸이 안 보인다 —
+   세로로 세운 알약으로 바꾼다. */
+.sidebar.collapsed .ui-variant {
+  flex-direction: column;
+  align-self: center;
+  width: 40px;
+  margin: 0 auto 8px;
 }
 
-.theme-switch-knob .material-symbols-outlined {
-  font-size: 14px;
-  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 20;
-  color: #f59e0b;                           /* 해 — 라이트 */
-}
-
-.theme-toggle.is-on .theme-switch-knob .material-symbols-outlined {
-  color: #4f6ae6;                           /* 달 — 다크 */
-}
-
-.sidebar.collapsed .theme-toggle {
-  justify-content: center;
-  padding: 8px 0;
-  border-color: transparent;
-  background: transparent;
-}
-
-.sidebar.collapsed .theme-toggle-label {
-  display: none;
+.sidebar.collapsed .ui-variant-btn {
+  padding: 6px 0;
 }
 
 /* "이전 대화 더 보기" — 서버가 최근 것만 실어 보냈을 때만 뜬다(has_more /
