@@ -2798,7 +2798,11 @@ const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
 const UI_VARIANTS = [
   ["v2", "네이비"],       // 사이드바가 네이비(#0f172a)인 쪽
   ["classic", "라이트"],  // 전체가 밝은 쪽
+  ["dark", "다크"],       // 시험판 — 네이비 배치에 색만 어둡게(styles-dark.css)
 ];
+// 접힌 사이드바의 아이콘 하나짜리 전환: 누를 때마다 다음 것으로 돈다. 아이콘은 **바뀔 쪽**.
+const UI_NEXT = { v2: "dark", dark: "classic", classic: "v2" };
+const UI_ICON = { v2: "contrast", dark: "dark_mode", classic: "light_mode" };
 
 function useUiVariant() {
   // 기본은 **새 디자인**이다. 저장된 값이 "classic" 일 때만 기존 화면으로 간다
@@ -2806,7 +2810,8 @@ function useUiVariant() {
   //  어긋나면 첫 렌더에서 스위치 표시와 실제 화면이 다르게 보인다).
   const [ui, setUi] = useState(() => {
     try {
-      return localStorage.getItem(UI_STORAGE_KEY) === "classic" ? "classic" : "v2";
+      const saved = localStorage.getItem(UI_STORAGE_KEY);
+      return saved === "classic" || saved === "dark" ? saved : "v2";
     } catch {
       return "v2";
     }
@@ -2820,8 +2825,11 @@ function useUiVariant() {
     // 대화, 사용 가이드)이 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
     // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
     root.dataset.uiSwitching = "";
-    if (ui === "v2") root.dataset.ui = "v2";
-    else delete root.dataset.ui;
+    // 다크는 네이비 배치(data-ui="v2") 위에 색 층(data-theme="dark")을 더 얹는다.
+    if (ui === "classic") delete root.dataset.ui;
+    else root.dataset.ui = "v2";
+    if (ui === "dark") root.dataset.theme = "dark";
+    else delete root.dataset.theme;
 
     // ⚠️ 두 프레임을 기다린다. 한 프레임만 두면 새 색이 아직 그려지기 전에 전환이
     //    살아나, 바로 그 시점부터 애니메이션이 시작돼 문제가 그대로 남는다.
@@ -2849,11 +2857,11 @@ function useUiVariant() {
 
 function UiVariantToggle({ collapsed = false }) {
   const [ui, setUi] = useUiVariant();
-  // 사이드바를 접으면 두 칸짜리 스위치가 72px 폭 밖으로 튀어나간다 — 아이콘 하나로
-  // 줄인다. 누르면 다른 쪽으로 바뀌고, 아이콘은 **바뀔 쪽**을 보여 준다(네이비면 해,
-  // 라이트면 달). 무엇으로 바뀌는지는 툴팁으로 알린다.
+  // 사이드바를 접으면 여러 칸짜리 스위치가 72px 폭 밖으로 튀어나간다 — 아이콘 하나로
+  // 줄인다. 누를 때마다 네이비 → 다크 → 라이트 → 네이비로 돌고, 아이콘은 **바뀔 쪽**을
+  // 보여 준다(UI_ICON). 무엇으로 바뀌는지는 툴팁으로 알린다.
   if (collapsed) {
-    const next = ui === "v2" ? "classic" : "v2";
+    const next = UI_NEXT[ui] || "v2";
     const nextLabel = UI_VARIANTS.find(([v]) => v === next)?.[1] || "";
     return (
       <button
@@ -2863,7 +2871,7 @@ function UiVariantToggle({ collapsed = false }) {
         aria-label={`화면 디자인: ${nextLabel}로 바꾸기`}
         onClick={() => setUi(next)}
       >
-        <span className="material-symbols-outlined">{ui === "v2" ? "light_mode" : "dark_mode"}</span>
+        <span className="material-symbols-outlined">{UI_ICON[next]}</span>
         <span>{nextLabel}</span>
       </button>
     );

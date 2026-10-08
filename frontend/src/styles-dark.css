@@ -1,0 +1,180 @@
+/* 다크 모드(시험판) — 네이비 디자인(styles-v2.css) 위에 **색만** 덧씌우는 층.
+ *
+ * 어떻게 켜지나
+ * ─────────────────────────────────────────────────────────────────────────────
+ *   <html data-ui="v2" data-theme="dark">
+ * 배치·여백·모양은 네이비 그대로고(그래서 data-ui="v2" 를 같이 켠다), 여기서는 색
+ * 토큰과 몇몇 고정색만 바꾼다. App.jsx 의 UI_VARIANTS "dark" 가 이 둘을 켠다.
+ *
+ * 색은 네이비 디자인의 사이드바 팔레트(styles-v2.css 의 [data-ui="v2"] .sidebar)를
+ * 화면 전체로 넓힌 것이다 — 같은 앱 안에서 어두운 면의 색이 두 벌이 되지 않게.
+ *
+ * ⚠️ 레포트·메일 미리보기(iframe)는 일부러 밝은 채로 둔다. 그 HTML 은 흰 종이에 맞춰
+ *    만든 문서이고, 메일·첨부로 나갈 모습을 보여 주는 자리다.
+ *
+ * 특이도: [data-theme="dark"] 를 붙여 styles.css (0,1,0) 와 styles-v2.css
+ * [data-ui="v2"] X (0,2,0) 를 이긴다. !important 는 쓰지 않는다(v2 머리말과 같은 이유).
+ */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;                       /* 스크롤바·입력칸 등 브라우저 기본 요소도 어둡게 */
+  --bg: #0b1222;
+  --surface: #111a2e;
+  --surface-soft: #16223a;
+  --surface-mid: #1b2943;
+  --surface-strong: #22324f;
+  --primary: #7aa7ff;
+  --primary-strong: #9cc0ff;
+  --primary-soft: rgba(122, 167, 255, 0.16);
+  --accent: #f59e0b;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --text: #e6ebf5;
+  --text-soft: #a8b3c7;
+  --text-muted: #6c7a93;
+  --outline: rgba(255, 255, 255, 0.09);
+  --ring: #7aa7ff;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --shadow-composer-hero: 0 4px 20px rgba(0, 0, 0, 0.35);
+  --shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] body,
+[data-theme="dark"] #root {
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 사이드바 — 본문보다 한 단계 더 어둡게 두어 경계를 만든다 */
+[data-theme="dark"] .sidebar {
+  --surface: #0a1120;
+  --surface-soft: #131d33;
+  --surface-mid: #18243d;
+  --surface-strong: #1f2e4b;
+  box-shadow: none;
+}
+
+/* 흰 면으로 박혀 있던 것들 → 면 토큰 */
+[data-theme="dark"] .thread-rename-input,
+[data-theme="dark"] .thread-menu,
+[data-theme="dark"] .modal-panel,
+[data-theme="dark"] .studio-section,
+[data-theme="dark"] .studio-select-dropdown,
+[data-theme="dark"] .studio-select-compact:hover,
+[data-theme="dark"] .y-field-pill,
+[data-theme="dark"] .limit-col-dropdown,
+[data-theme="dark"] .studio-chart-shell,
+[data-theme="dark"] .limit-kind button.active,
+[data-theme="dark"] .agg-btn.active,
+[data-theme="dark"] .feedback-comment-box,
+[data-theme="dark"] .feedback-textarea:focus,
+[data-theme="dark"] .delete-modal,
+[data-theme="dark"] .explorer-btn,
+[data-theme="dark"] .explorer-density button.active,
+[data-theme="dark"] .explorer-table-wrap,
+[data-theme="dark"] .explorer-table thead,
+[data-theme="dark"] .th-menu,
+[data-theme="dark"] .th-filter-clear:hover,
+[data-theme="dark"] .user-menu,
+[data-theme="dark"] .login-card {
+  background: var(--surface);
+  color: var(--text);
+}
+
+[data-theme="dark"] .composer {
+  background: rgba(17, 26, 46, 0.86);
+}
+
+[data-theme="dark"] .explorer-loading-overlay {
+  background: rgba(11, 18, 34, 0.6);
+}
+
+/* 답변 묶음·뱃지의 연한 파랑 바탕 */
+[data-theme="dark"] .answer-group {
+  background: linear-gradient(180deg, rgba(122, 167, 255, 0.07) 0%, var(--surface-soft) 46%);
+  border-color: var(--outline);
+}
+
+[data-theme="dark"] .assistant-badge {
+  background: var(--primary-soft);
+}
+
+/* 회색 선(#d4d4d4)·hover 바탕 */
+[data-theme="dark"] .primary-nav:hover,
+[data-theme="dark"] .meta-link:hover,
+[data-theme="dark"] .studio-select-compact:hover,
+[data-theme="dark"] .explorer-search input:hover,
+[data-theme="dark"] .reasoning-panel,
+[data-theme="dark"] .reasoning-panel--live {
+  border-color: var(--outline);
+}
+
+[data-theme="dark"] .reasoning-body {
+  border-top-color: var(--outline);
+}
+
+[data-theme="dark"] .reasoning-hint {
+  background: var(--surface-strong);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .reasoning-panel::before {
+  background: var(--surface-strong);
+}
+
+[data-theme="dark"] .table-actions .secondary-button:hover {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+[data-theme="dark"] tbody tr:hover td,
+[data-theme="dark"] .explorer-table tbody tr:hover td,
+[data-theme="dark"] .explorer-vrow:hover {
+  background: rgba(122, 167, 255, 0.12);
+}
+
+[data-theme="dark"] .skeleton-bar {
+  background: linear-gradient(90deg, #17223a 25%, #1e2b46 37%, #17223a 63%);
+  background-size: 400% 100%;
+}
+
+[data-theme="dark"] .feedback-btn.active.like {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+[data-theme="dark"] .prompt-label {
+  color: var(--primary);
+}
+
+/* 표 머리줄·셀 경계 */
+[data-theme="dark"] th {
+  background: var(--surface-soft);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] th,
+[data-theme="dark"] td {
+  border-color: var(--outline);
+}
+
+/* 오른쪽 위 사용자 칩 — 밝은 회색 바탕(rgba(245,245,245,.92))이 박혀 있었다 */
+[data-theme="dark"] .current-user {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+/* 표 카드 아래 "상위 N개 미리보기" 띠 — 밝은 회색 바탕이 박혀 있었다 */
+[data-theme="dark"] .table-preview-footer {
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  border-color: var(--outline);
+}
+
+/* 내 질문 말풍선 — 다크의 --primary 는 밝은 파랑이라 흰 글씨가 묻힌다. 진한 파랑으로 고정 */
+[data-theme="dark"] .user-bubble {
+  background: linear-gradient(135deg, #2557d6, #1d4ed8);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
