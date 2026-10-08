@@ -107,8 +107,13 @@ button {
   min-height: 100vh;
 }
 
+/* z-index 40: fixed 는 그 자체로 쌓임 문맥을 만들어서, 안쪽 팝업(접힌 사이드바의 대화
+   이력 .thread-other-list, z-index 30)도 **사이드바 높이까지만** 올라간다. 사이드바에
+   z-index 가 없으면(0) 오른쪽 카드·sticky 머리줄·입력창(1~20)이 그 팝업을 덮었다.
+   떠 있는 버튼·메뉴(20~30) 위, 모달(50) 아래 — 모달은 여전히 사이드바를 덮는다. */
 .sidebar {
   position: fixed;
+  z-index: 40;
   inset: 0 auto 0 0;
   width: 288px;
   padding: 28px 14px 24px;
@@ -2050,7 +2055,7 @@ tbody tr:last-child td {
    z-index 를 안 주면 fixed 라도 auto(0) 이라, z-index 를 가진 것은 뭐든 위로 올라온다
    — 표 카드의 sticky thead(1) 가 스크롤을 따라 내려오면서 입력창을 덮었다.
    레이어 순서(이 파일 전체 기준): 표 내용 1~10 < 입력창 15 < 떠 있는 버튼·메뉴 20~30
-   < 모달 50 < 사용자 메뉴 100 < 로그인 200. */
+   < 사이드바(안의 팝업 포함) 40 < 모달 50 < 사용자 메뉴 100 < 로그인 200. */
 .composer-wrap {
   position: fixed;
   left: 320px;
