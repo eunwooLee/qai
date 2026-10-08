@@ -31,9 +31,9 @@
   --primary-soft: rgba(107, 132, 245, 0.16);
   --accent: #f5a524;
   --accent-soft: rgba(245, 165, 36, 0.14);
-  --text: #edeef0;
-  --text-soft: #b0b4ba;
-  --text-muted: #8b8f98;                    /* 카드 위에서도 4.5:1 이상 */
+  --text: #f5f6f8;
+  --text-soft: #c9ccd2;
+  --text-muted: #a2a6ae;                    /* 카드 위에서도 4.5:1 이상 */
   --outline: #3a3d43;                       /* 카드·입력칸 테두리 — 면과 확실히 갈리게 */
   --outline-soft: #2a2c30;                  /* 표 셀 사이처럼 촘촘한 선은 한 단계 연하게 */
   --success: #3dd68c;
@@ -62,9 +62,9 @@
   --surface-strong: #25282c;
   --primary: #8ea2ff;
   --primary-soft: rgba(107, 132, 245, 0.18);
-  --text: #edeef0;
-  --text-soft: #a3a8b0;
-  --text-muted: #8a8f97;
+  --text: #f5f6f8;
+  --text-soft: #bec2c9;
+  --text-muted: #a0a4ac;
   --outline: #2e3135;
   box-shadow: none;
 }
@@ -301,4 +301,15 @@
 [data-theme="dark"] .delete-modal {
   border: 1px solid #3f434a;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 32px 90px rgba(0, 0, 0, 0.75);
+}
+
+/* 강조색을 **글씨**로 쓰는 곳 — 바탕용 --primary(#6b84f5)는 글씨로는 어둡다. 한 단계 밝게 */
+[data-theme="dark"] .label-prefix,
+[data-theme="dark"] .label-sep,
+[data-theme="dark"] .label-suffix,
+[data-theme="dark"] .inline-link,
+[data-theme="dark"] .studio-eyebrow,
+[data-theme="dark"] .axis-badge,
+[data-theme="dark"] .results-download-count {
+  color: #93a5ff;
 }
