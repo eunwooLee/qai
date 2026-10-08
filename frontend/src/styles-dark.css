@@ -6,8 +6,8 @@
  * 배치·여백·모양은 네이비 그대로고(그래서 data-ui="v2" 를 같이 켠다), 여기서는 색
  * 토큰과 몇몇 고정색만 바꾼다. App.jsx 의 UI_VARIANTS "dark" 가 이 둘을 켠다.
  *
- * 색은 네이비 디자인의 사이드바 팔레트(styles-v2.css 의 [data-ui="v2"] .sidebar)를
- * 화면 전체로 넓힌 것이다 — 같은 앱 안에서 어두운 면의 색이 두 벌이 되지 않게.
+ * 색은 기존 화면에 맞추지 않고 따로 잡았다 — Radix Colors 의 Slate(회색)·Indigo(강조)
+ * 다크 단계를 바탕으로 한 중성 회색 + 남보라 조합이다(토큰 블록 주석 참고).
  *
  * ⚠️ 레포트·메일 미리보기(iframe)는 일부러 밝은 채로 둔다. 그 HTML 은 흰 종이에 맞춰
  *    만든 문서이고, 메일·첨부로 나갈 모습을 보여 주는 자리다.
@@ -18,26 +18,32 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;                       /* 스크롤바·입력칸 등 브라우저 기본 요소도 어둡게 */
-  --bg: #0b1222;
-  --surface: #111a2e;
-  --surface-soft: #16223a;
-  --surface-mid: #1b2943;
-  --surface-strong: #22324f;
-  --primary: #7aa7ff;
-  --primary-strong: #9cc0ff;
-  --primary-soft: rgba(122, 167, 255, 0.16);
-  --accent: #f59e0b;
-  --accent-soft: rgba(245, 158, 11, 0.16);
-  --text: #e6ebf5;
-  --text-soft: #a8b3c7;
-  --text-muted: #6c7a93;
-  --outline: rgba(255, 255, 255, 0.09);
-  --ring: #7aa7ff;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
-  --shadow-composer: 0 20px 50px rgba(0, 0, 0, 0.45);
-  --shadow-composer-hero: 0 4px 20px rgba(0, 0, 0, 0.35);
+  /* 회색은 Radix Colors 의 Slate(dark), 강조색은 Indigo(dark) 계열을 바탕으로 잡았다 —
+     푸른 기가 거의 없는 중성 회색 위에 남보라 하나만 쓰는 조합(Linear·Vercel 류).
+     면은 4단: bg(바닥) < surface-soft(묶음) < surface(카드) < surface-mid/strong(입력·hover). */
+  --bg: #111113;
+  --surface: #1a1b1e;
+  --surface-soft: #151618;
+  --surface-mid: #222427;
+  --surface-strong: #2b2e32;
+  --primary: #6b84f5;                       /* 흰 글씨를 얹어도, 어두운 바탕 위 글씨로도 읽히는 중간 밝기 */
+  --primary-strong: #4f6ae6;
+  --primary-soft: rgba(107, 132, 245, 0.16);
+  --accent: #f5a524;
+  --accent-soft: rgba(245, 165, 36, 0.14);
+  --text: #edeef0;
+  --text-soft: #b0b4ba;
+  --text-muted: #777b84;
+  --outline: #2a2c30;
+  --success: #3dd68c;
+  --warning: #f5a524;
+  --danger: #f2555a;
+  --ring: #6b84f5;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 20px 50px rgba(0, 0, 0, 0.5);
+  --shadow-composer-hero: 0 4px 24px rgba(0, 0, 0, 0.4);
   --shadow: var(--shadow-sm);
 }
 
@@ -49,10 +55,16 @@
 
 /* 사이드바 — 본문보다 한 단계 더 어둡게 두어 경계를 만든다 */
 [data-theme="dark"] .sidebar {
-  --surface: #0a1120;
-  --surface-soft: #131d33;
-  --surface-mid: #18243d;
-  --surface-strong: #1f2e4b;
+  --surface: #0e0f11;
+  --surface-soft: #17181b;
+  --surface-mid: #1d1f22;
+  --surface-strong: #25282c;
+  --primary: #8ea2ff;
+  --primary-soft: rgba(107, 132, 245, 0.18);
+  --text: #edeef0;
+  --text-soft: #a3a8b0;
+  --text-muted: #6b7078;
+  --outline: #222427;
   box-shadow: none;
 }
 
@@ -84,16 +96,16 @@
 }
 
 [data-theme="dark"] .composer {
-  background: rgba(17, 26, 46, 0.86);
+  background: rgba(26, 27, 30, 0.9);
 }
 
 [data-theme="dark"] .explorer-loading-overlay {
-  background: rgba(11, 18, 34, 0.6);
+  background: rgba(17, 17, 19, 0.6);
 }
 
 /* 답변 묶음·뱃지의 연한 파랑 바탕 */
 [data-theme="dark"] .answer-group {
-  background: linear-gradient(180deg, rgba(122, 167, 255, 0.07) 0%, var(--surface-soft) 46%);
+  background: var(--surface-soft);
   border-color: var(--outline);
 }
 
@@ -132,11 +144,11 @@
 [data-theme="dark"] tbody tr:hover td,
 [data-theme="dark"] .explorer-table tbody tr:hover td,
 [data-theme="dark"] .explorer-vrow:hover {
-  background: rgba(122, 167, 255, 0.12);
+  background: rgba(107, 132, 245, 0.1);
 }
 
 [data-theme="dark"] .skeleton-bar {
-  background: linear-gradient(90deg, #17223a 25%, #1e2b46 37%, #17223a 63%);
+  background: linear-gradient(90deg, #1d1f22 25%, #26292d 37%, #1d1f22 63%);
   background-size: 400% 100%;
 }
 
@@ -175,6 +187,35 @@
 
 /* 내 질문 말풍선 — 다크의 --primary 는 밝은 파랑이라 흰 글씨가 묻힌다. 진한 파랑으로 고정 */
 [data-theme="dark"] .user-bubble {
-  background: linear-gradient(135deg, #2557d6, #1d4ed8);
+  background: linear-gradient(135deg, #5b74f0, #4560e0);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* 네이비 디자인이 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */
+[data-theme="dark"] .brand-mark,
+[data-theme="dark"] .primary-nav {
+  background: linear-gradient(135deg, #6b84f5, #4f6ae6);
+}
+
+/* 차트 스튜디오 — X·Color·Split 선택칸(.x-field-pill)과 오른쪽 위 둥근 버튼 */
+[data-theme="dark"] .x-field-pill,
+[data-theme="dark"] .y-field-pill {
+  background: var(--surface-mid);
+  border-color: var(--outline);
+}
+
+[data-theme="dark"] .x-field-pill:hover,
+[data-theme="dark"] .y-field-pill:hover {
+  border-color: var(--surface-strong);
+  box-shadow: none;
+}
+
+[data-theme="dark"] .studio-toolbar-btn {
+  background: var(--surface-mid);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .studio-toolbar-btn:hover:not(:disabled) {
+  background: var(--surface-strong);
+  color: var(--text);
 }
