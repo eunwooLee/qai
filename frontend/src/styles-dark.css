@@ -1,10 +1,10 @@
-/* 다크 모드 — 라이트(네이비, styles-v2.css) 위에 **색만** 덧씌우는 층.
+/* 다크 모드 — 기본 화면(styles.css = 라이트) 위에 **색만** 덧씌우는 층.
  *
  * 어떻게 켜지나
  * ─────────────────────────────────────────────────────────────────────────────
- *   <html data-ui="v2" data-theme="dark">
- * 배치·여백·모양은 네이비 그대로고(그래서 data-ui="v2" 를 같이 켠다), 여기서는 색
- * 토큰과 몇몇 고정색만 바꾼다. App.jsx 의 useUiVariant 가 이 둘을 켠다.
+ *   <html data-theme="dark">
+ * 배치·여백·모양은 styles.css 그대로고, 여기서는 색 토큰과 몇몇 고정색만 바꾼다.
+ * App.jsx 의 useUiVariant 가 이 속성을 켜고 끈다.
  *
  * 색은 기존 화면에 맞추지 않고 따로 잡았다 — Radix Colors 의 Slate(회색)·Indigo(강조)
  * 다크 단계를 바탕으로 한 중성 회색 + 남보라 조합이다(토큰 블록 주석 참고).
@@ -12,8 +12,8 @@
  * ⚠️ 레포트·메일 미리보기(iframe)는 일부러 밝은 채로 둔다. 그 HTML 은 흰 종이에 맞춰
  *    만든 문서이고, 메일·첨부로 나갈 모습을 보여 주는 자리다.
  *
- * 특이도: [data-theme="dark"] 를 붙여 styles.css (0,1,0) 와 styles-v2.css
- * [data-ui="v2"] X (0,2,0) 를 이긴다. !important 는 쓰지 않는다(v2 머리말과 같은 이유).
+ * 특이도: [data-theme="dark"] 를 붙여 styles.css 의 같은 선택자보다 (0,1,0) 높다.
+ * !important 는 쓰지 않는다 — 쓰기 시작하면 다음 사람이 그걸 또 이기려고 쌓는다.
  */
 
 :root[data-theme="dark"] {
@@ -98,6 +98,11 @@
 
 [data-theme="dark"] .composer {
   background: rgba(26, 27, 30, 0.9);
+}
+
+/* 첫 화면 가운데 입력창은 불투명 면 그대로(뒤로 지나갈 본문이 없다) */
+[data-theme="dark"] .hero-composer-wrap .composer {
+  background: var(--surface);
 }
 
 [data-theme="dark"] .explorer-loading-overlay {
@@ -214,7 +219,7 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
-/* 네이비 디자인이 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */
+/* 라이트가 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */
 [data-theme="dark"] .brand-mark,
 [data-theme="dark"] .primary-nav {
   background: linear-gradient(135deg, #6b84f5, #4f6ae6);

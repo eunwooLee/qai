@@ -2782,12 +2782,12 @@ function MailCard({ mail, token }) {
 }
 
 /* ── 화면 테마 전환 ────────────────────────────────────────────────────────────
-   라이트(네이비 사이드바, styles-v2.css)와 다크(그 위에 색만, styles-dark.css) 둘이다.
-   스타일시트는 항상 로드돼 있고 html 의 data-ui / data-theme 속성만 갈리므로 새로고침이
-   필요 없다.
+   라이트(네이비 사이드바, styles.css)와 다크(그 위에 색만, styles-dark.css) 둘이다.
+   스타일시트는 항상 로드돼 있고 html 의 data-theme 속성만 갈리므로 새로고침이 필요 없다.
 
    예전엔 셋이었다 — "네이비 / 라이트(전체가 밝은 기존 화면, data-ui 없음) / 다크".
-   기존 화면은 없앴고, 네이비를 "라이트"라 부른다. 저장값은 그대로 v2 / dark 를 쓴다
+   기존 화면은 없앴고(옛 styles-v2.css 는 styles.css 에 합쳤다), 네이비를 "라이트"라
+   부른다. 저장값은 그대로 v2 / dark 를 쓴다
    (브라우저마다 이미 저장돼 있다). 예전 "classic" 이 남아 있으면 라이트(v2)로 읽는다.
 
    ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
@@ -2798,8 +2798,7 @@ const UI_STORAGE_KEY = "qai-ui";
 // 사이드바를 자동으로 접는 화면 폭 — styles.css 의 "@media (max-width: 700px)" 과 맞물린다.
 const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
 function useUiVariant() {
-  // 기본은 라이트(v2)다. index.html 이 이미 data-ui="v2" 로 시작해 두므로 여기 기본값도
-  // 그것과 같아야 한다 — 어긋나면 첫 렌더에서 버튼 표시와 실제 화면이 다르게 보인다.
+  // 기본은 라이트(v2)다 — 속성 없는 styles.css 그대로가 라이트다.
   const [ui, setUi] = useState(() => {
     try {
       return localStorage.getItem(UI_STORAGE_KEY) === "dark" ? "dark" : "v2";
@@ -2816,8 +2815,7 @@ function useUiVariant() {
     // 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
     // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
     root.dataset.uiSwitching = "";
-    // 다크는 라이트 배치(data-ui="v2") 위에 색 층(data-theme="dark")을 더 얹는다.
-    root.dataset.ui = "v2";
+    // 다크는 기본 화면(styles.css = 라이트) 위에 색 층(data-theme="dark")만 얹는다.
     if (ui === "dark") root.dataset.theme = "dark";
     else delete root.dataset.theme;
 
