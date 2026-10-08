@@ -2781,9 +2781,14 @@ function MailCard({ mail, token }) {
   );
 }
 
-/* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
-   라이트(styles.css)와 네이비(styles-v2.css)를 오가는 스위치. 두 스타일시트가
-   항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
+/* ── 화면 테마 전환 ────────────────────────────────────────────────────────────
+   라이트(네이비 사이드바, styles-v2.css)와 다크(그 위에 색만, styles-dark.css) 둘이다.
+   스타일시트는 항상 로드돼 있고 html 의 data-ui / data-theme 속성만 갈리므로 새로고침이
+   필요 없다.
+
+   예전엔 셋이었다 — "네이비 / 라이트(전체가 밝은 기존 화면, data-ui 없음) / 다크".
+   기존 화면은 없앴고, 네이비를 "라이트"라 부른다. 저장값은 그대로 v2 / dark 를 쓴다
+   (브라우저마다 이미 저장돼 있다). 예전 "classic" 이 남아 있으면 라이트(v2)로 읽는다.
 
    ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
       PC 나 다른 사용자에게는 영향이 없다 — 취향을 남에게 강요하지 않는 쪽이 맞고,
@@ -2792,26 +2797,18 @@ function MailCard({ mail, token }) {
 const UI_STORAGE_KEY = "qai-ui";
 // 사이드바를 자동으로 접는 화면 폭 — styles.css 의 "@media (max-width: 700px)" 과 맞물린다.
 const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
-// 라벨은 **생김새**로 부른다. "새 디자인 / 기존" 은 시간이 지나면 뜻을 잃는다 —
-// 새 디자인이 1년 되면 뭐가 새 것인지 알 수 없고, 나중에 하나를 더 넣을 자리도 없다.
-// 값(v2/classic)은 localStorage 에 저장된 것이라 그대로 둔다.
-const UI_VARIANTS = [
-  ["v2", "네이비"],       // 사이드바가 네이비(#0f172a)인 쪽
-  ["classic", "라이트"],  // 전체가 밝은 쪽
-  ["dark", "다크"],       // 시험판 — 네이비 배치에 색만 어둡게(styles-dark.css)
-];
-// 접힌 사이드바의 아이콘 하나짜리 전환: 누를 때마다 다음 것으로 돈다. 아이콘은 **바뀔 쪽**.
-const UI_NEXT = { v2: "dark", dark: "classic", classic: "v2" };
-const UI_ICON = { v2: "contrast", dark: "dark_mode", classic: "light_mode" };
+// 버튼 하나로 오간다. 아이콘·라벨은 **누르면 바뀔 쪽**을 보여 준다(지금 다크면 해 아이콘).
+const UI_SWITCH = {
+  v2: { next: "dark", icon: "dark_mode", label: "다크 모드" },
+  dark: { next: "v2", icon: "light_mode", label: "라이트 모드" },
+};
 
 function useUiVariant() {
-  // 기본은 **새 디자인**이다. 저장된 값이 "classic" 일 때만 기존 화면으로 간다
-  // (index.html 이 이미 v2 로 시작해 두므로 여기 기본값도 그것과 같아야 한다 —
-  //  어긋나면 첫 렌더에서 스위치 표시와 실제 화면이 다르게 보인다).
+  // 기본은 라이트(v2)다. index.html 이 이미 data-ui="v2" 로 시작해 두므로 여기 기본값도
+  // 그것과 같아야 한다 — 어긋나면 첫 렌더에서 버튼 표시와 실제 화면이 다르게 보인다.
   const [ui, setUi] = useState(() => {
     try {
-      const saved = localStorage.getItem(UI_STORAGE_KEY);
-      return saved === "classic" || saved === "dark" ? saved : "v2";
+      return localStorage.getItem(UI_STORAGE_KEY) === "dark" ? "dark" : "v2";
     } catch {
       return "v2";
     }
@@ -2821,13 +2818,12 @@ function useUiVariant() {
     const root = document.documentElement;
 
     // 색이 통째로 갈리는 순간에는 전환(transition)을 꺼 둔다. 안 그러면 배경·글자색에
-    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 네이비/라이트 버튼, 선택된
-    // 대화, 사용 가이드)이 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
+    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 선택된 대화, 사용 가이드)이
+    // 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
     // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
     root.dataset.uiSwitching = "";
-    // 다크는 네이비 배치(data-ui="v2") 위에 색 층(data-theme="dark")을 더 얹는다.
-    if (ui === "classic") delete root.dataset.ui;
-    else root.dataset.ui = "v2";
+    // 다크는 라이트 배치(data-ui="v2") 위에 색 층(data-theme="dark")을 더 얹는다.
+    root.dataset.ui = "v2";
     if (ui === "dark") root.dataset.theme = "dark";
     else delete root.dataset.theme;
 
@@ -2839,7 +2835,7 @@ function useUiVariant() {
     });
 
     try {
-      localStorage.setItem(UI_STORAGE_KEY, ui);
+      localStorage.setItem(UI_STORAGE_KEY, ui);   // 예전 "classic" 도 여기서 v2 로 덮인다
     } catch {
       // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
     }
@@ -2855,42 +2851,22 @@ function useUiVariant() {
   return [ui, setUi];
 }
 
-function UiVariantToggle({ collapsed = false }) {
+function UiVariantToggle() {
   const [ui, setUi] = useUiVariant();
-  // 사이드바를 접으면 여러 칸짜리 스위치가 72px 폭 밖으로 튀어나간다 — 아이콘 하나로
-  // 줄인다. 누를 때마다 네이비 → 다크 → 라이트 → 네이비로 돌고, 아이콘은 **바뀔 쪽**을
-  // 보여 준다(UI_ICON). 무엇으로 바뀌는지는 툴팁으로 알린다.
-  if (collapsed) {
-    const next = UI_NEXT[ui] || "v2";
-    const nextLabel = UI_VARIANTS.find(([v]) => v === next)?.[1] || "";
-    return (
-      <button
-        type="button"
-        className="meta-link ui-variant-icon"
-        title={`${nextLabel}로 바꾸기`}
-        aria-label={`화면 디자인: ${nextLabel}로 바꾸기`}
-        onClick={() => setUi(next)}
-      >
-        <span className="material-symbols-outlined">{UI_ICON[next]}</span>
-        <span>{nextLabel}</span>
-      </button>
-    );
-  }
+  // 모양은 .meta-link(사용 가이드)와 같다 — 펼치면 아이콘+글자, 접으면 사이드바의 접힘
+  // 규칙(.sidebar.collapsed .meta-link span:last-child)이 글자를 숨겨 아이콘만 남는다.
+  const sw = UI_SWITCH[ui] || UI_SWITCH.v2;
   return (
-    <div className="ui-variant" role="group" aria-label="화면 디자인">
-      {UI_VARIANTS.map(([value, label]) => (
-        <button
-          key={value}
-          type="button"
-          className={ui === value ? "ui-variant-btn is-active" : "ui-variant-btn"}
-          // 선택 상태를 색으로만 알리지 않는다 — 스크린리더가 읽을 수 있어야 한다.
-          aria-pressed={ui === value}
-          onClick={() => setUi(value)}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+    <button
+      type="button"
+      className="meta-link ui-variant-icon"
+      title={`${sw.label}로 바꾸기`}
+      aria-label={`${sw.label}로 바꾸기`}
+      onClick={() => setUi(sw.next)}
+    >
+      <span className="material-symbols-outlined">{sw.icon}</span>
+      <span>{sw.label}</span>
+    </button>
   );
 }
 
@@ -4711,7 +4687,7 @@ const deleteThread = async (threadId) => {
           </div>
 
           <div className="sidebar-footer">
-            <UiVariantToggle collapsed={sidebarCollapsed} />
+            <UiVariantToggle />
             <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
               <span className="material-symbols-outlined">menu_book</span>
               <span>사용 가이드</span>

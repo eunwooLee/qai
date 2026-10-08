@@ -4541,46 +4541,10 @@ tbody tr:last-child td {
   vertical-align: 1px;
 }
 
-/* 접힌 사이드바의 디자인 전환 — 아이콘 하나(UiVariantToggle collapsed). 모양은
-   .meta-link(사용 가이드)를 그대로 따르고, 접힘 규칙이 글자를 숨긴다. */
+/* 테마 전환(라이트↔다크) 버튼 — UiVariantToggle. 모양은 .meta-link(사용 가이드)를
+   그대로 따르고, 사이드바를 접으면 접힘 규칙이 글자를 숨겨 아이콘만 남는다. */
 .ui-variant-icon {
   margin-bottom: 4px;
-}
-
-/* ── 화면 디자인 전환 스위치 ─────────────────────────────────────────────────
-   두 디자인 **모두**에서 말이 돼야 하므로 색을 직접 쓰지 않고 토큰만 쓴다.
-   (v2 는 같은 토큰을 다른 값으로 정의하므로 이 규칙 하나로 양쪽에 맞는다.) */
-.ui-variant {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  margin-bottom: 8px;
-  border: 1px solid var(--outline);
-  border-radius: 999px;
-  background: var(--surface-soft);
-}
-
-.ui-variant-btn {
-  flex: 1;
-  padding: 5px 10px;
-  border: none;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-soft);
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition: background 0.15s, color 0.15s;
-}
-
-.ui-variant-btn:hover:not(.is-active) {
-  color: var(--text);
-}
-
-.ui-variant-btn.is-active {
-  background: var(--surface);
-  color: var(--primary);
-  box-shadow: var(--shadow);
 }
 
 /* "이전 대화 더 보기" — 서버가 최근 것만 실어 보냈을 때만 뜬다(has_more /
