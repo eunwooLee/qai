@@ -2490,6 +2490,60 @@ function formatBytes(n) {
   return `${(n / 1024 / 1024).toFixed(2)}MB`;
 }
 
+/** 레포트·메일 본문 HTML 을 얻는다.
+ *
+ *  대화 기록(DB)에는 본문 대신 body_id 만 남는다 — 본문이 수 MB 라 그대로 넣으면 저장이
+ *  실패했다(qai_store.slim_payload_for_storage). 그래서:
+ *    · 방금 온 카드(스트리밍)는 본문을 들고 온다 → 그대로 쓴다
+ *    · 새로고침한 카드는 body_id 만 있다 → /api/body/{body_id} 로 한 번 불러온다
+ *  반환 { html } | { loading } | { gone, error }. gone = 보관기간이 지나 지워짐(404). */
+const BODY_CACHE_MAX = 8;
+const bodyCache = new Map();          // body_id → Promise<html>. 카드와 크게 보기가 같이 쓴다
+
+function fetchBody(token, bodyId) {
+  let p = bodyCache.get(bodyId);
+  if (!p) {
+    p = api(token, `/api/body/${encodeURIComponent(bodyId)}`).then((r) => r.html || "");
+    p.catch(() => bodyCache.delete(bodyId));   // 실패는 담아 두지 않는다 — 다음에 다시 시도
+    bodyCache.set(bodyId, p);
+    // 본문 하나가 MB 단위라 오래된 것부터 버린다(Map 은 넣은 순서를 지킨다).
+    while (bodyCache.size > BODY_CACHE_MAX) bodyCache.delete(bodyCache.keys().next().value);
+  }
+  return p;
+}
+
+function useStoredBody(token, bodyId, inlineHtml) {
+  const hasInline = typeof inlineHtml === "string";
+  const [state, setState] = useState(() => (hasInline ? { html: inlineHtml } : { loading: true }));
+  useEffect(() => {
+    if (hasInline) { setState({ html: inlineHtml }); return undefined; }
+    if (!bodyId || !token) { setState({ error: "본문이 없습니다." }); return undefined; }
+    let alive = true;
+    setState({ loading: true });
+    fetchBody(token, bodyId).then(
+      (html) => { if (alive) setState({ html }); },
+      (err) => { if (alive) setState({ gone: err?.status === 404, error: err?.message || "본문을 불러오지 못했습니다." }); },
+    );
+    return () => { alive = false; };
+  }, [token, bodyId, hasInline, inlineHtml]);
+  return state;
+}
+
+/** 본문을 못 띄울 때 iframe 자리에 두는 안내. */
+function BodyPlaceholder({ state, tall = false }) {
+  const msg = state.loading ? "본문을 불러오는 중…"
+    : state.gone ? "보관기간이 지나 본문이 삭제됐습니다."
+    : state.error || "";
+  return (
+    <div className={tall ? "html-preview-missing is-tall" : "html-preview-missing"}>
+      {state.loading ? <span className="results-download-spinner" aria-hidden="true" /> : (
+        <span className="material-symbols-outlined">{state.gone ? "history" : "error"}</span>
+      )}
+      <span>{msg}</span>
+    </div>
+  );
+}
+
 /** 메일 본문을 크게 본다. 표의 TableModal 과 같은 껍데기(modal-backdrop)를 쓴다.
  *
  *  ⚠️ 카드의 iframe 과 **같은 sandbox 여야 한다**(allow-scripts 만). 크게 보여주자고
@@ -2544,45 +2598,52 @@ function HtmlPreviewModal({ doc, onClose }) {
   );
 }
 
-function HtmlPreviewCard({ docs }) {
-  // ⚠️ 훅은 조기 반환보다 **먼저** 부른다. docs 가 없다고 위에서 return 하면
-  //    렌더마다 훅 개수가 달라져 React 가 터진다.
-  const [openIndex, setOpenIndex] = useState(null);
+function HtmlPreviewCard({ docs, token }) {
   if (!docs?.length) return null;
-  return docs.map((doc, i) => {
-    const bytes = Number(doc?.bytes ?? 0);
-    const over = bytes >= MAIL_BODY_LIMIT;
-    return (
-      <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
-        <div className="card-top-accent"></div>
-        <div className="html-preview-head">
-          <span className="material-symbols-outlined">article</span>
-          <span className="html-preview-title">{doc?.title || "레포트"}</span>
-          <span className={over ? "html-preview-size over" : "html-preview-size"}>
-            {formatBytes(bytes)}
-            {over ? " · 1MB 초과" : ""}
-          </span>
-          <button
-            type="button"
-            className="secondary-button html-preview-expand"
-            onClick={() => setOpenIndex(i)}
-          >
-            Fullscreen
-          </button>
-        </div>
+  return docs.map((doc, i) => (
+    <HtmlPreviewDoc key={`${doc?.body_id || doc?.title || "html"}-${i}`} doc={doc} token={token} />
+  ));
+}
+
+function HtmlPreviewDoc({ doc, token }) {
+  const [open, setOpen] = useState(false);
+  const body = useStoredBody(token, doc?.body_id, doc?.html);
+  const bytes = Number(doc?.bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const ready = typeof body.html === "string";
+  return (
+    <section className="insight-card card">
+      <div className="card-top-accent"></div>
+      <div className="html-preview-head">
+        <span className="material-symbols-outlined">article</span>
+        <span className="html-preview-title">{doc?.title || "레포트"}</span>
+        <span className={over ? "html-preview-size over" : "html-preview-size"}>
+          {formatBytes(bytes)}
+          {over ? " · 1MB 초과" : ""}
+        </span>
+        <button
+          type="button"
+          className="secondary-button html-preview-expand"
+          disabled={!ready}
+          onClick={() => setOpen(true)}
+        >
+          Fullscreen
+        </button>
+      </div>
+      {ready ? (
         <iframe
           className="html-preview-frame"
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={withSandboxShim(doc?.html)}
+          srcDoc={withSandboxShim(body.html)}
           title={doc?.title || "레포트"}
         />
-        {openIndex === i ? (
-          <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
-        ) : null}
-      </section>
-    );
-  });
+      ) : <BodyPlaceholder state={body} />}
+      {open && ready ? (
+        <HtmlPreviewModal doc={{ ...doc, html: body.html }} onClose={() => setOpen(false)} />
+      ) : null}
+    </section>
+  );
 }
 
 /** 메일 발송 확인 카드 — **여기가 유일한 발송 버튼**이다.
@@ -2596,6 +2657,8 @@ function HtmlPreviewCard({ docs }) {
  */
 function MailCard({ mail, token }) {
   const [state, setState] = useState({ status: mail?.status || "pending" });
+  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
+  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -2719,20 +2782,22 @@ function MailCard({ mail, token }) {
         <div className="mail-preview-label">본문 미리보기</div>
         {/* 미리보기에서는 스크립트가 돌지만(같은 HTML 이 .html 첨부로 나가 거기서 돈다),
             메일 프로그램은 **본문**의 스크립트를 실행하지 않는다 — 그 차이를 알린다. */}
-        {/<script[\s>]/i.test(mail.body_html || "") ? (
+        {/<script[\s>]/i.test(body.html || "") ? (
           <p className="mail-script-note">
             <span className="material-symbols-outlined">info</span>
             탭 전환 같은 동작은 메일 본문에서는 되지 않습니다(메일 프로그램이 막습니다).
             함께 붙는 .html 첨부 파일을 열면 동작합니다.
           </p>
         ) : null}
-        <iframe
-          className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          srcDoc={withSandboxShim(mail.body_html)}
-          title="메일 본문 미리보기"
-        />
+        {typeof body.html === "string" ? (
+          <iframe
+            className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={withSandboxShim(body.html)}
+            title="메일 본문 미리보기"
+          />
+        ) : <BodyPlaceholder state={body} tall={expanded} />}
       </div>
 
       {error ? (
@@ -3120,7 +3185,7 @@ function ArtifactCards({ artifacts, token }) {
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
-      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} />
+      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} token={token} />
       <MailCard mail={a.mail} token={token} />
     </Fragment>
   ));

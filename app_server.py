@@ -1493,6 +1493,34 @@ def get_result_rows(
     return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
 
 
+@app.get("/api/body/{body_id}")
+def get_stored_body(body_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """저장된 레포트·메일 본문 HTML. 대화 기록에는 본문 대신 body_id 만 남기므로
+    (qai_store.slim_payload_for_storage) 새로고침한 화면은 여기서 불러온다.
+
+    본인 대화에서 만든 본문만 준다 — 본문은 사내 데이터다. 만든 대화를 기록하지 못한
+    본문(thread_id 없음)은 로그인만 확인한다(표 결과 /api/result 와 같은 수준).
+    404 = 보관기간이 지나 지워졌다(retention 이 qai_result 와 함께 정리한다)."""
+    user = current_user(x_session_token)
+    from qai_utils.mail_store import body_thread, body_title, load_body
+    from qai_store import get_thread_owner
+
+    try:
+        html = load_body(body_id)
+        thread_id = body_thread(body_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="잘못된 본문 id 입니다.")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="보관기간이 지나 본문이 삭제됐습니다.")
+
+    if thread_id:
+        owner = get_thread_owner(thread_id)
+        if owner and str(owner.get("user_id") or "") != str(user["id"]):
+            raise HTTPException(status_code=403, detail="본인 대화의 본문만 볼 수 있습니다.")
+
+    return JSONResponse({"body_id": body_id, "title": body_title(body_id), "html": html})
+
+
 @app.get("/api/mail/{pending_id}")
 def get_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(default=None)):
     """발송 대기 건의 현재 상태. 새로고침 후에도 카드가 상태를 되찾게 한다."""

@@ -1840,6 +1840,29 @@ tbody tr:last-child td {
   box-shadow: var(--shadow-sm);
 }
 
+/* 본문을 못 띄울 때 iframe 자리(불러오는 중 / 보관기간 지나 삭제됨) — 같은 크기로
+   두어 카드 높이가 튀지 않게 한다. App.jsx BodyPlaceholder. */
+.html-preview-missing {
+  height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.html-preview-missing.is-tall {
+  height: 620px;
+}
+
+.html-preview-missing .material-symbols-outlined {
+  font-size: 18px;
+}
+
 /* 전체화면 — 카드 안에서는 260px 로 잘리지만 여기서는 남는 높이를 다 쓴다.
    explorer-modal 이 flex column 이라 flex:1 로 늘어난다. */
 .html-preview-frame.is-full {

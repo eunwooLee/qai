@@ -120,6 +120,17 @@ def load_body(body_id: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def body_thread(body_id: str) -> str:
+    """본문을 만든 대화의 thread_id. 기록이 없으면 "" — 화면 조회 API 의 권한 확인용."""
+    path = BODY_DIR / f"{_safe('body_id', body_id)}.meta.json"
+    if not path.is_file():
+        return ""
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("thread_id") or "")
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
 def body_title(body_id: str) -> str:
     path = BODY_DIR / f"{_safe('body_id', body_id)}.meta.json"
     if not path.is_file():

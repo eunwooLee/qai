@@ -668,6 +668,56 @@ def _update_thread_after_message(conn, thread_id: str, *, title: str | None, pre
         )
 
 
+def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+    """DB 에 넣기 전에 레포트·메일 **본문 HTML** 을 빼고 body_id 만 남긴다.
+
+    왜: 본문은 하나에 최대 2MB, 한 답변에 레포트 3개 + 메일 본문까지 실릴 수 있다.
+    그대로 넣으면 INSERT 하나가 MySQL max_allowed_packet 을 넘어 서버가 연결을 끊고
+    ("MySQL server has gone away"), 재시도해도 같은 크기라 또 끊긴다 — 답변이 저장되지
+    않는다. 대화방을 열 때마다 수 MB 를 읽어 오는 것도 이것 때문이었다.
+
+    본문은 이미 qai_mailbody/{body_id}.html 에 파일로 있다(mail_store.save_body). 화면은
+    본문이 없으면 /api/body/{body_id} 로 불러온다(App.jsx useStoredBody).
+
+    ⚠️ body_id 가 없는 본문(파일 저장이 실패한 경우)은 그대로 둔다 — 빼면 되찾을 길이 없다.
+    ⚠️ 원본을 고치지 않는다. 같은 payload 를 다른 데서도 쓴다.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("artifacts"), list):
+        return payload
+    arts = []
+    for a in payload["artifacts"]:
+        if not isinstance(a, dict):
+            arts.append(a)
+            continue
+        a = dict(a)
+        if isinstance(a.get("html"), list):
+            a["html"] = [
+                {k: v for k, v in d.items() if k != "html"}
+                if isinstance(d, dict) and d.get("body_id") else d
+                for d in a["html"]
+            ]
+        mail = a.get("mail")
+        if isinstance(mail, dict) and mail.get("body_id") and "body_html" in mail:
+            a["mail"] = {k: v for k, v in mail.items() if k != "body_html"}
+        arts.append(a)
+    return {**payload, "artifacts": arts}
+
+
+def _dump_payload(payload: dict[str, Any]) -> str:
+    """한글을 이스케이프하지 않고 저장한다(ensure_ascii=False) — \\uXXXX 6바이트가 아니라
+    UTF-8 3바이트라 크기가 절반 가까이 준다. 테이블·연결 모두 utf8mb4 다(content 컬럼은
+    원래부터 한글을 그대로 넣는다).
+
+    짝 없는 서로게이트(깨진 유니코드 조각)가 섞이면 UTF-8 로 못 보낸다 — 그때만 예전처럼
+    이스케이프해서 저장한다. 읽는 쪽은 json.loads 라 두 형태를 똑같이 읽는다."""
+    s = json.dumps(payload, ensure_ascii=False, cls=_SafeEncoder)
+    try:
+        s.encode("utf-8")
+    except UnicodeEncodeError:
+        s = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder)
+    return s
+
+
 def append_message(
     thread_id: str,
     role: str,
@@ -682,7 +732,7 @@ def append_message(
 ) -> dict[str, Any]:
     message_id = str(uuid.uuid4())
     created_at = utc_now()
-    payload_json = json.dumps(payload, ensure_ascii=True, cls=_SafeEncoder) if payload is not None else None
+    payload_json = _dump_payload(slim_payload_for_storage(payload)) if payload is not None else None
     # 답변 payload의 status.model에서 어떤 모델로 생성한 대화인지 추출해 별도 컬럼에도 저장
     model = ""
     if payload and isinstance(payload, dict):
@@ -708,7 +758,14 @@ def append_message(
             else:
                 _update_thread_after_message(conn, thread_id, title=None, preview=content[:120] or "Assistant message")
 
-    _run_with_retry(_do)
+    try:
+        _run_with_retry(_do)
+    except Exception:
+        # 크기 때문에 끊긴 것인지(max_allowed_packet) 로그만 보고도 가를 수 있게 남긴다.
+        size = len((payload_json or "").encode("utf-8", "surrogatepass")) + len((content or "").encode("utf-8", "surrogatepass"))
+        print(f"[qai_store] 메시지 저장 실패 role={role} thread={thread_id} "
+              f"payload+content={size / 1024 / 1024:.2f}MB", flush=True)
+        raise
 
     return {
         "id": message_id,
