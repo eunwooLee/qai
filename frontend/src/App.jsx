@@ -4825,7 +4825,7 @@ const deleteThread = async (threadId) => {
           rows="1"
           value={composerValue}
           placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
-            : isStreaming ? "추가로 물어보면 지금 답변을 멈추고 이어서 답합니다"
+            : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
