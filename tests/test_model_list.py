@@ -228,8 +228,12 @@ def test_기본_모델이_네_곳에서_같다():
     )
 
     jsx = APP_JSX.read_text(encoding="utf-8")
-    assert f'localStorage.getItem("qai_model") || "{want}"' in jsx, (
-        f"App.jsx 의 기본 모델이 {want!r} 가 아니다"
+    assert f'const DEFAULT_MODEL = "{want}";' in jsx, (
+        f"App.jsx 의 기본 모델(DEFAULT_MODEL)이 {want!r} 가 아니다"
+    )
+    assert "useState(initialModel)" in jsx, (
+        "App.jsx 가 처음 모델을 initialModel 로 고르지 않는다 — 브라우저에 남은 옛 "
+        "기본값이 새 기본값으로 안 옮겨져 기존 사용자는 옛 모델에 남는다"
     )
 
 
@@ -315,6 +319,36 @@ def test_CodeLLM_은_JWT_로_인증하고_dep_ticket_을_안_보낸다():
     assert kw["model"] == "CodeLLMMax"
 
 
+def test_GaussO3_7_도_dep_ticket_으로_인증한다():
+    """4.1 과 같은 APIGW 다. 옆 줄(CodeLLM)을 복사해 넣으면 JWT 로 붙어 401 이 난다."""
+    kw = _kwargs_for("GaussO3.7",
+                     **{"API_BASE_URL_GAUSSO3.7": "http://apigw.example/v1",
+                        "LLM_MODEL_GAUSSO3.7": "gausso3-7",
+                        "CREDENTIAL_KEY": "티켓"})
+    assert kw["default_headers"]["x-dep-ticket"] == "티켓"
+    assert "api_key" not in kw and "http_client" not in kw
+    assert kw["model"] == "gausso3-7"
+
+
+def test_기본_모델_주소가_임시값이_아니다():
+    """GaussO3.7 의 APIGW 주소는 처음에 임시값(model-XX)으로 넣었다 — 실제 주소를 모르는
+    채로 기본 모델을 바꿨기 때문이다. 채우지 않고 배포하면 **모든 사용자가** 답을 못
+    받는다. 실제 주소로 바꾸면 이 테스트가 통과한다.
+
+    채울 곳: .hermes/config.yaml 의 model.base_url, custom_providers 의 GaussO3.7.
+    (SQL 파이프라인은 .env 의 API_BASE_URL_GAUSSO3.7 / LLM_MODEL_GAUSSO3.7 을 읽는다.)
+    """
+    cfg = _hermes_cfg()
+    urls = {"model.base_url": cfg["model"].get("base_url", "")}
+    for p in cfg.get("custom_providers") or []:
+        urls[f"custom_providers[{p['name']}]"] = p.get("base_url", "")
+    left = [where for where, url in urls.items() if "model-XX" in url]
+    assert not left, (
+        "GaussO3.7 주소가 아직 임시값(model-XX)이다 — 실제 APIGW 주소로 채울 곳: "
+        + ", ".join(left)
+    )
+
+
 def test_GaussO4_는_dep_ticket_으로_인증한다():
     kw = _kwargs_for("GaussO4.1",
                      **{"API_BASE_URL_GAUSSO4.1": "http://apigw.example/v1",
@@ -354,11 +388,17 @@ def test_TLS_클라이언트를_매번_새로_만들지_않는다():
 
 
 def test_모르는_모델은_기본_모델로_돈다():
-    """조용히 엉뚱한 설정으로 도는 것보다 기본 모델로 도는 편이 낫다."""
+    """조용히 엉뚱한 설정으로 도는 것보다 기본 모델로 도는 편이 낫다.
+
+    기본 모델 이름을 여기 박지 않는다 — 기본값을 바꿀 때마다 이 테스트가 깨졌다
+    (4.1 → 3.7). 표에서 기본 모델의 변수 이름을 읽어 쓴다.
+    """
+    conn = _conn()
+    cfg = conn.MODEL_ENV[conn.DEFAULT_MODEL_NAME]
     kw = _kwargs_for("없는모델",
-                     **{"API_BASE_URL_GAUSSO4.1": "http://apigw.example/v1",
-                        "LLM_MODEL_GAUSSO4.1": "gausso4-1"})
-    assert kw["model"] == "gausso4-1", "모르는 이름인데 기본 모델 설정을 안 썼다"
+                     **{cfg["base_url_env"]: "http://apigw.example/v1",
+                        cfg["model_env"]: "기본-모델-이름"})
+    assert kw["model"] == "기본-모델-이름", "모르는 이름인데 기본 모델 설정을 안 썼다"
 
 
 def main() -> int:

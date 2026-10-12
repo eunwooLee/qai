@@ -179,14 +179,83 @@ const initialState = {
   activeThread: null,
 };
 
+// 이름은 백엔드와 **글자 그대로** 맞아야 한다 — qai_utils/llm_conn.MODEL_ENV 의 키,
+// .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
+// 기본 모델로 답한다(에러가 안 난다).
+const MODELS = ["GaussO3.7", "GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
+// 아무것도 안 골랐을 때의 모델. qai_utils/llm_conn.DEFAULT_MODEL_NAME 과 같아야 한다
+// (tests/test_model_list.py 가 검사한다).
+const DEFAULT_MODEL = "GaussO3.7";
+// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=이번 변경 전) 경우의 옛 기본값.
+const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
+
+// 처음 열 때 고를 모델.
+// ⚠️ 저장 effect 는 처음 열 때도 현재 값을 써서, 브라우저에 남은 옛 기본값은 "일부러
+//    고른 것" 인지 "그냥 기본값이라 저장된 것" 인지 구분이 안 된다. 그대로 두면 기본
+//    모델을 바꿔도 기존 사용자는 영영 옛 모델에 남는다. 그래서 기본값이 바뀐 뒤 **처음
+//    한 번만**, 저장된 값이 옛 기본값이면 새 기본값으로 옮긴다. 다른 모델(일부러 고른
+//    것)은 그대로 두고, 옮긴 뒤 다시 옛 모델을 고르면 그다음부터는 그대로 기억한다.
+//    다음에 기본값을 또 바꿀 때도 DEFAULT_MODEL 만 바꾸면 같은 방식으로 옮겨진다.
+function initialModel() {
+  try {
+    const saved = localStorage.getItem("qai_model");
+    const seenDefault = localStorage.getItem("qai_model_default");
+    if (seenDefault !== DEFAULT_MODEL) {
+      localStorage.setItem("qai_model_default", DEFAULT_MODEL);
+      const oldDefaults = seenDefault ? [seenDefault] : PREVIOUS_DEFAULT_MODELS;
+      if (!saved || oldDefaults.includes(saved)) return DEFAULT_MODEL;
+    }
+    // 목록에서 빠진 모델이 남아 있으면 기본값으로 — 고를 수 없는 이름을 계속 보내면
+    // 서버가 조용히 기본 모델로 답해, 화면 표시와 실제 모델이 어긋난다.
+    return saved && MODELS.includes(saved) ? saved : DEFAULT_MODEL;
+  } catch {
+    return DEFAULT_MODEL;     // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
+  }
+}
+
+// 스트리밍 중 해석 칸에 말을 보여 주기 시작하는 길이(글자). App 의 pendingAnswer 참고.
+const ANSWER_HOLD_CHARS = 120;
+
+// 서버가 응답을 안 줄 때 쓰는 문구. 시간 초과와 연결 실패를 같은 말로 알린다 —
+// 사용자에게는 둘 다 "지금 서버에 닿지 않는다" 이고, 할 일(잠시 후 다시 시도)도 같다.
+const SERVER_UNREACHABLE_MSG = "서버 응답이 없습니다. 잠시 후 다시 시도해 주세요.";
+
+// 서버에 닿지 못한 실패인가(시간 초과·연결 실패). 권한 오류와 구분해야 한다 —
+// 권한 오류는 SSO 로 다시 보내지만, 서버가 안 받는데 SSO 로 보내 봐야 소용없다.
+// ⚠️ api() 가 fetch 자체의 실패에만 붙이는 표시로 판정한다. TypeError 로 가르면
+//    우리 코드의 버그(undefined 접근 등)까지 "서버 응답 없음" 으로 오인한다.
+function isUnreachable(error) {
+  return Boolean(error?.unreachable);
+}
+
 function api(token, path, options = {}) {
+  // timeoutMs 를 주면 그 안에 답이 없을 때 포기한다. 기본은 없음(기존 동작 그대로) —
+  // 오래 걸리는 게 정상인 요청도 있어서 전역으로 걸지 않는다.
+  const { timeoutMs, ...fetchOptions } = options;
+  let timer = null;
+  if (timeoutMs && !fetchOptions.signal) {
+    const ctrl = new AbortController();
+    fetchOptions.signal = ctrl.signal;
+    timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  }
   return fetch(path, {
-    ...options,
+    ...fetchOptions,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { "X-Session-Token": token } : {}),
-      ...(options.headers || {}),
+      ...(fetchOptions.headers || {}),
     },
+  }).catch((error) => {
+    // 호출한 쪽이 직접 취소한 것(자기 signal)은 그대로 넘긴다 — 그쪽이 AbortError 로 가른다.
+    if (error?.name === "AbortError" && timer === null) throw error;
+    // 여기까지 온 것은 fetch 자체의 실패다 = 서버에 닿지 못했다(연결 실패·시간 초과).
+    const err = new Error(SERVER_UNREACHABLE_MSG);
+    err.unreachable = true;
+    err.timeout = error?.name === "AbortError";
+    err.cause = error;
+    throw err;
+  }).finally(() => {
+    if (timer !== null) clearTimeout(timer);
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
@@ -2118,10 +2187,13 @@ function AlertModal({ message, onClose }) {
  *  iframe 은 그 둘을 한 번에 없앤다. 대신 앱 테마(라이트/네이비) 전환은 따라오지
  *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
  *
- *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업이
- *     전부 막힌다. 메일 미리보기와 같은 규칙이다(HtmlPreviewModal 참고).
- *     문서에 스크립트가 필요해지면 그때 풀되, allow-scripts 와 allow-same-origin 을
- *     **함께** 주지 말 것 — 프레임이 자기 sandbox 를 지울 수 있어 격리가 무너진다.
+ *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트가 돈다.
+ *     HTML 카드(HtmlPreviewCard·HtmlPreviewModal)·메일 카드(MailCard)도 같은
+ *     allow-scripts 다(우리 HTML 은 .html 첨부로 나가 브라우저에서 스크립트가 돈다).
+ *     allow-same-origin 은 **절대 함께 주지 않는다** — 둘이 같이 있으면 프레임이
+ *     자기 sandbox 를 지울 수 있어 격리가 무너진다. allow-same-origin 이 없으므로
+ *     문서 스크립트는 Q:AI 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
+ *     문서 자신도 localStorage 를 못 쓴다(쓰면 예외가 난다 — try 로 감쌀 것).
  *
  *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
  *     (qai_utils/domain_context.py). 화면과 답변을 맞추려면 양쪽을 같이 고쳐야 한다.
@@ -2157,9 +2229,9 @@ function DocumentModal({ onClose }) {
             (여기서 overflow 를 잡으면 두 겹이 된다). */}
         <iframe
           style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={dataHtml}
+          srcDoc={withSandboxShim(dataHtml)}
           title="사용 가이드"
         />
       </div>
@@ -2209,15 +2281,16 @@ function TablesCard({ tabs: initialTabs, resultId, token }) {
     if (!resultId || !token || downloading) return;
     setDownloading(true);
     fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } })
-      .then((res) => {
+      .then(async (res) => {
         if (!res.ok) throw new Error(`다운로드 실패 (${res.status})`);
-        return res.blob();
+        // 5만 행이 넘는 탭이 있으면 서버가 xlsx+CSV zip 으로 준다 — 형식을 응답에서 읽는다.
+        return { blob: await res.blob(), ext: downloadExt(res) };
       })
-      .then((blob) => {
+      .then(({ blob, ext }) => {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `${resultId}.xlsx`;
+        link.download = `${resultId}.${ext}`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -2363,10 +2436,15 @@ return (
  *     우리 페이지 스타일이 상속되지 않아 메일 클라이언트와 같은 조건이 된다.
  *     같은 HTML 을 우리 카드 안에 심으면 우리 CSS 가 먹어서 실제와 달라 보인다.
  *
- *  ⚠️ sandbox="" 는 빈 값이 **최대 제한**이다(오타가 아니다). 스크립트·폼·팝업·
- *     top 이동이 전부 막히고 origin 이 불투명해진다.
- *     allow-scripts 와 allow-same-origin 을 **함께** 주면 프레임이 자기 sandbox
- *     속성을 지울 수 있어 격리가 통째로 무너진다 — 둘 다 주지 않는다.
+ *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트는 돈다. 이 HTML 은
+ *     .html 첨부 파일로도 나가고(브라우저로 열면 스크립트가 돈다) 그 모습을 보여 준다.
+ *     폼·팝업·top 이동은 막히고 origin 은 불투명하다 — allow-same-origin 이 **없으므로**
+ *     스크립트가 Q:AI 의 쿠키·localStorage(로그인 토큰)·화면에 닿지 못한다.
+ *     allow-same-origin 은 **절대** 함께 주지 않는다(프레임이 자기 sandbox 를 지울 수
+ *     있어 격리가 통째로 무너진다).
+ *  ⚠️ 메일 카드(MailCard)의 본문 미리보기도 같은 allow-scripts 다. 메일 프로그램은 본문의
+ *     스크립트를 실행하지 않지만, 같은 HTML 이 .html 첨부로 나가므로 그 모습을 보여 주고
+ *     본문에 <script> 가 있으면 카드에 "메일 본문에서는 안 된다" 고 안내한다.
  *
  *  사내 메일 API 의 본문 제한(1MB)을 넘었는지 눈에 띄게 보여준다 — 넘으면 메일이
  *  거절당하므로, 보내기 전에 알아야 하는 값이다.
@@ -2375,6 +2453,36 @@ return (
  */
 const MAIL_BODY_LIMIT = 1024 * 1024;
 
+/** iframe(sandbox="allow-scripts", allow-same-origin 없음) 안에서 문서 스크립트가 죽지
+ *  않게 하는 보정. srcDoc 맨 앞에 끼운다 — 화면에서만 쓰고, 실제 메일·첨부에는 안 들어간다.
+ *
+ *  왜 필요한가: 칸막이 안은 origin 이 불투명해서 localStorage·sessionStorage·document.cookie
+ *  를 **읽기만 해도** 예외가 나고, history.replaceState 도 예외가 난다. LLM 이 만드는 탭
+ *  코드는 "마지막에 본 탭 기억" 때문에 이걸 흔히 쓰는데, 설정 코드 중간에서 예외가 나면
+ *  그 뒤의 addEventListener 까지 같이 멈춰 **탭이 안 눌린다**(브라우저로 재현함 —
+ *  파일을 직접 열면 멀쩡해서 더 헷갈렸다). 여기서 그 넷을 메모리 대체물로 바꿔 둔다.
+ *  격리는 그대로다 — Q:AI 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다.
+ *
+ *  문서 안 링크(<a href="#3장">, 목차)도 여기서 고친다. srcDoc 문서는 주소가 없어서
+ *  "#3장" 이 **Q:AI 페이지 주소** 기준으로 해석되고, 문서 안에서 내려가는 대신 그 주소로
+ *  이동하려다 막힌다(재현: 스크롤 0 그대로). 그런 링크를 눌렀을 때 대신 그 위치로 스크롤한다. */
+const SANDBOX_SHIM = "<script>(function(){function m(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}"
+  + "[\"localStorage\",\"sessionStorage\"].forEach(function(n){try{window[n].getItem(\"_\")}catch(e){try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}});"
+  + "try{document.cookie}catch(e){try{Object.defineProperty(document,\"cookie\",{get:function(){return\"\"},set:function(){},configurable:true})}catch(_){}}"
+  + "[\"pushState\",\"replaceState\"].forEach(function(n){var f=history[n];history[n]=function(){try{return f.apply(history,arguments)}catch(e){}}});"
+  + "document.addEventListener(\"click\",function(e){var a=e.target&&e.target.closest?e.target.closest(\"a[href^='#']\"):null;if(!a||e.defaultPrevented)return;var id=decodeURIComponent(a.getAttribute(\"href\").slice(1));e.preventDefault();if(!id){window.scrollTo(0,0);return;}var t=document.getElementById(id)||document.getElementsByName(id)[0];if(t)t.scrollIntoView({behavior:\"smooth\",block:\"start\"});});"
+  + "})();<\/script>";
+
+/** 문서의 다른 스크립트보다 먼저 돌도록 <head> 바로 뒤(없으면 맨 앞)에 보정을 끼운다. */
+function withSandboxShim(html) {
+  const doc = String(html || "");
+  const head = doc.match(/<head[^>]*>/i);
+  if (head) return doc.slice(0, head.index + head[0].length) + SANDBOX_SHIM + doc.slice(head.index + head[0].length);
+  const root = doc.match(/<html[^>]*>/i);
+  if (root) return doc.slice(0, root.index + root[0].length) + SANDBOX_SHIM + doc.slice(root.index + root[0].length);
+  return SANDBOX_SHIM + doc;
+}
+
 /** 사람이 읽는 크기. 1MB 짜리를 "1,048,576바이트" 로 쓰면 눈에 안 들어온다. */
 function formatBytes(n) {
   if (n < 1024) return `${n}바이트`;
@@ -2382,10 +2490,64 @@ function formatBytes(n) {
   return `${(n / 1024 / 1024).toFixed(2)}MB`;
 }
 
+/** 레포트·메일 본문 HTML 을 얻는다.
+ *
+ *  대화 기록(DB)에는 본문 대신 body_id 만 남는다 — 본문이 수 MB 라 그대로 넣으면 저장이
+ *  실패했다(qai_store.slim_payload_for_storage). 그래서:
+ *    · 방금 온 카드(스트리밍)는 본문을 들고 온다 → 그대로 쓴다
+ *    · 새로고침한 카드는 body_id 만 있다 → /api/body/{body_id} 로 한 번 불러온다
+ *  반환 { html } | { loading } | { gone, error }. gone = 보관기간이 지나 지워짐(404). */
+const BODY_CACHE_MAX = 8;
+const bodyCache = new Map();          // body_id → Promise<html>. 카드와 크게 보기가 같이 쓴다
+
+function fetchBody(token, bodyId) {
+  let p = bodyCache.get(bodyId);
+  if (!p) {
+    p = api(token, `/api/body/${encodeURIComponent(bodyId)}`).then((r) => r.html || "");
+    p.catch(() => bodyCache.delete(bodyId));   // 실패는 담아 두지 않는다 — 다음에 다시 시도
+    bodyCache.set(bodyId, p);
+    // 본문 하나가 MB 단위라 오래된 것부터 버린다(Map 은 넣은 순서를 지킨다).
+    while (bodyCache.size > BODY_CACHE_MAX) bodyCache.delete(bodyCache.keys().next().value);
+  }
+  return p;
+}
+
+function useStoredBody(token, bodyId, inlineHtml) {
+  const hasInline = typeof inlineHtml === "string";
+  const [state, setState] = useState(() => (hasInline ? { html: inlineHtml } : { loading: true }));
+  useEffect(() => {
+    if (hasInline) { setState({ html: inlineHtml }); return undefined; }
+    if (!bodyId || !token) { setState({ error: "본문이 없습니다." }); return undefined; }
+    let alive = true;
+    setState({ loading: true });
+    fetchBody(token, bodyId).then(
+      (html) => { if (alive) setState({ html }); },
+      (err) => { if (alive) setState({ gone: err?.status === 404, error: err?.message || "본문을 불러오지 못했습니다." }); },
+    );
+    return () => { alive = false; };
+  }, [token, bodyId, hasInline, inlineHtml]);
+  return state;
+}
+
+/** 본문을 못 띄울 때 iframe 자리에 두는 안내. */
+function BodyPlaceholder({ state, tall = false }) {
+  const msg = state.loading ? "본문을 불러오는 중…"
+    : state.gone ? "보관기간이 지나 본문이 삭제됐습니다."
+    : state.error || "";
+  return (
+    <div className={tall ? "html-preview-missing is-tall" : "html-preview-missing"}>
+      {state.loading ? <span className="results-download-spinner" aria-hidden="true" /> : (
+        <span className="material-symbols-outlined">{state.gone ? "history" : "error"}</span>
+      )}
+      <span>{msg}</span>
+    </div>
+  );
+}
+
 /** 메일 본문을 크게 본다. 표의 TableModal 과 같은 껍데기(modal-backdrop)를 쓴다.
  *
- *  ⚠️ 카드의 iframe 과 **같은 sandbox="" 여야 한다.** 크게 보여주자고 격리를 풀면
- *     여기가 구멍이 된다 — 확대 보기는 더 안전할 이유가 아니라 화면만 넓은 것이다.
+ *  ⚠️ 카드의 iframe 과 **같은 sandbox 여야 한다**(allow-scripts 만). 크게 보여주자고
+ *     격리를 더 풀면 여기가 구멍이 된다 — 확대 보기는 화면만 넓은 것이다.
  */
 function HtmlPreviewModal({ doc, onClose }) {
   useEffect(() => {
@@ -2408,10 +2570,10 @@ function HtmlPreviewModal({ doc, onClose }) {
         <header className="explorer-header">
           <div>
             <div className="explorer-eyebrow">
-              <span className="material-symbols-outlined">mail</span>
-              <span>메일 본문 미리보기</span>
+              <span className="material-symbols-outlined">article</span>
+              <span>레포트</span>
             </div>
-            <h1>{doc?.title || "메일 본문"}</h1>
+            <h1>{doc?.title || "레포트"}</h1>
           </div>
           <div className="explorer-actions">
             <span className={over ? "html-preview-size over" : "html-preview-size"}>
@@ -2426,55 +2588,62 @@ function HtmlPreviewModal({ doc, onClose }) {
         </header>
         <iframe
           className="html-preview-frame is-full"
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={doc?.html || ""}
-          title={doc?.title || "메일 본문 미리보기"}
+          srcDoc={withSandboxShim(doc?.html)}
+          title={doc?.title || "레포트"}
         />
       </div>
     </div>
   );
 }
 
-function HtmlPreviewCard({ docs }) {
-  // ⚠️ 훅은 조기 반환보다 **먼저** 부른다. docs 가 없다고 위에서 return 하면
-  //    렌더마다 훅 개수가 달라져 React 가 터진다.
-  const [openIndex, setOpenIndex] = useState(null);
+function HtmlPreviewCard({ docs, token }) {
   if (!docs?.length) return null;
-  return docs.map((doc, i) => {
-    const bytes = Number(doc?.bytes ?? 0);
-    const over = bytes >= MAIL_BODY_LIMIT;
-    return (
-      <section className="insight-card card" key={`${doc?.title || "html"}-${i}`}>
-        <div className="card-top-accent"></div>
-        <div className="html-preview-head">
-          <span className="material-symbols-outlined">mail</span>
-          <span className="html-preview-title">{doc?.title || "메일 본문"}</span>
-          <span className={over ? "html-preview-size over" : "html-preview-size"}>
-            {formatBytes(bytes)}
-            {over ? " · 1MB 초과" : ""}
-          </span>
-          <button
-            type="button"
-            className="secondary-button html-preview-expand"
-            onClick={() => setOpenIndex(i)}
-          >
-            Fullscreen
-          </button>
-        </div>
+  return docs.map((doc, i) => (
+    <HtmlPreviewDoc key={`${doc?.body_id || doc?.title || "html"}-${i}`} doc={doc} token={token} />
+  ));
+}
+
+function HtmlPreviewDoc({ doc, token }) {
+  const [open, setOpen] = useState(false);
+  const body = useStoredBody(token, doc?.body_id, doc?.html);
+  const bytes = Number(doc?.bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const ready = typeof body.html === "string";
+  return (
+    <section className="insight-card card">
+      <div className="card-top-accent"></div>
+      <div className="html-preview-head">
+        <span className="material-symbols-outlined">article</span>
+        <span className="html-preview-title">{doc?.title || "레포트"}</span>
+        <span className={over ? "html-preview-size over" : "html-preview-size"}>
+          {formatBytes(bytes)}
+          {over ? " · 1MB 초과" : ""}
+        </span>
+        <button
+          type="button"
+          className="secondary-button html-preview-expand"
+          disabled={!ready}
+          onClick={() => setOpen(true)}
+        >
+          Fullscreen
+        </button>
+      </div>
+      {ready ? (
         <iframe
           className="html-preview-frame"
-          sandbox=""
+          sandbox="allow-scripts"
           referrerPolicy="no-referrer"
-          srcDoc={doc?.html || ""}
-          title={doc?.title || "메일 본문 미리보기"}
+          srcDoc={withSandboxShim(body.html)}
+          title={doc?.title || "레포트"}
         />
-        {openIndex === i ? (
-          <HtmlPreviewModal doc={doc} onClose={() => setOpenIndex(null)} />
-        ) : null}
-      </section>
-    );
-  });
+      ) : <BodyPlaceholder state={body} />}
+      {open && ready ? (
+        <HtmlPreviewModal doc={{ ...doc, html: body.html }} onClose={() => setOpen(false)} />
+      ) : null}
+    </section>
+  );
 }
 
 /** 메일 발송 확인 카드 — **여기가 유일한 발송 버튼**이다.
@@ -2488,6 +2657,8 @@ function HtmlPreviewCard({ docs }) {
  */
 function MailCard({ mail, token }) {
   const [state, setState] = useState({ status: mail?.status || "pending" });
+  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
+  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -2581,9 +2752,14 @@ function MailCard({ mail, token }) {
             <dd>
               {attachments.map((f, i) => (
                 <span className="mail-attach" key={i}>
-                  <span className="material-symbols-outlined">description</span>
+                  <span className="material-symbols-outlined">{f.kind === "body" ? "html" : "description"}</span>
                   {f.filename}
-                  <em>{f.tables}개 표 · {Number(f.rows || 0).toLocaleString()}행</em>
+                  {/* 본문 HTML 은 항상 파일로도 붙는다 — 표가 아니라 행 수가 없다. */}
+                  <em>
+                    {f.kind === "body"
+                      ? "메일 본문"
+                      : `${f.tables}개 표 · ${Number(f.rows || 0).toLocaleString()}행`}
+                  </em>
                 </span>
               ))}
             </dd>
@@ -2604,13 +2780,24 @@ function MailCard({ mail, token }) {
 
       <div className="mail-preview-wrap">
         <div className="mail-preview-label">본문 미리보기</div>
-        <iframe
-          className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
-          sandbox=""
-          referrerPolicy="no-referrer"
-          srcDoc={mail.body_html || ""}
-          title="메일 본문 미리보기"
-        />
+        {/* 미리보기에서는 스크립트가 돌지만(같은 HTML 이 .html 첨부로 나가 거기서 돈다),
+            메일 프로그램은 **본문**의 스크립트를 실행하지 않는다 — 그 차이를 알린다. */}
+        {/<script[\s>]/i.test(body.html || "") ? (
+          <p className="mail-script-note">
+            <span className="material-symbols-outlined">info</span>
+            탭 전환 같은 동작은 메일 본문에서는 되지 않습니다(메일 프로그램이 막습니다).
+            함께 붙는 .html 첨부 파일을 열면 동작합니다.
+          </p>
+        ) : null}
+        {typeof body.html === "string" ? (
+          <iframe
+            className={expanded ? "html-preview-frame is-tall" : "html-preview-frame"}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={withSandboxShim(body.html)}
+            title="메일 본문 미리보기"
+          />
+        ) : <BodyPlaceholder state={body} tall={expanded} />}
       </div>
 
       {error ? (
@@ -2659,30 +2846,27 @@ function MailCard({ mail, token }) {
   );
 }
 
-/* ── 화면 디자인 전환 ────────────────────────────────────────────────────────
-   라이트(styles.css)와 네이비(styles-v2.css)를 오가는 스위치. 두 스타일시트가
-   항상 로드돼 있고 html[data-ui] 속성만 갈리므로 새로고침이 필요 없다.
+/* ── 화면 테마 전환 ────────────────────────────────────────────────────────────
+   라이트(네이비 사이드바, styles.css)와 다크(그 위에 색만, styles-dark.css) 둘이다.
+   스타일시트는 항상 로드돼 있고 html 의 data-theme 속성만 갈리므로 새로고침이 필요 없다.
+
+   예전엔 셋이었다 — "네이비 / 라이트(전체가 밝은 기존 화면, data-ui 없음) / 다크".
+   기존 화면은 없앴고(옛 styles-v2.css 는 styles.css 에 합쳤다), 네이비를 "라이트"라
+   부른다. 저장값은 그대로 v2 / dark 를 쓴다
+   (브라우저마다 이미 저장돼 있다). 예전 "classic" 이 남아 있으면 라이트(v2)로 읽는다.
 
    ⚠️ 선택은 이 브라우저에만 남는다(localStorage). 서버에 저장하지 않으므로 다른
       PC 나 다른 사용자에게는 영향이 없다 — 취향을 남에게 강요하지 않는 쪽이 맞고,
       계정 설정으로 올리려면 그때 서버에 넣으면 된다.
    ⚠️ 첫 적용은 main.jsx 가 렌더 **전에** 한다. 여기서만 하면 화면이 깜빡인다. */
 const UI_STORAGE_KEY = "qai-ui";
-// 라벨은 **생김새**로 부른다. "새 디자인 / 기존" 은 시간이 지나면 뜻을 잃는다 —
-// 새 디자인이 1년 되면 뭐가 새 것인지 알 수 없고, 나중에 하나를 더 넣을 자리도 없다.
-// 값(v2/classic)은 localStorage 에 저장된 것이라 그대로 둔다.
-const UI_VARIANTS = [
-  ["v2", "네이비"],       // 사이드바가 네이비(#0f172a)인 쪽
-  ["classic", "라이트"],  // 전체가 밝은 쪽
-];
-
+// 사이드바를 자동으로 접는 화면 폭 — styles.css 의 "@media (max-width: 700px)" 과 맞물린다.
+const MID_WIDTH_QUERY = "(min-width: 701px) and (max-width: 1100px)";
 function useUiVariant() {
-  // 기본은 **새 디자인**이다. 저장된 값이 "classic" 일 때만 기존 화면으로 간다
-  // (index.html 이 이미 v2 로 시작해 두므로 여기 기본값도 그것과 같아야 한다 —
-  //  어긋나면 첫 렌더에서 스위치 표시와 실제 화면이 다르게 보인다).
+  // 기본은 라이트(v2)다 — 속성 없는 styles.css 그대로가 라이트다.
   const [ui, setUi] = useState(() => {
     try {
-      return localStorage.getItem(UI_STORAGE_KEY) === "classic" ? "classic" : "v2";
+      return localStorage.getItem(UI_STORAGE_KEY) === "dark" ? "dark" : "v2";
     } catch {
       return "v2";
     }
@@ -2692,12 +2876,13 @@ function useUiVariant() {
     const root = document.documentElement;
 
     // 색이 통째로 갈리는 순간에는 전환(transition)을 꺼 둔다. 안 그러면 배경·글자색에
-    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 네이비/라이트 버튼, 선택된
-    // 대화, 사용 가이드)이 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
+    // transition 이 걸린 요소들(새 대화, 사이드바 줄이기, 선택된 대화, 사용 가이드)이
+    // 그 변화를 0.15초에 걸쳐 애니메이션해서 깜빡여 보인다.
     // 실제로 끄는 건 styles.css 의 [data-ui-switching] 규칙이다.
     root.dataset.uiSwitching = "";
-    if (ui === "v2") root.dataset.ui = "v2";
-    else delete root.dataset.ui;
+    // 다크는 기본 화면(styles.css = 라이트) 위에 색 층(data-theme="dark")만 얹는다.
+    if (ui === "dark") root.dataset.theme = "dark";
+    else delete root.dataset.theme;
 
     // ⚠️ 두 프레임을 기다린다. 한 프레임만 두면 새 색이 아직 그려지기 전에 전환이
     //    살아나, 바로 그 시점부터 애니메이션이 시작돼 문제가 그대로 남는다.
@@ -2707,7 +2892,7 @@ function useUiVariant() {
     });
 
     try {
-      localStorage.setItem(UI_STORAGE_KEY, ui);
+      localStorage.setItem(UI_STORAGE_KEY, ui);   // 예전 "classic" 도 여기서 v2 로 덮인다
     } catch {
       // 저장만 실패한다 — 이번 세션에는 적용돼 있으므로 조용히 넘어간다.
     }
@@ -2723,20 +2908,29 @@ function useUiVariant() {
   return [ui, setUi];
 }
 
+// 라이트·다크 두 칸짜리 스위치 — 지금 고른 칸이 눌려 있다. 글자 없이 아이콘만 둔다(해/달).
+const UI_VARIANTS = [
+  ["v2", "light_mode", "라이트 모드"],
+  ["dark", "dark_mode", "다크 모드"],
+];
+
 function UiVariantToggle() {
   const [ui, setUi] = useUiVariant();
+  // 아이콘만이라 사이드바를 접어도(72px) 그대로 들어간다 — 접힘 규칙이 칸만 조금 좁힌다.
   return (
-    <div className="ui-variant" role="group" aria-label="화면 디자인">
-      {UI_VARIANTS.map(([value, label]) => (
+    <div className="ui-variant" role="group" aria-label="화면 테마">
+      {UI_VARIANTS.map(([value, icon, label]) => (
         <button
           key={value}
           type="button"
           className={ui === value ? "ui-variant-btn is-active" : "ui-variant-btn"}
-          // 선택 상태를 색으로만 알리지 않는다 — 스크린리더가 읽을 수 있어야 한다.
+          // 아이콘만 있으므로 이름은 툴팁·스크린리더로 알린다. 선택 상태도 색으로만 알리지 않는다.
+          title={label}
+          aria-label={label}
           aria-pressed={ui === value}
           onClick={() => setUi(value)}
         >
-          {label}
+          <span className="material-symbols-outlined">{icon}</span>
         </button>
       ))}
     </div>
@@ -2782,7 +2976,7 @@ function AssistantStatus({ status }) {
   );
 }
 
-function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
+function FeedbackBar({ messageId, token, initialReaction, initialComment, action = null }) {
   const [reaction, setReaction] = useState(initialReaction ?? null);
   const [showComment, setShowComment] = useState(false);
   const [comment, setComment] = useState(initialComment ?? "");
@@ -2841,6 +3035,10 @@ function FeedbackBar({ messageId, token, initialReaction, initialComment }) {
       >
         <span className="material-symbols-outlined">{hasComment ? "check" : "comment"}</span>
       </button>
+
+      {/* 답변 전체에 걸리는 동작(표 전체 다운로드 등)은 이 줄 오른쪽 끝에 둔다 —
+          카드 묶음 안에 끼우면 카드 사이 간격이 벌어져 묶음이 깨져 보인다. */}
+      {action ? <div className="feedback-bar-actions">{action}</div> : null}
 
       {showComment && (
         <div className="feedback-comment-box">
@@ -2937,7 +3135,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -2970,7 +3168,78 @@ function mergeArtifact(list, incoming) {
   return next;
 }
 
-function ArtifactCards({ artifacts, token }) {
+/** 되묻기(clarify) 카드 — 에이전트가 실행 **도중** 사용자에게 묻는다(Hermes clarify 툴).
+ *
+ *  에이전트는 이 답을 기다리며 멈춰 있다가, 답을 받으면 같은 실행을 이어간다 —
+ *  처음부터 다시 묻는 게 아니다. 선택지를 누르거나, 입력창에 친 말이 답이 된다
+ *  (submitMessage 가 기다리는 질문이 있으면 새 질문 대신 답으로 보낸다).
+ *
+ *  onAnswer 는 **실행 중인** 카드에만 온다. 저장된 메시지의 카드는 무엇을 묻고 뭐라고
+ *  답했는지만 보여 준다. 서버 쪽은 hermes_bridge/fine_progress.py "되묻기" 참고. */
+function ClarifyCard({ clarify, onAnswer }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!clarify) return null;
+  const status = clarify.status || "pending";
+  const live = status === "pending" && typeof onAnswer === "function";
+  const choices = Array.isArray(clarify.choices) ? clarify.choices : [];
+  const pick = async (answer) => {
+    setBusy(true);
+    setError("");
+    try {
+      await onAnswer(clarify.id, answer);
+    } catch (e) {
+      setError(e?.message || "답변을 보내지 못했습니다.");
+      setBusy(false);
+    }
+  };
+  const ended = {
+    expired: "답이 없어 시간이 지났습니다 — 에이전트가 무난한 해석으로 진행했습니다.",
+    cancelled: "답하기 전에 실행이 멈췄습니다.",
+    interrupted: "답 대신 새 질문을 보내 이 질문은 넘어갔습니다.",
+  }[status];
+  return (
+    <section className={live ? "insight-card card clarify-card is-live" : "insight-card card clarify-card"}>
+      <div className="card-top-accent"></div>
+      <div className="clarify-head">
+        <span className="material-symbols-outlined">contact_support</span>
+        <span>확인이 필요합니다</span>
+      </div>
+      <p className="clarify-question">{clarify.question}</p>
+      {live && choices.length ? (
+        <div className="clarify-choices">
+          {choices.map((c, i) => (
+            <button key={`${c}-${i}`} type="button" className="secondary-button clarify-choice"
+                    disabled={busy} onClick={() => pick(c)}>
+              {c}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {live ? (
+        <p className="clarify-hint">
+          {choices.length ? "다른 답은 아래 입력창에 쓰면 이 질문의 답으로 보내집니다."
+            : "아래 입력창에 답을 쓰면 이 질문의 답으로 보내집니다."}
+        </p>
+      ) : null}
+      {status === "answered" ? (
+        <p className="clarify-answer">
+          <span className="material-symbols-outlined">check_circle</span>
+          <span>답변: {clarify.answer}</span>
+        </p>
+      ) : null}
+      {ended ? <p className="clarify-ended">{ended}</p> : null}
+      {error ? (
+        <p className="mail-error">
+          <span className="material-symbols-outlined">error</span>
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function ArtifactCards({ artifacts, token, onClarify }) {
   const list = artifacts || [];
 
   // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
@@ -2987,10 +3256,128 @@ function ArtifactCards({ artifacts, token }) {
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
-      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} />
+      <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} token={token} />
       <MailCard mail={a.mail} token={token} />
+      <ClarifyCard clarify={a.clarify} onAnswer={onClarify} />
     </Fragment>
   ));
+}
+
+/** 다운로드 응답이 xlsx 인지 zip 인지. 서버는 5만 행(QAI_XLSX_MAX_ROWS) 넘는 탭이 있으면
+ *  작은 탭은 xlsx, 큰 탭은 CSV 로 나눠 zip 으로 준다(qai_utils/excel.write_download). */
+function downloadExt(res) {
+  return /zip/i.test(res.headers.get("Content-Type") || "") ? "zip" : "xlsx";
+}
+
+// 진행 중인 전체 다운로드 — **버튼이 아니라 여기**에 둔다. key = 결과 id 묶음.
+//
+// 버튼(컴포넌트) 안에 두면, 다른 대화창에 다녀오는 순간 그 답변 화면이 내려가며
+// 상태가 같이 사라졌다. 요청은 계속 돌아 파일은 나중에 받아지는데 화면은 처음
+// 상태로 보여서, 다시 누르면 같은 파일을 **한 번 더** 만들고 받았다(실제로 겪음).
+// 여기 두면 돌아왔을 때 "만드는 중 · N초" 가 이어서 보이고, 진행 중엔 다시 눌러도
+// 새로 시작하지 않는다. 새로고침하면 사라진다 — 그때는 요청도 끊긴다.
+const bulkDownloads = new Map();      // key → { started, error }
+const bulkListeners = new Set();
+function notifyBulk() {
+  bulkListeners.forEach((fn) => fn());
+}
+
+function startBulkDownload(key, ids, token) {
+  if (bulkDownloads.get(key)?.started) return;          // 이미 진행 중 — 중복 금지
+  bulkDownloads.set(key, { started: Date.now(), error: null });
+  notifyBulk();
+  const qs = new URLSearchParams({ ids: ids.join(","), fmt: "auto" });
+  // 무한히 돌지 않게 시간 제한을 둔다. 수백만 행이면 정상이어도 수십 초 걸리므로 넉넉히.
+  const ctrl = new AbortController();
+  const limit = setTimeout(() => ctrl.abort(), 180000);
+  let error = null;
+  fetch(`/api/results/excel?${qs.toString()}`, {
+    headers: { "X-Session-Token": token },
+    signal: ctrl.signal,
+  })
+    .then(async (res) => {
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.detail || `다운로드 실패 (${res.status})`);
+      }
+      return { blob: await res.blob(), ext: downloadExt(res) };
+    })
+    .then(({ blob, ext }) => {
+      // 버튼이 화면에 없어도(다른 대화창) 받는다 — 문서에 직접 링크를 꽂는다.
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      link.href = url;
+      link.download = `QAI_전체결과_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.${ext}`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    })
+    .catch((e) => {
+      error = e?.name === "AbortError"
+        ? "3분 안에 파일을 만들지 못해 중단했습니다. 잠시 후 다시 시도해 주세요."
+        : (e.message || "다운로드에 실패했습니다.");
+    })
+    .finally(() => {
+      clearTimeout(limit);
+      // 실패는 남겨 둔다 — 그 답변으로 돌아왔을 때 알려야 한다(보여 주면 지운다).
+      if (error) bulkDownloads.set(key, { started: 0, error });
+      else bulkDownloads.delete(key);
+      notifyBulk();
+    });
+}
+
+/** 한 답변의 표를 **전부** 파일 하나로 받는 버튼. 결과 카드가 두 장 이상일 때만 뜬다.
+ *  모든 탭이 5만 행 이하면 xlsx 하나(카드마다 시트, 맨 앞에 목록), 넘는 탭이 있으면
+ *  그 탭만 CSV 로 빼서 xlsx+CSV 를 zip 하나로(qai_utils/excel.write_download) — 엑셀은
+ *  큰 탭에서 수 분이 걸리고 시트 한도(104만 행)도 있다. 카드별 Excel 도 같은 규칙이다.
+ *  자리는 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝이다(FeedbackBar 의 action).
+ *  진행 상태는 bulkDownloads 에 있다 — 위 주석 참고. */
+function ResultsDownloadButton({ artifacts, token }) {
+  const ids = [...new Set((artifacts || []).map((a) => a?.result_id).filter(Boolean))];
+  const key = ids.join(",");
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    const fn = () => rerender((n) => n + 1);
+    bulkListeners.add(fn);
+    return () => bulkListeners.delete(fn);
+  }, []);
+  const entry = bulkDownloads.get(key);
+  const downloading = Boolean(entry?.started);
+  // 지난 시간(초) — 1초마다 다시 그린다. 시작 시각이 밖에 있어서 다녀와도 이어진다.
+  useEffect(() => {
+    if (!downloading) return undefined;
+    const timer = setInterval(() => rerender((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [downloading]);
+  if (ids.length < 2) return null;
+  const elapsed = downloading ? Math.floor((Date.now() - entry.started) / 1000) : 0;
+
+  return (
+    <>
+      {entry?.error && (
+        <AlertModal
+          message={entry.error}
+          onClose={() => { bulkDownloads.delete(key); notifyBulk(); }}
+        />
+      )}
+      <button
+        type="button"
+        className="results-download-btn"
+        onClick={() => startBulkDownload(key, ids, token)}
+        disabled={downloading}
+        title={`이 답변의 표 ${ids.length}개를 한 번에 받습니다 — 엑셀 하나(5만 행 넘는 표가 있으면 그 표만 CSV 로 나눠 zip)`}
+      >
+        {downloading
+          ? <span className="results-download-spinner" aria-hidden="true" />
+          : <span className="material-symbols-outlined">download</span>}
+        {downloading ? `만드는 중 · ${elapsed}초` : "전체 다운로드"}
+        {!downloading ? <span className="results-download-count">{ids.length}</span> : null}
+      </button>
+    </>
+  );
 }
 
 function AssistantMessageImpl({ message, token }) {
@@ -2998,7 +3385,11 @@ function AssistantMessageImpl({ message, token }) {
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
   const artifacts = normalizeArtifacts(payload);
-  const hasGroupContent = artifacts.length || payload.insights?.length;
+  // 답변이 너무 커서 저장할 때 insights 사본을 뺀 메시지 — 답변은 content 에 있다
+  // (qai_store._fit_payload 4단계).
+  const insights = payload.insights?.length ? payload.insights
+    : (payload.insights_in_content && message.content ? [message.content] : null);
+  const hasGroupContent = artifacts.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
@@ -3016,7 +3407,7 @@ function AssistantMessageImpl({ message, token }) {
           {hasGroupContent ? (
             <>
               <ArtifactCards artifacts={artifacts} token={token} />
-              <InsightCard insights={payload.insights} />
+              <InsightCard insights={insights} />
             </>
           ) : null}
         </div>
@@ -3026,6 +3417,7 @@ function AssistantMessageImpl({ message, token }) {
         token={token}
         initialReaction={message.reaction ?? null}
         initialComment={message.comment ?? ""}
+        action={<ResultsDownloadButton artifacts={artifacts} token={token} />}
       />
     </article>
   );
@@ -3336,7 +3728,7 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   );
 }
 
-function LoginOverlay({ error, onRetry }) {
+function LoginOverlay({ error, onRetry, retryLabel = "다시 로그인" }) {
   // 사용자는 로그인 화면을 보지 않고 사내 SSO로 자동 로그인된다.
   // 에러가 없으면 SSO 처리 중을 의미하므로 로딩 표시,
   // 권한 없음/만료 등 에러가 있으면 에러 메시지와 다시 로그인 버튼을 보여준다.
@@ -3354,7 +3746,7 @@ function LoginOverlay({ error, onRetry }) {
             <div className="login-error login-error--blocking">{error}</div>
             {onRetry ? (
               <button type="button" className="login-retry" onClick={onRetry}>
-                다시 로그인
+                {retryLabel}
               </button>
             ) : null}
           </>
@@ -3372,6 +3764,9 @@ function LoginOverlay({ error, onRetry }) {
 export default function App() {
   const [session, setSession] = useState(initialState);
   const [loginError, setLoginError] = useState("");
+  // 서버가 응답하지 않아 생긴 오류면 "다시 시도" 가 새로고침이어야 한다.
+  // 권한 오류처럼 SSO 로 보내면, 서버가 안 받는 동안은 다시 같은 화면으로 돌아온다.
+  const [loginUnreachable, setLoginUnreachable] = useState(false);
   const [composerValue, setComposerValue] = useState("");
   // 토큰이 있으면 api/me 완료 전까지 초기화 중으로 간주 (hero 화면 깜빡임 방지)
   const [initializing, setInitializing] = useState(() => !!localStorage.getItem("qai_token"));
@@ -3386,10 +3781,20 @@ export default function App() {
   const pendingUserRef = useRef(null);
   const lastUserRef = useRef(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [selectedModel, setSelectedModel] = useState(
-    () => localStorage.getItem("qai_model") || "GaussO4.1",
-  );
+  // 창을 반쯤으로 줄이면(701~1100px) 사이드바를 아이콘 모드로 접는다 — 펼친 채로 두면
+  // 본문이 너무 좁아진다. 폭이 그 구간을 드나들 때만 바꾸므로, 그 안에서 사용자가 직접
+  // 펼치거나 접은 것은 그대로 둔다. 700px 이하(휴대폰)는 styles.css 의 위아래 배치가 맡는다.
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return window.matchMedia(MID_WIDTH_QUERY).matches; } catch { return false; }
+  });
+  useEffect(() => {
+    let mq;
+    try { mq = window.matchMedia(MID_WIDTH_QUERY); } catch { return undefined; }
+    const onChange = (e) => setSidebarCollapsed(e.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+  const [selectedModel, setSelectedModel] = useState(initialModel);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
@@ -3468,6 +3873,12 @@ export default function App() {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
             });
+          } else if (evt.event === "answer_reset") {
+            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: "" } };
+            });
           } else if (evt.event === "artifact") {
             // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
             setStreamingByThread((prev) => {
@@ -3513,10 +3924,6 @@ export default function App() {
     return () => document.removeEventListener("mousedown", handler);
   }, [modelMenuOpen]);
 
-  // 이름은 백엔드와 **글자 그대로** 맞아야 한다 — sql_agent_graph.MODEL_ENV 의 키,
-  // .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
-  // 기본 모델로 답한다(에러가 안 난다).
-  const MODELS = ["GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
   const userMenuRef = useRef(null);
 
   useEffect(() => {
@@ -3554,10 +3961,18 @@ export default function App() {
   const pendingUser = activeStreaming?.pendingUser ?? null;
   const pendingStage = activeStreaming?.pendingStage ?? null;
   const pendingReasoning = activeStreaming?.reasoning ?? null;
-  const pendingAnswer = activeStreaming?.answer ?? "";
+  // 해석 칸은 지금 말이 ANSWER_HOLD_CHARS 를 넘어야 보여 준다. 툴 직전의 중간 말
+  // ("조회해 보겠습니다.")은 대개 한 줄이라, 여기 안 걸리고 툴이 시작될 때 서버가
+  // 추론으로 옮긴다(answer_reset) — 해석 칸에 떴다 사라지는 깜빡임이 없다. 최종
+  // 답변은 이만큼 쌓인 뒤부터 실시간으로 흐른다. 같은 말 안에서는 길이가 줄지 않으니
+  // 한 번 보이면 계속 보인다. 이보다 짧은 답변은 done 에서 저장본으로 나타난다.
+  const pendingAnswerRaw = activeStreaming?.answer ?? "";
+  const pendingAnswer = pendingAnswerRaw.length >= ANSWER_HOLD_CHARS ? pendingAnswerRaw : "";
   // 스트리밍 중 도착한 결과 카드들(툴 호출 순서). 완료되면 done payload 의 artifacts[] 로 대체된다.
   const pendingArtifacts = activeStreaming?.artifacts ?? null;
   const hasPendingResult = !!pendingArtifacts?.length;
+  // 에이전트가 답을 기다리는 되묻기 — 있으면 입력창의 말이 새 질문이 아니라 그 답이 된다.
+  const pendingClarify = (pendingArtifacts || []).find((a) => a?.clarify?.status === "pending")?.clarify ?? null;
 
   // setSession 만 쓰므로 의존성이 없다 — 한 번 만들고 고정한다. 이 함수가 매 렌더
   // 새로 만들어지면 이걸 deps 로 쓰는 deleteMessagePair 의 useCallback 도 같이 깨진다.
@@ -3590,7 +4005,10 @@ export default function App() {
     if (didInitAuthRef.current) return;
     didInitAuthRef.current = true;
 
-    api("", "/api/config").then((cfg) => {
+    // ⚠️ 예전엔 이 요청의 실패를 삼켰다(.catch(() => {})). 그래서 서버가 멈추거나
+    //    죽어도 "로그인 중입니다..." 만 무한히 돌았고, 화면만 보고는 원인을 가릴 수
+    //    없었다. 시간 제한을 걸고, 실패하면 그렇다고 보여 준다.
+    api("", "/api/config", { timeoutMs: 15000 }).then((cfg) => {
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
@@ -3636,7 +4054,12 @@ export default function App() {
           deptname: "IT개발팀",
         });
       }
-    }).catch(() => {});
+    }).catch((error) => {
+      setLoginUnreachable(isUnreachable(error));
+      setLoginError(isUnreachable(error)
+        ? SERVER_UNREACHABLE_MSG
+        : (error?.message || "로그인을 준비하지 못했습니다. 잠시 후 다시 시도해 주세요."));
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -3648,7 +4071,7 @@ export default function App() {
 
     (async () => {
       try {
-        const data = await api(token, "/api/me");
+        const data = await api(token, "/api/me", { timeoutMs: 20000 });
         sessionStorage.removeItem("qai_relogin_attempted");   // 유효 토큰 확인 → 가드 리셋
         const threads = data.threads || [];
         const exists = savedThreadId && threads.some((t) => t.id === savedThreadId);
@@ -3716,6 +4139,12 @@ if (activeThread) {
                           const cur = prev[threadId] || {};
                           return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
                         });
+                      } else if (evt.event === "answer_reset") {
+                        // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+                        setStreamingByThread((prev) => {
+                          const cur = prev[threadId] || {};
+                          return { ...prev, [threadId]: { ...cur, answer: "" } };
+                        });
                       } else if (evt.event === "artifact") {
                         // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
                         setStreamingByThread((prev) => {
@@ -3758,6 +4187,13 @@ if (activeThread) {
           }
         }
       } catch (error) {
+        // 서버에 닿지 못한 것이면 저장된 로그인은 **그대로 둔다** — 토큰이 잘못된 게
+        // 아니다. 지우면 서버가 돌아온 뒤에도 SSO 를 다시 거쳐야 한다.
+        if (isUnreachable(error)) {
+          setLoginUnreachable(true);
+          setLoginError(SERVER_UNREACHABLE_MSG);
+          return;
+        }
         localStorage.removeItem("qai_token");
         setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
         // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
@@ -4054,12 +4490,105 @@ const deleteThread = async (threadId) => {
     }
   };
 
+  /** 되묻기에 답한다. 카드 상태는 서버가 아티팩트로 다시 흘려 주지만, 그 사이 버튼을
+   *  또 누르지 않게 화면에서 먼저 "답변함" 으로 바꿔 둔다. 실패하면 되돌린다. */
+  const answerClarify = async (tid, clarifyId, answer) => {
+    const setCard = (patch) => setStreamingByThread((prev) => {
+      const cur = prev[tid];
+      if (!cur?.artifacts) return prev;
+      const artifacts = cur.artifacts.map((a) => (a?.clarify?.id === clarifyId
+        ? { ...a, clarify: { ...a.clarify, ...patch } } : a));
+      return { ...prev, [tid]: { ...cur, artifacts } };
+    });
+    setCard({ status: "answered", answer });
+    try {
+      await api(session.token, `/api/threads/${tid}/clarify`, {
+        method: "POST",
+        body: JSON.stringify({ clarify_id: clarifyId, answer }),
+      });
+    } catch (error) {
+      setCard({ status: "pending", answer: undefined });
+      throw error;
+    }
+  };
+
+  /** 실행 중에 새 질문을 보냈다 — CLI 의 끼어들기처럼 지금 실행을 멈추고 이어서 묻는다.
+   *
+   *  서버(/interrupt)가 Hermes 를 멈추고 중간까지의 답변을 "중단됨" 으로 남긴다. Hermes 도
+   *  중간 작업을 세션 기록에 남기므로 새 질문은 그걸 보고 이어서 답한다. 멈춘 뒤에 보내야
+   *  한다 — 같은 대화에 실행은 하나뿐이다(서버가 409 로 막는다). */
+  const interruptAndSend = async (content) => {
+    const tid = activeThreadId;
+    setComposerValue("");
+    setStoppingByThread((prev) => ({ ...prev, [tid]: true }));
+    setStreamingByThread((prev) => (prev[tid] ? {
+      ...prev,
+      [tid]: { ...prev[tid], pendingStage: { icon: "front_hand", label: "지금 답변을 멈추고 이어서 묻는 중" } },
+    } : prev));
+    try {
+      const r = await api(session.token, `/api/threads/${tid}/interrupt`, { method: "POST" });
+      if (!r?.stopped) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const st = await api(session.token, `/api/threads/${tid}/messages/streaming`).catch(() => null);
+          if (!st?.streaming) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+    } catch (error) {
+      console.error("끼어들기 처리 실패:", error);
+    }
+    // 이전 스트림을 끊는다 — 늦게 도착한 done 이 새 질문의 진행 상태를 지우지 않게.
+    const old = abortControllersRef.current[tid];
+    old?.abort();
+    if (abortControllersRef.current[tid] === old) delete abortControllersRef.current[tid];
+    // "중단됨" 으로 남은 답변을 화면에 반영한다.
+    try {
+      const data = await api(session.token, `/api/threads/${tid}`);
+      setSession((prev) => ({
+        ...prev,
+        activeThread: prev.activeThread?.id === tid ? (data.thread || data || prev.activeThread) : prev.activeThread,
+      }));
+    } catch { /* 새 질문의 done 이 어차피 대화를 다시 싣는다 */ }
+    setStreamingByThread((prev) => {
+      const next = { ...prev };
+      delete next[tid];
+      return next;
+    });
+    setStoppingByThread((prev) => {
+      const next = { ...prev };
+      delete next[tid];
+      return next;
+    });
+    await sendContent(content);
+  };
+
   const submitMessage = async (event) => {
     event.preventDefault();
     const content = composerValue.trim();
-    if (!content || isStreaming || isStopping) return;
+    if (!content || isStopping) return;
+
+    if (isStreaming) {
+      // 에이전트가 질문하고 기다리는 중이면 → 그 답으로 보낸다(실행이 이어진다).
+      if (pendingClarify) {
+        setComposerValue("");
+        try {
+          await answerClarify(activeThreadId, pendingClarify.id, content);
+        } catch (error) {
+          setComposerValue(content);   // 친 말을 잃지 않게 되돌린다
+          console.error("되묻기 답변 실패:", error);
+        }
+        return;
+      }
+      // 아니면 → 지금 실행을 멈추고 이어서 묻는다.
+      await interruptAndSend(content);
+      return;
+    }
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
+    await sendContent(content);
+  };
+
+  const sendContent = async (content) => {
 
     // activeThread가 없으면 새 스레드 자동 생성
     let activeThread = session.activeThread;
@@ -4133,6 +4662,12 @@ const deleteThread = async (threadId) => {
             setStreamingByThread((prev) => {
               const cur = prev[threadId] || {};
               return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
+            });
+          } else if (evt.event === "answer_reset") {
+            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
+            setStreamingByThread((prev) => {
+              const cur = prev[threadId] || {};
+              return { ...prev, [threadId]: { ...cur, answer: "" } };
             });
           } else if (evt.event === "artifact") {
             // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
@@ -4289,7 +4824,9 @@ const deleteThread = async (threadId) => {
           ref={composerRef}
           rows="1"
           value={composerValue}
-          placeholder="무엇이든 물어보세요 😊"
+          placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
+            : isStreaming ? "추가로 물어보면 지금 답변을 멈추고 이어서 답합니다"
+            : "무엇이든 물어보세요 😊"}
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
@@ -4304,7 +4841,9 @@ const deleteThread = async (threadId) => {
       </div>
 
 <div className="composer-actions">
-        {isStreaming ? (
+        {/* 실행 중이라도 입력이 있으면 보내기 — 되묻기의 답이거나, 지금 실행을 멈추고
+            이어서 묻는 끼어들기다(submitMessage). 입력이 비어 있을 때만 정지 버튼. */}
+        {isStreaming && !composerValue.trim() ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
@@ -4314,7 +4853,8 @@ const deleteThread = async (threadId) => {
           <button
             type="submit"
             className="send-action"
-            aria-label="보내기"
+            aria-label={pendingClarify ? "답변 보내기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
+            title={pendingClarify ? "질문에 답하기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : undefined}
             disabled={isStopping || !composerValue.trim()}
           >
             <span className="material-symbols-outlined">send</span>
@@ -4328,7 +4868,11 @@ const deleteThread = async (threadId) => {
   // 권한 없음 등 에러가 있을 때만 블러 오버레이를 보여주고,
   // SSO에서 막 돌아온 직후(처리 중)에는 로딩 표시 없이 빈 화면만 유지하다가 바로 메인으로 넘어간다.
   if (!session.token) {
-    if (loginError) return <LoginOverlay error={loginError} onRetry={retryLogin} />;
+    if (loginError) {
+      return loginUnreachable
+        ? <LoginOverlay error={loginError} onRetry={() => window.location.reload()} retryLabel="다시 시도" />
+        : <LoginOverlay error={loginError} onRetry={retryLogin} />;
+    }
     const returningFromSso = new URLSearchParams(window.location.search).has("token");
     return returningFromSso ? null : <LoginOverlay error="" />;
   }
@@ -4548,7 +5092,8 @@ const deleteThread = async (threadId) => {
                     ) : null}
                     {hasPendingResult ? (
                       // 결과(코드/테이블)를 해석보다 먼저 — 툴이 끝나는 순서대로 카드가 쌓인다.
-                      <ArtifactCards artifacts={pendingArtifacts} token={session.token} />
+                      <ArtifactCards artifacts={pendingArtifacts} token={session.token}
+                                     onClarify={(cid, answer) => answerClarify(activeThreadId, cid, answer)} />
                     ) : null}
                     {pendingAnswer ? (
                       // 해석 스트리밍 중에도 Markdown을 실시간 렌더링한다.

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException
@@ -154,6 +155,9 @@ async def fine_progress(
     if body.artifact:
         from mcp_server._shared import make_ref
         aid = body.artifact_id or make_ref(body.artifact.get("result_id"))
+        card = body.artifact.get("clarify")
+        if isinstance(card, dict) and card.get("id"):
+            _open_clarify(body.thread_id, aid, card)
         merged = upsert_artifact(body.thread_id, aid, body.artifact)
         # 스트리밍 중에도 코드/테이블을 먼저 띄우려면 artifact 를 라이브로 흘려야 한다.
         # fine 큐에 실어 stream_agent 가 즉시 프론트로 전달(해석 스트리밍보다 먼저 도착).
@@ -165,3 +169,121 @@ async def fine_progress(
             "event": "stage", "node": body.node, "icon": icon, "label": label, "fine": True,
         })
     return {"ok": True}
+
+
+# ── 되묻기(clarify) ─────────────────────────────────────────────────────────────
+#
+# Hermes 의 clarify 툴은 "질문을 띄우고 답이 올 때까지 에이전트 스레드를 멈추는" 일을
+# 플랫폼 콜백에 맡긴다. CLI 는 input(), 메신저 게이트웨이는 버튼으로 하는데 **API 서버는
+# 콜백을 안 넣어서** 웹에서는 "Clarify tool is not available" 이 났다.
+#
+# 우리 콜백(.hermes/plugins/quality_plugin/clarify_bridge.py)은 게이트웨이 프로세스에서 돈다:
+#   1. 질문을 카드로 되쏜다 — 아티팩트 슬롯 "clarify::{id}" (POST /progress, 위 핸들러)
+#      → 여기서 대기 슬롯이 열린다(_open_clarify)
+#   2. GET /clarify/{id} 로 답을 기다린다(롱폴링). 프로세스 벽 때문에 HTTP 다.
+#   3. 사용자가 카드에서 고르거나 입력창에 치면 app_server 가 resolve_clarify 로 깨운다.
+#
+# 카드를 아티팩트로 싣는 이유: 실시간 전달·재접속 replay·done payload 영속이 표 카드와
+# 같은 길로 공짜로 따라온다. 답하면 같은 슬롯을 고쳐 다시 흘린다(카드가 "답변함" 으로 바뀜).
+#
+# 정지·끼어들기·시간 초과 때는 cancel_clarifies 로 깨운다 — 안 그러면 에이전트 스레드가
+# 답을 기다리며 정지 신호를 못 본다.
+
+_CLARIFY_TTL_SEC = 2 * 3600          # 이보다 오래된 슬롯은 정리한다(기다리는 쪽이 이미 포기했다)
+_clarify: Dict[str, dict] = {}       # clarify_id -> {thread_id, artifact_id, card, status, answer, event, created}
+
+
+def _gc_clarify() -> None:
+    cutoff = time.time() - _CLARIFY_TTL_SEC
+    for cid in [k for k, v in _clarify.items() if v["created"] < cutoff]:
+        _clarify.pop(cid, None)
+
+
+def _open_clarify(thread_id: str, artifact_id: str, card: dict) -> dict:
+    _gc_clarify()
+    cid = str(card.get("id"))
+    slot = _clarify.get(cid)
+    if slot is None:
+        slot = _clarify[cid] = {"thread_id": thread_id, "artifact_id": artifact_id,
+                                "card": dict(card), "status": card.get("status") or "pending",
+                                "answer": None, "event": asyncio.Event(), "created": time.time()}
+    else:
+        # 플러그인이 상태를 고쳐 보낸 경우(시간 초과 → expired)
+        slot["card"].update(card)
+        if card.get("status") and card["status"] != "pending" and slot["status"] == "pending":
+            slot["status"] = card["status"]
+            slot["event"].set()
+    return slot
+
+
+def _push_card(slot: dict) -> None:
+    """슬롯 상태를 카드에 반영해 화면으로 다시 흘린다(턴이 끝났으면 슬롯이 없어 조용히 넘어간다)."""
+    card = {**slot["card"], "status": slot["status"]}
+    if slot["answer"] is not None:
+        card["answer"] = slot["answer"]
+    tid, aid = slot["thread_id"], slot["artifact_id"]
+    if aid not in (_artifacts.get(tid) or {}):
+        return
+    merged = upsert_artifact(tid, aid, {"clarify": card})
+    q = _fine_queues.get(tid)
+    if q is not None:
+        q.put_nowait({"event": "artifact", "artifact": merged})
+
+
+def pending_clarify(thread_id: str) -> dict | None:
+    """이 대화에서 답을 기다리는 질문(가장 최근 것). 없으면 None."""
+    found = [v for v in _clarify.values() if v["thread_id"] == thread_id and v["status"] == "pending"]
+    return max(found, key=lambda v: v["created"]) if found else None
+
+
+def resolve_clarify(thread_id: str, clarify_id: str, answer: str) -> str:
+    """사용자 답을 넣고 기다리는 콜백을 깨운다. 반환: 처리 후 상태
+    ("answered" / 이미 끝난 상태 그대로 / "missing")."""
+    slot = _clarify.get(clarify_id)
+    if slot is None or slot["thread_id"] != thread_id:
+        return "missing"
+    if slot["status"] != "pending":
+        return slot["status"]
+    slot["status"] = "answered"
+    slot["answer"] = answer
+    slot["event"].set()
+    _push_card(slot)
+    return "answered"
+
+
+def cancel_clarifies(thread_id: str, status: str = "cancelled") -> int:
+    """이 대화의 기다리는 질문을 모두 끝낸다(정지·끼어들기). 깨운 개수."""
+    n = 0
+    for slot in list(_clarify.values()):
+        if slot["thread_id"] == thread_id and slot["status"] == "pending":
+            slot["status"] = status
+            slot["event"].set()
+            _push_card(slot)
+            n += 1
+    return n
+
+
+@router.get("/clarify/{clarify_id}")
+async def wait_clarify(
+    clarify_id: str,
+    thread_id: str = "",
+    wait: float = 10.0,
+    x_progress_token: Optional[str] = Header(default=None),
+):
+    """게이트웨이 콜백의 롱폴링 — 답이 오거나 wait 초가 지나면 돌아간다.
+
+    짧게 끊어 묻는 이유: 콜백이 그 사이 에이전트의 정지 플래그를 볼 수 있어야 한다
+    (정지는 cancel_clarifies 로도 깨우지만, 게이트웨이 단독 정지 경로까지 대비)."""
+    if _PROGRESS_TOKEN and x_progress_token != _PROGRESS_TOKEN:
+        raise HTTPException(status_code=401, detail="bad progress token")
+    slot = _clarify.get(clarify_id)
+    if slot is None:
+        return {"status": "missing", "answer": None}
+    if thread_id and slot["thread_id"] != thread_id:
+        return {"status": "missing", "answer": None}
+    if slot["status"] == "pending":
+        try:
+            await asyncio.wait_for(slot["event"].wait(), timeout=max(0.0, min(wait, 25.0)))
+        except asyncio.TimeoutError:
+            pass
+    return {"status": slot["status"], "answer": slot["answer"]}

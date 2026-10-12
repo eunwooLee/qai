@@ -20,6 +20,7 @@ description: 메일 본문 HTML을 만들 때의 규칙과 템플릿. 메일 발
 | `background-image` | Outlook 에서 안 나옴 | 단색 `bgcolor` |
 | `rem` / `vw` | 불안정 | `px` 고정 |
 | 외부 CSS/JS | 차단 | 없이 만든다 |
+| `<script>`(탭 전환 등) | **실행 안 됨** | 본문은 스크립트 없이 읽히게. 탭은 첨부 .html 에서만 돈다 |
 
 ## Procedure
 1. **본문에 넣을 것을 고른다.** 표 전체를 넣지 않는다 — 결론과 핵심 수치, 그리고
@@ -32,6 +33,7 @@ description: 메일 본문 HTML을 만들 때의 규칙과 템플릿. 메일 발
 4. 첨부는 `attachments` 에 `result_id` 를 넣는다. 조회 툴 결과든 `execute_code` 가
    내보낸 표(`[QAI_EXECUTE_CODE_OUTPUT_RESULT]` 의 `result_id=...`)든 **똑같이 쓴다** —
    출처를 가리지 않는다. 붙일지 말지 되묻지 않는다.
+   본문 HTML 은 따로 넣지 않아도 **항상 `.html` 파일로도 첨부된다**(이름은 제목에서 만든다).
 
 ## 템플릿
 그대로 복사해 값만 바꾼다. **인라인 스타일과 table 구조를 유지할 것.**

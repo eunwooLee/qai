@@ -101,10 +101,16 @@ def apply() -> bool:
 
     async def _patched_run_agent(self, *args, **kwargs):
         ref = kwargs.get("agent_ref")
-        if ref is None:
-            ref = [None]
-            kwargs["agent_ref"] = ref
         sid = kwargs.get("session_id")
+        if ref is None:
+            # 세션 경로. 에이전트가 들어오는 순간 clarify 콜백도 꽂는다(clarify_bridge 참고) —
+            # API 서버는 콜백을 안 넣어 웹에서 되묻기가 안 됐다.
+            try:
+                from .clarify_bridge import ClarifyAgentRef
+                ref = ClarifyAgentRef(sid if isinstance(sid, str) else "")
+            except Exception:
+                ref = [None]
+            kwargs["agent_ref"] = ref
         registered = False
         # session_id 키가 아직 _active_run_agents 에 없을 때만 우리 프록시를 등록한다
         # (다른 경로가 진짜 run_id 로 이미 등록한 경우와 충돌하지 않게).

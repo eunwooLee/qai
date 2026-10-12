@@ -41,3 +41,8 @@ qai_mailpending/
 
 # 게이트웨이가 적는 런타임 패치 상태 — 컨테이너마다 다르다
 qai_runtime/
+
+# HTTPS 인증서·개인키 — 개인키는 절대 커밋하지 않는다
+certs/
+*.key
+*.pfx

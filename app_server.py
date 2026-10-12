@@ -53,6 +53,12 @@ from qai_store import upsert_sso_user
 # stream_agent 는 async generator 로 stage/token/reasoning/artifact/done 을 낸다.
 # load_dotenv() 는 아래 import 들이 env 를 읽기 전에 .env 를 확실히 로드한다(멱등).
 load_dotenv()
+
+# requests 기본 시간 제한(안전망). .env 를 읽은 직후, MCP 툴·사내 모듈이 올라오기
+# **전에** 건다. timeout 없는 외부 호출 하나가 스레드를 영원히 물어 서버가 멈춘 적이
+# 있다(qai_utils/http_timeout.py 머리말).
+from qai_utils import http_timeout as _http_timeout  # noqa: E402
+_http_timeout.install()
 from hermes_bridge.hermes_session_agent import stream_agent
 from bigdataquery_func import bdq_login
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
@@ -88,6 +94,9 @@ class _StreamSession:
         self.done = False
         # 정지된 실행은 Hermes 가 뒤늦게 done 을 보내도 답변을 DB 에 저장하지 않는다.
         self.cancelled = False
+        # 끼어들기(실행 중 새 질문)로 멈춘 실행 — 정지와 달리 중간까지의 답변을 "중단됨" 으로
+        # 남긴다. Hermes 도 중간 작업을 세션 기록에 남기므로 다음 질문이 그걸 이어받는다.
+        self.interrupted = False
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
@@ -450,8 +459,24 @@ SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
 SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
 
 
-def _verify_sso_token(sso_token: str) -> tuple[str, str]:
-    """SSO 토큰 유효성 검증. (permission, reason) 반환."""
+# SSO 재검증 시간 제한(초). 로그인 콜백(sso_callback)과 같은 값이다.
+SSO_VERIFY_TIMEOUT = 5
+
+
+def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
+    """SSO 토큰 재검증. (permission, reason) — permission 은 "Y" / "N" / None.
+
+    None 은 **답을 못 들었다**는 뜻이다(연결 실패·시간 초과·5xx·JSON 이 아닌 응답).
+    "권한 없음"(N)과 다르다 — 호출부(/api/me)가 둘을 다르게 다룬다.
+
+    ⚠️ 시간 제한이 꼭 있어야 한다. 예전엔 없어서, SSO 서버나 사내 프록시가 잠깐 응답을
+       안 주면 이 요청이 **영원히** 기다렸다. /api/me 는 동기(def) 엔드포인트라 FastAPI
+       작업 스레드(기본 40개)를 하나씩 물고 있는데, 페이지를 열 때마다 하나씩 더 묶여
+       40개가 다 차면 동기 엔드포인트 전부(/api/config 포함)가 멈췄다. 화면은 "로그인
+       중입니다..." 만 무한히 돌고, MCP(비동기·별도 스레드)는 멀쩡해서 서버가 살아 있는
+       것처럼 보였다. 붙잡힌 요청은 끝나지 않으므로 SSO 가 금방 돌아와도 **재시작 전까지**
+       풀리지 않았고, 프로세스는 살아 있어 Docker 재시작 정책에도 안 걸렸다.
+    """
     print('_verify_sso_token🤩')
     print(sso_token)
     query_dict = {"token": sso_token}
@@ -462,14 +487,22 @@ def _verify_sso_token(sso_token: str) -> tuple[str, str]:
             api_url,
             headers={'Content-Type': 'application/json'},
             data=json_data,
+            timeout=SSO_VERIFY_TIMEOUT,
             verify=False  # 운영 시 True
         )
-
+    except requests.exceptions.RequestException as exc:
+        return None, f"검증 서버 연결 실패: {type(exc).__name__}: {exc}"
+    if resp.status_code >= 500:
+        return None, f"검증 서버 오류: HTTP {resp.status_code}"
+    try:
         result = resp.json()
-        print(result)
-        return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
-    except Exception as exc:
-        return "N", f"검증 서버 연결 실패: {exc}"
+    except ValueError:
+        # 사내 프록시가 JSON 대신 차단 안내 HTML 을 돌려준 적이 있다 — SSO 의 답이 아니다.
+        return None, f"검증 서버 응답이 JSON 이 아님: HTTP {resp.status_code} {resp.text[:80]!r}"
+    if not isinstance(result, dict):
+        return None, f"검증 서버 응답 형식이 다름: {type(result).__name__}"
+    print(result)
+    return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
 
 
 class LoginRequest(BaseModel):
@@ -503,6 +536,11 @@ class FeedbackRequest(BaseModel):
 class NoteRequest(BaseModel):
     content: str = ""
     payload: Optional[dict] = None
+
+
+class ClarifyAnswerRequest(BaseModel):
+    answer: str
+    clarify_id: Optional[str] = None     # 없으면 이 대화에서 기다리는 질문
 
 
 def current_user(x_session_token: Optional[str]) -> dict:
@@ -920,7 +958,15 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
     # SSO 사용자인 경우 앱 진입 시 토큰 재검증
     if user.get("sso_token"):
         permission, reason = _verify_sso_token(user["sso_token"])
-        if permission != "Y":
+        if permission is None:
+            # 답을 못 들었다 — "권한 없음" 이 아니다. 로그인할 때 이미 검증을 통과한
+            # 세션이므로 이번 재검증만 건너뛰고, 다음에 페이지를 열 때 다시 묻는다.
+            # 여기서 로그아웃시키면 SSO 가 흔들릴 때마다 페이지를 연 사람이 전부 튕기고,
+            # 다시 들어오려 해도 로그인 자체가 SSO 를 거쳐야 해서 못 들어온다.
+            # SSO 가 명확히 N 이라고 답한 경우는 아래에서 그대로 로그아웃시킨다.
+            print(f"[SSO] 재검증 건너뜀(세션 유지) "
+                  f"user={user.get('loginid') or user.get('id')}: {reason}", flush=True)
+        elif permission != "Y":
             delete_session(x_session_token)
             raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
 
@@ -1030,7 +1076,7 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "reasoning":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
-        elif event["event"] == "token":
+        elif event["event"] in ("token", "answer_reset"):
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
         elif event["event"] == "artifact":
             yield f"data: {json.dumps(event, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
@@ -1073,7 +1119,7 @@ async def post_message_stream(
     user_id = user["id"]
     # 기본 모델은 sql_agent_graph.DEFAULT_MODEL_NAME 과 같아야 한다 — 다르면
     # "고르지 않았을 때" 웹 답변과 SQL 이 서로 다른 모델로 돈다.
-    selected_model = payload.model or "GaussO4.1"
+    selected_model = payload.model or "GaussO3.7"
     # SQL 생성은 MCP 툴 안에서 별도 LLM 을 띄우므로 게이트웨이 세션의 모델 선택이
     # 닿지 않는다. 같은 프로세스이니 thread_id 로 넘겨 준다 — 안 하면 툴이
     # run_sql_agent_graph 의 기본값으로 돌아, UI 에서 무엇을 골라도 SQL 은 늘
@@ -1109,13 +1155,25 @@ async def post_message_stream(
                     stream_session.put(event)
                 elif event["event"] == "reasoning":
                     stream_session.put(event)
-                elif event["event"] == "token":
+                elif event["event"] in ("token", "answer_reset"):
+                    # answer_reset 은 token 처럼 버퍼링하지 않는다(재접속 replay 대상 아님) —
+                    # 옮겨진 말은 reasoning 으로 이미 replay 되고, 지난 reset 을 다시 틀면
+                    # 재접속 전부터 보이던 현재 답변까지 지운다.
                     stream_session.put(event)
                 elif event["event"] == "artifact":
                     stream_session.put(event)
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
+                    if stream_session.interrupted:
+                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 "분석 완료"
+                        # 폴백이 오면 본문을 비운다(지어낸 완료 문구를 남기지 않는다).
+                        if answer.strip() == "분석 완료":
+                            answer = ""
+                            agent_payload = {k: v for k, v in agent_payload.items() if k != "insights"}
+                        agent_payload = {**agent_payload, "interrupted": True, "status": {
+                            **(agent_payload.get("status") or {}),
+                            "label": "Q:AI · 중단됨", "detail": "새 질문으로 이어갑니다"}}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
                     # 응답시간(질문→완료)을 상태줄 detail 에 붙인다 → 프론트가 "detail · model" 로
@@ -1188,16 +1246,28 @@ async def reconnect_stream(
     )
 
 
-@app.post("/api/threads/{thread_id}/cancel")
-async def cancel_thread_stream(
-    thread_id: str,
-    x_session_token: Optional[str] = Header(default=None),
-):
-    current_user(x_session_token)
+async def _halt_run(thread_id: str, *, keep_partial: bool) -> dict:
+    """실행 중인 답변을 멈춘다. 정지 버튼(keep_partial=False)과 끼어들기(True)가 같이 쓴다.
+
+    둘 다 Hermes 에는 같은 interrupt 다 — 중간까지 한 일은 Hermes 세션 기록에 남아 다음
+    질문이 이어받는다(CLI 의 끼어들기와 같다). 다른 건 우리 쪽 저장뿐이다: 정지는 중간
+    답변을 버리고, 끼어들기는 "중단됨" 으로 남긴다."""
     session_obj = _active_sessions.get(thread_id)
     if session_obj is not None:
-        # producer 가 자연 종료되더라도 늦은 답변을 DB 에 저장하지 않게 먼저 표시한다.
-        session_obj.cancelled = True
+        if keep_partial:
+            # 끼어들기 — 중간 답변을 "중단됨" 으로 남긴다(producer 의 done 처리 참고).
+            session_obj.interrupted = True
+        else:
+            # producer 가 자연 종료되더라도 늦은 답변을 DB 에 저장하지 않게 먼저 표시한다.
+            session_obj.cancelled = True
+
+    # 답을 기다리는 되묻기(clarify)가 있으면 먼저 깨운다 — 에이전트 스레드가 답을 기다리며
+    # 멈춰 있으면 정지 신호를 못 본다(hermes_bridge/fine_progress.py "되묻기").
+    try:
+        from hermes_bridge.fine_progress import cancel_clarifies
+        cancel_clarifies(thread_id, "interrupted" if keep_partial else "cancelled")
+    except Exception as _e:
+        print(f"[cancel] 되묻기 정리 실패(무시): {_e!r}", flush=True)
 
     # (MCP 경로) 이 프로세스 안에서 도는 MCP 툴에 취소를 알린다. 정지 요청과 툴이 같은
     # 프로세스라 이벤트 하나면 끝난다 — 게이트웨이 몽키패치·HTTP 왕복이 필요 없다.
@@ -1256,6 +1326,62 @@ async def cancel_thread_stream(
         except Exception:
             stopped = True
     return {"ok": True, "stopped": stopped}
+
+
+@app.post("/api/threads/{thread_id}/cancel")
+async def cancel_thread_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    current_user(x_session_token)
+    return await _halt_run(thread_id, keep_partial=False)
+
+
+@app.post("/api/threads/{thread_id}/interrupt")
+async def interrupt_thread_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    """실행 중에 새 질문을 보냈을 때 — 지금 실행을 멈추고 중간 답변을 "중단됨" 으로 남긴다.
+
+    화면은 이게 끝난 뒤(stopped) 새 질문을 보낸다. 아직 멈추는 중이면(stopped=False)
+    /messages/streaming 이 false 가 될 때까지 기다렸다 보낸다(정지 버튼과 같다)."""
+    user = current_user(x_session_token)
+    if not get_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return await _halt_run(thread_id, keep_partial=True)
+
+
+@app.post("/api/threads/{thread_id}/clarify")
+async def answer_clarify(
+    thread_id: str,
+    body: ClarifyAnswerRequest,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    """되묻기(clarify) 질문에 답한다. 카드의 선택지를 누르거나, 질문이 떠 있을 때 입력창에
+    친 말이 여기로 온다. 기다리던 에이전트가 이 답을 받아 같은 실행을 이어간다.
+
+    ⚠️ async 여야 한다. 대기 슬롯의 asyncio.Event·화면 큐를 깨우는데, 일반 def 는 FastAPI 가
+       스레드풀에서 돌려 다른 스레드에서 깨우게 된다 — 루프가 못 알아채 답이 늦게 닿는다."""
+    user = current_user(x_session_token)
+    if not get_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    answer = (body.answer or "").strip()
+    if not answer:
+        raise HTTPException(status_code=400, detail="답변이 비어 있습니다.")
+    from hermes_bridge.fine_progress import pending_clarify, resolve_clarify
+    cid = body.clarify_id
+    if not cid:
+        slot = pending_clarify(thread_id)
+        if slot is None:
+            raise HTTPException(status_code=409, detail="답을 기다리는 질문이 없습니다.")
+        cid = slot["card"]["id"]
+    status = resolve_clarify(thread_id, cid, answer)
+    if status == "missing":
+        raise HTTPException(status_code=404, detail="질문을 찾을 수 없습니다(이미 끝났을 수 있습니다).")
+    if status != "answered":
+        raise HTTPException(status_code=409, detail=f"이미 끝난 질문입니다({status}).")
+    return {"ok": True, "clarify_id": cid}
 
 
 @app.post("/api/threads/{thread_id}/messages/note")
@@ -1329,6 +1455,9 @@ def _result_path(result_id: str) -> Path:
     return path
 
 
+from qai_utils.common import load_result_head as _load_result_head
+
+
 def _read_tabs(path: Path) -> list:
     return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
@@ -1366,6 +1495,25 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
     """탭별 메타데이터 + 상위 N건 미리보기만 반환 (전체 rows는 /rows 페이지네이션 API로 조회)."""
     current_user(x_session_token)
     path = _result_path(result_id)
+
+    # 미리보기는 앞부분 파일만 읽는다(qai_utils.common "큰 결과가 서버 전체를 멈추지
+    # 않게"). 예전엔 카드 하나 띄울 때마다 전체 JSON 을 파싱했고, 그동안 GIL 이 잡혀
+    # **서버 전체가** 수 초씩 멈췄다 — 다른 버튼이 하나도 안 듣던 원인이다. 전체를
+    # DataFrame 으로 캐시에 넣지도 않는다 — 표 탐색기(/rows)를 열 때만 올린다.
+    head = _load_result_head(result_id)
+    if head is not None:
+        tabs = []
+        for t in head:
+            df = pd.DataFrame(t.get("rows") or [])
+            tabs.append({
+                "title":      t.get("title"),
+                "columns":    t.get("columns", []),
+                "rows":       df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else [],
+                "total_rows": int(t.get("total_rows") or len(df)),
+            })
+        return JSONResponse(_json_safe({"tabs": tabs}))
+
+    # 앞부분 파일이 없는 예전 결과 — 전체를 읽는다(예전과 같다).
     meta_tabs, dfs = _load_cached(result_id, path)
 
     tabs = []
@@ -1428,6 +1576,34 @@ def get_result_rows(
     rows = page_df.to_dict(orient="records") if not page_df.empty else []
 
     return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
+
+
+@app.get("/api/body/{body_id}")
+def get_stored_body(body_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """저장된 레포트·메일 본문 HTML. 대화 기록에는 본문 대신 body_id 만 남기므로
+    (qai_store.slim_payload_for_storage) 새로고침한 화면은 여기서 불러온다.
+
+    본인 대화에서 만든 본문만 준다 — 본문은 사내 데이터다. 만든 대화를 기록하지 못한
+    본문(thread_id 없음)은 로그인만 확인한다(표 결과 /api/result 와 같은 수준).
+    404 = 보관기간이 지나 지워졌다(retention 이 qai_result 와 함께 정리한다)."""
+    user = current_user(x_session_token)
+    from qai_utils.mail_store import body_thread, body_title, load_body
+    from qai_store import get_thread_owner
+
+    try:
+        html = load_body(body_id)
+        thread_id = body_thread(body_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="잘못된 본문 id 입니다.")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="보관기간이 지나 본문이 삭제됐습니다.")
+
+    if thread_id:
+        owner = get_thread_owner(thread_id)
+        if owner and str(owner.get("user_id") or "") != str(user["id"]):
+            raise HTTPException(status_code=403, detail="본인 대화의 본문만 볼 수 있습니다.")
+
+    return JSONResponse({"body_id": body_id, "title": body_title(body_id), "html": html})
 
 
 @app.get("/api/mail/{pending_id}")
@@ -1536,8 +1712,8 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     import tempfile
     from pathlib import Path as _Path
 
-    from qai_utils.excel import tabs_to_xlsx_bytes
-    from qai_utils.mail_store import load_body
+    from qai_utils.excel import NoTablesError, build_xlsx_file
+    from qai_utils.mail_store import body_as_attachment, body_attachment_name, load_body
 
     try:
         body_html = load_body(str(record.get("body_id") or ""))
@@ -1550,18 +1726,30 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     # 않게 TemporaryDirectory 안에서만 존재한다(Knox 클라이언트가 경로를 받는다).
     try:
         with tempfile.TemporaryDirectory(prefix="qai_mail_") as tmp:
-            paths: list[str] = []
+            # 본문 HTML 은 **항상** 첫 첨부로도 붙인다(mail_store "본문을 첨부로도
+            # 붙이기"). 대기 건에 이름이 없으면(이 기능 이전에 준비된 건) 제목에서
+            # 만든다 — 예전 건도 똑같이 붙어 나간다.
+            body_name = str((record.get("body_attachment") or {}).get("filename") or "") \
+                or body_attachment_name(str(record.get("subject") or ""))
+            body_file = _Path(tmp) / _Path(body_name).name
+            body_file.write_bytes(body_as_attachment(body_html, title=str(record.get("subject") or "")))
+            paths: list[str] = [str(body_file)]
             for att in record.get("attachments") or []:
                 rid = str(att.get("result_id") or "")
                 src = _result_path(rid)                     # 형식 검증 + 존재 확인
-                tabs = _read_tabs(src)
-                if not tabs:
+                out = _Path(tmp) / str(att.get("filename") or f"{rid}.xlsx")
+                # 화면 다운로드와 같은 경로 — 별도 프로세스에서 만든다(서버가 안 버벅인다).
+                try:
+                    build_xlsx_file([(rid, src)], out)
+                except NoTablesError:
                     raise HTTPException(
                         status_code=409,
                         detail=f"첨부할 표가 비었습니다: {att.get('filename') or rid}",
                     )
-                out = _Path(tmp) / str(att.get("filename") or f"{rid}.xlsx")
-                out.write_bytes(tabs_to_xlsx_bytes(tabs))
+                except Exception as e:                       # noqa: BLE001
+                    # 아직 아무것도 안 보냈다 — HTTPException 으로 올려 발송 권리를 돌려준다.
+                    raise HTTPException(status_code=500,
+                                        detail=f"첨부 엑셀을 만들지 못했습니다({rid}): {e}")
                 paths.append(str(out))
 
             from qai_utils.knox_mail_api import send_mail
@@ -1574,7 +1762,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
                 sender_email=f"{loginid}@samsung.com",
                 content_type="HTML",
                 doc_secu_type=str(record.get("doc_secu_type") or "PERSONAL"),
-                attachments=paths or None,
+                attachments=paths,
             )
     except HTTPException:
         # 첨부를 만들다 실패한 경우 — 아직 API 를 부르기 전이다.
@@ -1618,7 +1806,7 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     )
     print(f"[mail] 발송 성공 pending={pending_id} sender={loginid} "
           f"수신 {len(record.get('recipients') or [])}명 "
-          f"첨부 {len(record.get('attachments') or [])}개", flush=True)
+          f"첨부 {len(record.get('attachments') or []) + 1}개(본문 HTML 포함)", flush=True)
 
     return JSONResponse({
         "result": "success",
@@ -1627,29 +1815,93 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
     })
 
 
+def _xlsx_response(results: list, basename: str, label: str, fmt: str = "auto"):
+    """[(result_id, 경로 또는 None)] → 다운로드 응답. **별도 프로세스에서 만든다.**
+
+    fmt="auto"(기본) — 큰 탭(QAI_XLSX_MAX_ROWS, 기본 5만 행 초과)이 없으면 xlsx 하나,
+    있으면 xlsx(작은 탭)+CSV(큰 탭) zip. 무엇을 만들었는지에 따라 확장자·형식이 정해진다
+    (qai_utils.excel.write_download). basename 은 확장자 없는 파일 이름.
+
+    서버 안에서 만들면 그동안 화면 전체가 버벅였다(qai_utils/excel_worker.py 머리말).
+    단계별 시간을 로그로 남긴다 — 줄 서서 기다린 시간(wait)·읽기·엑셀 쓰기.
+    """
+    import tempfile
+    import time as _t
+    from fastapi.responses import Response
+    from qai_utils.excel import NoTablesError, build_xlsx_file
+
+    t0 = _t.monotonic()
+    src_mb = sum(p.stat().st_size for _, p in results if p and p.exists()) / 1048576
+    print(f"[excel] {label} 시작 결과 {len(results)}개 · 원본 {src_mb:.1f}MB", flush=True)
+    with tempfile.TemporaryDirectory(prefix="qai_xlsx_") as tmp:
+        out = Path(tmp) / "out.bin"
+        try:
+            info = build_xlsx_file(results, out, fmt=fmt)
+        except NoTablesError:
+            print(f"[excel] {label} — 받을 표 없음 {[r for r, _ in results]}", flush=True)
+            raise HTTPException(status_code=404, detail="받을 표가 없습니다(파일이 지워졌거나 비었습니다).")
+        except Exception as e:                                     # noqa: BLE001
+            print(f"[excel] {label} 실패: {type(e).__name__}: {e}", flush=True)
+            raise HTTPException(status_code=500, detail=f"엑셀을 만들지 못했습니다: {e}")
+        data = out.read_bytes()
+    print(f"[excel] {label} 완료 · {info.get('rows', 0):,}행 · 대기 {info.get('wait_s', 0)}s · "
+          f"읽기 {info.get('read_s', 0)}s · 엑셀 {info.get('build_s', 0)}s · "
+          f"합계 {_t.monotonic() - t0:.1f}s · 파일 {len(data) / 1048576:.1f}MB", flush=True)
+    kind = info.get("kind") or ("zip" if fmt == "csvzip" else "xlsx")
+    media = ("application/zip" if kind == "zip"
+             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f'attachment; filename="{basename}.{kind}"'},
+    )
+
+
 @app.get("/api/result/{result_id}/excel")
 def download_excel(result_id: str, x_session_token: Optional[str] = Header(default=None)):
-
+    # ⚠️ 메일 첨부·전체 엑셀과 **같은 경로**(qai_utils.excel.build_xlsx_file)로 만든다.
+    #    여러 곳에 같은 변환을 적어 두면 한쪽만 고쳐져 서로 다른 엑셀이 나간다.
     current_user(x_session_token)
     path = _result_path(result_id)
-    tabs = _read_tabs(path)
-    if not tabs:
-        raise HTTPException(status_code=404, detail="No data")
+    return _xlsx_response([(result_id, path)], result_id, "카드 엑셀")
 
-    try:
-        from fastapi.responses import Response
 
-        # ⚠️ 메일 첨부와 **같은 함수**를 쓴다. 두 곳에 같은 변환을 적어 두면 한쪽만
-        #    고쳐져서, 화면에서 받은 엑셀과 메일에 붙은 엑셀이 달라진다.
-        from qai_utils.excel import tabs_to_xlsx_bytes
+@app.get("/api/results/excel")
+def download_excel_combined(ids: str = "", fmt: str = "auto",
+                            x_session_token: Optional[str] = Header(default=None)):
+    """답변 하나의 표 전부를 파일 하나로. ids=쉼표로 구분.
 
-        return Response(
-            content=tabs_to_xlsx_bytes(tabs),
-            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{result_id}.xlsx"'},
-        )
-    except ImportError:
-        raise HTTPException(status_code=501, detail="openpyxl not installed")
+    fmt=auto    (기본) 큰 탭이 없으면 엑셀 하나, 있으면 엑셀+CSV zip — _xlsx_response 참고
+    fmt=xlsx    엑셀 하나(카드마다 시트, 맨 앞에 목록)
+    fmt=csvzip  zip 하나(탭마다 CSV, 맨 앞에 00_목록.csv) — 화면의 "전체 CSV" 버튼.
+                수백만 행 결과는 엑셀로 수 분이 걸리고 시트 한도(104만 행)도 넘는다.
+    qai_utils.excel.combine_result_tabs 참고. 개별 다운로드와 같은 경로로 만든다.
+    """
+    current_user(x_session_token)
+    from qai_utils.excel import MAX_COMBINED_RESULTS
+
+    if fmt not in ("auto", "xlsx", "csvzip"):
+        raise HTTPException(status_code=400, detail="형식은 auto, xlsx, csvzip 중 하나입니다.")
+    wanted: list[str] = []
+    for rid in (ids or "").split(","):
+        rid = rid.strip()
+        if rid and rid not in wanted:
+            wanted.append(rid)
+    if not wanted:
+        raise HTTPException(status_code=400, detail="받을 결과가 없습니다.")
+    if len(wanted) > MAX_COMBINED_RESULTS:
+        raise HTTPException(status_code=400,
+                            detail=f"한 번에 {MAX_COMBINED_RESULTS}개 결과까지 받을 수 있습니다.")
+    results = []
+    for rid in wanted:
+        if not _RESULT_ID_RE.fullmatch(rid) or ".." in rid:
+            raise HTTPException(status_code=400, detail="Invalid result_id")
+        path = RESULT_DIR / f"{rid}.json"
+        results.append((rid, path if path.exists() else None))
+
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
+    return _xlsx_response(results, f"qai_results_{stamp}", "전체 다운로드", fmt=fmt)
 
 
 @app.get("/api/download")

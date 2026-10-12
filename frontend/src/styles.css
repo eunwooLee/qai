@@ -1,27 +1,5 @@
 :root {
-  --bg: #ffffff;
-  --surface: #ffffff;
-  --surface-soft: #fafafa;
-  --surface-mid: #f5f5f5;
-  --surface-strong: #ededed;
-  --primary: #004cca;
-  --primary-strong: #0062ff;
-  --primary-soft: #dbe1ff;
-  --text: #171717;
-  --text-soft: #525252;
-  --text-muted: #a3a3a3;
-  --outline: #ededed;
-  --ring: #004cca;
-  --success: #10b981;
-  --warning: #f59e0b;
-  --danger: #f43f5e;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.02);
-
-  /* 글꼴과 모서리는 두 디자인이 **공유한다**. 여기 한 곳에만 두는 이유는,
-     양쪽에 값을 적어 두면 한쪽만 고쳐서 또 갈라지기 때문이다(실제로 그랬다).
-     styles-v2.css 는 색·그림자만 덧쓴다.
-
-     Fira Sans 에는 한글이 없다. 안 붙여 두면 스택 끝까지 떨어져 OS 기본 글꼴로
+  /* Fira Sans 에는 한글이 없다. 안 붙여 두면 스택 끝까지 떨어져 OS 기본 글꼴로
      잡히고, 같은 문장 안에서 영문과 한글의 글꼴이 갈린다. 한글을 받아 줄 글꼴을
      뒤에 붙인다(Noto Sans KR 은 index.html 에서 함께 불러오고, Malgun Gothic 은
      사내 Windows 기본 글꼴이라 폰트 서버가 막혀도 한글은 이걸로 받는다). */
@@ -34,9 +12,41 @@
   --radius-lg: 16px;
   --radius-xl: 24px;
   --radius-pill: 999px;
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-soft: #f1f5f9;
+  --surface-mid: #e9eef6;
+  --surface-strong: #dbeafe;
+  --primary: #1e40af;
+  --primary-strong: #2563eb;
+  --primary-soft: #dbeafe;
+  --accent: #d97706;
+  --accent-soft: #fef3c7;
+  --text: #0f172a;
+  --text-soft: #475569;
+  --text-muted: #94a3b8;
+  --outline: #e2e8f0;
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #dc2626;
+  --ring: #1e40af;
+  /* 그림자는 '떠 있다'를 알리는 최소한만 준다. 값을 키우면 요소마다 후광이 생겨
+     화면이 지저분해진다 — sm/md/lg 의 단계 차이는 유지하되 전체를 낮췄다. */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-lg: 0 8px 20px rgba(15, 23, 42, 0.08), 0 2px 5px rgba(15, 23, 42, 0.04);
+  /* 입력창 그림자 — 자리마다 다르다.
+     하나로 합치면 안 된다:
+       하단 고정  본문이 그 아래로 스크롤해 지나가므로 띄워 줘야 한다 → 크고 넓게
+       hero      첫 화면 한가운데 큰 상자다. 뒤로 지나갈 것이 없어서 같은 값을
+                 주면 혼자 떠 보인다 → 훨씬 얕게
+     --shadow-lg 를 안 쓰는 이유: 그건 메뉴·모달이 함께 쓴다. */
+  --shadow-composer: 0 20px 50px rgba(10, 10, 10, 0.12);
+  --shadow-composer-hero: 0 4px 20px rgba(10, 10, 10, 0.05);
+  --shadow: var(--shadow-sm);
 }
 
-/* 디자인(네이비↔라이트)을 바꾸는 **그 순간에만** 모든 전환을 끈다.
+/* 테마(라이트↔다크)를 바꾸는 **그 순간에만** 모든 전환을 끈다.
    ─────────────────────────────────────────────────────────────────────────────
    토글은 html[data-ui] 하나를 갈아끼우고, 그러면 사이드바의 --surface/--text/
    --primary 가 통째로 바뀐다. 그런데 배경·글자색에 transition 이 걸린 요소들
@@ -70,6 +80,7 @@ body,
 /* 스크롤은 .workspace 안에서만 일어난다(거기에 height:100vh + overflow-y:auto 가 있다).
    #root 를 막지 않으면 바깥쪽에도 스크롤바가 하나 더 생겨 두 줄이 된다. */
 #root {
+  margin: 0;
   height: 100%;
   overflow: hidden;
 }
@@ -107,13 +118,34 @@ button {
   min-height: 100vh;
 }
 
+/* z-index 40: fixed 는 그 자체로 쌓임 문맥을 만들어서, 안쪽 팝업(접힌 사이드바의 대화
+   이력 .thread-other-list, z-index 30)도 **사이드바 높이까지만** 올라간다. 사이드바에
+   z-index 가 없으면(0) 오른쪽 카드·sticky 머리줄·입력창(1~20)이 그 팝업을 덮었다.
+   떠 있는 버튼·메뉴(20~30) 위, 모달(50) 아래 — 모달은 여전히 사이드바를 덮는다. */
 .sidebar {
+  z-index: 40;
+  /* Dark theme applied only within the sidebar subtree — every var(--surface*)/
+     var(--text*)/var(--primary*)/var(--outline) used by descendant rules picks
+     this up automatically, no per-component overrides needed. */
+  --surface: #0f172a;
+  --surface-soft: #1b2740;
+  --surface-mid: #1e293b;
+  --surface-strong: #27354f;
+  --primary: #60a5fa;
+  --primary-strong: #93c5fd;
+  --primary-soft: rgba(96, 165, 250, 0.16);
+  --text: #f1f5f9;
+  --text-soft: #b6c2d9;
+  --text-muted: #64748b;
+  --outline: rgba(255, 255, 255, 0.08);
   position: fixed;
   inset: 0 auto 0 0;
   width: 288px;
   padding: 28px 14px 24px;
   background: var(--surface);
+  color: var(--text);
   border-right: 1px solid var(--outline);
+  box-shadow: 2px 0 10px rgba(2, 6, 23, 0.07);
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -134,10 +166,7 @@ button {
   transition: background 0.15s, color 0.15s;
 }
 
-.sidebar-toggle:hover {
-  background: var(--surface-soft);
-  color: var(--primary);
-}
+
 
 .sidebar-toggle .material-symbols-outlined {
   font-size: 18px;
@@ -147,19 +176,13 @@ button {
   margin: 0 auto;
 }
 
-.sidebar-toggle:hover {
-  background: var(--surface-soft);
-  color: var(--primary);
-}
+
 
 .sidebar-toggle .material-symbols-outlined {
   font-size: 18px;
 }
 
-.sidebar.collapsed {
-  width: 72px;
-  padding: 28px 8px 24px;
-}
+
 
 .sidebar.collapsed .brand > div:last-child,
 .sidebar.collapsed .primary-nav-label,
@@ -181,9 +204,7 @@ button {
   padding: 8px;
 }
 
-.sidebar.collapsed {
-  gap: 6px;
-}
+
 
 .sidebar.collapsed .sidebar-section {
   flex: none;
@@ -263,8 +284,8 @@ button {
   place-items: center;
   border-radius: var(--radius-sm);
   color: #fff;
-  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 4px 12px rgba(0, 76, 202, 0.18);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 2px 6px rgba(37, 99, 235, 0.18);
   flex-shrink: 0;
 }
 
@@ -295,15 +316,19 @@ button {
 
 .brand {
   margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  gap: 10px;
 }
 
 .brand p {
-  margin-top: 4px;
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: var(--primary)
+  color: var(--primary);
+  margin: 0;
 }
 
 .primary-nav {
@@ -312,22 +337,20 @@ button {
   display: flex;
   align-items: center;
   gap: 12px;
-  border: 1px solid var(--outline);
+  border: none;
   border-radius: var(--radius-md);
-  background: var(--surface);
-  color: var(--text);
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff;
   font-size: 13px;
   font-weight: 700;
-  transition: background 0.15s, border-color 0.15s;
+  box-shadow: 0 3px 8px rgba(37, 99, 235, 0.18);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.primary-nav:hover {
-  background: var(--surface-soft);
-  border-color: #d4d4d4;
-}
+
 
 .primary-nav .material-symbols-outlined {
-  color: var(--text-soft);
+  color: #fff;
   font-size: 20px;
 }
 
@@ -344,7 +367,7 @@ button {
   font-weight: 800;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: rgba(10, 10, 10, 0.5);
+  color: var(--text-muted);
 }
 
 .thread-list {
@@ -456,16 +479,13 @@ button {
   position: relative;
   width: 100%;
   border-radius: var(--radius-lg);
-  color: rgba(10, 10, 10, 0.78);
+  color: var(--text-soft);
   text-align: left;
   background: transparent;
+  transition: background 0.15s ease;
 }
 
-.thread-item:hover,
-.thread-item.active,
-.thread-item.menu-open {
-  background: rgba(245, 245, 245, 0.96);
-}
+
 
 .thread-item-main {
   width: 100%;
@@ -520,7 +540,7 @@ button {
   padding: 4px 8px;
   font-size: 14px;
   font-weight: 700;
-  background: #fff;
+  background: var(--surface-mid);
   color: var(--text);
   outline: none;
 }
@@ -548,7 +568,7 @@ button {
 }
 
 .thread-menu-btn:hover {
-  background: rgba(0, 0, 0, 0.06);
+  background: var(--surface-strong);
   color: var(--text);
 }
 
@@ -563,10 +583,10 @@ button {
   z-index: 30;
   min-width: 160px;
   padding: 6px;
-  background: #fff;
+  background: var(--surface-mid);
   border: 1px solid var(--outline);
   border-radius: 12px;
-  box-shadow: 0 12px 32px rgba(10, 10, 10, 0.14);
+  box-shadow: var(--shadow-lg);
 }
 
 .thread-list .thread-item:last-child .thread-menu {
@@ -636,8 +656,9 @@ button {
 }
 
 .thread-item time {
+  display: block;
   font-size: 11px;
-  color: rgba(10, 10, 10, 0.45);
+  color: var(--text-muted);
 }
 
 .sidebar-footer {
@@ -686,6 +707,10 @@ button {
   flex-direction: column;
   height: 100vh;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* 바탕은 단색이다. 예전엔 파랑·주황 radial 워시 두 장을 깔았는데, 화면 위쪽
+     절반에 색이 번져 카드·표의 흰 배경과 미묘하게 어긋나 보였다. */
+  background: var(--bg);
 }
 
 .topbar {
@@ -705,9 +730,6 @@ button {
    상단 바를 통과해 모델 이름·사용자 이름과 겹쳐 보인다. 그렇다고 통째로 덮으면 아래
    경계에 가로줄이 생긴다. 그래서 **아래로 갈수록 사라지게** 한다 — 끝이 0 이면
    경계가 생길 자리가 없다.
-
-   두 디자인이 같은 처리를 쓴다(그래서 v2 가 아니라 여기 있다) — 토글로 오가는데
-   헤더만 다르면 전환이 어색하다.
 
    ⚠️ .topbar 가 아니라 ::before 에 그리는 이유: .topbar 에 직접 mask 를 걸면 배경뿐
       아니라 **안의 글자까지** 같이 흐려진다(모델 이름 아래가 잘린다).
@@ -820,7 +842,7 @@ button {
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-md);
-  box-shadow: 0 12px 32px rgba(10, 10, 10, 0.12);
+  box-shadow: var(--shadow-lg);
   z-index: 30;
 }
 
@@ -890,6 +912,8 @@ button {
   padding: 6px 12px 6px 6px;
   border-radius: 999px;
   background: rgba(245, 245, 245, 0.92);
+  display: flex;
+  align-items: center;
 }
 
 .current-user strong,
@@ -905,6 +929,7 @@ button {
   margin-top: 2px;
   font-size: 11px;
   color: var(--text-soft);
+  display: block;
 }
 
 .avatar {
@@ -1013,15 +1038,14 @@ button {
   font-weight: 700;
   letter-spacing: 0.05em;
   line-height: 1;
+  color: var(--primary);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
 }
 
-/* 히어로 상단 배지. 마크업이 두 디자인 공통이라 기본 스타일도 공통으로 둔다
-   (v2 는 styles-v2.css 에서 같은 선택자를 덧써 자기 팔레트로 바꾼다).
-   --radius-pill 은 v2 에만 있는 토큰이라 폴백을 준다. */
+/* 히어로 상단 배지. */
 .hero-eyebrow {
   display: inline-flex;
   align-items: center;
@@ -1029,12 +1053,12 @@ button {
   margin-bottom: 18px;
   padding: 6px 14px;
   border-radius: var(--radius-pill);
-  text-transform: none;
   background: var(--primary-soft);
   color: var(--primary);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.04em;
+  text-transform: none;
 }
 
 .hero-heading p {
@@ -1050,20 +1074,9 @@ button {
   margin: 0 auto 36px;
 }
 
-.hero-composer-wrap .composer {
-  margin: 0;
-  padding: 18px 20px;
-  border-radius: var(--radius-xl);
-  max-width: none;
-  background: var(--surface);
-  border: 1px solid var(--primary);
-  box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05);
-  backdrop-filter: none;
-}
 
-.hero-composer-wrap .composer:focus-within {
-  box-shadow: 0 4px 20px rgba(10, 10, 10, 0.05), 0 0 0 3px var(--primary-soft);
-}
+
+
 
 .prompt-grid {
   width: 100%;
@@ -1074,26 +1087,26 @@ button {
 }
 
 .prompt-card {
+  --accent: var(--primary);
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding: 16px 18px 16px;
+  padding: 16px 18px 16px 18px;
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
   text-align: left;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
   overflow: hidden;
 }
 
 .prompt-card:hover {
-  border-color: rgba(0, 76, 202, 0.35);
-  background: var(--surface-soft);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(0, 76, 202, 0.08);
+  border-color: var(--accent);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-md);
 }
 
 .prompt-label {
@@ -1101,7 +1114,7 @@ button {
   font-weight: 800;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #0062ff;
+  color: var(--accent);
 }
 
 .prompt-card h4 {
@@ -1123,19 +1136,22 @@ button {
   position: absolute;
   right: 14px;
   bottom: 12px;
+  opacity: 0;
+  flex-shrink: 0;
   width: 22px;
   height: 22px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
   font-size: 13px;
-  color: var(--primary);
-  opacity: 0;
-  transition: opacity 0.18s ease;
+  transition: transform 0.18s ease;
 }
 
 .prompt-card:hover .prompt-icon {
   opacity: 1;
+  transform: scale(1.08);
 }
 
 @media (max-width: 700px) {
@@ -1204,7 +1220,7 @@ button {
   border-radius: 24px 24px 6px 24px;
   color: #fff;
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-  box-shadow: 0 16px 34px rgba(0, 76, 202, 0.18);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.12);
   line-height: 1.6;
   font-weight: 500;
 }
@@ -1232,7 +1248,8 @@ button {
   flex-direction: column;
   gap: 14px;
   padding: 18px;
-  background: #eff4ff;
+  background: linear-gradient(180deg, var(--primary-soft) 0%, var(--surface-soft) 46%);
+  border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
 }
 
@@ -1244,15 +1261,15 @@ button {
 }
 
 .assistant-badge {
+  border: 1px solid rgba(0, 76, 202, 0.1);
   width: 40px;
   height: 40px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
-  color: var(--primary);
-  background: #eff4ff;
-  border: 1px solid rgba(0, 76, 202, 0.1);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  color: #fff;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  box-shadow: 0 2px 5px rgba(30, 64, 175, 0.16);
 }
 
 .assistant-badge .material-symbols-outlined {
@@ -1284,7 +1301,7 @@ button {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--primary);
-  background: rgba(0, 76, 202, 0.1);
+  background: var(--primary-soft);
 }
 
 .assistant-detail {
@@ -1293,7 +1310,7 @@ button {
   align-items: center;
   gap: 8px;
   font-size: 11px;
-  color: rgba(10, 10, 10, 0.6);
+  color: var(--text-soft);
 }
 
 .status-dot {
@@ -1304,7 +1321,7 @@ button {
 }
 
 .assistant-badge.pending {
-  animation: pulse-bg 1.4s ease-in-out infinite;
+  animation: pulse-glow 1.4s ease-in-out infinite;
 }
 
 .assistant-badge.pending .material-symbols-outlined {
@@ -1361,13 +1378,11 @@ button {
   background: var(--surface);
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-md);
   overflow: hidden;
 }
 
-.card.subtle {
-  background: var(--surface);
-}
+
 
 .sql-card pre {
   margin: 0;
@@ -1553,14 +1568,9 @@ button {
 }
 
 .table-card-header p {
-  margin-top: 4px;
   font-size: 12.5px;
   color: var(--text-soft);
-}
-
-.sql-card-header {
-  padding: 14px 22px;
-  align-items: center;
+  margin: 0;
 }
 
 .copy-icon {
@@ -1632,6 +1642,91 @@ button {
 .table-actions {
   display: flex;
   gap: 8px;
+}
+
+/* 답변 아래 좋아요·싫어요·코멘트 줄의 오른쪽 끝 — 답변 전체에 걸리는 동작 */
+.feedback-bar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.results-download-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  /* 평소엔 테두리·배경 없이 글자만 — 옆의 좋아요·싫어요 버튼과 같은 결.
+     테두리는 투명으로 두어 hover 때 크기가 흔들리지 않게 한다. */
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+
+.results-download-btn .material-symbols-outlined {
+  font-size: 18px;
+}
+
+.results-download-btn:hover:not(:disabled) {
+  color: var(--primary);
+  background: var(--surface-mid);
+}
+
+.results-download-btn:disabled {
+  cursor: progress;
+  padding-right: 12px;
+}
+
+/* 메일 카드: 본문에 스크립트가 있을 때 "메일에서는 안 돈다" 안내 */
+.mail-script-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--text-soft);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.mail-script-note .material-symbols-outlined {
+  font-size: 16px;
+  margin-top: 1px;
+  color: var(--primary);
+}
+
+/* 만드는 중 — 도는 원(아이콘 자리와 같은 크기) */
+.results-download-spinner {
+  width: 14px;
+  height: 14px;
+  margin: 0 2px;
+  border: 2px solid var(--primary-soft);
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spinner-rotate 0.8s linear infinite;
+}
+
+.results-download-btn:disabled {
+  color: var(--primary);
+}
+
+.results-download-count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 700;
 }
 
 .secondary-button,
@@ -1722,16 +1817,14 @@ tbody tr:last-child td {
   flex: none;
   padding: 3px 10px;
   border-radius: var(--radius-pill);
+  background: var(--surface-mid);
   font-size: 11px;
   font-weight: 700;
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
 }
 
-.html-preview-size.over {
-  color: var(--danger);
-  font-weight: 700;
-}
+
 
 /* ⚠️ 배경을 흰색으로 **고정**한다. 메일 클라이언트 본문은 흰 바탕이라,
    여기서 우리 테마색을 깔면 미리보기와 실제 메일이 달라 보인다.
@@ -1744,6 +1837,30 @@ tbody tr:last-child td {
   border: 1px solid var(--outline);
   border-radius: var(--radius-md);
   background: #ffffff;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 본문을 못 띄울 때 iframe 자리(불러오는 중 / 보관기간 지나 삭제됨) — 같은 크기로
+   두어 카드 높이가 튀지 않게 한다. App.jsx BodyPlaceholder. */
+.html-preview-missing {
+  height: 260px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px dashed var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.html-preview-missing.is-tall {
+  height: 620px;
+}
+
+.html-preview-missing .material-symbols-outlined {
+  font-size: 18px;
 }
 
 /* 전체화면 — 카드 안에서는 260px 로 잘리지만 여기서는 남는 높이를 다 쓴다.
@@ -1934,6 +2051,8 @@ tbody tr:last-child td {
 .insight-markdown th {
   background: var(--surface-soft);
   font-weight: 600;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--outline);
 }
 
 .chart-card {
@@ -1965,7 +2084,7 @@ tbody tr:last-child td {
    z-index 를 안 주면 fixed 라도 auto(0) 이라, z-index 를 가진 것은 뭐든 위로 올라온다
    — 표 카드의 sticky thead(1) 가 스크롤을 따라 내려오면서 입력창을 덮었다.
    레이어 순서(이 파일 전체 기준): 표 내용 1~10 < 입력창 15 < 떠 있는 버튼·메뉴 20~30
-   < 모달 50 < 사용자 메뉴 100 < 로그인 200. */
+   < 사이드바(안의 팝업 포함) 40 < 모달 50 < 사용자 메뉴 100 < 로그인 200. */
 .composer-wrap {
   position: fixed;
   left: 320px;
@@ -1977,7 +2096,7 @@ tbody tr:last-child td {
 /* 맨 위로 가기. 입력창 바로 위 오른쪽 끝에 띄운다 — .composer-wrap 이 bottom:24px 에
    약 72px 높이(패딩 14×2 + 버튼 44)로 있어서 그 위 12px 자리다.
    왼쪽이 아니라 오른쪽에 두는 이유: 사이드바를 접으면 왼쪽 기준이 움직인다.
-   토큰(--surface/--outline)을 쓰므로 v2·다크에서도 따로 손댈 게 없다. */
+   토큰(--surface/--outline)을 쓰므로 다크에서도 따로 손댈 게 없다. */
 .scroll-top-btn {
   position: fixed;
   right: 40px;
@@ -2014,20 +2133,18 @@ tbody tr:last-child td {
   align-items: center;
   gap: 14px;
   border-radius: var(--radius-xl);
-  /* 입력창 테두리는 평소에도 파란색이다(v2 와 동일) — 디자인을 바꿔도 입력창이
-     같은 자리, 같은 색이어야 토글이 어색하지 않다. */
+  /* 입력창 테두리는 평소에도 파란색이다 — 화면에서 "여기 쓰는 곳" 이 한눈에 보여야 한다.
+     포커스는 아래 :focus-within 의 링으로 구분한다(테두리 색만으로는 구분이 안 되므로). */
   border: 1px solid var(--primary);
-  background: rgba(255, 255, 255, 0.78);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
   backdrop-filter: blur(20px);
-  box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12);
-  transition: box-shadow 0.2s ease;
+  box-shadow: var(--shadow-composer);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 /* v1 에는 포커스 표시가 아예 없었다. 테두리를 파란색으로 고정하면 포커스가
    더 안 보이므로 여기서 링을 준다 — textarea 는 outline:none 이라 이게 유일한 신호다. */
-.composer:focus-within {
-  box-shadow: 0 20px 50px rgba(10, 10, 10, 0.12), 0 0 0 3px var(--primary-soft);
-}
+
 
 .composer-input-wrap {
   flex: 1;
@@ -2037,9 +2154,6 @@ tbody tr:last-child td {
 
 .composer-input-wrap textarea {
   width: 100%;
-  padding: 0 0 0 6px;
-  margin: 0;
-  display: block;
   resize: none;
   border: none;
   background: transparent;
@@ -2049,6 +2163,10 @@ tbody tr:last-child td {
   font-weight: 500;
   outline: none;
   line-height: 1.6;
+  padding: 0 0 0 6px;
+  margin: 0;
+  box-sizing: border-box;
+  display: block;
 }
 
 .composer-input-wrap textarea::placeholder {
@@ -2070,7 +2188,7 @@ tbody tr:last-child td {
   border-radius: var(--radius-pill);
   background: linear-gradient(135deg, var(--primary), var(--primary-strong));
   color: #fff;
-  box-shadow: 0 8px 18px rgba(0, 76, 202, 0.22);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.16);
   display: grid;
   place-items: center;
   transition: transform 0.15s ease, box-shadow 0.15s ease;
@@ -2078,6 +2196,7 @@ tbody tr:last-child td {
 
 .send-action:hover:not(:disabled) {
   transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(30, 64, 175, 0.22);
 }
 
 .send-action:active:not(:disabled) {
@@ -2165,9 +2284,9 @@ tbody tr:last-child td {
 }
 
 .login-card p {
-  margin-top: 14px;
   color: var(--text-soft);
   line-height: 1.6;
+  margin: 0;
 }
 
 .login-error {
@@ -2237,7 +2356,8 @@ tbody tr:last-child td {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(10, 10, 10, 0.45);
+  background: rgba(15, 23, 42, 0.5);
+  backdrop-filter: blur(2px);
   display: grid;
   place-items: center;
   padding: 16px;
@@ -2251,7 +2371,8 @@ tbody tr:last-child td {
   overflow: auto;
   padding: 56px 24px 24px;
   border-radius: var(--radius-xl);
-  background: #fff;
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
 }
 
 .modal-close {
@@ -2262,11 +2383,12 @@ tbody tr:last-child td {
   height: 40px;
   border: none;
   border-radius: var(--radius-pill);
-  background: rgba(245, 245, 245, 0.95);
+  background: var(--surface-mid);
   transition: background 0.15s ease, transform 0.15s ease;
 }
 
 .modal-close:hover {
+  background: var(--surface-strong);
   transform: scale(1.05);
 }
 
@@ -2276,15 +2398,11 @@ tbody tr:last-child td {
 }
 
 .modal-table-wrap p {
-  margin-top: 8px;
   color: var(--text-soft);
+  margin: 0;
 }
 
 /* ── Chart Studio Modal (graph_sample.html style) ─────────────────────── */
-
-.chart-studio-backdrop {
-  background: rgba(10, 10, 10, 0.08);
-}
 
 .chart-studio {
   position: relative;
@@ -3263,8 +3381,8 @@ tbody tr:last-child td {
 }
 
 .feedback-btn.active.like {
-  background: rgba(0, 76, 202, 0.1);
-  color: #004cca;
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .feedback-btn.active.like .material-symbols-outlined {
@@ -4006,6 +4124,7 @@ tbody tr:last-child td {
   font-size: 13.5px;
   color: var(--text);
   border-bottom: 1px solid var(--outline);
+  white-space: nowrap;
 }
 
 .explorer-table tbody tr {
@@ -4103,7 +4222,11 @@ tbody tr:last-child td {
   font-weight: 700;
 }
 
-@media (max-width: 1100px) {
+/* 휴대폰 폭에서만 사이드바를 위, 본문을 아래로 쌓는다. 예전엔 1100px 부터 이랬는데,
+   PC 에서 창을 화면 반으로 줄이기만 해도 사이드바가 위쪽 40% 높이 블록이 돼 "중간까지만
+   오는" 것처럼 보였다. 701~1100px 은 사이드바를 그대로 두고 아이콘 모드로 접는다
+   (App.jsx 의 MID_WIDTH_QUERY). */
+@media (max-width: 700px) {
   .app-shell {
     display: flex;
     flex-direction: column;
@@ -4213,6 +4336,8 @@ tbody tr:last-child td {
 
 .reasoning-icon {
   color: #6b6b6b;
+  font-size: 18px;
+  line-height: 1;
 }
 
 .reasoning-title {
@@ -4279,14 +4404,16 @@ tbody tr:last-child td {
       아니면 글리프가 베이스라인을 따라 위아래로 밀려 칩 안에서 중앙을 벗어난다.
       place-items: center 는 줄상자를 가운데 둘 뿐, 그 안의 글리프까지는 못 맞춘다. */
 .mail-head > .material-symbols-outlined {
+  line-height: 1;
   flex-shrink: 0;
   width: 28px;
   height: 28px;
   display: grid;
   place-items: center;
   border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
   font-size: 16px;
-  line-height: 1;
 }
 
 .mail-title {
@@ -4321,6 +4448,7 @@ tbody tr:last-child td {
   padding: 3px 9px;
   border: 1px solid var(--outline);
   border-radius: 999px;
+  background: var(--surface-soft);
   font-size: 12px;
 }
 
@@ -4334,6 +4462,75 @@ tbody tr:last-child td {
 
 /* 사외 발송 경고. 색만으로 알리지 않는다 — 아이콘과 문구를 같이 둔다. */
 .mail-warn,
+/* ── 되묻기(clarify) 카드 — App.jsx ClarifyCard ─────────────────────────────────
+   에이전트가 실행 도중 묻고 답을 기다린다. 답을 기다리는 동안(is-live)은 강조색 테두리로
+   "지금 내 차례" 임을 알린다. 색은 토큰만 쓴다(다크에서도 그대로 맞는다). */
+.clarify-card.is-live {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.clarify-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.clarify-head .material-symbols-outlined {
+  font-size: 20px;
+}
+
+.clarify-question {
+  margin: 10px 0 0;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.clarify-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.clarify-choice {
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13px;
+  text-align: left;
+}
+
+.clarify-choice:hover:not(:disabled) {
+  border-color: var(--primary);
+}
+
+.clarify-hint,
+.clarify-ended {
+  margin: 12px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.clarify-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--text-soft);
+  font-size: 13px;
+}
+
+.clarify-answer .material-symbols-outlined {
+  color: var(--success);
+  font-size: 18px;
+}
+
 .mail-error {
   display: flex;
   align-items: center;
@@ -4355,6 +4552,14 @@ tbody tr:last-child td {
   border: 1px solid var(--danger);
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 8%, transparent);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.5;
 }
 
 .mail-warn .material-symbols-outlined,
@@ -4442,14 +4647,15 @@ tbody tr:last-child td {
   padding: 1px 7px;
   border: 1px solid var(--outline);
   border-radius: 999px;
+  background: var(--surface-soft);
   font-size: 11px;
   color: var(--text-soft);
   vertical-align: 1px;
 }
 
-/* ── 화면 디자인 전환 스위치 ─────────────────────────────────────────────────
-   두 디자인 **모두**에서 말이 돼야 하므로 색을 직접 쓰지 않고 토큰만 쓴다.
-   (v2 는 같은 토큰을 다른 값으로 정의하므로 이 규칙 하나로 양쪽에 맞는다.) */
+/* ── 테마 스위치(라이트 / 다크) — UiVariantToggle ───────────────────────────
+   두 칸짜리 알약. 고른 칸이 떠 보인다. 글자 없이 아이콘(해/달)만 둔다.
+   색은 토큰만 쓰므로 라이트(네이비 사이드바)·다크 어느 쪽에서도 그대로 맞는다. */
 .ui-variant {
   display: flex;
   gap: 2px;
@@ -4462,15 +4668,19 @@ tbody tr:last-child td {
 
 .ui-variant-btn {
   flex: 1;
-  padding: 5px 10px;
+  display: grid;
+  place-items: center;
+  padding: 4px 10px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: var(--text-soft);
-  font-size: 11.5px;
-  font-weight: 600;
-  white-space: nowrap;
+  cursor: pointer;
   transition: background 0.15s, color 0.15s;
+}
+
+.ui-variant-btn .material-symbols-outlined {
+  font-size: 18px;
 }
 
 .ui-variant-btn:hover:not(.is-active) {
@@ -4483,8 +4693,26 @@ tbody tr:last-child td {
   box-shadow: var(--shadow);
 }
 
+.ui-variant-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+/* 접힌 사이드바(72px)에서는 가로로 두면 두 칸이 비좁아 고른 칸이 안 보인다 —
+   세로로 세운 알약으로 바꾼다. */
+.sidebar.collapsed .ui-variant {
+  flex-direction: column;
+  align-self: center;
+  width: 40px;
+  margin: 0 auto 8px;
+}
+
+.sidebar.collapsed .ui-variant-btn {
+  padding: 6px 0;
+}
+
 /* "이전 대화 더 보기" — 서버가 최근 것만 실어 보냈을 때만 뜬다(has_more /
-   threads_truncated). 두 디자인이 같은 모양을 쓴다. */
+   threads_truncated). */
 .load-more {
   display: block;
   width: 100%;
@@ -4529,4 +4757,138 @@ tbody tr:last-child td {
 
 .cell-link:hover {
   opacity: 0.75;
+}
+
+/* ── 옛 네이비 디자인(styles-v2.css)에서 합쳐 온 규칙 ──────────────────────────
+   v2 를 이 파일에 접어 넣을 때 같은 선택자가 위에 없던 규칙들이다. 위쪽 같은 대상 규칙
+   보다 **뒤에 있어야** 이기므로 여기 모아 둔다 — 위로 옮기려면 그 자리 아래에 같은
+   속성을 정하는 규칙이 없는지 먼저 볼 것. */
+
+.sidebar.collapsed {
+  width: 72px;
+  padding: 28px 8px 24px;
+  /* 위 .sidebar 의 width·padding·gap 보다 뒤에 있어야 접힌 값이 이긴다. */
+  gap: 6px;
+}
+
+.primary-nav:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.24);
+}
+
+.thread-item.menu-open {
+  background: var(--surface-soft);
+}
+
+.hero-composer-wrap .composer {
+  margin: 0;
+  max-width: none;
+  padding: 18px 20px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  border: 1px solid var(--primary);
+  box-shadow: var(--shadow-composer-hero);
+  backdrop-filter: none;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.html-preview-size.over {
+  color: var(--danger);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.primary-nav:active {
+  transform: translateY(0);
+}
+
+.thread-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.hero-composer-wrap .composer:focus-within {
+  box-shadow: var(--shadow-composer-hero), 0 0 0 3px var(--primary-soft);
+}
+
+.prompt-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.primary-button {
+  border: none;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(30, 64, 175, 0.14);
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+}
+
+.primary-button:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 8px rgba(30, 64, 175, 0.2);
+}
+
+.primary-button:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.primary-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.composer:focus-within {
+  box-shadow: var(--shadow-composer), 0 0 0 3px var(--primary-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* 어두운 사이드바의 스크롤바 — 기본 밝은 막대가 네이비 위에서 튄다. Firefox 는
+   scrollbar-color 만, Chromium/Safari 는 ::-webkit-scrollbar 만 알아들어서 둘 다 둔다.
+   트랙은 투명하게, 막대만 흐릿하게 얹는다. 모서리(corner)도 칠하지 않으면 흰 네모가 남는다. */
+.sidebar,
+.thread-list {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.sidebar::-webkit-scrollbar,
+.sidebar ::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.sidebar::-webkit-scrollbar-track,
+.sidebar ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar::-webkit-scrollbar-thumb,
+.sidebar ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.sidebar::-webkit-scrollbar-thumb:hover,
+.sidebar ::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.sidebar::-webkit-scrollbar-corner,
+.sidebar ::-webkit-scrollbar-corner {
+  background: transparent;
 }

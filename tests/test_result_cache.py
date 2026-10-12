@@ -349,6 +349,69 @@ def test_frames_nbytes_counts_strings_deep():
     assert rc.frames_nbytes([object()]) == 0, "크기를 못 재는 값에서 죽었다"
 
 
+
+def test_default_sizer_counts_real_footprint():
+    """기본 회계는 deep 측정 × FOOTPRINT_FACTOR 다 — deep 만 세면 실제의 1/3~1/4 다."""
+    try:
+        import pandas as pd
+    except Exception:
+        print("        (pandas 없음 — 건너뜀)")
+        return
+    df = pd.DataFrame({"lot": [f"LOT{i:06d}" for i in range(5_000)]})
+    c = rc.ResultCache(limit_mb=1024, idle_sec=0, log=lambda line: None)
+    c.get_or_load("a", 1, lambda: ([{}], [df]))
+    assert rc.FOOTPRINT_FACTOR >= 2
+    assert c.stats()["bytes"] == int(rc.frames_nbytes([df]) * rc.FOOTPRINT_FACTOR)
+
+
+def _rss_mb() -> int:
+    with open("/proc/self/status") as f:
+        for line in f:
+            if line.startswith("VmRSS"):
+                return int(line.split()[1]) // 1024
+    return 0
+
+
+def test_process_memory_stays_near_the_limit_under_threaded_loads():
+    """상한이 **프로세스 메모리**를 실제로 묶는가 — 운영처럼 스레드풀에서 여러 결과를 연다.
+
+    예전 회계(deep 그대로)로는 같은 조건에서 상한의 3~4배가 잡혔다.
+    """
+    import gc
+    import json as _json
+    import os as _os
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        import pandas as pd
+    except Exception:
+        print("        (pandas 없음 — 건너뜀)")
+        return
+    if not _os.path.exists("/proc/self/status"):
+        print("        (/proc 없음 — 건너뜀)")
+        return
+
+    texts = {i: _json.dumps([{"lot": f"LOT{i}_{r:07d}", "step": f"STEP_{r % 500:03d}",
+                              "item": f"ITEM_{r % 97}", "val": r * 0.1,
+                              "desc": f"설명 텍스트 {r} 번째"} for r in range(100_000)],
+                            ensure_ascii=False) for i in range(10)}
+    gc.collect()
+    base = _rss_mb()
+    limit = 150
+    c = rc.ResultCache(limit_mb=limit, idle_sec=0, log=lambda line: None)
+
+    def job(i):
+        _, dfs = c.get_or_load(f"r{i}", 1,
+                               lambda: ([{}], [pd.DataFrame(_json.loads(texts[i]))]))
+        return len(dfs[0].iloc[:50].to_dict(orient="records"))
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        for _ in range(2):
+            list(ex.map(job, range(10)))
+            gc.collect()
+    grown = _rss_mb() - base
+    assert grown < limit * 2, f"상한 {limit}MB 인데 프로세스가 +{grown}MB 잡았다"
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

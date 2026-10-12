@@ -120,6 +120,17 @@ def load_body(body_id: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def body_thread(body_id: str) -> str:
+    """본문을 만든 대화의 thread_id. 기록이 없으면 "" — 화면 조회 API 의 권한 확인용."""
+    path = BODY_DIR / f"{_safe('body_id', body_id)}.meta.json"
+    if not path.is_file():
+        return ""
+    try:
+        return str(json.loads(path.read_text(encoding="utf-8")).get("thread_id") or "")
+    except Exception:                                             # noqa: BLE001
+        return ""
+
+
 def body_title(body_id: str) -> str:
     path = BODY_DIR / f"{_safe('body_id', body_id)}.meta.json"
     if not path.is_file():
@@ -128,6 +139,58 @@ def body_title(body_id: str) -> str:
         return str(json.loads(path.read_text(encoding="utf-8")).get("title") or "")
     except Exception:                                             # noqa: BLE001
         return ""
+
+
+# ── 본문을 첨부로도 붙이기 ──────────────────────────────────────────────────
+#
+# 본문은 메일 안에서 보이지만, 사내 메일 화면은 <style> 을 자르고 flex/grid 를
+# 무시해 작성한 모양 그대로 보이지 않을 때가 있다. 전달(forward)하면서 또 깨지기도
+# 한다. 그래서 **같은 HTML 을 파일로도 항상 붙인다** — 받은 사람이 브라우저로 열면
+# 미리보기에서 본 그대로 보인다.
+#
+# 파일로 열 때는 메일 클라이언트가 주던 인코딩 정보가 없다. 본문이 조각(<div>…)
+# 이면 브라우저가 한글을 깨뜨리므로, 문서 껍데기와 charset 을 씌운다.
+
+BODY_ATTACHMENT_EXT = ".html"
+_FILENAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def body_attachment_name(subject: str) -> str:
+    """본문 첨부 파일명 — 제목에서 만든다. 표 첨부(.xlsx)와 확장자가 달라 겹치지 않는다."""
+    name = _FILENAME_BAD.sub("_", str(subject or "").strip()).strip(" .")[:80].rstrip(" .")
+    return f"{name or '메일본문'}{BODY_ATTACHMENT_EXT}"
+
+
+_HAS_CHARSET = re.compile(r"<meta[^>]+charset", re.I)
+_HAS_HTML_TAG = re.compile(r"<html[\s>]", re.I)
+_HEAD_OPEN = re.compile(r"<head[^>]*>", re.I)
+_HTML_OPEN = re.compile(r"<html[^>]*>", re.I)
+
+
+def body_as_attachment(html: str, *, title: str = "") -> bytes:
+    """본문 HTML 을 **혼자 열어도 깨지지 않는** 파일 바이트로 만든다.
+
+    · 이미 charset 이 있으면 그대로 둔다(작성자가 정한 문서를 바꾸지 않는다)
+    · <html> 은 있는데 charset 이 없으면 <head> 맨 앞에 넣는다
+    · 조각이면 문서 껍데기를 씌운다
+    """
+    html = html or ""
+    meta = '<meta charset="utf-8">'
+    if _HAS_CHARSET.search(html):
+        out = html
+    elif _HAS_HTML_TAG.search(html):
+        head = _HEAD_OPEN.search(html)
+        if head:
+            out = html[:head.end()] + meta + html[head.end():]
+        else:
+            tag = _HTML_OPEN.search(html)
+            out = html[:tag.end()] + f"<head>{meta}</head>" + html[tag.end():]
+    else:
+        safe_title = (str(title or "").replace("&", "&amp;")
+                      .replace("<", "&lt;").replace(">", "&gt;"))
+        out = (f"<!doctype html>\n<html lang=\"ko\"><head>{meta}"
+               f"<title>{safe_title}</title></head>\n<body>\n{html}\n</body></html>\n")
+    return out.encode("utf-8")
 
 
 # ── body_id 를 잘못 넘겼을 때 되찾기 ─────────────────────────────────────────

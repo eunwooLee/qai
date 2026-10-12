@@ -4,7 +4,7 @@ Calculates CPK and PPK metrics from fab_f_fab_tracking data
 """
 
 import json
-from qai_utils.common import _to_tabs, fmt_float, save_result, _tabs_sample
+from qai_utils.common import _to_tabs, fmt_float, save_result_async, _tabs_sample
 from qai_utils.sql_conditions import generate_like_or_condition
 from qai_utils.line_converter import infer_line_id_from_process_prefix
 import pandas as pd
@@ -620,10 +620,11 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs,
         #     all_data.update({'spc_grade': exact_combinations_df})
 
         tabs = await _to_tabs(all_data)
+        result_id = await save_result_async(tabs, node="tool")
         return {
             "content": message,
             "tabs": tabs,
-            "result_id": save_result(tabs, node="tool"),
+            "result_id": result_id,
             "summary": _tabs_sample(tabs, 20)
         }
 

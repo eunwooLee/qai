@@ -46,10 +46,12 @@ def _discard(thread_id: str, ref: str) -> None:
     if not rid:
         return
     try:
-        from qai_utils.common import RESULT_DIR
+        from qai_utils.common import RESULT_DIR, RESULT_HEAD_DIR
         # rid 는 우리가 만든 값이지만, 경로 조작 여지를 남기지 않는다.
         if "/" not in rid and "\\" not in rid and ".." not in rid:
             (RESULT_DIR / f"{rid}.json").unlink(missing_ok=True)
+            # 앞부분 파일도 같이 — 원본 없이 남으면 보관기간까지 쓸모없이 남는다.
+            (RESULT_HEAD_DIR / f"{rid}.json").unlink(missing_ok=True)
     except Exception as e:
         # 파일이 잠겨 있으면(Windows) 지워지지 않는다 — 카드는 이미 걷혔으니 치명적이진
         # 않지만, "파일은 있는데 카드가 없다" 를 디버깅할 때 이 로그가 결정적이다.

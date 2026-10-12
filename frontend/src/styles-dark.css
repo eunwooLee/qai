@@ -1,0 +1,320 @@
+/* 다크 모드 — 기본 화면(styles.css = 라이트) 위에 **색만** 덧씌우는 층.
+ *
+ * 어떻게 켜지나
+ * ─────────────────────────────────────────────────────────────────────────────
+ *   <html data-theme="dark">
+ * 배치·여백·모양은 styles.css 그대로고, 여기서는 색 토큰과 몇몇 고정색만 바꾼다.
+ * App.jsx 의 useUiVariant 가 이 속성을 켜고 끈다.
+ *
+ * 색은 기존 화면에 맞추지 않고 따로 잡았다 — Radix Colors 의 Slate(회색)·Indigo(강조)
+ * 다크 단계를 바탕으로 한 중성 회색 + 남보라 조합이다(토큰 블록 주석 참고).
+ *
+ * ⚠️ 레포트·메일 미리보기(iframe)는 일부러 밝은 채로 둔다. 그 HTML 은 흰 종이에 맞춰
+ *    만든 문서이고, 메일·첨부로 나갈 모습을 보여 주는 자리다.
+ *
+ * 특이도: [data-theme="dark"] 를 붙여 styles.css 의 같은 선택자보다 (0,1,0) 높다.
+ * !important 는 쓰지 않는다 — 쓰기 시작하면 다음 사람이 그걸 또 이기려고 쌓는다.
+ */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;                       /* 스크롤바·입력칸 등 브라우저 기본 요소도 어둡게 */
+  /* 회색은 Radix Colors 의 Slate(dark), 강조색은 Indigo(dark) 계열을 바탕으로 잡았다 —
+     푸른 기가 거의 없는 중성 회색 위에 남보라 하나만 쓰는 조합(Linear·Vercel 류).
+     면은 4단: bg(바닥) < surface-soft(묶음) < surface(카드) < surface-mid/strong(입력·hover). */
+  --bg: #111113;
+  --surface: #1a1b1e;
+  --surface-soft: #151618;
+  --surface-mid: #222427;
+  --surface-strong: #2b2e32;
+  --primary: #6b84f5;                       /* 흰 글씨를 얹어도, 어두운 바탕 위 글씨로도 읽히는 중간 밝기 */
+  --primary-strong: #4f6ae6;
+  --primary-soft: rgba(107, 132, 245, 0.16);
+  --accent: #f5a524;
+  --accent-soft: rgba(245, 165, 36, 0.14);
+  --text: #f5f6f8;
+  --text-soft: #c9ccd2;
+  --text-muted: #a2a6ae;                    /* 카드 위에서도 4.5:1 이상 */
+  --outline: #3a3d43;                       /* 카드·입력칸 테두리 — 면과 확실히 갈리게 */
+  --outline-soft: #2a2c30;                  /* 표 셀 사이처럼 촘촘한 선은 한 단계 연하게 */
+  --success: #3dd68c;
+  --warning: #f5a524;
+  --danger: #f2555a;
+  --ring: #6b84f5;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.45), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-composer: 0 20px 50px rgba(0, 0, 0, 0.5);
+  --shadow-composer-hero: 0 4px 24px rgba(0, 0, 0, 0.4);
+  --shadow: var(--shadow-sm);
+}
+
+[data-theme="dark"] body,
+[data-theme="dark"] #root {
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 사이드바 — 본문보다 한 단계 더 어둡게 두어 경계를 만든다 */
+[data-theme="dark"] .sidebar {
+  --surface: #0e0f11;
+  --surface-soft: #17181b;
+  --surface-mid: #1d1f22;
+  --surface-strong: #25282c;
+  --primary: #8ea2ff;
+  --primary-soft: rgba(107, 132, 245, 0.18);
+  --text: #f5f6f8;
+  --text-soft: #bec2c9;
+  --text-muted: #a0a4ac;
+  --outline: #2e3135;
+  box-shadow: none;
+}
+
+/* 흰 면으로 박혀 있던 것들 → 면 토큰 */
+[data-theme="dark"] .thread-rename-input,
+[data-theme="dark"] .thread-menu,
+[data-theme="dark"] .modal-panel,
+[data-theme="dark"] .studio-section,
+[data-theme="dark"] .studio-select-dropdown,
+[data-theme="dark"] .studio-select-compact:hover,
+[data-theme="dark"] .y-field-pill,
+[data-theme="dark"] .limit-col-dropdown,
+[data-theme="dark"] .studio-chart-shell,
+[data-theme="dark"] .limit-kind button.active,
+[data-theme="dark"] .agg-btn.active,
+[data-theme="dark"] .feedback-comment-box,
+[data-theme="dark"] .feedback-textarea:focus,
+[data-theme="dark"] .delete-modal,
+[data-theme="dark"] .explorer-btn,
+[data-theme="dark"] .explorer-density button.active,
+[data-theme="dark"] .explorer-table-wrap,
+[data-theme="dark"] .explorer-table thead,
+[data-theme="dark"] .th-menu,
+[data-theme="dark"] .th-filter-clear:hover,
+[data-theme="dark"] .user-menu,
+[data-theme="dark"] .login-card {
+  background: var(--surface);
+  color: var(--text);
+}
+
+[data-theme="dark"] .composer {
+  background: rgba(26, 27, 30, 0.9);
+}
+
+/* 첫 화면 가운데 입력창은 불투명 면 그대로(뒤로 지나갈 본문이 없다) */
+[data-theme="dark"] .hero-composer-wrap .composer {
+  background: var(--surface);
+}
+
+[data-theme="dark"] .explorer-loading-overlay {
+  background: rgba(17, 17, 19, 0.6);
+}
+
+/* 답변 묶음·뱃지의 연한 파랑 바탕 */
+[data-theme="dark"] .answer-group {
+  background: var(--surface-soft);
+  border-color: var(--outline);
+}
+
+[data-theme="dark"] .assistant-badge {
+  background: var(--primary-soft);
+  border-color: rgba(107, 132, 245, 0.3);
+}
+
+/* 라이트용 연회색 테두리(#d4d4d4·rgba(229,229,229,…))가 박혀 있던 곳 → 테두리 토큰.
+   그대로 두면 다크 바탕에서 흰 줄로 튄다. */
+[data-theme="dark"] .topbar-search,
+[data-theme="dark"] .user-menu,
+[data-theme="dark"] .table-preview-footer,
+[data-theme="dark"] .studio-sidebar,
+[data-theme="dark"] .studio-section,
+[data-theme="dark"] .studio-select-dropdown,
+[data-theme="dark"] .studio-select-compact,
+[data-theme="dark"] .studio-select-option-muted,
+[data-theme="dark"] .limit-col-select,
+[data-theme="dark"] .limit-col-dropdown,
+[data-theme="dark"] .studio-chart-shell,
+[data-theme="dark"] .limit-add input,
+[data-theme="dark"] .limit-add select,
+[data-theme="dark"] .explorer-btn,
+[data-theme="dark"] .explorer-table-wrap,
+[data-theme="dark"] .th-menu,
+[data-theme="dark"] .reasoning-panel,
+[data-theme="dark"] .reasoning-panel--live {
+  border-color: var(--outline);
+}
+
+/* hover 는 한 단계 더 밝게 — 올렸을 때 테두리가 살아나 보이게 */
+[data-theme="dark"] .primary-nav:hover,
+[data-theme="dark"] .meta-link:hover,
+[data-theme="dark"] .studio-select-compact:hover,
+[data-theme="dark"] .explorer-search input:hover {
+  border-color: #4c5058;
+}
+
+[data-theme="dark"] .reasoning-body {
+  border-top-color: var(--outline);
+}
+
+[data-theme="dark"] .reasoning-hint {
+  background: var(--surface-strong);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .reasoning-panel::before {
+  background: var(--surface-strong);
+}
+
+[data-theme="dark"] .table-actions .secondary-button:hover {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+[data-theme="dark"] tbody tr:hover td,
+[data-theme="dark"] .explorer-table tbody tr:hover td,
+[data-theme="dark"] .explorer-vrow:hover {
+  background: rgba(107, 132, 245, 0.1);
+}
+
+[data-theme="dark"] .skeleton-bar {
+  background: linear-gradient(90deg, #1d1f22 25%, #26292d 37%, #1d1f22 63%);
+  background-size: 400% 100%;
+}
+
+[data-theme="dark"] .feedback-btn.active.like {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+[data-theme="dark"] .prompt-label {
+  color: var(--primary);
+}
+
+/* 표 머리줄·셀 경계 */
+[data-theme="dark"] th {
+  background: var(--surface-soft);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] th,
+[data-theme="dark"] td {
+  border-color: var(--outline-soft);
+}
+
+/* 오른쪽 위 사용자 칩 — 밝은 회색 바탕(rgba(245,245,245,.92))이 박혀 있었다 */
+[data-theme="dark"] .current-user {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+/* 표 카드 아래 "상위 N개 미리보기" 띠 — 밝은 회색 바탕이 박혀 있었다 */
+[data-theme="dark"] .table-preview-footer {
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  border-color: var(--outline);
+}
+
+/* 내 질문 말풍선 — 다크의 --primary 는 밝은 파랑이라 흰 글씨가 묻힌다. 진한 파랑으로 고정 */
+[data-theme="dark"] .user-bubble {
+  background: linear-gradient(135deg, #5b74f0, #4560e0);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* 라이트가 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */
+[data-theme="dark"] .brand-mark,
+[data-theme="dark"] .primary-nav {
+  background: linear-gradient(135deg, #6b84f5, #4f6ae6);
+}
+
+/* 차트 스튜디오 — X·Color·Split 선택칸(.x-field-pill)과 오른쪽 위 둥근 버튼 */
+[data-theme="dark"] .x-field-pill,
+[data-theme="dark"] .y-field-pill {
+  background: var(--surface-mid);
+  border-color: var(--outline);
+}
+
+[data-theme="dark"] .x-field-pill:hover,
+[data-theme="dark"] .y-field-pill:hover {
+  border-color: #4c5058;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .studio-toolbar-btn {
+  background: var(--surface-mid);
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .studio-toolbar-btn:hover:not(:disabled) {
+  background: var(--surface-strong);
+  color: var(--text);
+}
+
+/* Reasoning 머리줄 — 라이트용 진회색(#404040·#6b6b6b)이 박혀 있어 거의 안 보였다 */
+[data-theme="dark"] .reasoning-title {
+  color: var(--text-soft);
+}
+
+[data-theme="dark"] .reasoning-caret,
+[data-theme="dark"] .reasoning-icon {
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .reasoning-toggle:hover .reasoning-title {
+  color: var(--text);
+}
+
+/* 가는 구분선 — 라이트용 연회색 바탕이라 흰 줄로 보였다 */
+[data-theme="dark"] .explorer-divider,
+[data-theme="dark"] .studio-subdivider,
+[data-theme="dark"] .th-menu-divider {
+  background: var(--outline);
+}
+
+/* 답변 생성 중 배지 깜빡임 — 라이트용 연파랑(#eff4ff↔#dbe1ff)이 다크에서 번쩍였다 */
+[data-theme="dark"] .assistant-badge.pending {
+  animation-name: pulse-bg-dark;
+}
+
+@keyframes pulse-bg-dark {
+  0%, 100% {
+    background: rgba(107, 132, 245, 0.14);
+    box-shadow: 0 0 0 0 rgba(107, 132, 245, 0.28);
+  }
+  50% {
+    background: rgba(107, 132, 245, 0.26);
+    box-shadow: 0 0 0 6px rgba(107, 132, 245, 0);
+  }
+}
+
+/* 크게 뜨는 창(사용 가이드·전체화면·레포트 전체보기·차트·메일 미리보기) — 창 바탕이 페이지
+   바탕(--bg)과 같고 뒤를 살짝만 어둡게 해서 창이 어디까지인지 안 보였다.
+   뒤는 확 어둡게 + 흐리게, 창은 한 단계 띄우고 테두리·깊은 그림자로 가장자리를 세운다. */
+[data-theme="dark"] .modal-backdrop,
+[data-theme="dark"] .chart-studio-backdrop {
+  background: rgba(0, 0, 0, 0.66);
+  backdrop-filter: blur(3px);
+}
+
+[data-theme="dark"] .explorer-modal,
+[data-theme="dark"] .chart-studio {
+  --bg: #17181b;                            /* 창 안에서 --bg 를 쓰는 곳(사이드 칸 등)도 같이 뜬다 */
+  background: var(--bg);
+}
+
+[data-theme="dark"] .explorer-modal,
+[data-theme="dark"] .chart-studio,
+[data-theme="dark"] .modal-panel,
+[data-theme="dark"] .delete-modal {
+  border: 1px solid #3f434a;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 32px 90px rgba(0, 0, 0, 0.75);
+}
+
+/* 강조색을 **글씨**로 쓰는 곳 — 바탕용 --primary(#6b84f5)는 글씨로는 어둡다. 한 단계 밝게 */
+[data-theme="dark"] .label-prefix,
+[data-theme="dark"] .label-sep,
+[data-theme="dark"] .label-suffix,
+[data-theme="dark"] .inline-link,
+[data-theme="dark"] .studio-eyebrow,
+[data-theme="dark"] .axis-badge,
+[data-theme="dark"] .results-download-count {
+  color: #93a5ff;
+}

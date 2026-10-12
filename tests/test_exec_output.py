@@ -976,12 +976,22 @@ def test_frontend_renders_html_in_a_locked_iframe():
     #    "크게 보여주자" 며 격리를 푸는 것이 정확히 이 기능의 위험한 실수다.
     frames = re.findall(r"<iframe\b[^>]*/>", body, re.S)
     assert frames, "미리보기가 iframe 이 아니다 — 우리 페이지에 직접 심으면 안 된다"
+    guide_frames = 0
     for attrs in frames:
-        assert 'sandbox=""' in attrs, f"iframe 에 sandbox=\"\" 가 없다: {attrs}"
         # 이 둘을 함께 주면 프레임이 자기 sandbox 속성을 지울 수 있어 격리가 무너진다.
+        # allow-same-origin 은 **어떤 iframe 에도** 두지 않는다.
         assert "allow-same-origin" not in attrs, f"allow-same-origin 이 있다: {attrs}"
-        assert "allow-scripts" not in attrs, f"allow-scripts 가 있다: {attrs}"
         assert "srcDoc" in attrs, f"srcDoc 이 아니다: {attrs}"
+        # 가이드·HTML 카드(+전체화면)·메일 카드 — 탭 전환 등 스크립트**만** 허용한다.
+        # 우리 HTML 은 .html 첨부로도 나가 브라우저에서 스크립트가 돈다 — 그 모습이다.
+        assert 'sandbox="allow-scripts"' in attrs, f"sandbox 가 allow-scripts 만이 아니다: {attrs}"
+        assert "allow-popups" not in attrs and "allow-forms" not in attrs \
+            and "allow-top-navigation" not in attrs, f"스크립트 외의 권한까지 풀었다: {attrs}"
+        # 칸막이 안에서 localStorage 등을 읽으면 예외가 나 탭 코드가 멈춘다 — 보정을 끼운다.
+        assert "srcDoc={withSandboxShim(" in attrs, f"보정(withSandboxShim) 없이 띄운다: {attrs}"
+        guide_frames += 1
+    assert guide_frames == 4, f"iframe 수가 다르다(가이드·카드·전체화면·메일 = 4): {guide_frames}"
+    assert "메일 프로그램이 막습니다" in body, "메일 본문에서는 스크립트가 안 돈다는 안내가 없다"
 
 
 def test_html_preview_can_be_opened_fullscreen():

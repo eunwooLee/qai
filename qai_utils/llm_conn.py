@@ -34,6 +34,13 @@ import uuid
 # 모델을 추가하려면 **여기 한 줄**만 넣는다. UI 목록(frontend/src/App.jsx 의 MODELS)과
 # 이름이 정확히 같아야 한다 — 다르면 조회가 빗나가 기본 모델로 돈다.
 MODEL_ENV: dict[str, dict] = {
+    # 기본 모델. 주소·모델명은 .env 의 두 변수에서 읽는다(4.1 과 같은 APIGW 방식).
+    "GaussO3.7": {
+        "auth": "apigw",
+        "base_url_env": "API_BASE_URL_GAUSSO3.7",
+        "model_env": "LLM_MODEL_GAUSSO3.7",
+    },
+    # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
     "GaussO4.1": {
         "auth": "apigw",
         "base_url_env": "API_BASE_URL_GAUSSO4.1",
@@ -65,7 +72,7 @@ MODEL_ENV: dict[str, dict] = {
 
 # 아무것도 안 골랐을 때 쓰는 모델. 웹(app_server.py)·게이트웨이(.hermes/config.yaml)와
 # 같아야 한다 — 다르면 "고르지 않았을 때" 웹과 SQL 이 서로 다른 모델로 답한다.
-DEFAULT_MODEL_NAME = "GaussO4.1"
+DEFAULT_MODEL_NAME = "GaussO3.7"
 
 
 _WARNED: set = set()
