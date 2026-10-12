@@ -86,7 +86,7 @@ if mode_flag == 'prod':
 
 # thread_id -> asyncio.Task for active streaming jobs
 # 끼어들기(실행 중 새 질문)로 멈춘 답변의 본문 — Hermes 의 영어 중단 안내문 대신 쓴다.
-INTERRUPTED_ANSWER = "추가 질문을 받아 이어서 답변합니다."
+INTERRUPTED_ANSWER = "덧붙인 내용을 반영해 이어서 답변합니다."
 
 
 class _StreamSession:
