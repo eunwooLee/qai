@@ -3135,7 +3135,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -3168,7 +3168,78 @@ function mergeArtifact(list, incoming) {
   return next;
 }
 
-function ArtifactCards({ artifacts, token }) {
+/** 되묻기(clarify) 카드 — 에이전트가 실행 **도중** 사용자에게 묻는다(Hermes clarify 툴).
+ *
+ *  에이전트는 이 답을 기다리며 멈춰 있다가, 답을 받으면 같은 실행을 이어간다 —
+ *  처음부터 다시 묻는 게 아니다. 선택지를 누르거나, 입력창에 친 말이 답이 된다
+ *  (submitMessage 가 기다리는 질문이 있으면 새 질문 대신 답으로 보낸다).
+ *
+ *  onAnswer 는 **실행 중인** 카드에만 온다. 저장된 메시지의 카드는 무엇을 묻고 뭐라고
+ *  답했는지만 보여 준다. 서버 쪽은 hermes_bridge/fine_progress.py "되묻기" 참고. */
+function ClarifyCard({ clarify, onAnswer }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!clarify) return null;
+  const status = clarify.status || "pending";
+  const live = status === "pending" && typeof onAnswer === "function";
+  const choices = Array.isArray(clarify.choices) ? clarify.choices : [];
+  const pick = async (answer) => {
+    setBusy(true);
+    setError("");
+    try {
+      await onAnswer(clarify.id, answer);
+    } catch (e) {
+      setError(e?.message || "답변을 보내지 못했습니다.");
+      setBusy(false);
+    }
+  };
+  const ended = {
+    expired: "답이 없어 시간이 지났습니다 — 에이전트가 무난한 해석으로 진행했습니다.",
+    cancelled: "답하기 전에 실행이 멈췄습니다.",
+    interrupted: "답 대신 새 질문을 보내 이 질문은 넘어갔습니다.",
+  }[status];
+  return (
+    <section className={live ? "insight-card card clarify-card is-live" : "insight-card card clarify-card"}>
+      <div className="card-top-accent"></div>
+      <div className="clarify-head">
+        <span className="material-symbols-outlined">contact_support</span>
+        <span>확인이 필요합니다</span>
+      </div>
+      <p className="clarify-question">{clarify.question}</p>
+      {live && choices.length ? (
+        <div className="clarify-choices">
+          {choices.map((c, i) => (
+            <button key={`${c}-${i}`} type="button" className="secondary-button clarify-choice"
+                    disabled={busy} onClick={() => pick(c)}>
+              {c}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {live ? (
+        <p className="clarify-hint">
+          {choices.length ? "다른 답은 아래 입력창에 쓰면 이 질문의 답으로 보내집니다."
+            : "아래 입력창에 답을 쓰면 이 질문의 답으로 보내집니다."}
+        </p>
+      ) : null}
+      {status === "answered" ? (
+        <p className="clarify-answer">
+          <span className="material-symbols-outlined">check_circle</span>
+          <span>답변: {clarify.answer}</span>
+        </p>
+      ) : null}
+      {ended ? <p className="clarify-ended">{ended}</p> : null}
+      {error ? (
+        <p className="mail-error">
+          <span className="material-symbols-outlined">error</span>
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function ArtifactCards({ artifacts, token, onClarify }) {
   const list = artifacts || [];
 
   // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
@@ -3187,6 +3258,7 @@ function ArtifactCards({ artifacts, token }) {
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
       <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} token={token} />
       <MailCard mail={a.mail} token={token} />
+      <ClarifyCard clarify={a.clarify} onAnswer={onClarify} />
     </Fragment>
   ));
 }
@@ -3895,6 +3967,8 @@ export default function App() {
   // 스트리밍 중 도착한 결과 카드들(툴 호출 순서). 완료되면 done payload 의 artifacts[] 로 대체된다.
   const pendingArtifacts = activeStreaming?.artifacts ?? null;
   const hasPendingResult = !!pendingArtifacts?.length;
+  // 에이전트가 답을 기다리는 되묻기 — 있으면 입력창의 말이 새 질문이 아니라 그 답이 된다.
+  const pendingClarify = (pendingArtifacts || []).find((a) => a?.clarify?.status === "pending")?.clarify ?? null;
 
   // setSession 만 쓰므로 의존성이 없다 — 한 번 만들고 고정한다. 이 함수가 매 렌더
   // 새로 만들어지면 이걸 deps 로 쓰는 deleteMessagePair 의 useCallback 도 같이 깨진다.
@@ -4412,12 +4486,105 @@ const deleteThread = async (threadId) => {
     }
   };
 
+  /** 되묻기에 답한다. 카드 상태는 서버가 아티팩트로 다시 흘려 주지만, 그 사이 버튼을
+   *  또 누르지 않게 화면에서 먼저 "답변함" 으로 바꿔 둔다. 실패하면 되돌린다. */
+  const answerClarify = async (tid, clarifyId, answer) => {
+    const setCard = (patch) => setStreamingByThread((prev) => {
+      const cur = prev[tid];
+      if (!cur?.artifacts) return prev;
+      const artifacts = cur.artifacts.map((a) => (a?.clarify?.id === clarifyId
+        ? { ...a, clarify: { ...a.clarify, ...patch } } : a));
+      return { ...prev, [tid]: { ...cur, artifacts } };
+    });
+    setCard({ status: "answered", answer });
+    try {
+      await api(session.token, `/api/threads/${tid}/clarify`, {
+        method: "POST",
+        body: JSON.stringify({ clarify_id: clarifyId, answer }),
+      });
+    } catch (error) {
+      setCard({ status: "pending", answer: undefined });
+      throw error;
+    }
+  };
+
+  /** 실행 중에 새 질문을 보냈다 — CLI 의 끼어들기처럼 지금 실행을 멈추고 이어서 묻는다.
+   *
+   *  서버(/interrupt)가 Hermes 를 멈추고 중간까지의 답변을 "중단됨" 으로 남긴다. Hermes 도
+   *  중간 작업을 세션 기록에 남기므로 새 질문은 그걸 보고 이어서 답한다. 멈춘 뒤에 보내야
+   *  한다 — 같은 대화에 실행은 하나뿐이다(서버가 409 로 막는다). */
+  const interruptAndSend = async (content) => {
+    const tid = activeThreadId;
+    setComposerValue("");
+    setStoppingByThread((prev) => ({ ...prev, [tid]: true }));
+    setStreamingByThread((prev) => (prev[tid] ? {
+      ...prev,
+      [tid]: { ...prev[tid], pendingStage: { icon: "front_hand", label: "지금 답변을 멈추고 이어서 묻는 중" } },
+    } : prev));
+    try {
+      const r = await api(session.token, `/api/threads/${tid}/interrupt`, { method: "POST" });
+      if (!r?.stopped) {
+        for (let attempt = 0; attempt < 120; attempt++) {
+          const st = await api(session.token, `/api/threads/${tid}/messages/streaming`).catch(() => null);
+          if (!st?.streaming) break;
+          await new Promise((resolve) => setTimeout(resolve, 500));
+        }
+      }
+    } catch (error) {
+      console.error("끼어들기 처리 실패:", error);
+    }
+    // 이전 스트림을 끊는다 — 늦게 도착한 done 이 새 질문의 진행 상태를 지우지 않게.
+    const old = abortControllersRef.current[tid];
+    old?.abort();
+    if (abortControllersRef.current[tid] === old) delete abortControllersRef.current[tid];
+    // "중단됨" 으로 남은 답변을 화면에 반영한다.
+    try {
+      const data = await api(session.token, `/api/threads/${tid}`);
+      setSession((prev) => ({
+        ...prev,
+        activeThread: prev.activeThread?.id === tid ? (data.thread || data || prev.activeThread) : prev.activeThread,
+      }));
+    } catch { /* 새 질문의 done 이 어차피 대화를 다시 싣는다 */ }
+    setStreamingByThread((prev) => {
+      const next = { ...prev };
+      delete next[tid];
+      return next;
+    });
+    setStoppingByThread((prev) => {
+      const next = { ...prev };
+      delete next[tid];
+      return next;
+    });
+    await sendContent(content);
+  };
+
   const submitMessage = async (event) => {
     event.preventDefault();
     const content = composerValue.trim();
-    if (!content || isStreaming || isStopping) return;
+    if (!content || isStopping) return;
+
+    if (isStreaming) {
+      // 에이전트가 질문하고 기다리는 중이면 → 그 답으로 보낸다(실행이 이어진다).
+      if (pendingClarify) {
+        setComposerValue("");
+        try {
+          await answerClarify(activeThreadId, pendingClarify.id, content);
+        } catch (error) {
+          setComposerValue(content);   // 친 말을 잃지 않게 되돌린다
+          console.error("되묻기 답변 실패:", error);
+        }
+        return;
+      }
+      // 아니면 → 지금 실행을 멈추고 이어서 묻는다.
+      await interruptAndSend(content);
+      return;
+    }
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
+    await sendContent(content);
+  };
+
+  const sendContent = async (content) => {
 
     // activeThread가 없으면 새 스레드 자동 생성
     let activeThread = session.activeThread;
@@ -4653,7 +4820,9 @@ const deleteThread = async (threadId) => {
           ref={composerRef}
           rows="1"
           value={composerValue}
-          placeholder="무엇이든 물어보세요 😊"
+          placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
+            : isStreaming ? "추가로 물어보면 지금 답변을 멈추고 이어서 답합니다"
+            : "무엇이든 물어보세요 😊"}
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
@@ -4668,7 +4837,9 @@ const deleteThread = async (threadId) => {
       </div>
 
 <div className="composer-actions">
-        {isStreaming ? (
+        {/* 실행 중이라도 입력이 있으면 보내기 — 되묻기의 답이거나, 지금 실행을 멈추고
+            이어서 묻는 끼어들기다(submitMessage). 입력이 비어 있을 때만 정지 버튼. */}
+        {isStreaming && !composerValue.trim() ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
@@ -4678,7 +4849,8 @@ const deleteThread = async (threadId) => {
           <button
             type="submit"
             className="send-action"
-            aria-label="보내기"
+            aria-label={pendingClarify ? "답변 보내기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
+            title={pendingClarify ? "질문에 답하기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : undefined}
             disabled={isStopping || !composerValue.trim()}
           >
             <span className="material-symbols-outlined">send</span>
@@ -4916,7 +5088,8 @@ const deleteThread = async (threadId) => {
                     ) : null}
                     {hasPendingResult ? (
                       // 결과(코드/테이블)를 해석보다 먼저 — 툴이 끝나는 순서대로 카드가 쌓인다.
-                      <ArtifactCards artifacts={pendingArtifacts} token={session.token} />
+                      <ArtifactCards artifacts={pendingArtifacts} token={session.token}
+                                     onClarify={(cid, answer) => answerClarify(activeThreadId, cid, answer)} />
                     ) : null}
                     {pendingAnswer ? (
                       // 해석 스트리밍 중에도 Markdown을 실시간 렌더링한다.

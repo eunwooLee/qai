@@ -94,6 +94,9 @@ class _StreamSession:
         self.done = False
         # 정지된 실행은 Hermes 가 뒤늦게 done 을 보내도 답변을 DB 에 저장하지 않는다.
         self.cancelled = False
+        # 끼어들기(실행 중 새 질문)로 멈춘 실행 — 정지와 달리 중간까지의 답변을 "중단됨" 으로
+        # 남긴다. Hermes 도 중간 작업을 세션 기록에 남기므로 다음 질문이 그걸 이어받는다.
+        self.interrupted = False
         self._waiters: list[asyncio.Queue] = []
 
     def put(self, event: dict):
@@ -533,6 +536,11 @@ class FeedbackRequest(BaseModel):
 class NoteRequest(BaseModel):
     content: str = ""
     payload: Optional[dict] = None
+
+
+class ClarifyAnswerRequest(BaseModel):
+    answer: str
+    clarify_id: Optional[str] = None     # 없으면 이 대화에서 기다리는 질문
 
 
 def current_user(x_session_token: Optional[str]) -> dict:
@@ -1157,6 +1165,15 @@ async def post_message_stream(
                 elif event["event"] == "done":
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
+                    if stream_session.interrupted:
+                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 "분석 완료"
+                        # 폴백이 오면 본문을 비운다(지어낸 완료 문구를 남기지 않는다).
+                        if answer.strip() == "분석 완료":
+                            answer = ""
+                            agent_payload = {k: v for k, v in agent_payload.items() if k != "insights"}
+                        agent_payload = {**agent_payload, "interrupted": True, "status": {
+                            **(agent_payload.get("status") or {}),
+                            "label": "Q:AI · 중단됨", "detail": "새 질문으로 이어갑니다"}}
                     if not agent_payload.get("status"):
                         agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
                     # 응답시간(질문→완료)을 상태줄 detail 에 붙인다 → 프론트가 "detail · model" 로
@@ -1229,16 +1246,28 @@ async def reconnect_stream(
     )
 
 
-@app.post("/api/threads/{thread_id}/cancel")
-async def cancel_thread_stream(
-    thread_id: str,
-    x_session_token: Optional[str] = Header(default=None),
-):
-    current_user(x_session_token)
+async def _halt_run(thread_id: str, *, keep_partial: bool) -> dict:
+    """실행 중인 답변을 멈춘다. 정지 버튼(keep_partial=False)과 끼어들기(True)가 같이 쓴다.
+
+    둘 다 Hermes 에는 같은 interrupt 다 — 중간까지 한 일은 Hermes 세션 기록에 남아 다음
+    질문이 이어받는다(CLI 의 끼어들기와 같다). 다른 건 우리 쪽 저장뿐이다: 정지는 중간
+    답변을 버리고, 끼어들기는 "중단됨" 으로 남긴다."""
     session_obj = _active_sessions.get(thread_id)
     if session_obj is not None:
-        # producer 가 자연 종료되더라도 늦은 답변을 DB 에 저장하지 않게 먼저 표시한다.
-        session_obj.cancelled = True
+        if keep_partial:
+            # 끼어들기 — 중간 답변을 "중단됨" 으로 남긴다(producer 의 done 처리 참고).
+            session_obj.interrupted = True
+        else:
+            # producer 가 자연 종료되더라도 늦은 답변을 DB 에 저장하지 않게 먼저 표시한다.
+            session_obj.cancelled = True
+
+    # 답을 기다리는 되묻기(clarify)가 있으면 먼저 깨운다 — 에이전트 스레드가 답을 기다리며
+    # 멈춰 있으면 정지 신호를 못 본다(hermes_bridge/fine_progress.py "되묻기").
+    try:
+        from hermes_bridge.fine_progress import cancel_clarifies
+        cancel_clarifies(thread_id, "interrupted" if keep_partial else "cancelled")
+    except Exception as _e:
+        print(f"[cancel] 되묻기 정리 실패(무시): {_e!r}", flush=True)
 
     # (MCP 경로) 이 프로세스 안에서 도는 MCP 툴에 취소를 알린다. 정지 요청과 툴이 같은
     # 프로세스라 이벤트 하나면 끝난다 — 게이트웨이 몽키패치·HTTP 왕복이 필요 없다.
@@ -1297,6 +1326,62 @@ async def cancel_thread_stream(
         except Exception:
             stopped = True
     return {"ok": True, "stopped": stopped}
+
+
+@app.post("/api/threads/{thread_id}/cancel")
+async def cancel_thread_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    current_user(x_session_token)
+    return await _halt_run(thread_id, keep_partial=False)
+
+
+@app.post("/api/threads/{thread_id}/interrupt")
+async def interrupt_thread_stream(
+    thread_id: str,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    """실행 중에 새 질문을 보냈을 때 — 지금 실행을 멈추고 중간 답변을 "중단됨" 으로 남긴다.
+
+    화면은 이게 끝난 뒤(stopped) 새 질문을 보낸다. 아직 멈추는 중이면(stopped=False)
+    /messages/streaming 이 false 가 될 때까지 기다렸다 보낸다(정지 버튼과 같다)."""
+    user = current_user(x_session_token)
+    if not get_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    return await _halt_run(thread_id, keep_partial=True)
+
+
+@app.post("/api/threads/{thread_id}/clarify")
+async def answer_clarify(
+    thread_id: str,
+    body: ClarifyAnswerRequest,
+    x_session_token: Optional[str] = Header(default=None),
+):
+    """되묻기(clarify) 질문에 답한다. 카드의 선택지를 누르거나, 질문이 떠 있을 때 입력창에
+    친 말이 여기로 온다. 기다리던 에이전트가 이 답을 받아 같은 실행을 이어간다.
+
+    ⚠️ async 여야 한다. 대기 슬롯의 asyncio.Event·화면 큐를 깨우는데, 일반 def 는 FastAPI 가
+       스레드풀에서 돌려 다른 스레드에서 깨우게 된다 — 루프가 못 알아채 답이 늦게 닿는다."""
+    user = current_user(x_session_token)
+    if not get_thread(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    answer = (body.answer or "").strip()
+    if not answer:
+        raise HTTPException(status_code=400, detail="답변이 비어 있습니다.")
+    from hermes_bridge.fine_progress import pending_clarify, resolve_clarify
+    cid = body.clarify_id
+    if not cid:
+        slot = pending_clarify(thread_id)
+        if slot is None:
+            raise HTTPException(status_code=409, detail="답을 기다리는 질문이 없습니다.")
+        cid = slot["card"]["id"]
+    status = resolve_clarify(thread_id, cid, answer)
+    if status == "missing":
+        raise HTTPException(status_code=404, detail="질문을 찾을 수 없습니다(이미 끝났을 수 있습니다).")
+    if status != "answered":
+        raise HTTPException(status_code=409, detail=f"이미 끝난 질문입니다({status}).")
+    return {"ok": True, "clarify_id": cid}
 
 
 @app.post("/api/threads/{thread_id}/messages/note")

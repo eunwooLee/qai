@@ -148,6 +148,10 @@ for _name in ("execute_code", "code_execution"):
     for _p in ("mcp__qai__", "mcp__qaisql__", "mcp__qairag__"):
         _TOOL_STAGE[f"{_p}{_name}"] = _EXEC_TOOL_STAGE
 
+# clarify(되묻기)도 Hermes 기본 툴이다. 답을 기다리는 동안 이 단계가 떠 있다 —
+# 기본 라벨("Tool 실행 중")이면 사용자는 뭔가 도는 줄 알고 질문 카드를 지나친다.
+_TOOL_STAGE["clarify"] = ("contact_support", "확인 요청 — 질문에 답해 주세요")
+
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
 
