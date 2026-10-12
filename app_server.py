@@ -85,6 +85,10 @@ if mode_flag == 'prod':
 
 
 # thread_id -> asyncio.Task for active streaming jobs
+# 끼어들기(실행 중 새 질문)로 멈춘 답변의 본문 — Hermes 의 영어 중단 안내문 대신 쓴다.
+INTERRUPTED_ANSWER = "추가 질문을 받아 이어서 답변합니다."
+
+
 class _StreamSession:
     """Active LangGraph stream with event buffering for late-joining consumers."""
 
@@ -1166,11 +1170,16 @@ async def post_message_stream(
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
                     if stream_session.interrupted:
-                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 "분석 완료"
-                        # 폴백이 오면 본문을 비운다(지어낸 완료 문구를 남기지 않는다).
-                        if answer.strip() == "분석 완료":
-                            answer = ""
-                            agent_payload = {k: v for k, v in agent_payload.items() if k != "insights"}
+                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 본문이
+                        # "분석 완료" 폴백이거나, Hermes 의 영어 중단 안내문("Operation
+                        # interrupted: waiting for model response (13.0s elapsed)." 등 —
+                        # 대기·재시도·오류 처리 중 어디서 멈췄느냐에 따라 문구가 다르다)이다.
+                        # 둘 다 사용자에게 뜻이 없으니 한국어 안내로 바꾼다. 중간까지 실제로
+                        # 답한 글이 있으면 그건 그대로 둔다.
+                        _a = answer.strip()
+                        if _a == "분석 완료" or _a.startswith("Operation interrupted"):
+                            answer = INTERRUPTED_ANSWER
+                            agent_payload = {**agent_payload, "insights": [INTERRUPTED_ANSWER]}
                         agent_payload = {**agent_payload, "interrupted": True, "status": {
                             **(agent_payload.get("status") or {}),
                             "label": "Q:AI · 중단됨", "detail": "새 질문으로 이어갑니다"}}
