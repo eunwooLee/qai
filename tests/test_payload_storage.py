@@ -131,6 +131,53 @@ def test_screen_loads_body_by_id():
     assert '@app.get("/api/body/{body_id}")' in server
 
 
+def test_tabs_with_result_id_are_dropped():
+    """LOT·CPK 등은 카드에 result_id 와 표 전체를 함께 싣는다 — 실측 7MB 로 저장이 끊겼다."""
+    big_rows = [{"lot": f"L{i}", "memo": "<p>셀 안의 HTML</p>" * 50} for i in range(3000)]
+    p = {"artifacts": [{"id": "a", "result_id": "r1", "tabs": [{"title": "t", "rows": big_rows}]}]}
+    slim = qai_store.slim_payload_for_storage(p)
+    assert "tabs" not in slim["artifacts"][0], "result_id 가 있는데 표를 그대로 저장한다"
+    assert slim["artifacts"][0]["result_id"] == "r1"
+    assert "tabs" in p["artifacts"][0], "원본 payload 를 고쳤다"
+
+
+def test_tabs_without_result_id_are_capped_not_dropped():
+    rows = [{"x": i} for i in range(1000)]
+    p = {"artifacts": [{"id": "a", "tabs": [{"title": "t", "rows": rows}]}]}
+    tab = qai_store.slim_payload_for_storage(p)["artifacts"][0]["tabs"][0]
+    assert len(tab["rows"]) == qai_store.STORE_TAB_ROWS and tab["total_rows"] == 1000
+    assert tab["truncated"] is True
+
+
+def test_oversized_payload_still_saves_under_limit():
+    """무엇이 커지든 상한 아래로 줄여 저장한다 — 버려도 답변은 남는 쪽이 낫다."""
+    huge = "가" * 3_000_000
+    p = {"status": {"label": "Q:AI"}, "insights": ["결론"],
+         "reasoning": [huge],
+         "artifacts": [{"id": "a", "tabs": [{"title": "t", "rows": [{"v": huge}]}]},
+                       {"id": "b", "html": [{"title": "r", "html": huge}]}]}
+    out = qai_store._fit_payload(qai_store.slim_payload_for_storage(p))
+    assert len(out.encode()) <= qai_store.PAYLOAD_MAX_BYTES, f"상한을 넘었다: {len(out.encode())}"
+    back = json.loads(out)
+    assert back["insights"] == ["결론"] and back["status"]["label"] == "Q:AI", "답변·상태를 잃었다"
+    assert [a["id"] for a in back["artifacts"]] == ["a", "b"], "카드 손잡이를 잃었다"
+
+
+def test_small_payload_is_untouched_by_size_guard():
+    p = {"status": {"label": "Q:AI"}, "insights": ["결론"], "reasoning": ["짧은 추론"]}
+    assert json.loads(qai_store._fit_payload(p)) == p
+
+
+def test_huge_answer_drops_insights_copy():
+    """답변 자체가 상한을 넘으면 insights 사본을 뺀다 — 답변은 content 컬럼에 있다."""
+    p = {"status": {"label": "Q:AI"}, "insights": ["가" * 1_000_000]}
+    back = json.loads(qai_store._fit_payload(p))
+    assert "insights" not in back and back["status"]["label"] == "Q:AI"
+    assert back["insights_in_content"] is True, "화면이 content 에서 답변을 꺼낼 표시가 없다"
+    src = (ROOT / "frontend" / "src" / "App.jsx").read_text(encoding="utf-8")
+    assert "payload.insights_in_content" in src
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

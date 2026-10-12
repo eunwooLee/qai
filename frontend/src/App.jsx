@@ -3385,7 +3385,11 @@ function AssistantMessageImpl({ message, token }) {
   const effectiveStatus = payload.status ||
     (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
   const artifacts = normalizeArtifacts(payload);
-  const hasGroupContent = artifacts.length || payload.insights?.length;
+  // 답변이 너무 커서 저장할 때 insights 사본을 뺀 메시지 — 답변은 content 에 있다
+  // (qai_store._fit_payload 4단계).
+  const insights = payload.insights?.length ? payload.insights
+    : (payload.insights_in_content && message.content ? [message.content] : null);
+  const hasGroupContent = artifacts.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
@@ -3403,7 +3407,7 @@ function AssistantMessageImpl({ message, token }) {
           {hasGroupContent ? (
             <>
               <ArtifactCards artifacts={artifacts} token={token} />
-              <InsightCard insights={payload.insights} />
+              <InsightCard insights={insights} />
             </>
           ) : null}
         </div>
