@@ -128,6 +128,11 @@ def test_requires_args_param():
         raise AssertionError("args 가 없는 함수에 붙었다")
 
 
+def test_original_is_reachable_for_direct_callers():
+    out = asyncio.run(tool.original(args=TttmArgs(top=2), reference_id="R"))
+    assert out.startswith("None|2|0|"), out
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

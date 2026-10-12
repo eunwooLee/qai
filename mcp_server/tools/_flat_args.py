@@ -34,6 +34,8 @@ inspect.signature 가 읽는 __signature__ 와 __annotations__ 를 바꿔 두므
 
 ⚠️ 펼치면 예전 모양({"args": {...}})으로 부르는 호출은 이제 거절된다. 스키마는 세션마다
    새로 받으므로 게이트웨이 재시작 뒤에는 문제없다.
+⚠️ 붙이면 그 함수는 **펼친 인자만** 받는다. 코드에서 args=XxxArgs(...) 로 직접 부르던
+   곳이 있으면 `tool.original(args=..., ...)` 로 바꾼다(원래 함수 그대로다).
 ⚠️ 모델 필드 이름이 툴의 다른 인자(reference_id, source_refs 등)와 겹치면 등록 시점에
    바로 실패한다 — 조용히 하나를 덮으면 그게 더 찾기 어렵다.
 """
@@ -112,6 +114,9 @@ def flat_args(model_cls: type[BaseModel]):
         # functools.wraps 가 남긴 __wrapped__ 를 따라가면 원래(묶인) 시그니처가 보인다 — 끊는다.
         del wrapper.__wrapped__
         wrapper.__qai_flat_args__ = model_cls
+        # 코드에서 직접 부를 때(다른 툴·스크립트·테스트)는 원래 모양으로 —
+        #   await tool.original(args=XxxArgs(...), reference_id=...)
+        wrapper.original = fn
         return wrapper
 
     return deco
