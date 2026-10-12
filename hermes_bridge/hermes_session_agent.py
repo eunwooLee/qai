@@ -120,7 +120,7 @@ _TOOL_STAGE = {
     "quality_tmax_fdc_tttm":          ("monitor_heart",          "TMAX FDC TTTM 검증 데이터 조회 중"),
     "quality_tmax_mcc_tttm":          ("developer_board",        "TMAX MCC TTTM 검증 데이터 조회 중"),
     # NPW(비제품 웨이퍼) 검증 — NAMAS S3 데이터 통합 조회
-    "quality_npw_namas":                    ("layers",                 "NPW 검증 데이터 조회 중"),
+    "quality_npw_namas":                    ("layers",                 "NAMAS 데이터 조회 중"),
     # 라벨이 "발송 중" 이면 안 된다 — 이 툴은 보내지 않는다. 확인 카드를 띄울 뿐이고
     # 실제 발송은 사용자가 [보내기] 를 누른 뒤 app_server 가 한다.
     "qai_prepare_mail":             ("outgoing_mail",        "메일 준비 중"),
