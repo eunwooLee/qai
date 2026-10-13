@@ -1,0 +1,72 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Q:AI 모델 목록 — **모델을 추가·삭제·변경할 때는 여기만 고친다.**
+#
+# 여기를 읽는 곳(자동):
+#   · 화면 모델 선택 목록·기본값      (app_server /api/config → App.jsx)
+#   · SQL 생성·리랭킹의 직접 호출      (qai_utils/llm_conn.py)
+#   · 화면 이름 → 게이트웨이 route 별칭 (hermes_bridge/hermes_session_agent.py)
+#   · 질문 처리의 기본 모델            (app_server.py)
+#
+# 여기를 **못** 읽는 곳(손으로 맞춘다):
+#   · .hermes/config.yaml — Hermes 게이트웨이가 자기 파일만 본다.
+#     고친 뒤 `python scripts/check_models.py` 를 돌리면 config.yaml 과 다른 곳을 짚고
+#     붙여 넣을 블록을 보여 준다(파일은 고치지 않는다).
+#
+# 키·토큰(OPENAI_API_KEY, CREDENTIAL_KEY, JWT, XKey, USER_ID …)은 **.env 에 둔다** —
+# 비밀값이라 git 에 올리지 않는다. auth 종류(apigw/codellm)가 어떤 키를 쓸지 정한다.
+#
+# 항목:
+#   name            화면에 보이는 이름이자 게이트웨이 provider 이름(글자 그대로 쓰인다)
+#   alias           게이트웨이 model_routes 의 키. 대소문자까지 같아야 한다
+#   auth            apigw   — 사내 APIGW, x-dep-ticket(CREDENTIAL_KEY) 인증
+#                   codellm — llm-gateway, JWT + XKey 인증, TLS 검증 끔
+#   base_url        접속 주소. 비우면 base_url_env 의 .env 값을 쓴다
+#   base_url_env    base_url 이 비었을 때 읽는 .env 변수 이름
+#   model           게이트웨이에 보내는 모델 id (생략하면 name)
+#   model_env       SQL 직접 호출의 모델 id 를 .env 에서 읽을 때(있으면 model 보다 우선)
+#   context_length  모델 창 크기(토큰). 대화 압축 기준 — 실제 값으로 넣는다
+#   structured_output  false 면 SQL 파이프라인에서 쓰지 않는다(기본 true)
+# ─────────────────────────────────────────────────────────────────────────────
+
+default: GaussO3.7
+
+models:
+  # 기본 모델. ⚠️ 실제 APIGW 주소를 base_url 에 채우면 .env 대신 이걸 쓴다.
+  #    지금은 .env 의 API_BASE_URL_GAUSSO3.7 을 쓴다(config.yaml 의 주소는 임시값 model-XX).
+  - name: GaussO3.7
+    alias: gausso3
+    auth: apigw
+    base_url_env: API_BASE_URL_GAUSSO3.7
+    model_env: LLM_MODEL_GAUSSO3.7
+    context_length: 1000000
+
+  # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
+  - name: GaussO4.1
+    alias: gausso4
+    auth: apigw
+    base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+    base_url_env: API_BASE_URL_GAUSSO4.1
+    model_env: LLM_MODEL_GAUSSO4.1
+    context_length: 260000
+
+  # CodeLLM 3종 — 게이트웨이가 같고 모델 이름만 다르다.
+  - name: CodeLLMMax
+    alias: CodeLLMMax
+    auth: codellm
+    base_url: https://llm-gateway.samsungds.net/v1
+    base_url_env: API_BASE_URL_CODELLM
+
+  - name: CodeLLMPro
+    alias: CodeLLMPro
+    auth: codellm
+    base_url: https://llm-gateway.samsungds.net/v1
+    base_url_env: API_BASE_URL_CODELLM
+
+  # 뒤에 붙은 모델(ornith-1.5-35b)이 제약 디코딩 문법 Tier 1 만 지원해서, 노드마다
+  # Pydantic 스키마로 답을 받는 SQL 파이프라인을 못 돈다. 빠른 대신 간단한 답변용.
+  - name: CodeLLMFast
+    alias: CodeLLMFast
+    auth: codellm
+    base_url: https://llm-gateway.samsungds.net/v1
+    base_url_env: API_BASE_URL_CODELLM
+    structured_output: false

@@ -31,48 +31,15 @@ from __future__ import annotations
 import os
 import uuid
 
-# 모델을 추가하려면 **여기 한 줄**만 넣는다. UI 목록(frontend/src/App.jsx 의 MODELS)과
-# 이름이 정확히 같아야 한다 — 다르면 조회가 빗나가 기본 모델로 돈다.
-MODEL_ENV: dict[str, dict] = {
-    # 기본 모델. 주소·모델명은 .env 의 두 변수에서 읽는다(4.1 과 같은 APIGW 방식).
-    "GaussO3.7": {
-        "auth": "apigw",
-        "base_url_env": "API_BASE_URL_GAUSSO3.7",
-        "model_env": "LLM_MODEL_GAUSSO3.7",
-    },
-    # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
-    "GaussO4.1": {
-        "auth": "apigw",
-        "base_url_env": "API_BASE_URL_GAUSSO4.1",
-        "model_env": "LLM_MODEL_GAUSSO4.1",
-    },
-    # CodeLLM 3종은 게이트웨이가 같고 모델 이름만 다르다. 모델 이름은 .env 에 또 적게
-    # 하지 않는다 — .hermes/config.yaml 의 model 값과 같은 글자다.
-    "CodeLLMMax": {
-        "auth": "codellm",
-        "base_url_env": "API_BASE_URL_CODELLM",
-        "model": "CodeLLMMax",
-    },
-    "CodeLLMPro": {
-        "auth": "codellm",
-        "base_url_env": "API_BASE_URL_CODELLM",
-        "model": "CodeLLMPro",
-    },
-    "CodeLLMFast": {
-        "auth": "codellm",
-        "base_url_env": "API_BASE_URL_CODELLM",
-        "model": "CodeLLMFast",
-        # SQL 파이프라인에서 제외한다. 뒤에 붙은 모델(ornith-1.5-35b)이 제약 디코딩
-        # 문법 Tier 1 만 지원해서, 노드마다 Pydantic 스키마로 답을 받는 이 파이프라인을
-        # 못 돈다(열린 dict 를 400 으로 거절 — structured_output_method 주석 참고).
-        # Max·Pro 는 같은 질의가 멀쩡히 돈다. 빠른 대신 간단한 답변용으로 쓴다.
-        "structured_output": False,
-    },
-}
+# 모델 목록은 저장소 루트의 **models.yaml** 에 있다 — 모델을 바꿀 때는 거기만 고친다.
+# 여기 MODEL_ENV·DEFAULT_MODEL_NAME 은 그 파일에서 만든다(qai_utils/model_registry.py).
+# 모양은 예전과 같다: {name: {auth, base_url?, base_url_env, model_env?, model, structured_output?}}
+from qai_utils import model_registry as _registry
 
-# 아무것도 안 골랐을 때 쓰는 모델. 웹(app_server.py)·게이트웨이(.hermes/config.yaml)와
-# 같아야 한다 — 다르면 "고르지 않았을 때" 웹과 SQL 이 서로 다른 모델로 답한다.
-DEFAULT_MODEL_NAME = "GaussO3.7"
+MODEL_ENV: dict[str, dict] = _registry.llm_env()
+
+# 아무것도 안 골랐을 때 쓰는 모델(models.yaml 의 default). 웹(app_server)·화면도 같은 값을 쓴다.
+DEFAULT_MODEL_NAME = _registry.default_model()
 
 
 _WARNED: set = set()
@@ -175,10 +142,22 @@ def structured_output_method(base_url: str | None) -> str | None:
 
     # 모델 이름이 아니라 **주소**로 판단한다. 같은 프로세스에서 여러 질의가 서로
     # 다른 모델로 동시에 돌기 때문에, 모듈 전역에 "지금 모델"을 두면 섞인다.
-    codellm = {(os.getenv(c["base_url_env"]) or "").strip()
-               for c in MODEL_ENV.values() if c["auth"] == "codellm"}
+    codellm = {_base_url(c) for c in MODEL_ENV.values() if c["auth"] == "codellm"}
     codellm.discard("")
     return "function_calling" if url in codellm else None
+
+
+def _base_url(cfg: dict) -> str:
+    """models.yaml 의 base_url → 없으면 .env(base_url_env). 둘 다 있는데 다르면 models.yaml 을
+    쓰고 한 번 알린다 — 주소를 models.yaml 로 옮기는 중에 .env 에 옛 값이 남은 경우다."""
+    env_name = cfg.get("base_url_env") or ""
+    env_val = (os.getenv(env_name) or "").strip() if env_name else ""
+    yaml_val = (cfg.get("base_url") or "").strip()
+    if yaml_val and env_val and yaml_val != env_val:
+        _warn_once(f"url:{env_name}",
+                   f"[llm] ⚠️ 주소가 두 곳에서 다르다 — models.yaml({yaml_val}) 을 쓴다. "
+                   f".env 의 {env_name}({env_val}) 는 무시된다(더 안 쓰면 지워도 된다)")
+    return yaml_val or env_val
 
 
 def resolve(model_name: str) -> str:
@@ -200,16 +179,17 @@ def build_llm_kwargs(model_name: str) -> dict:
     name = resolve(model_name)          # 한 번만 부른다 — 두 번 부르면 경고도 두 번 찍힌다
     cfg = MODEL_ENV[name]
 
-    base_url = (os.getenv(cfg["base_url_env"]) or "").strip()
-    llm_model = (os.getenv(cfg["model_env"]) if cfg.get("model_env") else cfg.get("model")) or ""
-    llm_model = llm_model.strip()
+    base_url = _base_url(cfg)
+    # 모델 id: .env(model_env) 에 값이 있으면 그것, 없으면 models.yaml 의 model(=name).
+    llm_model = ((os.getenv(cfg["model_env"]) or "") if cfg.get("model_env") else "").strip() \
+        or (cfg.get("model") or "").strip()
 
     if not base_url or not llm_model:
         # 비어 있으면 base_url=None 으로 ChatOpenAI 가 만들어져 사내 GW 가 아니라
         # api.openai.com 으로 나간다 → 인증 실패로 한참 헤맨다.
-        need = cfg["base_url_env"] + (f" / {cfg['model_env']}" if cfg.get("model_env") else "")
-        _warn_once(f"empty:{name}",
-                   f"[llm] ⚠️ {name} 설정이 비어 있다 — .env 에 {need} 이 필요하다")
+        need = (f"models.yaml 의 {name}.base_url 또는 .env 의 {cfg.get('base_url_env')}"
+                if not base_url else f".env 의 {cfg.get('model_env')}")
+        _warn_once(f"empty:{name}", f"[llm] ⚠️ {name} 설정이 비어 있다 — {need} 이 필요하다")
 
     kwargs: dict = {
         "base_url": base_url or None,

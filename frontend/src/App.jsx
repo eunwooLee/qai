@@ -179,14 +179,12 @@ const initialState = {
   activeThread: null,
 };
 
-// 이름은 백엔드와 **글자 그대로** 맞아야 한다 — qai_utils/llm_conn.MODEL_ENV 의 키,
-// .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
-// 기본 모델로 답한다(에러가 안 난다).
-const MODELS = ["GaussO3.7", "GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
-// 아무것도 안 골랐을 때의 모델. qai_utils/llm_conn.DEFAULT_MODEL_NAME 과 같아야 한다
-// (tests/test_model_list.py 가 검사한다).
-const DEFAULT_MODEL = "GaussO3.7";
-// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=이번 변경 전) 경우의 옛 기본값.
+// 모델 목록·기본값은 **서버의 models.yaml** 에서 온다(/api/config 의 models·default_model).
+// 모델을 바꿀 때 여기를 고치지 않는다 — 빌드 없이 models.yaml 만 고치면 된다.
+// 아래 두 값은 /api/config 를 받기 전·못 받았을 때의 임시값일 뿐이다.
+const FALLBACK_MODELS = ["GaussO3.7"];
+const FALLBACK_DEFAULT_MODEL = "GaussO3.7";
+// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=기본값 옮기기 도입 전) 경우의 옛 기본값.
 const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
 
 // 처음 열 때 고를 모델.
@@ -195,21 +193,21 @@ const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
 //    모델을 바꿔도 기존 사용자는 영영 옛 모델에 남는다. 그래서 기본값이 바뀐 뒤 **처음
 //    한 번만**, 저장된 값이 옛 기본값이면 새 기본값으로 옮긴다. 다른 모델(일부러 고른
 //    것)은 그대로 두고, 옮긴 뒤 다시 옛 모델을 고르면 그다음부터는 그대로 기억한다.
-//    다음에 기본값을 또 바꿀 때도 DEFAULT_MODEL 만 바꾸면 같은 방식으로 옮겨진다.
-function initialModel() {
+//    다음에 기본값을 또 바꿀 때도 models.yaml 의 default 만 바꾸면 같은 방식으로 옮겨진다.
+function initialModel(models = FALLBACK_MODELS, defaultModel = FALLBACK_DEFAULT_MODEL) {
   try {
     const saved = localStorage.getItem("qai_model");
     const seenDefault = localStorage.getItem("qai_model_default");
-    if (seenDefault !== DEFAULT_MODEL) {
-      localStorage.setItem("qai_model_default", DEFAULT_MODEL);
+    if (seenDefault !== defaultModel) {
+      localStorage.setItem("qai_model_default", defaultModel);
       const oldDefaults = seenDefault ? [seenDefault] : PREVIOUS_DEFAULT_MODELS;
-      if (!saved || oldDefaults.includes(saved)) return DEFAULT_MODEL;
+      if (!saved || oldDefaults.includes(saved)) return defaultModel;
     }
     // 목록에서 빠진 모델이 남아 있으면 기본값으로 — 고를 수 없는 이름을 계속 보내면
     // 서버가 조용히 기본 모델로 답해, 화면 표시와 실제 모델이 어긋난다.
-    return saved && MODELS.includes(saved) ? saved : DEFAULT_MODEL;
+    return saved && models.includes(saved) ? saved : defaultModel;
   } catch {
-    return DEFAULT_MODEL;     // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
+    return defaultModel;      // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
   }
 }
 
@@ -3847,7 +3845,11 @@ export default function App() {
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
-  const [selectedModel, setSelectedModel] = useState(initialModel);
+  const [selectedModel, setSelectedModel] = useState(() => {
+    // 처음엔 저장된 값을 그대로 보여 준다(목록을 아직 모른다). /api/config 를 받으면 다시 고른다.
+    try { return localStorage.getItem("qai_model") || FALLBACK_DEFAULT_MODEL; } catch { return FALLBACK_DEFAULT_MODEL; }
+  });
+  const [modelList, setModelList] = useState(FALLBACK_MODELS);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
@@ -4062,6 +4064,12 @@ export default function App() {
     //    죽어도 "로그인 중입니다..." 만 무한히 돌았고, 화면만 보고는 원인을 가릴 수
     //    없었다. 시간 제한을 걸고, 실패하면 그렇다고 보여 준다.
     api("", "/api/config", { timeoutMs: 15000 }).then((cfg) => {
+      // 모델 목록·기본값(models.yaml). 받은 목록으로 저장된 선택을 다시 맞춘다.
+      if (Array.isArray(cfg.models) && cfg.models.length) {
+        const def = cfg.models.includes(cfg.default_model) ? cfg.default_model : cfg.models[0];
+        setModelList(cfg.models);
+        setSelectedModel(initialModel(cfg.models, def));
+      }
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
@@ -5007,7 +5015,7 @@ const deleteThread = async (threadId) => {
                 </button>
                 {modelMenuOpen ? (
                   <div className="model-menu">
-                    {MODELS.map((m) => (
+                    {modelList.map((m) => (
                       <button
                         key={m}
                         type="button"

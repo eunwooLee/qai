@@ -2,12 +2,10 @@
 
 왜 테스트가 필요한가
 ───────────────────────────────────────────────────────────────────────────────
-모델 하나를 추가하려면 네 곳을 건드려야 한다:
-
-    frontend/src/App.jsx        MODELS          ← 사용자가 고르는 이름
-    qai_utils/llm_conn.py       MODEL_ENV       ← 우리가 직접 띄우는 LLM(SQL·리랭킹)
-    hermes_bridge/…_agent.py    _MODEL_ALIAS    ← 게이트웨이 route alias 로 정규화
-    .hermes/config.yaml         custom_providers + model_routes
+모델 목록의 원본은 저장소 루트의 **models.yaml** 하나다. 화면(/api/config)·SQL 설정표
+(llm_conn.MODEL_ENV)·별칭(_MODEL_ALIAS)·app_server 기본값은 거기서 만들어진다.
+남는 한 곳이 Hermes 게이트웨이의 .hermes/config.yaml 이다 — 게이트웨이가 자기 파일만
+읽어서 손으로 맞춰야 한다(scripts/check_models.py 가 다른 곳과 붙여 넣을 블록을 보여 준다).
 
 그리고 **어긋나도 아무 에러가 안 난다.**
 
@@ -49,11 +47,9 @@ HERMES_CFG = REPO / ".hermes" / "config.yaml"
 # ── 각 곳에서 값 읽기 ─────────────────────────────────────────────────────────
 
 def _ui_models() -> list[str]:
-    """App.jsx 의 MODELS 배열."""
-    src = APP_JSX.read_text(encoding="utf-8")
-    m = re.search(r"const\s+MODELS\s*=\s*(\[[^\]]*\])", src)
-    assert m, "App.jsx 에서 MODELS 배열을 못 찾았다"
-    return json.loads(m.group(1))
+    """화면이 보여 주는 목록 = models.yaml 의 모델들(/api/config 로 내려간다)."""
+    from qai_utils import model_registry
+    return model_registry.names()
 
 
 def _py_literal(path: Path, name: str):
@@ -128,7 +124,9 @@ def test_모든_모델이_주소와_모델명을_가진다():
     for model, cfg in _conn().MODEL_ENV.items():
         assert cfg.get("auth") in ("apigw", "codellm"), f"{model}: auth 가 없거나 모르는 값이다"
         base = cfg.get("base_url_env", "")
-        assert base.startswith("API_BASE_URL_"), f"{model}: {base!r} 은 base_url 변수 이름이 아니다"
+        assert cfg.get("base_url") or base, f"{model}: 주소가 없다(models.yaml 의 base_url 또는 base_url_env)"
+        if base:
+            assert base.startswith("API_BASE_URL_"), f"{model}: {base!r} 은 base_url 변수 이름이 아니다"
         # 모델명은 .env 변수(model_env)이거나 여기 박아 둔 이름(model)이거나 — 둘 중 하나는 있어야 한다.
         assert cfg.get("model_env") or cfg.get("model"), (
             f"{model}: 모델명을 어디서 가져올지가 없다(model_env 또는 model)"
@@ -215,26 +213,44 @@ def test_인증_방식이_게이트웨이_설정과_같다():
 
 def test_기본_모델이_네_곳에서_같다():
     """다르면 '안 골랐을 때' 웹 답변과 SQL 이 서로 다른 모델로 돈다."""
-    want = _conn().DEFAULT_MODEL_NAME
+    from qai_utils import model_registry
+    want = model_registry.default_model()
+    assert _conn().DEFAULT_MODEL_NAME == want, "llm_conn 의 기본 모델이 models.yaml 과 다르다"
 
     cfg = _hermes_cfg()
     assert cfg["model"]["default"] == want, (
-        f".hermes/config.yaml model.default={cfg['model']['default']!r} != {want!r}"
+        f".hermes/config.yaml model.default={cfg['model']['default']!r} != models.yaml default {want!r}"
     )
 
     server = APP_SERVER.read_text(encoding="utf-8")
-    assert f'payload.model or "{want}"' in server, (
-        f"app_server 의 기본 모델이 {want!r} 가 아니다"
+    assert "payload.model or _models.default_model()" in server, (
+        "app_server 의 기본 모델이 models.yaml 을 읽지 않는다"
     )
 
     jsx = APP_JSX.read_text(encoding="utf-8")
-    assert f'const DEFAULT_MODEL = "{want}";' in jsx, (
-        f"App.jsx 의 기본 모델(DEFAULT_MODEL)이 {want!r} 가 아니다"
+    assert "cfg.default_model" in jsx and "setModelList(cfg.models)" in jsx, (
+        "App.jsx 가 모델 목록·기본값을 /api/config 에서 받지 않는다"
     )
-    assert "useState(initialModel)" in jsx, (
-        "App.jsx 가 처음 모델을 initialModel 로 고르지 않는다 — 브라우저에 남은 옛 "
+    assert "setSelectedModel(initialModel(cfg.models, def))" in jsx, (
+        "App.jsx 가 받은 목록으로 처음 모델을 다시 고르지 않는다 — 브라우저에 남은 옛 "
         "기본값이 새 기본값으로 안 옮겨져 기존 사용자는 옛 모델에 남는다"
     )
+    assert "const MODELS = [" not in jsx, "App.jsx 에 모델 목록이 다시 박혔다 — models.yaml 로 관리한다"
+
+
+def test_config_yaml_이_models_yaml_과_맞다():
+    """게이트웨이는 config.yaml 만 본다. models.yaml 만 고치고 여기를 안 맞추면
+    화면에는 새 모델이 보이는데 고르면 조용히 기본 모델로 답한다.
+    다른 곳과 붙여 넣을 블록: python scripts/check_models.py
+
+    주소(base_url)를 .env 에서 읽는 모델은 .env 가 없는 환경에서 비교할 수 없어 뺀다
+    (그 경우는 test_기본_모델_주소가_임시값이_아니다 가 따로 본다)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("check_models", REPO / "scripts" / "check_models.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    problems = [msg for _, msg, _ in mod.compare(_hermes_cfg()) if "비교 못 함" not in msg]
+    assert not problems, "config.yaml 을 models.yaml 에 맞춰야 한다: " + " / ".join(problems)
 
 
 def test_기본_모델이_UI_목록에_있다():

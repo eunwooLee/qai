@@ -220,12 +220,16 @@ def test_empty_llm_config_stops_the_pipeline():
     import sys
 
     sys.path.insert(0, str(REPO_ROOT))
-    saved = {k: os.environ.get(k) for k in ("API_BASE_URL_GAUSSO4.1", "LLM_MODEL_GAUSSO4.1")}
+    # 주소를 .env 에서만 읽는 모델(models.yaml 에 base_url 이 없는 것)로 본다 —
+    # base_url 을 models.yaml 에 적은 모델은 .env 가 비어도 주소가 있다.
+    from qai_utils.llm_conn import MODEL_ENV, build_llm_kwargs
+    name, cfg = next((n, c) for n, c in MODEL_ENV.items() if not c.get("base_url"))
+    keys = [k for k in (cfg.get("base_url_env"), cfg.get("model_env")) if k]
+    saved = {k: os.environ.get(k) for k in keys}
     try:
         for k in saved:
             os.environ.pop(k, None)
-        from qai_utils.llm_conn import build_llm_kwargs
-        kwargs = build_llm_kwargs("GaussO4.1")
+        kwargs = build_llm_kwargs(name)
         # 설정이 비면 정말 이 상태가 된다 — 가드가 잡아야 하는 값
         assert not kwargs.get("base_url"), f"base_url={kwargs.get('base_url')!r}"
     finally:
