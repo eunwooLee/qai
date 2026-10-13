@@ -1919,6 +1919,51 @@ tbody tr:last-child td {
   color: var(--text);
 }
 
+.cell-text-para {
+  white-space: pre-wrap;
+}
+
+/* 전문 안의 표("| A | B |" 줄을 표로 그린 것). 넓으면 이 칸만 가로로 스크롤한다.
+   ⚠️ 맨 위의 전역 table/th/td 규칙(min-width 720px, nowrap, 대문자 머리줄, 마지막 행
+      밑줄 없음)이 그대로 내려온다. `tbody tr:last-child td` 는 (0,1,3) 이라 `.x td`
+      (0,1,1) 로는 못 이긴다 — 그래서 `.x tbody tr td`(0,1,3, 뒤에 있음)로 덮는다.
+   색은 토큰만 써서 다크에서 따로 손댈 게 없다(경계색은 다크 쪽 th,td 규칙이 맞춘다). */
+.cell-text-table-wrap {
+  margin: 8px 0 14px;
+  overflow-x: auto;
+}
+
+.cell-text-table {
+  width: auto;
+  min-width: 0;
+  border-collapse: collapse;
+}
+
+.cell-text-table thead tr th,
+.cell-text-table tbody tr td {
+  padding: 6px 12px;
+  border: 1px solid var(--outline);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-width: 56px;
+  max-width: 420px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.cell-text-table thead tr th {
+  background: var(--surface-soft);
+  font-weight: 700;
+}
+
+.cell-text-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--surface-soft) 45%, transparent);
+}
+
 .html-preview-missing {
   height: 260px;
   display: flex;

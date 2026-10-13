@@ -371,8 +371,60 @@ function CellValue({ field, value }) {
   );
 }
 
-/** 긴 셀 전문 보기. 표 안(가상 목록·overflow 숨김)에 두면 잘리므로 body 로 띄운다. */
+// "| A | B |" 꼴 한 줄 — 표의 한 행. "|---|---|" 는 머리 행 아래 구분선이다.
+const PIPE_ROW_RE = /^\s*\|.*\|\s*$/;
+const PIPE_SEP_RE = /^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/;
+
+function pipeCells(line) {
+  return line.trim().slice(1, -1).split("|").map((c) => c.trim());
+}
+
+/** 글자를 문단 덩어리와 표 덩어리로 나눈다.
+ *  "| … |" 줄이 이어진 곳이 표다(MRB 회의록처럼 HTML 을 글자로 펼쳐 저장한 칸).
+ *  한 줄짜리는 칸이 둘 이상일 때만 표로 본다 — "|주의|" 같은 문장 하나를 표로 만들지 않게.
+ *  구분선이 있으면 그 위 행이 머리 행이다. 행마다 칸 수가 달라도 그대로 그린다. */
+function splitTextBlocks(text) {
+  const blocks = [];
+  let para = [];
+  let rows = [];
+  const flushPara = () => {
+    // 표 앞뒤의 빈 줄은 표 여백이 대신한다 — 남기면 간격이 두 배가 된다.
+    const t = para.join("\n").replace(/^\s*\n|\n\s*$/g, "");
+    if (t.trim()) blocks.push({ type: "text", text: t });
+    para = [];
+  };
+  const flushRows = () => {
+    if (!rows.length) return;
+    const body = rows.filter((l) => !PIPE_SEP_RE.test(l));
+    const sepAt = rows.findIndex((l) => PIPE_SEP_RE.test(l));
+    const cells = body.map(pipeCells);
+    if (body.length === 1 && cells[0].length < 2) {
+      para.push(...rows);                 // 표가 아니다 — 글자로 돌린다
+    } else if (cells.length) {
+      flushPara();
+      const hasHead = sepAt === 1;
+      blocks.push({ type: "table", head: hasHead ? cells[0] : null, rows: hasHead ? cells.slice(1) : cells });
+    }
+    rows = [];
+  };
+  for (const line of String(text).split("\n")) {
+    if (PIPE_ROW_RE.test(line)) {
+      if (!rows.length) flushPara();
+      rows.push(line);
+    } else {
+      flushRows();
+      para.push(line);
+    }
+  }
+  flushRows();
+  flushPara();
+  return blocks;
+}
+
+/** 긴 셀 전문 보기. 표 안(가상 목록·overflow 숨김)에 두면 잘리므로 body 로 띄운다.
+ *  "| … |" 줄은 실제 표로 그린다. 값은 글자로만 넣는다(HTML 로 해석하지 않는다). */
 function CellTextModal({ field, text, onClose }) {
+  const blocks = useMemo(() => splitTextBlocks(text), [text]);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -389,7 +441,26 @@ function CellTextModal({ field, text, onClose }) {
             닫기
           </button>
         </header>
-        <pre className="cell-text-body">{text}</pre>
+        <div className="cell-text-body">
+          {blocks.map((b, i) => (b.type === "table" ? (
+            <div className="cell-text-table-wrap" key={i}>
+              <table className="cell-text-table">
+                {b.head ? (
+                  <thead>
+                    <tr>{b.head.map((c, j) => <th key={j}>{c}</th>)}</tr>
+                  </thead>
+                ) : null}
+                <tbody>
+                  {b.rows.map((r, k) => (
+                    <tr key={k}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="cell-text-para" key={i}>{b.text}</div>
+          )))}
+        </div>
       </div>
     </div>
   );
