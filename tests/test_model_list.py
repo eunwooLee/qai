@@ -197,9 +197,17 @@ def test_인증_방식이_게이트웨이_설정과_같다():
     """SQL 툴(MODEL_ENV.auth)과 게이트웨이(custom_providers)가 같은 모델을 서로 다른
     방식으로 인증하면 한쪽만 401 이 난다 — 게이트웨이는 되는데 SQL 만 안 되는 식이라
     원인을 찾기 어렵다."""
-    providers = {p["name"]: p for p in _hermes_cfg().get("custom_providers") or []}
+    from qai_utils import model_registry
+    hcfg = _hermes_cfg()
+    providers = {p["name"]: p for p in hcfg.get("custom_providers") or []}
+    routes = (hcfg.get("platforms", {}).get("api_server", {})
+                  .get("extra", {}).get("model_routes") or {})
     for model, cfg in _conn().MODEL_ENV.items():
-        p = providers.get(model)
+        # route 가 가리키는 provider 를 본다 — 여러 모델이 provider 하나(CodeMate 등)를
+        # 같이 쓰면 모델 이름으로는 못 찾는다.
+        route = routes.get(str((model_registry.get(model) or {}).get("alias"))) or {}
+        pname = str(route.get("provider") or "").removeprefix("custom:") or model
+        p = providers.get(pname)
         if p is None:
             continue                             # 게이트웨이에 없는 모델은 여기서 볼 게 없다
         headers = p.get("extra_headers") or {}
@@ -253,28 +261,8 @@ def test_config_yaml_이_models_yaml_과_맞다():
     spec = importlib.util.spec_from_file_location("check_models", REPO / "scripts" / "check_models.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    cfg = _hermes_cfg()
-    skip = _shared_provider_items(cfg)
-    problems = [msg for _, msg, _ in mod.compare(cfg)
-                if "비교 못 함" not in msg and msg.split(":")[0] not in skip]
+    problems = [msg for _, msg, _ in mod.compare(_hermes_cfg()) if "비교 못 함" not in msg]
     assert not problems, "config.yaml 을 models.yaml 에 맞춰야 한다: " + " / ".join(problems)
-
-
-# 여러 모델이 같이 쓰는 provider — models.yaml 은 모델마다 provider 하나를 가정해서
-# 이 구조를 대조하지 못한다. 그 provider 와, route 가 그쪽을 가리키는 모델은 위
-# 대조에서 뺀다(route 가 실재하는 provider 를 가리키는지는 아래 테스트가 따로 본다).
-SHARED_PROVIDERS = {"CodeMate"}
-
-
-def _shared_provider_items(cfg: dict) -> set[str]:
-    """대조에서 뺄 이름들: 공유 provider 자체 + 그쪽 route 별칭 + 그 별칭을 쓰는 모델."""
-    from qai_utils import model_registry
-    routes = (((cfg.get("platforms") or {}).get("api_server") or {})
-              .get("extra") or {}).get("model_routes") or {}
-    targets = {f"custom:{p}" for p in SHARED_PROVIDERS}
-    aliases = {a for a, r in routes.items() if isinstance(r, dict) and r.get("provider") in targets}
-    models = {m["name"] for m in model_registry.models() if str(m["alias"]) in aliases}
-    return set(SHARED_PROVIDERS) | aliases | models
 
 
 def test_기본_모델이_UI_목록에_있다():
