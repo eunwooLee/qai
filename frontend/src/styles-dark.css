@@ -189,6 +189,19 @@
   color: var(--primary);
 }
 
+/* 표 카드의 안 고른 탭 — styles.css 는 밝은 회색(rgba(160,174,192))을 박아 둬서 다크에서
+   그 블록만 떠 보였다. 입력칸·버튼과 같은 단계(surface-strong)로 낮추고 글씨는 흐리게.
+   :not(:hover) — 안 붙이면 이 규칙(뒤에 로드)이 styles.css 의 hover(남보라)를 덮는다.
+   ::after 는 탭 오른쪽 사선 조각이라 같은 색을 줘야 이어진다. */
+[data-theme="dark"] .table-tab:not(.active):not(:hover) {
+  background-color: var(--surface-strong);
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .table-tab:not(.active):not(:hover)::after {
+  border-bottom-color: var(--surface-strong);
+}
+
 /* 표 머리줄·셀 경계 */
 [data-theme="dark"] th {
   background: var(--surface-soft);
