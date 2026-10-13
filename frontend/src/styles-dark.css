@@ -202,6 +202,18 @@
   border-bottom-color: var(--surface-strong);
 }
 
+/* hover 도 불투명하게. 라이트의 --primary-soft 는 불투명(#dbeafe)인데 다크는 16% 반투명이라,
+   올린 탭의 사선 조각이 옆 탭(회색) 위에 겹친 곳만 비쳐서 밝은 띠로 보였다.
+   #272c40 = primary-soft(rgba(107,132,245,.16)) 를 카드 바탕(#1a1b1e) 위에 미리 섞은 색 —
+   보이는 색은 그대로고 겹쳐도 같은 색이다. */
+[data-theme="dark"] .table-tab:not(.active):hover {
+  background-color: #272c40;
+}
+
+[data-theme="dark"] .table-tab:not(.active):hover::after {
+  border-bottom-color: #272c40;
+}
+
 /* 표 머리줄·셀 경계 */
 [data-theme="dark"] th {
   background: var(--surface-soft);
