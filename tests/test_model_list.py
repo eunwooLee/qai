@@ -170,12 +170,16 @@ def test_표에_없는_모델_환경변수를_쓰는_곳이_없다():
 def test_인증_방식이_다르면_주소_변수도_다르다():
     """APIGW 와 CodeLLM 은 **다른 게이트웨이**다. 같은 주소 변수를 보고 있으면 둘 중
     하나는 반드시 틀렸다 — 새 모델을 넣을 때 옆 줄을 복사하다 잘 생기는 실수다."""
-    by_env: dict[str, set[str]] = {}
+    # 주소를 어디서 읽는지로 묶는다 — .env 변수가 없으면(models.yaml 에 base_url 만 적은
+    # 모델) 그 주소 자체로. 둘 다 비면 묶지 않는다("" 를 한 변수로 세면 안 된다).
+    by_src: dict[str, set[str]] = {}
     for model, cfg in _conn().MODEL_ENV.items():
-        by_env.setdefault(cfg["base_url_env"], set()).add(cfg["auth"])
-    for env, kinds in by_env.items():
+        src = cfg.get("base_url_env") or cfg.get("base_url") or ""
+        if src:
+            by_src.setdefault(src, set()).add(cfg["auth"])
+    for src, kinds in by_src.items():
         assert len(kinds) == 1, (
-            f"{env!r} 를 서로 다른 인증 방식({sorted(kinds)})이 같이 쓴다 — 한쪽은 틀렸다"
+            f"{src!r} 를 서로 다른 인증 방식({sorted(kinds)})이 같이 쓴다 — 한쪽은 틀렸다"
         )
 
 
@@ -249,8 +253,28 @@ def test_config_yaml_이_models_yaml_과_맞다():
     spec = importlib.util.spec_from_file_location("check_models", REPO / "scripts" / "check_models.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    problems = [msg for _, msg, _ in mod.compare(_hermes_cfg()) if "비교 못 함" not in msg]
+    cfg = _hermes_cfg()
+    skip = _shared_provider_items(cfg)
+    problems = [msg for _, msg, _ in mod.compare(cfg)
+                if "비교 못 함" not in msg and msg.split(":")[0] not in skip]
     assert not problems, "config.yaml 을 models.yaml 에 맞춰야 한다: " + " / ".join(problems)
+
+
+# 여러 모델이 같이 쓰는 provider — models.yaml 은 모델마다 provider 하나를 가정해서
+# 이 구조를 대조하지 못한다. 그 provider 와, route 가 그쪽을 가리키는 모델은 위
+# 대조에서 뺀다(route 가 실재하는 provider 를 가리키는지는 아래 테스트가 따로 본다).
+SHARED_PROVIDERS = {"CodeMate"}
+
+
+def _shared_provider_items(cfg: dict) -> set[str]:
+    """대조에서 뺄 이름들: 공유 provider 자체 + 그쪽 route 별칭 + 그 별칭을 쓰는 모델."""
+    from qai_utils import model_registry
+    routes = (((cfg.get("platforms") or {}).get("api_server") or {})
+              .get("extra") or {}).get("model_routes") or {}
+    targets = {f"custom:{p}" for p in SHARED_PROVIDERS}
+    aliases = {a for a, r in routes.items() if isinstance(r, dict) and r.get("provider") in targets}
+    models = {m["name"] for m in model_registry.models() if str(m["alias"]) in aliases}
+    return set(SHARED_PROVIDERS) | aliases | models
 
 
 def test_기본_모델이_UI_목록에_있다():
@@ -411,10 +435,15 @@ def test_모르는_모델은_기본_모델로_돈다():
     """
     conn = _conn()
     cfg = conn.MODEL_ENV[conn.DEFAULT_MODEL_NAME]
-    kw = _kwargs_for("없는모델",
-                     **{cfg["base_url_env"]: "http://apigw.example/v1",
-                        cfg["model_env"]: "기본-모델-이름"})
-    assert kw["model"] == "기본-모델-이름", "모르는 이름인데 기본 모델 설정을 안 썼다"
+    # 변수 이름이 없는 칸은 건너뛴다 — base_url 만 적은 모델은 base_url_env 가 "" 다.
+    env = {}
+    if cfg.get("base_url_env"):
+        env[cfg["base_url_env"]] = "http://apigw.example/v1"
+    if cfg.get("model_env"):
+        env[cfg["model_env"]] = "기본-모델-이름"
+    want = "기본-모델-이름" if cfg.get("model_env") else cfg.get("model")
+    kw = _kwargs_for("없는모델", **env)
+    assert kw["model"] == want, "모르는 이름인데 기본 모델 설정을 안 썼다"
 
 
 def main() -> int:

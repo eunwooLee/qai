@@ -220,12 +220,16 @@ def test_empty_llm_config_stops_the_pipeline():
     import sys
 
     sys.path.insert(0, str(REPO_ROOT))
-    # 주소를 .env 에서만 읽는 모델(models.yaml 에 base_url 이 없는 것)로 본다 —
-    # base_url 을 models.yaml 에 적은 모델은 .env 가 비어도 주소가 있다.
+    # 주소를 .env 에서만 읽는 모델(models.yaml 에 base_url 이 없는 것)을 잠깐 끼워 넣는다.
+    # 실제 models.yaml 에서 고르면 안 된다 — 모든 모델에 base_url 을 채운 PC 에서는
+    # 그런 모델이 없어 테스트가 StopIteration 으로 죽는다(실측).
     from qai_utils.llm_conn import MODEL_ENV, build_llm_kwargs
-    name, cfg = next((n, c) for n, c in MODEL_ENV.items() if not c.get("base_url"))
-    keys = [k for k in (cfg.get("base_url_env"), cfg.get("model_env")) if k]
+    name = "__test_env_only__"
+    cfg = {"auth": "apigw", "base_url_env": "QAI_TEST_EMPTY_BASE_URL",
+           "model_env": "QAI_TEST_EMPTY_MODEL", "model": name}
+    keys = [cfg["base_url_env"], cfg["model_env"]]
     saved = {k: os.environ.get(k) for k in keys}
+    MODEL_ENV[name] = cfg
     try:
         for k in saved:
             os.environ.pop(k, None)
@@ -233,6 +237,7 @@ def test_empty_llm_config_stops_the_pipeline():
         # 설정이 비면 정말 이 상태가 된다 — 가드가 잡아야 하는 값
         assert not kwargs.get("base_url"), f"base_url={kwargs.get('base_url')!r}"
     finally:
+        MODEL_ENV.pop(name, None)
         for k, v in saved.items():
             if v is not None:
                 os.environ[k] = v
