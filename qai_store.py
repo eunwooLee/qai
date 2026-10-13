@@ -689,7 +689,10 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
         if not isinstance(a, dict):
             arts.append(a)
             continue
-        a = dict(a)
+        # 화면(App.jsx ArtifactCards·normalizeArtifacts·mergeArtifact)이 쓰는 칸만 남긴다.
+        # 툴이 카드에 함께 싣는 summary(LLM 용 표본)·content 등은 화면이 안 쓰는데,
+        # 셀이 큰 표에서는 표본만으로 카드 한 장이 26MB 였다(실측 53MB 저장).
+        a = {k: v for k, v in a.items() if k in _ARTIFACT_KEEP}
         if isinstance(a.get("html"), list):
             a["html"] = [
                 {k: v for k, v in d.items() if k != "html"}
@@ -712,6 +715,9 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
         arts.append(a)
     return {**payload, "artifacts": arts}
 
+
+# 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
+_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "title", "removed"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
@@ -774,7 +780,7 @@ def _fit_payload(payload: dict[str, Any]) -> str:
         out = _dump_payload(p)
 
     if len(out.encode("utf-8", "surrogatepass")) > PAYLOAD_MAX_BYTES:
-        keep = ("id", "result_id", "sql", "title", "summary", "body_id", "mail", "clarify", "html")
+        keep = ("id", "result_id", "sql", "title", "body_id", "mail", "clarify", "html")
         slim_arts = [{k: v for k, v in a.items() if k in keep} if isinstance(a, dict) else a
                      for a in (p.get("artifacts") or [])]
         p = {"status": p.get("status"), "insights": p.get("insights"), "artifacts": slim_arts,

@@ -323,8 +323,16 @@ const CELL_URL_RE = /^https?:\/\/[^\s]+$/i;
  */
 function cellText(field, value) {
   const text = valueForField(field, value);
-  return CELL_URL_RE.test(text.trim()) ? "Link" : text;
+  if (CELL_URL_RE.test(text.trim())) return "Link";
+  // 접힌 셀은 접힌 모양 그대로 잰다 — 전문 길이로 재면 컬럼 하나가 표를 밀어낸다.
+  return text.length > CELL_FOLD_CHARS ? `${text.slice(0, CELL_FOLD_CHARS)}… 전체 보기` : text;
 }
+
+/** 이보다 긴 셀은 접는다. 셀에 회의록 전문이 든 표(MRB 회의록 — 한 칸 2~5MB)가 있다.
+ *  표에서는 앞부분만, [전체 보기] 를 누르면 창으로 전문을 본다. 펼치지 않고 창으로 띄우는
+ *  이유: 전체화면 표는 행 높이가 고정된 가상 목록이라 셀이 늘어나면 행이 겹친다.
+ *  서버도 화면으로는 셀을 2만 자까지만 보낸다(app_server PREVIEW_CELL_MAX_CHARS). */
+const CELL_FOLD_CHARS = 120;
 
 /** 표 한 칸. URL 이면 새 탭으로 여는 "Link" 로 줄여 그린다.
  *
@@ -333,14 +341,59 @@ function cellText(field, value) {
  *  검색·정렬·엑셀 내려받기는 **원래 값** 그대로다(여기는 표시만 바꾼다).
  */
 function CellValue({ field, value }) {
+  // ⚠️ 훅은 조기 반환보다 먼저 — 값에 따라 훅 개수가 달라지면 React 가 터진다.
+  const [open, setOpen] = useState(false);
   const text = valueForField(field, value);
   const url = text.trim();
-  if (!CELL_URL_RE.test(url)) return <>{text}</>;
+  if (CELL_URL_RE.test(url)) {
+    return (
+      <a className="cell-link" href={url} title={url}
+         target="_blank" rel="noopener noreferrer">
+        Link
+      </a>
+    );
+  }
+  if (text.length <= CELL_FOLD_CHARS) return <>{text}</>;
   return (
-    <a className="cell-link" href={url} title={url}
-       target="_blank" rel="noopener noreferrer">
-      Link
-    </a>
+    <span className="cell-fold-wrap" title={text.slice(0, 300)}>
+      <span className="cell-fold">{text.slice(0, CELL_FOLD_CHARS)}…</span>
+      <button
+        type="button"
+        className="cell-more"
+        // 행 클릭·정렬 같은 바깥 동작을 깨우지 않는다
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+      >
+        전체 보기 ({text.length.toLocaleString()}자)
+      </button>
+      {open ? createPortal(
+        <CellTextModal field={field} text={text} onClose={() => setOpen(false)} />,
+        document.body,
+      ) : null}
+    </span>
+  );
+}
+
+/** 긴 셀 전문 보기. 표 안(가상 목록·overflow 숨김)에 두면 잘리므로 body 로 띄운다. */
+function CellTextModal({ field, text, onClose }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="cell-text-modal" role="dialog" aria-label={`${field} 전체 내용`}>
+        <header className="cell-text-head">
+          <strong>{field}</strong>
+          <span className="cell-text-size">{text.length.toLocaleString()}자</span>
+          <button type="button" className="explorer-btn" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+            닫기
+          </button>
+        </header>
+        <pre className="cell-text-body">{text}</pre>
+      </div>
+    </div>
   );
 }
 

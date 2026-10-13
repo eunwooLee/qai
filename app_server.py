@@ -1446,6 +1446,17 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 
 PREVIEW_LIMIT = 200
 
+# 화면으로 보내는 셀 하나의 최대 글자 수. 셀에 회의록 전문이 든 표(실측: MRB 회의록 —
+# "회의 내용" 한 칸이 2~5MB)는 미리보기 몇 행만으로 브라우저가 수십 MB 를 받아 멈췄다.
+# 화면은 긴 셀을 접어 보이고(App.jsx CellValue), 전문은 엑셀/CSV·결과 파일에 그대로 있다.
+# 검색·필터·정렬은 자르기 **전** 원본으로 한다(/rows).
+PREVIEW_CELL_MAX_CHARS = int(os.environ.get("QAI_PREVIEW_CELL_CHARS", "20000"))
+
+
+def _preview_rows(records: list) -> list:
+    from qai_utils.common import _clip_rows
+    return _clip_rows(records, PREVIEW_CELL_MAX_CHARS)[0]
+
 # result_id -> (meta_tabs, [DataFrame per tab]). 상한(크기·유휴)이 있다 —
 # 예전 dict 는 지우는 코드가 없어 메모리가 계단식으로 올라 내려오지 않았다
 # (qai_utils/result_cache.py 머리말). _diag_monitor 가 주기적으로 sweep 한다.
@@ -1517,7 +1528,7 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
             tabs.append({
                 "title":      t.get("title"),
                 "columns":    t.get("columns", []),
-                "rows":       df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else [],
+                "rows":       _preview_rows(df.iloc[:PREVIEW_LIMIT].to_dict(orient="records")) if not df.empty else [],
                 "total_rows": int(t.get("total_rows") or len(df)),
             })
         return JSONResponse(_json_safe({"tabs": tabs}))
@@ -1527,7 +1538,7 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
 
     tabs = []
     for meta, df in zip(meta_tabs, dfs):
-        preview = df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else []
+        preview = _preview_rows(df.iloc[:PREVIEW_LIMIT].to_dict(orient="records")) if not df.empty else []
         tabs.append({
             "title":      meta["title"],
             "columns":    meta["columns"],
@@ -1582,7 +1593,7 @@ def get_result_rows(
     total = len(df)
     start = (page - 1) * page_size
     page_df = df.iloc[start:start + page_size]
-    rows = page_df.to_dict(orient="records") if not page_df.empty else []
+    rows = _preview_rows(page_df.to_dict(orient="records")) if not page_df.empty else []
 
     return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
 

@@ -131,20 +131,25 @@ def test_tab_without_columns_is_empty_sheet_and_others_survive():
 
 def test_same_errors_as_before_on_bad_input():
     """호출부(다운로드·메일)가 이 오류를 잡아 사용자 메시지를 만든다 — 종류가 바뀌면 안 된다."""
-    from openpyxl.utils.exceptions import IllegalCharacterError
-    for tabs, err in (
-        ([], ValueError),
-        ([{"title": "t", "columns": _cols("a"), "rows": [{"a": "bad\x01char"}]}], IllegalCharacterError),
-        ([{"title": "t", "columns": _cols("a"), "rows": [{"a": {"k": 1}}]}], ValueError),
-    ):
-        try:
-            tabs_to_xlsx_bytes(tabs)
-        except err:
-            continue
-        except Exception as e:                   # noqa: BLE001
-            raise AssertionError(f"{err.__name__} 대신 {type(e).__name__}") from e
-        raise AssertionError(f"{err.__name__} 가 안 났다: {tabs!r:.60}")
+    try:
+        tabs_to_xlsx_bytes([])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("표가 없는데 ValueError 가 안 났다")
 
+
+def test_dirty_cells_are_cleaned_not_fatal():
+    """예전엔 제어문자 셀(IllegalCharacterError)·dict 셀(ValueError)에서 엑셀 생성이 통째로
+    죽었다 — 셀에 회의록·HTML 전문이 든 표에서 "종료코드 1" 로 실패했다. 이제 셀을 정리해 쓴다."""
+    import io
+
+    import openpyxl
+    data = tabs_to_xlsx_bytes([{"title": "t", "columns": _cols("a", "b"),
+                                "rows": [{"a": "bad\x01char", "b": {"k": 1}}]}])
+    ws = openpyxl.load_workbook(io.BytesIO(data)).active
+    assert ws.cell(row=2, column=1).value == "badchar"
+    assert ws.cell(row=2, column=2).value == '{"k": 1}'
 
 
 # ── 답변 하나의 표 전체 다운로드 ─────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import uuid
 import pandas as pd
 import numpy as np
@@ -209,17 +210,57 @@ def _tabs_sample(tabs: list[dict], n: int = 15) -> list[dict]:
         # total_rows 에 있다.
         total = tab.get("total_rows")
         total = total if isinstance(total, int) and total >= len(rows) else len(rows)
+        sample, cut = _clip_rows(rows[:limit])
         item = {
             "title":     tab.get("title"),
             "columns":   [str(c.get("field")) for c in (tab.get("columns") or [])],
             "row_count": total,
-            "rows":      rows[:limit],
+            "rows":      sample,
         }
         if total > limit:
             item["truncated"] = True
             item["warning"] = _truncation_hint(total, limit)
+        if cut:
+            item["cells_truncated"] = cut
+            item["cell_warning"] = (f"긴 셀 {cut}개를 앞 {SAMPLE_CELL_MAX_CHARS}자만 보여 줬다. "
+                                    "셀 전체 내용이 필요하면 analyze_result/execute_code 로 원본을 읽는다.")
         out.append(item)
     return out
+
+
+# 표본 셀 하나의 최대 글자 수. 행 수만 줄여서는 부족했다 — 셀에 HTML·문서 원문이 통째로
+# 든 표(실측: "공정 사고 LIST", 20행에 26MB)는 표본만으로 LLM 컨텍스트(input 76만 토큰)와
+# 답변 저장(53MB)을 터뜨렸다. 전체 내용은 결과 파일에 그대로 있다(엑셀·analyze_result).
+SAMPLE_CELL_MAX_CHARS = int(os.environ.get("QAI_SAMPLE_CELL_CHARS", "500"))
+
+
+def _clip_cell(v, limit: int | None = None):
+    """(값, 잘렸나). 숫자·날짜 등은 그대로, 긴 문자열(과 dict/list)만 자른다."""
+    limit = SAMPLE_CELL_MAX_CHARS if limit is None else limit
+    if isinstance(v, (dict, list)):
+        s = json.dumps(v, ensure_ascii=False, default=str)
+        if len(s) <= limit:
+            return v, False
+        v = s
+    if isinstance(v, str) and len(v) > limit:
+        return f"{v[:limit]}…(셀 {len(v):,}자 중 앞 {limit:,}자)", True
+    return v, False
+
+
+def _clip_rows(rows: list, limit: int | None = None) -> tuple[list, int]:
+    """행들의 긴 셀을 자른 **사본**과 자른 셀 수. 원본 행은 건드리지 않는다."""
+    out, cut = [], 0
+    for r in rows:
+        if not isinstance(r, dict):
+            out.append(r)
+            continue
+        nr = {}
+        for k, v in r.items():
+            nv, c = _clip_cell(v, limit)
+            nr[k] = nv
+            cut += c
+        out.append(nr)
+    return out, cut
 
 
 def _truncation_hint(total: int, limit: int) -> str:
