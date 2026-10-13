@@ -1493,6 +1493,8 @@ button {
     /* border-top-left-radius 0.1s ease; */
 }
 
+/* 탭 오른쪽 사선 조각. left 를 1px 안으로 — 100% 에 딱 붙이면 화면 배율이 125%·150%
+   (윈도우 기본)일 때 본체와 조각 사이에 반 픽셀 틈이 생겨 세로 줄이 보인다(다크에서 특히). */
 .table-tab::after {
   content: '';
   display: block;
@@ -1502,7 +1504,7 @@ button {
   border-bottom: 38px solid rgba(160, 174, 192, 1);
   position: absolute;
   top: 0;
-  left: 100%;
+  left: calc(100% - 1px);
   z-index: 1;
 }
 
@@ -1842,6 +1844,128 @@ tbody tr:last-child td {
 
 /* 본문을 못 띄울 때 iframe 자리(불러오는 중 / 보관기간 지나 삭제됨) — 같은 크기로
    두어 카드 높이가 튀지 않게 한다. App.jsx BodyPlaceholder. */
+/* ── 긴 셀 접기 — App.jsx CellValue / CellTextModal ────────────────────────────
+   회의록 전문 같은 거대 셀은 앞부분만 보이고 [전체 보기] 로 창을 띄운다. */
+/* 접힌 셀은 폭을 묶어 두고 글자만 말줄임 — 버튼이 표 오른쪽 밖으로 밀려나지 않게 */
+.cell-fold-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 360px;
+  vertical-align: middle;
+}
+
+.cell-fold {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cell-more {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cell-more:hover {
+  border-color: var(--primary);
+}
+
+.cell-text-modal {
+  width: min(960px, 100%);
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+.cell-text-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--outline);
+  color: var(--text);
+}
+
+.cell-text-size {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.cell-text-head .explorer-btn {
+  margin-left: auto;
+}
+
+.cell-text-body {
+  margin: 0;
+  padding: 18px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.cell-text-para {
+  white-space: pre-wrap;
+}
+
+/* 전문 안의 표("| A | B |" 줄을 표로 그린 것). 넓으면 이 칸만 가로로 스크롤한다.
+   ⚠️ 맨 위의 전역 table/th/td 규칙(min-width 720px, nowrap, 대문자 머리줄, 마지막 행
+      밑줄 없음)이 그대로 내려온다. `tbody tr:last-child td` 는 (0,1,3) 이라 `.x td`
+      (0,1,1) 로는 못 이긴다 — 그래서 `.x tbody tr td`(0,1,3, 뒤에 있음)로 덮는다.
+   색은 토큰만 써서 다크에서 따로 손댈 게 없다(경계색은 다크 쪽 th,td 규칙이 맞춘다). */
+.cell-text-table-wrap {
+  margin: 8px 0 14px;
+  overflow-x: auto;
+}
+
+.cell-text-table {
+  width: auto;
+  min-width: 0;
+  border-collapse: collapse;
+}
+
+.cell-text-table thead tr th,
+.cell-text-table tbody tr td {
+  padding: 6px 12px;
+  border: 1px solid var(--outline);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-word;
+  min-width: 56px;
+  max-width: 420px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.cell-text-table thead tr th {
+  background: var(--surface-soft);
+  font-weight: 700;
+}
+
+.cell-text-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--surface-soft) 45%, transparent);
+}
+
 .html-preview-missing {
   height: 260px;
   display: flex;

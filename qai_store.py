@@ -441,14 +441,41 @@ def update_thread(
     return get_thread(user_id, thread_id)
 
 
-def delete_thread(user_id: str, thread_id: str) -> bool:
+def thread_owned(user_id: str, thread_id: str) -> bool:
+    """이 대화가 이 사용자 것인가. 메시지를 읽지 않는 가벼운 확인(삭제·취소 전 권한 검사용)."""
     with get_conn() as conn:
-        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), {"tid": thread_id})
-        result = conn.execute(
-            text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"),
+        row = conn.execute(
+            text("SELECT id FROM chat_threads WHERE id = :tid AND user_id = :uid"),
             {"tid": thread_id, "uid": user_id},
+        ).fetchone()
+    return row is not None
+
+
+def delete_thread(user_id: str, thread_id: str) -> bool:
+    """대화 하나를 지운다 — 피드백 → 메시지 → 대화 순서로, 한 트랜잭션에서.
+
+    ⚠️ **주인 확인을 먼저 한다.** 예전엔 메시지를 확인 없이 먼저 지우고 대화만 user_id 로
+       걸렀다 — 남의 대화 id 로 부르면 404 를 받으면서도 그 대화의 메시지는 이미 지워졌다.
+    ⚠️ 피드백을 먼저 지운다. message_feedback.message_id 가 chat_messages(id) 를 외래키로
+       물고 있어서(ON DELETE CASCADE 없음), 피드백이 남은 대화는 메시지 삭제가 외래키
+       오류로 실패했다. thread_id 로도, 메시지 id 로도 지운다(어느 한쪽만 맞는 옛 행 대비).
+    """
+    params = {"tid": thread_id, "uid": user_id}
+    with get_conn() as conn:
+        owned = conn.execute(
+            text("SELECT id FROM chat_threads WHERE id = :tid AND user_id = :uid"), params,
+        ).fetchone()
+        if owned is None:
+            return False
+        conn.execute(
+            text("""DELETE FROM message_feedback
+                     WHERE thread_id = :tid
+                        OR message_id IN (SELECT id FROM chat_messages WHERE thread_id = :tid)"""),
+            params,
         )
-    return result.rowcount > 0
+        conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), params)
+        conn.execute(text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"), params)
+    return True
 
 
 def _payload_result_ids(payload: dict) -> list[str]:
@@ -689,7 +716,10 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
         if not isinstance(a, dict):
             arts.append(a)
             continue
-        a = dict(a)
+        # 화면(App.jsx ArtifactCards·normalizeArtifacts·mergeArtifact)이 쓰는 칸만 남긴다.
+        # 툴이 카드에 함께 싣는 summary(LLM 용 표본)·content 등은 화면이 안 쓰는데,
+        # 셀이 큰 표에서는 표본만으로 카드 한 장이 26MB 였다(실측 53MB 저장).
+        a = {k: v for k, v in a.items() if k in _ARTIFACT_KEEP}
         if isinstance(a.get("html"), list):
             a["html"] = [
                 {k: v for k, v in d.items() if k != "html"}
@@ -712,6 +742,9 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
         arts.append(a)
     return {**payload, "artifacts": arts}
 
+
+# 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
+_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "title", "removed"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
@@ -774,7 +807,7 @@ def _fit_payload(payload: dict[str, Any]) -> str:
         out = _dump_payload(p)
 
     if len(out.encode("utf-8", "surrogatepass")) > PAYLOAD_MAX_BYTES:
-        keep = ("id", "result_id", "sql", "title", "summary", "body_id", "mail", "clarify", "html")
+        keep = ("id", "result_id", "sql", "title", "body_id", "mail", "clarify", "html")
         slim_arts = [{k: v for k, v in a.items() if k in keep} if isinstance(a, dict) else a
                      for a in (p.get("artifacts") or [])]
         p = {"status": p.get("status"), "insights": p.get("insights"), "artifacts": slim_arts,

@@ -189,6 +189,31 @@
   color: var(--primary);
 }
 
+/* 표 카드의 안 고른 탭 — styles.css 는 밝은 회색(rgba(160,174,192))을 박아 둬서 다크에서
+   그 블록만 떠 보였다. 입력칸·버튼과 같은 단계(surface-strong)로 낮추고 글씨는 흐리게.
+   :not(:hover) — 안 붙이면 이 규칙(뒤에 로드)이 styles.css 의 hover(남보라)를 덮는다.
+   ::after 는 탭 오른쪽 사선 조각이라 같은 색을 줘야 이어진다. */
+[data-theme="dark"] .table-tab:not(.active):not(:hover) {
+  background-color: var(--surface-strong);
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .table-tab:not(.active):not(:hover)::after {
+  border-bottom-color: var(--surface-strong);
+}
+
+/* hover 도 불투명하게. 라이트의 --primary-soft 는 불투명(#dbeafe)인데 다크는 16% 반투명이라,
+   올린 탭의 사선 조각이 옆 탭(회색) 위에 겹친 곳만 비쳐서 밝은 띠로 보였다.
+   #272c40 = primary-soft(rgba(107,132,245,.16)) 를 카드 바탕(#1a1b1e) 위에 미리 섞은 색 —
+   보이는 색은 그대로고 겹쳐도 같은 색이다. */
+[data-theme="dark"] .table-tab:not(.active):hover {
+  background-color: #272c40;
+}
+
+[data-theme="dark"] .table-tab:not(.active):hover::after {
+  border-bottom-color: #272c40;
+}
+
 /* 표 머리줄·셀 경계 */
 [data-theme="dark"] th {
   background: var(--surface-soft);
@@ -217,6 +242,15 @@
 [data-theme="dark"] .user-bubble {
   background: linear-gradient(135deg, #5b74f0, #4560e0);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+/* 말풍선 드래그 색 — 라이트 규칙(primary-soft 바탕 + primary 글씨)이 다크에서는 16% 반투명
+   파랑 + 파란 글씨라 파란 말풍선 위에서 고른 곳이 안 보였다. 라이트와 같은 생각(연한 바탕
+   + 진한 파랑 글씨)을 불투명 색으로 준다. #1f2f8a on #dfe5ff ≈ 10:1. */
+[data-theme="dark"] .user-bubble::selection,
+[data-theme="dark"] .user-bubble ::selection {
+  background: #dfe5ff;
+  color: #1f2f8a;
 }
 
 /* 라이트가 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */

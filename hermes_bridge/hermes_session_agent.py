@@ -215,19 +215,30 @@ def _dedup_reasoning(parts: list, answer: str) -> list:
 
 # 프론트/앱이 보내는 모델 표기(대소문자·공백 제각각)를 config 의 model_routes alias 로
 # 정규화한다. 매칭되는 route 가 게이트웨이에 없으면(=아직 미설정) 게이트웨이가 무시하고
-# 기본 모델로 답하므로, 값이 뭐든 보내도 안전하다(A2 config 전에도 무해).
-_MODEL_ALIAS = {
+# 기본 모델로 답하므로, 값이 뭐든 보내도 안전하다.
+#
+# 모델별 짝은 **models.yaml** 에서 만든다(name·alias 와 그 변형: GaussO3.7 → gausso3.7 /
+# gausso3-7 / gausso37). 여기 남는 건 models.yaml 에 없는 옛 표기뿐이다.
+_MODEL_ALIAS_EXTRA = {
     "gpt-oss": "gpt-oss", "gpt_oss": "gpt-oss", "gptoss": "gpt-oss",
-    "gausso3": "gausso3", "gausso3.7": "gausso3", "gausso3-7": "gausso3",
-    "gausso4": "gausso4", "gausso4.1": "gausso4", "gausso4-1": "gausso4",
-    # 버전 없이 "Gauss" 라고만 오면 기본 모델(3.7)로 보낸다.
-    "gauss": "gausso3",
-    # CodeLLM 계열의 route 키는 **대문자 그대로**다(config.yaml 의 model_routes).
-    # 소문자로 낮춰서 보내면 route 를 못 찾아 조용히 기본 모델로 답한다.
-    "codellmmax": "CodeLLMMax", "codellm-max": "CodeLLMMax", "codellm": "CodeLLMMax",
-    "codellmpro": "CodeLLMPro", "codellm-pro": "CodeLLMPro",
-    "codellmfast": "CodeLLMFast", "codellm-fast": "CodeLLMFast",
+    "codellm": "CodeLLMMax",
+    "codellm-max": "CodeLLMMax", "codellm-pro": "CodeLLMPro", "codellm-fast": "CodeLLMFast",
 }
+
+
+def _alias_table() -> dict:
+    from qai_utils import model_registry
+    table = dict(_MODEL_ALIAS_EXTRA)
+    table.update(model_registry.alias_map())
+    # 버전 없이 "Gauss" 라고만 오면 기본 모델의 별칭으로.
+    default = model_registry.get(model_registry.default_model())
+    if default:
+        table.setdefault("gauss", str(default["alias"]))
+    return table
+
+
+# 테스트·진단용 스냅숏(실제 정규화는 _model_alias 가 매번 models.yaml 을 본다).
+_MODEL_ALIAS = _alias_table()
 
 
 def _model_alias(model: Optional[str]) -> Optional[str]:
@@ -237,7 +248,7 @@ def _model_alias(model: Optional[str]) -> Optional[str]:
     # ⚠️ 모르는 이름은 **낮추지 않고 그대로** 돌려준다. route 키는 대소문자를 가리는데
     #    예전엔 소문자로 낮춰서 내보내 CodeLLMMax 같은 이름이 영영 안 맞았다.
     #    맞는 route 가 없으면 게이트웨이가 기본 모델을 쓰므로, 그대로 보내도 안전하다.
-    return _MODEL_ALIAS.get(key, model.strip())
+    return _alias_table().get(key, model.strip())
 
 
 # ── 도메인 그라운딩 (langgraph_agent 에 있던 것을 세션 경로로 이식) ────────────

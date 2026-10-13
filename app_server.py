@@ -34,6 +34,7 @@ from qai_store import (
     delete_message_pair,
     delete_session,
     delete_thread,
+    thread_owned,
     get_feedback,
     get_thread,
     get_user_by_session,
@@ -85,6 +86,10 @@ if mode_flag == 'prod':
 
 
 # thread_id -> asyncio.Task for active streaming jobs
+# 끼어들기(실행 중 새 질문)로 멈춘 답변의 본문 — Hermes 의 영어 중단 안내문 대신 쓴다.
+INTERRUPTED_ANSWER = "덧붙인 내용을 반영해 이어서 답변합니다."
+
+
 class _StreamSession:
     """Active LangGraph stream with event buffering for late-joining consumers."""
 
@@ -888,7 +893,11 @@ def logout(x_session_token: Optional[str] = Header(default=None)) -> dict[str, b
 
 @app.get("/api/config")
 def get_config() -> dict:
-    return {"sso_login_url": SSO_LOGIN_URL}
+    # 모델 목록·기본값은 models.yaml 에서 — 화면은 이걸 받아 선택 목록을 그린다(빌드 없이 반영).
+    from qai_utils import model_registry
+    return {"sso_login_url": SSO_LOGIN_URL,
+            "models": model_registry.names(),
+            "default_model": model_registry.default_model()}
 
 
 @app.post("/api/sso/callback")
@@ -1022,10 +1031,21 @@ def patch_thread(
 
 @app.delete("/api/threads/{thread_id}")
 async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    session_obj = _active_sessions.pop(thread_id, None)
-    if session_obj and session_obj.task and not session_obj.task.done():
-        session_obj.task.cancel()
+    # ⚠️ 로그인·주인 확인이 **먼저**다. 예전엔 확인 전에 실행 중인 답변부터 취소했다 —
+    #    토큰 없이도, 남의 대화 id 로도 남의 답변을 멈출 수 있었다.
     user = current_user(x_session_token)
+    if not thread_owned(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    session_obj = _active_sessions.pop(thread_id, None)
+    if session_obj is not None:
+        session_obj.cancelled = True              # 늦게 온 답변을 지운 대화에 저장하지 않게
+        if session_obj.task and not session_obj.task.done():
+            session_obj.task.cancel()
+    try:
+        from hermes_bridge.fine_progress import cancel_clarifies
+        cancel_clarifies(thread_id)               # 답을 기다리던 되묻기도 깨운다
+    except Exception:                                             # noqa: BLE001
+        pass
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
@@ -1117,9 +1137,9 @@ async def post_message_stream(
     ui = _ui(user)
     append_message(thread_id, "user", content, user_id=user["id"], **ui)
     user_id = user["id"]
-    # 기본 모델은 sql_agent_graph.DEFAULT_MODEL_NAME 과 같아야 한다 — 다르면
-    # "고르지 않았을 때" 웹 답변과 SQL 이 서로 다른 모델로 돈다.
-    selected_model = payload.model or "GaussO3.7"
+    # 안 골랐으면 models.yaml 의 default — SQL(llm_conn.DEFAULT_MODEL_NAME)·화면과 같은 값이다.
+    from qai_utils import model_registry as _models
+    selected_model = payload.model or _models.default_model()
     # SQL 생성은 MCP 툴 안에서 별도 LLM 을 띄우므로 게이트웨이 세션의 모델 선택이
     # 닿지 않는다. 같은 프로세스이니 thread_id 로 넘겨 준다 — 안 하면 툴이
     # run_sql_agent_graph 의 기본값으로 돌아, UI 에서 무엇을 골라도 SQL 은 늘
@@ -1166,11 +1186,16 @@ async def post_message_stream(
                     answer = event.get("answer", "") or "분석 완료"
                     agent_payload = event.get("payload") or {}
                     if stream_session.interrupted:
-                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 "분석 완료"
-                        # 폴백이 오면 본문을 비운다(지어낸 완료 문구를 남기지 않는다).
-                        if answer.strip() == "분석 완료":
-                            answer = ""
-                            agent_payload = {k: v for k, v in agent_payload.items() if k != "insights"}
+                        # 끼어들기로 멈췄다. Hermes 는 최종 답 없이 턴을 닫으므로 본문이
+                        # "분석 완료" 폴백이거나, Hermes 의 영어 중단 안내문("Operation
+                        # interrupted: waiting for model response (13.0s elapsed)." 등 —
+                        # 대기·재시도·오류 처리 중 어디서 멈췄느냐에 따라 문구가 다르다)이다.
+                        # 둘 다 사용자에게 뜻이 없으니 한국어 안내로 바꾼다. 중간까지 실제로
+                        # 답한 글이 있으면 그건 그대로 둔다.
+                        _a = answer.strip()
+                        if _a == "분석 완료" or _a.startswith("Operation interrupted"):
+                            answer = INTERRUPTED_ANSWER
+                            agent_payload = {**agent_payload, "insights": [INTERRUPTED_ANSWER]}
                         agent_payload = {**agent_payload, "interrupted": True, "status": {
                             **(agent_payload.get("status") or {}),
                             "label": "Q:AI · 중단됨", "detail": "새 질문으로 이어갑니다"}}
@@ -1437,6 +1462,17 @@ _RESULT_ID_RE = _re.compile(r"^[a-zA-Z0-9_-]+$")
 
 PREVIEW_LIMIT = 200
 
+# 화면으로 보내는 셀 하나의 최대 글자 수. 셀에 회의록 전문이 든 표(실측: MRB 회의록 —
+# "회의 내용" 한 칸이 2~5MB)는 미리보기 몇 행만으로 브라우저가 수십 MB 를 받아 멈췄다.
+# 화면은 긴 셀을 접어 보이고(App.jsx CellValue), 전문은 엑셀/CSV·결과 파일에 그대로 있다.
+# 검색·필터·정렬은 자르기 **전** 원본으로 한다(/rows).
+PREVIEW_CELL_MAX_CHARS = int(os.environ.get("QAI_PREVIEW_CELL_CHARS", "20000"))
+
+
+def _preview_rows(records: list) -> list:
+    from qai_utils.common import _clip_rows
+    return _clip_rows(records, PREVIEW_CELL_MAX_CHARS)[0]
+
 # result_id -> (meta_tabs, [DataFrame per tab]). 상한(크기·유휴)이 있다 —
 # 예전 dict 는 지우는 코드가 없어 메모리가 계단식으로 올라 내려오지 않았다
 # (qai_utils/result_cache.py 머리말). _diag_monitor 가 주기적으로 sweep 한다.
@@ -1508,7 +1544,7 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
             tabs.append({
                 "title":      t.get("title"),
                 "columns":    t.get("columns", []),
-                "rows":       df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else [],
+                "rows":       _preview_rows(df.iloc[:PREVIEW_LIMIT].to_dict(orient="records")) if not df.empty else [],
                 "total_rows": int(t.get("total_rows") or len(df)),
             })
         return JSONResponse(_json_safe({"tabs": tabs}))
@@ -1518,7 +1554,7 @@ def get_result(result_id: str, x_session_token: Optional[str] = Header(default=N
 
     tabs = []
     for meta, df in zip(meta_tabs, dfs):
-        preview = df.iloc[:PREVIEW_LIMIT].to_dict(orient="records") if not df.empty else []
+        preview = _preview_rows(df.iloc[:PREVIEW_LIMIT].to_dict(orient="records")) if not df.empty else []
         tabs.append({
             "title":      meta["title"],
             "columns":    meta["columns"],
@@ -1573,7 +1609,7 @@ def get_result_rows(
     total = len(df)
     start = (page - 1) * page_size
     page_df = df.iloc[start:start + page_size]
-    rows = page_df.to_dict(orient="records") if not page_df.empty else []
+    rows = _preview_rows(page_df.to_dict(orient="records")) if not page_df.empty else []
 
     return JSONResponse(_json_safe({"rows": rows, "total": total, "page": page, "page_size": page_size}))
 

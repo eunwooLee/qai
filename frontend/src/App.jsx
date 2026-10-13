@@ -179,14 +179,12 @@ const initialState = {
   activeThread: null,
 };
 
-// 이름은 백엔드와 **글자 그대로** 맞아야 한다 — qai_utils/llm_conn.MODEL_ENV 의 키,
-// .hermes/config.yaml 의 model_routes alias 양쪽 다. 한 글자만 달라도 조용히
-// 기본 모델로 답한다(에러가 안 난다).
-const MODELS = ["GaussO3.7", "GaussO4.1", "CodeLLMMax", "CodeLLMPro", "CodeLLMFast"];
-// 아무것도 안 골랐을 때의 모델. qai_utils/llm_conn.DEFAULT_MODEL_NAME 과 같아야 한다
-// (tests/test_model_list.py 가 검사한다).
-const DEFAULT_MODEL = "GaussO3.7";
-// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=이번 변경 전) 경우의 옛 기본값.
+// 모델 목록·기본값은 **서버의 models.yaml** 에서 온다(/api/config 의 models·default_model).
+// 모델을 바꿀 때 여기를 고치지 않는다 — 빌드 없이 models.yaml 만 고치면 된다.
+// 아래 두 값은 /api/config 를 받기 전·못 받았을 때의 임시값일 뿐이다.
+const FALLBACK_MODELS = ["GaussO3.7"];
+const FALLBACK_DEFAULT_MODEL = "GaussO3.7";
+// 이 브라우저가 기본값 표시를 한 번도 안 남긴(=기본값 옮기기 도입 전) 경우의 옛 기본값.
 const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
 
 // 처음 열 때 고를 모델.
@@ -195,21 +193,21 @@ const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
 //    모델을 바꿔도 기존 사용자는 영영 옛 모델에 남는다. 그래서 기본값이 바뀐 뒤 **처음
 //    한 번만**, 저장된 값이 옛 기본값이면 새 기본값으로 옮긴다. 다른 모델(일부러 고른
 //    것)은 그대로 두고, 옮긴 뒤 다시 옛 모델을 고르면 그다음부터는 그대로 기억한다.
-//    다음에 기본값을 또 바꿀 때도 DEFAULT_MODEL 만 바꾸면 같은 방식으로 옮겨진다.
-function initialModel() {
+//    다음에 기본값을 또 바꿀 때도 models.yaml 의 default 만 바꾸면 같은 방식으로 옮겨진다.
+function initialModel(models = FALLBACK_MODELS, defaultModel = FALLBACK_DEFAULT_MODEL) {
   try {
     const saved = localStorage.getItem("qai_model");
     const seenDefault = localStorage.getItem("qai_model_default");
-    if (seenDefault !== DEFAULT_MODEL) {
-      localStorage.setItem("qai_model_default", DEFAULT_MODEL);
+    if (seenDefault !== defaultModel) {
+      localStorage.setItem("qai_model_default", defaultModel);
       const oldDefaults = seenDefault ? [seenDefault] : PREVIOUS_DEFAULT_MODELS;
-      if (!saved || oldDefaults.includes(saved)) return DEFAULT_MODEL;
+      if (!saved || oldDefaults.includes(saved)) return defaultModel;
     }
     // 목록에서 빠진 모델이 남아 있으면 기본값으로 — 고를 수 없는 이름을 계속 보내면
     // 서버가 조용히 기본 모델로 답해, 화면 표시와 실제 모델이 어긋난다.
-    return saved && MODELS.includes(saved) ? saved : DEFAULT_MODEL;
+    return saved && models.includes(saved) ? saved : defaultModel;
   } catch {
-    return DEFAULT_MODEL;     // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
+    return defaultModel;      // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
   }
 }
 
@@ -323,8 +321,16 @@ const CELL_URL_RE = /^https?:\/\/[^\s]+$/i;
  */
 function cellText(field, value) {
   const text = valueForField(field, value);
-  return CELL_URL_RE.test(text.trim()) ? "Link" : text;
+  if (CELL_URL_RE.test(text.trim())) return "Link";
+  // 접힌 셀은 접힌 모양 그대로 잰다 — 전문 길이로 재면 컬럼 하나가 표를 밀어낸다.
+  return text.length > CELL_FOLD_CHARS ? `${text.slice(0, CELL_FOLD_CHARS)}… 전체 보기` : text;
 }
+
+/** 이보다 긴 셀은 접는다. 셀에 회의록 전문이 든 표(MRB 회의록 — 한 칸 2~5MB)가 있다.
+ *  표에서는 앞부분만, [전체 보기] 를 누르면 창으로 전문을 본다. 펼치지 않고 창으로 띄우는
+ *  이유: 전체화면 표는 행 높이가 고정된 가상 목록이라 셀이 늘어나면 행이 겹친다.
+ *  서버도 화면으로는 셀을 2만 자까지만 보낸다(app_server PREVIEW_CELL_MAX_CHARS). */
+const CELL_FOLD_CHARS = 120;
 
 /** 표 한 칸. URL 이면 새 탭으로 여는 "Link" 로 줄여 그린다.
  *
@@ -333,14 +339,130 @@ function cellText(field, value) {
  *  검색·정렬·엑셀 내려받기는 **원래 값** 그대로다(여기는 표시만 바꾼다).
  */
 function CellValue({ field, value }) {
+  // ⚠️ 훅은 조기 반환보다 먼저 — 값에 따라 훅 개수가 달라지면 React 가 터진다.
+  const [open, setOpen] = useState(false);
   const text = valueForField(field, value);
   const url = text.trim();
-  if (!CELL_URL_RE.test(url)) return <>{text}</>;
+  if (CELL_URL_RE.test(url)) {
+    return (
+      <a className="cell-link" href={url} title={url}
+         target="_blank" rel="noopener noreferrer">
+        Link
+      </a>
+    );
+  }
+  if (text.length <= CELL_FOLD_CHARS) return <>{text}</>;
   return (
-    <a className="cell-link" href={url} title={url}
-       target="_blank" rel="noopener noreferrer">
-      Link
-    </a>
+    <span className="cell-fold-wrap" title={text.slice(0, 300)}>
+      <span className="cell-fold">{text.slice(0, CELL_FOLD_CHARS)}…</span>
+      <button
+        type="button"
+        className="cell-more"
+        // 행 클릭·정렬 같은 바깥 동작을 깨우지 않는다
+        onClick={(e) => { e.stopPropagation(); setOpen(true); }}
+      >
+        전체 보기 ({text.length.toLocaleString()}자)
+      </button>
+      {open ? createPortal(
+        <CellTextModal field={field} text={text} onClose={() => setOpen(false)} />,
+        document.body,
+      ) : null}
+    </span>
+  );
+}
+
+// "| A | B |" 꼴 한 줄 — 표의 한 행. "|---|---|" 는 머리 행 아래 구분선이다.
+const PIPE_ROW_RE = /^\s*\|.*\|\s*$/;
+const PIPE_SEP_RE = /^\s*\|(\s*:?-{3,}:?\s*\|)+\s*$/;
+
+function pipeCells(line) {
+  return line.trim().slice(1, -1).split("|").map((c) => c.trim());
+}
+
+/** 글자를 문단 덩어리와 표 덩어리로 나눈다.
+ *  "| … |" 줄이 이어진 곳이 표다(MRB 회의록처럼 HTML 을 글자로 펼쳐 저장한 칸).
+ *  한 줄짜리는 칸이 둘 이상일 때만 표로 본다 — "|주의|" 같은 문장 하나를 표로 만들지 않게.
+ *  구분선이 있으면 그 위 행이 머리 행이다. 행마다 칸 수가 달라도 그대로 그린다. */
+function splitTextBlocks(text) {
+  const blocks = [];
+  let para = [];
+  let rows = [];
+  const flushPara = () => {
+    // 표 앞뒤의 빈 줄은 표 여백이 대신한다 — 남기면 간격이 두 배가 된다.
+    const t = para.join("\n").replace(/^\s*\n|\n\s*$/g, "");
+    if (t.trim()) blocks.push({ type: "text", text: t });
+    para = [];
+  };
+  const flushRows = () => {
+    if (!rows.length) return;
+    const body = rows.filter((l) => !PIPE_SEP_RE.test(l));
+    const sepAt = rows.findIndex((l) => PIPE_SEP_RE.test(l));
+    const cells = body.map(pipeCells);
+    if (body.length === 1 && cells[0].length < 2) {
+      para.push(...rows);                 // 표가 아니다 — 글자로 돌린다
+    } else if (cells.length) {
+      flushPara();
+      const hasHead = sepAt === 1;
+      blocks.push({ type: "table", head: hasHead ? cells[0] : null, rows: hasHead ? cells.slice(1) : cells });
+    }
+    rows = [];
+  };
+  for (const line of String(text).split("\n")) {
+    if (PIPE_ROW_RE.test(line)) {
+      if (!rows.length) flushPara();
+      rows.push(line);
+    } else {
+      flushRows();
+      para.push(line);
+    }
+  }
+  flushRows();
+  flushPara();
+  return blocks;
+}
+
+/** 긴 셀 전문 보기. 표 안(가상 목록·overflow 숨김)에 두면 잘리므로 body 로 띄운다.
+ *  "| … |" 줄은 실제 표로 그린다. 값은 글자로만 넣는다(HTML 로 해석하지 않는다). */
+function CellTextModal({ field, text, onClose }) {
+  const blocks = useMemo(() => splitTextBlocks(text), [text]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="cell-text-modal" role="dialog" aria-label={`${field} 전체 내용`}>
+        <header className="cell-text-head">
+          <strong>{field}</strong>
+          <span className="cell-text-size">{text.length.toLocaleString()}자</span>
+          <button type="button" className="explorer-btn" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+            닫기
+          </button>
+        </header>
+        <div className="cell-text-body">
+          {blocks.map((b, i) => (b.type === "table" ? (
+            <div className="cell-text-table-wrap" key={i}>
+              <table className="cell-text-table">
+                {b.head ? (
+                  <thead>
+                    <tr>{b.head.map((c, j) => <th key={j}>{c}</th>)}</tr>
+                  </thead>
+                ) : null}
+                <tbody>
+                  {b.rows.map((r, k) => (
+                    <tr key={k}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="cell-text-para" key={i}>{b.text}</div>
+          )))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -3794,7 +3916,11 @@ export default function App() {
     mq.addEventListener?.("change", onChange);
     return () => mq.removeEventListener?.("change", onChange);
   }, []);
-  const [selectedModel, setSelectedModel] = useState(initialModel);
+  const [selectedModel, setSelectedModel] = useState(() => {
+    // 처음엔 저장된 값을 그대로 보여 준다(목록을 아직 모른다). /api/config 를 받으면 다시 고른다.
+    try { return localStorage.getItem("qai_model") || FALLBACK_DEFAULT_MODEL; } catch { return FALLBACK_DEFAULT_MODEL; }
+  });
+  const [modelList, setModelList] = useState(FALLBACK_MODELS);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
@@ -4009,6 +4135,12 @@ export default function App() {
     //    죽어도 "로그인 중입니다..." 만 무한히 돌았고, 화면만 보고는 원인을 가릴 수
     //    없었다. 시간 제한을 걸고, 실패하면 그렇다고 보여 준다.
     api("", "/api/config", { timeoutMs: 15000 }).then((cfg) => {
+      // 모델 목록·기본값(models.yaml). 받은 목록으로 저장된 선택을 다시 맞춘다.
+      if (Array.isArray(cfg.models) && cfg.models.length) {
+        const def = cfg.models.includes(cfg.default_model) ? cfg.default_model : cfg.models[0];
+        setModelList(cfg.models);
+        setSelectedModel(initialModel(cfg.models, def));
+      }
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
@@ -4825,7 +4957,7 @@ const deleteThread = async (threadId) => {
           rows="1"
           value={composerValue}
           placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
-            : isStreaming ? "추가로 물어보면 지금 답변을 멈추고 이어서 답합니다"
+            : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
           onChange={(event) => setComposerValue(event.target.value)}
           onKeyDown={(event) => {
@@ -4954,7 +5086,7 @@ const deleteThread = async (threadId) => {
                 </button>
                 {modelMenuOpen ? (
                   <div className="model-menu">
-                    {MODELS.map((m) => (
+                    {modelList.map((m) => (
                       <button
                         key={m}
                         type="button"

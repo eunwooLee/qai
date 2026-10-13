@@ -234,6 +234,15 @@ def test_screen_routes_typed_text():
     assert "/interrupt`" in src and "/clarify`" in src
 
 
+def test_interrupted_hermes_notice_is_replaced():
+    """끼어들기로 멈추면 Hermes 가 영어 안내문("Operation interrupted: waiting for model
+    response (13.0s elapsed).")을 답으로 돌려준다 — 그대로 저장하면 화면에 영어가 뜬다."""
+    src = (ROOT / "app_server.py").read_text(encoding="utf-8")
+    block = src.split("if stream_session.interrupted:", 1)[1].split("append_message(", 1)[0]
+    assert 'startswith("Operation interrupted")' in block
+    assert "INTERRUPTED_ANSWER" in block
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

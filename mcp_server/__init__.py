@@ -72,6 +72,10 @@ def _new(name: str, path: str):
         server._qai_path = path
     except Exception:
         pass  # 속성 설정이 막힌 구현이면 MCP_PATH 로 폴백된다
+    # 모델이 툴에 없는 인자(thread_id 등)를 붙여도 호출이 통째로 버려지지 않게 —
+    # 스키마에 없는 인자만 떼고 실행한다(_extra_args.py 상단 설명).
+    from ._extra_args import install as _install_drop_unknown
+    _install_drop_unknown(server, name)
     return server
 
 

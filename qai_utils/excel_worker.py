@@ -81,4 +81,19 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # 실패하면 **반드시** 이유를 남긴다. 예외가 그냥 빠져나가면 Windows 콘솔 인코딩에 따라
+    # 트레이스백 출력 자체가 실패해 부모에는 "종료코드 1" 만 남았다(원인을 못 봄).
+    try:
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except BaseException as e:                                    # noqa: BLE001
+        import traceback
+        traceback.print_exc(file=sys.stderr)
+        print(f"{type(e).__name__}: {e}"[:500], file=sys.stderr, flush=True)
+        raise SystemExit(1)

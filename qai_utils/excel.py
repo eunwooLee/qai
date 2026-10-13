@@ -88,14 +88,14 @@ def tabs_to_xlsx_bytes(tabs: list[dict[str, Any]]) -> bytes:
 
         header_row = []
         for c in columns:
-            cell = WriteOnlyCell(ws, value=c.get("label", c["field"]))
+            cell = WriteOnlyCell(ws, value=_xlsx_cell(c.get("label", c["field"])))
             cell.font = header_font
             cell.fill = header_fill
             header_row.append(cell)
         ws.append(header_row)
 
         for row in tab.get("rows") or []:
-            ws.append([row.get(field) for field in headers])
+            ws.append([_xlsx_cell(row.get(field)) for field in headers])
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -186,6 +186,49 @@ def _csv_name(title: str, used: set[str]) -> str:
         n += 1
     used.add(name.lower())
     return name
+
+
+# 엑셀 셀 하나의 최대 글자 수(Excel 규격). 넘기면 openpyxl 은 써 주지만 엑셀이 파일을
+# "손상됨" 으로 연다. 셀에 HTML·문서 원문이 통째로 든 표(실측: 공정 사고 LIST)에서 난다.
+XLSX_CELL_MAX = 32_767
+_XLSX_CUT_NOTE = "…(엑셀 셀 한도로 잘림 — 전체는 CSV/원본 참고)"
+
+
+def _xlsx_cell(v: Any) -> Any:
+    """셀 값을 엑셀이 받는 모양으로. 여기서 걸러야 워커가 표 하나 때문에 죽지 않는다.
+
+      · 제어문자(\x00-\x08 등) — openpyxl 이 IllegalCharacterError 로 거절한다(HTML 셀에 흔하다)
+      · 32,767자 초과 — 엑셀 규격. 잘라 두고 잘렸다고 적는다
+      · 타임존 붙은 날짜 — openpyxl 이 거절한다 → 타임존만 뗀다
+      · NaN/inf — 엑셀이 못 읽는 값 → 빈칸
+      · dict/list·그 밖의 모르는 형 — 문자열로
+    """
+    import datetime as _dt
+    import math as _math
+    if v is None or isinstance(v, (bool, int)):
+        return v
+    if isinstance(v, float):
+        return None if (_math.isnan(v) or _math.isinf(v)) else v
+    if isinstance(v, _dt.datetime):
+        return v.replace(tzinfo=None) if v.tzinfo else v
+    if isinstance(v, (_dt.date, _dt.time, _dt.timedelta)):
+        return v
+    if isinstance(v, (dict, list)):
+        v = json.dumps(v, ensure_ascii=False, default=str)
+    elif not isinstance(v, str):
+        try:
+            import numbers
+            if isinstance(v, numbers.Number):          # numpy·Decimal 등
+                f = float(v)
+                return None if (_math.isnan(f) or _math.isinf(f)) else v
+        except Exception:                                         # noqa: BLE001
+            pass
+        v = str(v)
+    from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+    v = ILLEGAL_CHARACTERS_RE.sub("", v)
+    if len(v) > XLSX_CELL_MAX:
+        v = v[:XLSX_CELL_MAX - len(_XLSX_CUT_NOTE)] + _XLSX_CUT_NOTE
+    return v
 
 
 def _csv_cell(v: Any) -> Any:
@@ -300,15 +343,22 @@ def build_xlsx_file(results: list[tuple[str, str | None]], out_path: Path,
     t0 = time.monotonic()
     with _xlsx_slots:
         waited = time.monotonic() - t0
+        # 자식의 출력 인코딩을 UTF-8 로 못박는다 — Windows 기본(cp949)이면 한글이 든 오류
+        # 메시지를 쓰다가 또 실패해서, 정작 원인은 안 남고 "종료코드 1" 만 보였다.
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
         proc = _subprocess.run(
             [_sys.executable, "-m", "qai_utils.excel_worker"],
-            input=req, capture_output=True, text=True, encoding="utf-8",
-            cwd=str(_REPO_ROOT), timeout=XLSX_TIMEOUT_SEC,
+            input=req, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            cwd=str(_REPO_ROOT), timeout=XLSX_TIMEOUT_SEC, env=env,
         )
     if proc.returncode == 3:
         raise NoTablesError("받을 표가 없습니다.")
     if proc.returncode != 0:
-        tail = (proc.stderr or "").strip().splitlines()[-3:]
+        err = (proc.stderr or "").strip()
+        # 전체 오류는 서버 로그에 — 화면에는 마지막 몇 줄만 간다.
+        print(f"[excel] 워커 실패 종료코드={proc.returncode}\n{err or '(오류 출력 없음)'}"
+              f"\n[stdout] {(proc.stdout or '').strip()[-500:]}", flush=True)
+        tail = err.splitlines()[-3:]
         raise RuntimeError("엑셀 생성 실패: " + (" | ".join(tail) or f"종료코드 {proc.returncode}"))
     info = json.loads((proc.stdout or "{}").strip().splitlines()[-1])
     info["wait_s"] = round(waited, 2)
