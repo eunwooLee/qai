@@ -34,6 +34,7 @@ from qai_store import (
     delete_message_pair,
     delete_session,
     delete_thread,
+    thread_owned,
     get_feedback,
     get_thread,
     get_user_by_session,
@@ -1026,10 +1027,21 @@ def patch_thread(
 
 @app.delete("/api/threads/{thread_id}")
 async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    session_obj = _active_sessions.pop(thread_id, None)
-    if session_obj and session_obj.task and not session_obj.task.done():
-        session_obj.task.cancel()
+    # ⚠️ 로그인·주인 확인이 **먼저**다. 예전엔 확인 전에 실행 중인 답변부터 취소했다 —
+    #    토큰 없이도, 남의 대화 id 로도 남의 답변을 멈출 수 있었다.
     user = current_user(x_session_token)
+    if not thread_owned(user["id"], thread_id):
+        raise HTTPException(status_code=404, detail="Thread not found.")
+    session_obj = _active_sessions.pop(thread_id, None)
+    if session_obj is not None:
+        session_obj.cancelled = True              # 늦게 온 답변을 지운 대화에 저장하지 않게
+        if session_obj.task and not session_obj.task.done():
+            session_obj.task.cancel()
+    try:
+        from hermes_bridge.fine_progress import cancel_clarifies
+        cancel_clarifies(thread_id)               # 답을 기다리던 되묻기도 깨운다
+    except Exception:                                             # noqa: BLE001
+        pass
     if not delete_thread(user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
