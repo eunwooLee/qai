@@ -47,7 +47,7 @@ models:
     base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
     base_url_env: API_BASE_URL_GAUSSO4.1
     model_env: LLM_MODEL_GAUSSO4.1
-    context_length: 260000
+    context_length: 256000
 
   # CodeLLM 3종 — 게이트웨이가 같고 모델 이름만 다르다.
   - name: CodeLLMMax
