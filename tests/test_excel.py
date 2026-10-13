@@ -284,7 +284,9 @@ def test_worker_builds_the_same_workbook_as_in_process():
             with tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / "o.xlsx"
                 info = build_xlsx_file([(r, RESULT_DIR / f"{r}.json") for r in chosen], out)
-                got = openpyxl.load_workbook(out, read_only=True)
+                # 경로로 열면(read_only) close() 전까지 파일을 잡고 있어 Windows 에서 임시 폴더를
+                # 못 지운다(WinError 32). 바이트로 읽어 연다.
+                got = openpyxl.load_workbook(io.BytesIO(out.read_bytes()), read_only=True)
                 import json as _json
                 tabs = combine_result_tabs([(r, _json.loads((RESULT_DIR / f"{r}.json")
                                             .read_text(encoding="utf-8"))["tabs"]) for r in chosen])
