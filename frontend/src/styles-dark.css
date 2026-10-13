@@ -232,6 +232,15 @@
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
+/* 말풍선 드래그 색 — 라이트 규칙(primary-soft 바탕 + primary 글씨)이 다크에서는 16% 반투명
+   파랑 + 파란 글씨라 파란 말풍선 위에서 고른 곳이 안 보였다. 라이트와 같은 생각(연한 바탕
+   + 진한 파랑 글씨)을 불투명 색으로 준다. #1f2f8a on #dfe5ff ≈ 10:1. */
+[data-theme="dark"] .user-bubble::selection,
+[data-theme="dark"] .user-bubble ::selection {
+  background: #dfe5ff;
+  color: #1f2f8a;
+}
+
 /* 라이트가 파랑(#2563eb)을 박아 둔 곳 — 강조색과 맞춘다 */
 [data-theme="dark"] .brand-mark,
 [data-theme="dark"] .primary-nav {
