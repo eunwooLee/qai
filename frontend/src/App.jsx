@@ -3089,7 +3089,7 @@ function AssistantStatus({ status }) {
   return (
     <div className="assistant-status">
       <div className="assistant-badge">
-        <WaveMark size={30} />
+        <WaveMark size={26} />
       </div>
       <div>
         <span className="assistant-label">
@@ -5026,7 +5026,7 @@ const deleteThread = async (threadId) => {
             {!sidebarCollapsed ? (
               <>
                 <div className="brand-mark" onClick={goNewChat} style={{ cursor: "pointer" }}>
-                  <WaveMark size={23} />
+                  <WaveMark size={21} />
                 </div>
                 <div className="brand-text" onClick={goNewChat} style={{ cursor: "pointer" }}>
                   <h1>{BRAND}</h1>
