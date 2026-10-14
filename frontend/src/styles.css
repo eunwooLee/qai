@@ -139,7 +139,9 @@ button {
   --primary-soft: rgba(96, 165, 250, 0.16);
   --text: #f1f5f9;
   --text-soft: #b6c2d9;
-  --text-muted: #64748b;
+  /* "최근 대화" 글자·대화 날짜가 쓴다. #64748b 는 네이비 위에서 3.7:1 로 흐려 잘 안 보였다 —
+     다크 사이드바(#a0a4ac)와 밝기를 맞춘다(상대 휘도 0.36 ≈ 0.37). */
+  --text-muted: #94a3b8;
   --outline: rgba(255, 255, 255, 0.08);
   position: fixed;
   inset: 0 auto 0 0;
