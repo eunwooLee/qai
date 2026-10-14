@@ -199,6 +199,45 @@ def init_db() -> None:
             KEY idx_mcp_tool_calls_tool (tool_name)
         ) CHARACTER SET utf8mb4
         """,
+        # 개인 스킬 — **본인만 보인다.** 공용 스킬(SKILL.md 파일)과 따로 둔다.
+        #
+        # 모든 조회·수정이 user_id 로 거른다(아래 함수들). 이름은 사용자 안에서만
+        # 겹치지 않으면 된다 — 남과 같은 이름이어도 서로 안 보이므로 문제없다.
+        """
+        CREATE TABLE IF NOT EXISTS personal_skills (
+            id               VARCHAR(16)  PRIMARY KEY,
+            user_id          VARCHAR(36)  NOT NULL,
+            loginid          VARCHAR(255) NOT NULL DEFAULT '',
+            name             VARCHAR(64)  NOT NULL,
+            description      VARCHAR(500) NOT NULL,
+            body             MEDIUMTEXT   NOT NULL,
+            source_thread_id VARCHAR(36),
+            created_at       VARCHAR(64)  NOT NULL,
+            updated_at       VARCHAR(64)  NOT NULL,
+            UNIQUE KEY uq_personal_skills_user_name (user_id, name),
+            KEY idx_personal_skills_user (user_id),
+            FOREIGN KEY (user_id) REFERENCES app_users(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 개인 스킬 초안 — 대화 중 에이전트가 제안한 것. 사용자가 카드에서 [저장] 을
+        # 눌러야 personal_skills 로 간다(메일의 발송 대기와 같은 구조 — 저장 결정을
+        # LLM 이 아니라 사람이 한다). skill_id 가 있으면 기존 스킬 수정 제안이다.
+        """
+        CREATE TABLE IF NOT EXISTS personal_skill_drafts (
+            id          VARCHAR(16)  PRIMARY KEY,
+            user_id     VARCHAR(36)  NOT NULL,
+            thread_id   VARCHAR(36),
+            skill_id    VARCHAR(16),
+            name        VARCHAR(64)  NOT NULL,
+            description VARCHAR(500) NOT NULL,
+            body        MEDIUMTEXT   NOT NULL,
+            status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+            saved_skill_id VARCHAR(16),
+            created_at  VARCHAR(64)  NOT NULL,
+            decided_at  VARCHAR(64),
+            KEY idx_personal_skill_drafts_user (user_id)
+        ) CHARACTER SET utf8mb4
+        """,
     ]
 
     migrations: list[tuple[str, str, str]] = [
@@ -1223,3 +1262,276 @@ def list_tool_calls(
             params,
         ).fetchall()
     return [row._asdict() for row in rows]
+
+
+# ── 개인 스킬 ─────────────────────────────────────────────────────────────────
+#
+# ⚠️ **모든 함수가 user_id 를 받고 그걸로 거른다.** id 만으로 찾는 함수를 만들지 않는다 —
+#    "이 id 가 누구 것인가" 를 부르는 쪽이 따로 확인하게 두면 언젠가 한 곳에서 빠진다.
+#    게이트웨이 툴은 user_id 를 세션 계보(qai_utils/hermes_lineage)로, app_server 는
+#    로그인 세션으로 정한다. **LLM 이 넣은 값으로 정하지 않는다.**
+
+PERSONAL_SKILL_NAME_MAX = 64
+PERSONAL_SKILL_DESC_MAX = 300
+PERSONAL_SKILL_BODY_MAX = 20000
+PERSONAL_SKILL_LIMIT = 50          # 사용자당 개수 — 목록이 매 대화 첫 턴에 실린다
+
+
+class SkillValidationError(ValueError):
+    """사용자/모델에게 그대로 보여 줄 수 있는 검증 실패(한국어 메시지)."""
+
+
+def _skill_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(5)}"
+
+
+def validate_skill_fields(name: Any, description: Any, body: Any) -> tuple[str, str, str]:
+    """이름·설명·본문을 다듬고 검사한다. 문제가 있으면 SkillValidationError."""
+    name = " ".join(str(name or "").split())
+    description = " ".join(str(description or "").split())
+    body = str(body or "").replace("\r\n", "\n").strip()
+    if not name:
+        raise SkillValidationError("스킬 이름이 비었습니다.")
+    if len(name) > PERSONAL_SKILL_NAME_MAX:
+        raise SkillValidationError(f"스킬 이름은 {PERSONAL_SKILL_NAME_MAX}자 이하여야 합니다(지금 {len(name)}자).")
+    if not description:
+        raise SkillValidationError("설명이 비었습니다 — 언제 쓰는 스킬인지 한 줄로 적어 주세요.")
+    if len(description) > PERSONAL_SKILL_DESC_MAX:
+        raise SkillValidationError(f"설명은 {PERSONAL_SKILL_DESC_MAX}자 이하여야 합니다(지금 {len(description)}자).")
+    if not body:
+        raise SkillValidationError("본문(절차)이 비었습니다.")
+    if len(body) > PERSONAL_SKILL_BODY_MAX:
+        raise SkillValidationError(f"본문은 {PERSONAL_SKILL_BODY_MAX:,}자 이하여야 합니다(지금 {len(body):,}자).")
+    return name, description, body
+
+
+def list_personal_skills(user_id: str) -> list[dict[str, Any]]:
+    """본인 스킬 목록 — 본문은 싣지 않는다(목록은 가볍게, 본문은 열 때만)."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT id, name, description, created_at, updated_at
+                  FROM personal_skills
+                 WHERE user_id = :uid
+                 ORDER BY updated_at DESC
+            """),
+            {"uid": user_id},
+        ).fetchall()
+    return [row._asdict() for row in rows]
+
+
+def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
+    """id 또는 이름으로 **본인** 스킬 하나. 남의 것이면 없는 것과 같다(None)."""
+    key = str(key or "").strip()
+    if not user_id or not key:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT id, name, description, body, source_thread_id, created_at, updated_at
+                  FROM personal_skills
+                 WHERE user_id = :uid AND (id = :key OR name = :key)
+                 ORDER BY (id = :key) DESC
+                 LIMIT 1
+            """),
+            {"uid": user_id, "key": key},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def _name_taken(conn, user_id: str, name: str, *, except_id: str | None = None) -> bool:
+    row = conn.execute(
+        text("SELECT id FROM personal_skills WHERE user_id = :uid AND name = :name"),
+        {"uid": user_id, "name": name},
+    ).fetchone()
+    return row is not None and row.id != except_id
+
+
+def create_personal_skill(
+    user_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    loginid: str = "",
+    source_thread_id: str | None = None,
+) -> dict[str, Any]:
+    name, description, body = validate_skill_fields(name, description, body)
+    skill_id = _skill_id("sk")
+    now = utc_now()
+    with get_conn() as conn:
+        cnt = conn.execute(
+            text("SELECT COUNT(*) AS cnt FROM personal_skills WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).fetchone().cnt
+        if cnt >= PERSONAL_SKILL_LIMIT:
+            raise SkillValidationError(
+                f"개인 스킬은 {PERSONAL_SKILL_LIMIT}개까지 만들 수 있습니다. 스킬북에서 안 쓰는 것을 지워 주세요.")
+        if _name_taken(conn, user_id, name):
+            raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다. 다른 이름을 쓰거나 기존 스킬을 수정해 주세요.")
+        conn.execute(
+            text("""
+                INSERT INTO personal_skills
+                    (id, user_id, loginid, name, description, body, source_thread_id, created_at, updated_at)
+                VALUES (:id, :uid, :lid, :name, :desc, :body, :tid, :ca, :ua)
+            """),
+            {"id": skill_id, "uid": user_id, "lid": loginid or "", "name": name,
+             "desc": description, "body": body, "tid": source_thread_id, "ca": now, "ua": now},
+        )
+    return get_personal_skill(user_id, skill_id)
+
+
+def update_personal_skill(
+    user_id: str,
+    skill_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+) -> dict[str, Any] | None:
+    """본인 스킬을 고친다. 없거나 남의 것이면 None."""
+    name, description, body = validate_skill_fields(name, description, body)
+    with get_conn() as conn:
+        owned = conn.execute(
+            text("SELECT id FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            {"sid": skill_id, "uid": user_id},
+        ).fetchone()
+        if owned is None:
+            return None
+        if _name_taken(conn, user_id, name, except_id=skill_id):
+            raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다.")
+        conn.execute(
+            text("""
+                UPDATE personal_skills
+                   SET name = :name, description = :desc, body = :body, updated_at = :ua
+                 WHERE id = :sid AND user_id = :uid
+            """),
+            {"name": name, "desc": description, "body": body, "ua": utc_now(),
+             "sid": skill_id, "uid": user_id},
+        )
+    return get_personal_skill(user_id, skill_id)
+
+
+def delete_personal_skill(user_id: str, skill_id: str) -> bool:
+    with get_conn() as conn:
+        res = conn.execute(
+            text("DELETE FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            {"sid": skill_id, "uid": user_id},
+        )
+    return (res.rowcount or 0) > 0
+
+
+def create_skill_draft(
+    user_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    thread_id: str | None = None,
+    skill_id: str | None = None,
+) -> dict[str, Any]:
+    """대화 중 제안된 초안을 대기로 둔다. 저장은 사용자가 카드에서 한다.
+
+    skill_id 를 주면 기존 스킬 수정 제안이다 — **본인 것인지 여기서 확인한다.**
+    """
+    name, description, body = validate_skill_fields(name, description, body)
+    if skill_id and get_personal_skill(user_id, skill_id) is None:
+        raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+    draft_id = _skill_id("skd")
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO personal_skill_drafts
+                    (id, user_id, thread_id, skill_id, name, description, body, status, created_at)
+                VALUES (:id, :uid, :tid, :sid, :name, :desc, :body, 'pending', :ca)
+            """),
+            {"id": draft_id, "uid": user_id, "tid": thread_id, "sid": skill_id or None,
+             "name": name, "desc": description, "body": body, "ca": utc_now()},
+        )
+    return get_skill_draft(user_id, draft_id)
+
+
+def get_skill_draft(user_id: str, draft_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT id, thread_id, skill_id, name, description, body, status,
+                       saved_skill_id, created_at, decided_at
+                  FROM personal_skill_drafts
+                 WHERE id = :did AND user_id = :uid
+            """),
+            {"did": draft_id, "uid": user_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def decide_skill_draft(
+    user_id: str,
+    draft_id: str,
+    *,
+    save: bool,
+    loginid: str = "",
+    name: str | None = None,
+    description: str | None = None,
+    body: str | None = None,
+) -> dict[str, Any] | None:
+    """[저장]/[취소]. 저장이면 personal_skills 에 만들거나(새 스킬) 고친다(수정 제안).
+
+    카드에서 사용자가 고친 값(name/description/body)이 오면 그걸로 저장한다.
+    이미 결정된 초안은 다시 결정하지 않는다(두 번 눌러 두 개가 생기지 않게).
+    반환: {"draft": ..., "skill": ...} — 없거나 남의 것이면 None.
+    """
+    draft = get_skill_draft(user_id, draft_id)
+    if draft is None:
+        return None
+    if draft["status"] != "pending":
+        skill = get_personal_skill(user_id, draft["saved_skill_id"]) if draft["saved_skill_id"] else None
+        return {"draft": draft, "skill": skill, "already": True}
+
+    # 먼저 선점한다 — 두 번 눌러 동시에 와도 하나만 'saving' 으로 바꾼다(나머지는 이미 결정됨).
+    with get_conn() as conn:
+        claimed = conn.execute(
+            text("""
+                UPDATE personal_skill_drafts SET status = 'saving'
+                 WHERE id = :did AND user_id = :uid AND status = 'pending'
+            """),
+            {"did": draft_id, "uid": user_id},
+        ).rowcount
+    if not claimed:
+        draft = get_skill_draft(user_id, draft_id)
+        skill = get_personal_skill(user_id, draft["saved_skill_id"]) if draft and draft["saved_skill_id"] else None
+        return {"draft": draft, "skill": skill, "already": True}
+
+    skill = None
+    try:
+        if save:
+            n = draft["name"] if name is None else name
+            d = draft["description"] if description is None else description
+            b = draft["body"] if body is None else body
+            if draft["skill_id"]:
+                skill = update_personal_skill(user_id, draft["skill_id"], name=n, description=d, body=b)
+                if skill is None:
+                    raise SkillValidationError("수정할 스킬이 그사이 지워졌습니다.")
+            else:
+                skill = create_personal_skill(user_id, name=n, description=d, body=b,
+                                              loginid=loginid, source_thread_id=draft["thread_id"])
+    except Exception:
+        # 이름 중복 등 — 대기로 되돌려 사용자가 고쳐서 다시 누를 수 있게.
+        with get_conn() as conn:
+            conn.execute(
+                text("UPDATE personal_skill_drafts SET status = 'pending' "
+                     "WHERE id = :did AND user_id = :uid AND status = 'saving'"),
+                {"did": draft_id, "uid": user_id},
+            )
+        raise
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                UPDATE personal_skill_drafts
+                   SET status = :st, saved_skill_id = :ssid, decided_at = :da
+                 WHERE id = :did AND user_id = :uid AND status = 'saving'
+            """),
+            {"st": "saved" if save else "discarded", "ssid": (skill or {}).get("id"),
+             "da": utc_now(), "did": draft_id, "uid": user_id},
+        )
+    return {"draft": get_skill_draft(user_id, draft_id), "skill": skill, "already": False}

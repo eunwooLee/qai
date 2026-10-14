@@ -1,0 +1,195 @@
+"""개인 스킬 저장소 — 남의 스킬은 없는 것과 같다.
+
+  · 목록·조회·수정·삭제가 전부 user_id 로 걸러진다(남의 id 로 불러도 0행)
+  · 초안은 사람이 [저장] 을 눌러야 스킬이 된다. 두 번 눌러도 하나만 생긴다
+  · 수정 제안 초안은 본인 스킬에만 만들 수 있다
+  · 이름 중복·길이·개수 제한
+
+운영 DB 는 MySQL 이다. 여기서는 SQLAlchemy + SQLite 로 **같은 SQL 문**을 돌린다
+(DDL 만 SQLite 문법으로 따로 적는다). SQLAlchemy 가 없으면 건너뛴다.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+try:
+    import sqlalchemy  # noqa: F401
+    from sqlalchemy import create_engine, text
+except ImportError:                                               # pragma: no cover
+    sqlalchemy = None
+
+_DDL = [
+    "CREATE TABLE app_users (id TEXT PRIMARY KEY, username TEXT, password TEXT, loginid TEXT, created_at TEXT)",
+    """CREATE TABLE personal_skills (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
+        name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
+        source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE (user_id, name))""",
+    """CREATE TABLE personal_skill_drafts (
+        id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
+        name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending', saved_skill_id TEXT,
+        created_at TEXT NOT NULL, decided_at TEXT)""",
+]
+
+
+def _store():
+    """qai_store 를 SQLite 엔진으로 읽는다(운영 DB 접속 코드를 가짜로 끼운다)."""
+    engine = create_engine("sqlite://", future=True,
+                           connect_args={"check_same_thread": False},
+                           poolclass=sqlalchemy.pool.StaticPool)
+    with engine.begin() as conn:
+        for stmt in _DDL:
+            conn.execute(text(stmt))
+    fake = types.ModuleType("db_connect")
+    fake.get_engine_eve = lambda: engine
+    sys.modules["db_connect"] = fake
+    sys.modules.pop("qai_store", None)
+    import qai_store
+    return qai_store
+
+
+def _skip():
+    if sqlalchemy is None:
+        print("  skip  SQLAlchemy 없음")
+        return True
+    return False
+
+
+def test_남의_스킬은_안_보인다():
+    if _skip():
+        return
+    s = _store()
+    a = s.create_personal_skill("u1", name="LOT 점검", description="LOT 이상 볼 때", body="1. 조회")
+    s.create_personal_skill("u2", name="LOT 점검", description="같은 이름이어도 된다", body="x")
+    assert [x["id"] for x in s.list_personal_skills("u1")] == [a["id"]]
+    assert "body" not in s.list_personal_skills("u1")[0], "목록에 본문을 싣지 않는다"
+    assert s.get_personal_skill("u2", a["id"]) is None, "남의 id 로 본문이 열린다"
+    assert s.get_personal_skill("u1", "LOT 점검")["id"] == a["id"], "이름으로도 찾는다"
+    assert s.update_personal_skill("u2", a["id"], name="뺏기", description="d", body="b") is None
+    assert s.delete_personal_skill("u2", a["id"]) is False, "남의 스킬이 지워진다"
+    assert s.get_personal_skill("u1", a["id"])["name"] == "LOT 점검"
+    assert s.delete_personal_skill("u1", a["id"]) is True
+
+
+def test_검증():
+    if _skip():
+        return
+    s = _store()
+    s.create_personal_skill("u1", name="A", description="d", body="b")
+    for kw, why in [
+        (dict(name="A", description="d", body="b"), "이름 중복"),
+        (dict(name="", description="d", body="b"), "빈 이름"),
+        (dict(name="B", description="", body="b"), "빈 설명"),
+        (dict(name="B", description="d", body="  "), "빈 본문"),
+        (dict(name="x" * 65, description="d", body="b"), "긴 이름"),
+        (dict(name="C", description="d", body="b" * 20001), "긴 본문"),
+    ]:
+        try:
+            s.create_personal_skill("u1", **kw)
+        except s.SkillValidationError:
+            pass
+        else:
+            raise AssertionError(f"{why} 가 통과했다")
+    got = s.create_personal_skill("u1", name="  여러   칸  ", description="d\n둘째줄", body="b\r\n")
+    assert got["name"] == "여러 칸" and got["description"] == "d 둘째줄" and got["body"] == "b"
+
+
+def test_개수_제한():
+    if _skip():
+        return
+    s = _store()
+    for i in range(s.PERSONAL_SKILL_LIMIT):
+        s.create_personal_skill("u1", name=f"s{i}", description="d", body="b")
+    try:
+        s.create_personal_skill("u1", name="넘침", description="d", body="b")
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("개수 제한이 안 걸린다")
+
+
+def test_초안은_저장을_눌러야_스킬이_된다():
+    if _skip():
+        return
+    s = _store()
+    d = s.create_skill_draft("u1", name="새 절차", description="d", body="b", thread_id="t1")
+    assert d["status"] == "pending" and s.list_personal_skills("u1") == []
+    assert s.decide_skill_draft("u2", d["id"], save=True) is None, "남의 초안을 저장할 수 있다"
+
+    got = s.decide_skill_draft("u1", d["id"], save=True, name="고친 이름")
+    assert got["skill"]["name"] == "고친 이름", "카드에서 고친 값으로 저장해야 한다"
+    assert got["draft"]["status"] == "saved" and got["skill"]["source_thread_id"] == "t1"
+
+    again = s.decide_skill_draft("u1", d["id"], save=True)
+    assert again["already"] and len(s.list_personal_skills("u1")) == 1, "두 번 눌러 두 개가 생겼다"
+
+
+def test_취소와_실패_뒤_재시도():
+    if _skip():
+        return
+    s = _store()
+    d = s.create_skill_draft("u1", name="x", description="d", body="b")
+    s.decide_skill_draft("u1", d["id"], save=False)
+    assert s.get_skill_draft("u1", d["id"])["status"] == "discarded" and not s.list_personal_skills("u1")
+
+    s.create_personal_skill("u1", name="겹침", description="d", body="b")
+    d2 = s.create_skill_draft("u1", name="겹침", description="d", body="b2")
+    try:
+        s.decide_skill_draft("u1", d2["id"], save=True)
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("이름 중복이 통과했다")
+    assert s.get_skill_draft("u1", d2["id"])["status"] == "pending", "실패한 초안이 대기로 안 돌아왔다"
+    ok = s.decide_skill_draft("u1", d2["id"], save=True, name="안 겹침")
+    assert ok["skill"]["body"] == "b2"
+
+
+def test_수정_제안은_본인_스킬에만():
+    if _skip():
+        return
+    s = _store()
+    mine = s.create_personal_skill("u1", name="내 것", description="d", body="v1")
+    try:
+        s.create_skill_draft("u2", name="내 것", description="d", body="뺏기", skill_id=mine["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("남의 스킬에 수정 초안을 만들 수 있다")
+    d = s.create_skill_draft("u1", name="내 것", description="d", body="v2", skill_id=mine["id"])
+    got = s.decide_skill_draft("u1", d["id"], save=True)
+    assert got["skill"]["id"] == mine["id"] and got["skill"]["body"] == "v2"
+    assert len(s.list_personal_skills("u1")) == 1, "수정인데 새 스킬이 생겼다"
+
+
+def main() -> int:
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
+    failed = 0
+    for fn in tests:
+        try:
+            fn()
+        except AssertionError as e:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}\n        {e}")
+        except Exception as e:                                    # noqa: BLE001
+            failed += 1
+            import traceback as _tb
+            print(f"  ERROR {fn.__name__}\n        {type(e).__name__}: {e}")
+            for _frame in _tb.format_tb(e.__traceback__)[1:][-2:]:
+                for _line in _frame.rstrip().splitlines():
+                    print(f"        {_line.strip()}")
+        else:
+            print(f"  ok    {fn.__name__}")
+    print(f"\n{len(tests) - failed}/{len(tests)} 통과")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
