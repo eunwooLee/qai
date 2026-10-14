@@ -43,36 +43,40 @@ function Depth() {
   );
 }
 
+// 스택의 옅은 칸 진하기. 원래 0.36 이었는데 사이드바(28px 상자)·AI 답변 옆 배지처럼 작게
+// 쓰면 파란 바탕에 묻혀 맨 위 흰 칸만 점처럼 보였다 — 기둥이 보이도록 올린다.
+const STACK_DIM = 0.55;
+
 function Stack() {
   return (
     <g fill="currentColor" transform="translate(0.3 0)">
-      <rect x="1.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="1.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="1.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="1.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="1.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="4.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="4.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="4.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="4.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="4.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="4.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="4.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="4.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="4.50" y="7.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="7.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="7.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="7.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="7.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="7.50" y="7.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="7.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="7.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="7.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="7.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="7.50" y="7.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="7.50" y="4.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="10.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="10.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="10.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="10.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="10.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="10.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="10.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="13.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="13.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="13.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="16.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="16.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="16.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="16.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="16.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
-      <rect x="19.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="19.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="19.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
-      <rect x="19.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity="0.36"/>
+      <rect x="19.50" y="19.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="19.50" y="16.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="19.50" y="13.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
+      <rect x="19.50" y="10.50" width="2.4" height="2.4" rx=".55" opacity={STACK_DIM}/>
       <rect x="19.50" y="7.50" width="2.4" height="2.4" rx=".55" opacity="1"/>
     </g>
   );
