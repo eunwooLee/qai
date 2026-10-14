@@ -56,6 +56,18 @@ def register(ctx: Any) -> None:
                       f"올린 뒤라면 내부 심볼 이름이 바뀌었을 수 있습니다 — "
                       f"패치를 고치기 전까지 그 보호는 없는 상태입니다.", flush=True)
 
+    # 웹에서 skill_manage 차단 — 공용 스킬 폴더(모든 사용자 공유)에 아무도 못 쓰게.
+    # 훅 등록이 필요해 위 반복문과 따로 건다(ctx 를 받는다). 자세한 이유: skill_manage_block.py
+    try:
+        from . import skill_manage_block
+        skill_manage_block.apply(ctx)
+        _patch_results["skill_manage_block"] = {"ok": True}
+    except Exception as _e:                                      # noqa: BLE001
+        _patch_results["skill_manage_block"] = {"ok": False,
+                                                "error": f"{type(_e).__name__}: {_e}"[:300]}
+        print(f"[quality_plugin] ❌ 중요 패치 실패: skill_manage_block — "
+              f"{type(_e).__name__}: {_e}", flush=True)
+
     _ok = [n for n, v in _patch_results.items() if v["ok"]]
     _bad = [n for n, v in _patch_results.items() if not v["ok"]]
     print(f"[quality_plugin] 게이트웨이 패치 {len(_ok)}/{len(_patch_results)} 적용"
