@@ -11,7 +11,9 @@ name: quality_plugin
 version: 0.2.0
 description: "WAVE 품질 업무 함수를 Hermes Tool로 노출 (기존 함수 재사용, LangGraph는 워크플로우 라이브러리)"
 author: "WAVE"
-hooks: []
+provides_hooks:
+  - pre_tool_call   # skill_manage 차단
+  - pre_llm_call    # 첫 턴 개인 스킬 목록
 provides:
   tools:
     - qai_calculator          # 스모크테스트
@@ -22,3 +24,6 @@ provides:
     - spc_grade_item
     - spc_integrated_setting
     - audit_alarm
+    - personal_skills_list    # 개인 스킬 목록(본인 것만)
+    - personal_skill_view     # 개인 스킬 본문
+    - personal_skill_propose  # 개인 스킬 초안 카드(저장은 사용자가)
