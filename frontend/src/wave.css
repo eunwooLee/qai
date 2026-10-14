@@ -1,0 +1,46 @@
+/* WAVE 시작 화면의 흐르는 물결 선 배경. 선은 WaveLines.jsx 가 그린다.
+   색·세기는 여기서 테마별로 정한다 — 자바스크립트는 --wave-opacity 에 가닥별 배수만
+   곱하므로, 테마가 갈릴 때 이 두 변수만 바뀌면 된다. */
+:root {
+  --wave: #2563eb;
+  --wave-opacity: 0.32;
+}
+
+:root[data-theme="dark"] {
+  --wave: #7c96ff;
+  --wave-opacity: 0.38;
+}
+
+/* 리본은 hero 한가운데가 아니라 **조금 위**를 가로지른다(translateY(-74%)) —
+   정확히 반을 걸치면 입력창에 가려 리본의 아래쪽 절반이 보이지 않는다. */
+.waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  /* ⚠️ width 를 반드시 준다. svg 는 replaced element 라 left:0 + right:0 만으로는
+     늘어나지 않고 viewBox 의 고유 폭(1200)을 그대로 쓴다 — 창이 그보다 좁으면
+     오른쪽이 화면 밖으로 넘쳐 잘린다. */
+  width: 100%;
+  height: 380px;
+  transform: translateY(-74%);
+  pointer-events: none;
+  z-index: 0;
+  /* 좌우 끝을 투명하게 — 선이 화면 가장자리에서 뚝 끊기지 않고 서서히 사라진다. */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+}
+
+.waves path {
+  fill: none;
+  stroke: var(--wave);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* hero 내용은 물결 위에 그려져야 한다(.waves 가 z-index: 0). */
+.hero-state > .hero-upper,
+.hero-state > .hero-lower {
+  position: relative;
+  z-index: 1;
+}

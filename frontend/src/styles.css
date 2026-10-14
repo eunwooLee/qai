@@ -1011,51 +1011,6 @@ button {
   pointer-events: auto;
 }
 
-/* 첫 화면 뒤의 흐르는 물결 선(App.jsx HeroWaves).
-   제목과 입력창 사이를 지나가게 둔다 — 첫 화면은 세로 가운데 정렬이라 50% 기준으로 잡는다.
-   z-index:-1 이 .hero-state 밖(작업 영역 바탕) 뒤로 숨지 않게 .hero-state 가 쌓임 문맥을 만든다.
-   양 끝은 흐리게 지워 선이 화면 가장자리에서 뚝 끊겨 보이지 않게 한다. */
-.hero-state {
-  isolation: isolate;
-}
-
-.hero-waves {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(50% - 194px);
-  height: 220px;
-  overflow: hidden;
-  z-index: -1;
-  pointer-events: none;
-  color: var(--primary);
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-  mask-image: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
-}
-
-.hero-wave-line {
-  position: absolute;
-  top: 0;
-  left: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  animation: hero-wave-drift linear infinite;
-  will-change: transform;
-}
-
-@keyframes hero-wave-drift {
-  from { transform: translateX(0); }
-  to { transform: translateX(var(--wave-shift)); }
-}
-
-/* 움직임 줄이기를 켠 사용자에게는 멈춘 선으로 보인다. */
-@media (prefers-reduced-motion: reduce) {
-  .hero-wave-line {
-    animation: none;
-  }
-}
-
 .hero-upper {
   width: 100%;
   max-width: 980px;
@@ -4426,16 +4381,10 @@ tbody tr:last-child td {
   }
 
   .hero-state {
-    position: relative;     /* static 이면 물결 선(.hero-waves)이 기준을 잃는다 — 배치는 static 과 같다 */
+    position: relative;     /* static 이면 물결 선(.waves, wave.css)이 기준을 잃는다 — 배치는 static 과 같다 */
     margin-left: 0;
     inset: auto;
     flex: 1;
-  }
-
-  /* 좁은 화면에선 첫 화면이 가운데 정렬이 아니라 위에서부터 쌓인다 — 50% 기준이면 선이
-     입력창 아래로 내려간다. 제목 뒤에 오도록 위에 붙인다. */
-  .hero-waves {
-    top: 0;
   }
 
   .canvas {
