@@ -2,8 +2,8 @@ import { useEffect, useRef } from "react";
 
 // 흐르는 물결 선 — WAVE 시작 화면 배경.
 // 사인 곡선 14개를 리본처럼 묶어 천천히 흘려보낸다. 가운데서 벌어지고 양끝에서 모이며,
-// 좌우 끝은 CSS 마스크(.waves, wave.css)로 흐려진다.
-// 색·세기는 wave.css 의 --wave / --wave-opacity 로 조절한다(테마마다 다른 값).
+// 좌우 끝은 CSS 마스크(.waves, styles.css)로 흐려진다.
+// 색·세기는 --wave / --wave-opacity 로 조절한다 — 라이트는 styles.css, 다크는 styles-dark.css 의 :root.
 //
 // ⚠️ viewBox 좌표(1200×380)로만 그린다. 실제 화면 크기에 맞추는 건
 //    preserveAspectRatio="none" 이 늘려서 해 주므로, 창 크기가 바뀌어도 다시 계산할
