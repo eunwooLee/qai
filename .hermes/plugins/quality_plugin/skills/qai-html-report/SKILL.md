@@ -117,7 +117,7 @@ doc = f"""<table width="100%" cellpadding="0" cellspacing="0" border="0"
 
   <tr><td style="padding:18px 26px 22px">
     <div style="font:400 11px {FONT};color:{MUTED};border-top:1px solid {LINE};padding-top:12px">
-      Q:AI 가 자동으로 작성한 메일입니다.
+      WAVE 가 자동으로 작성한 메일입니다.
     </div>
   </td></tr>
 

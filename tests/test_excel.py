@@ -213,7 +213,9 @@ def test_combined_endpoint_returns_one_workbook():
            and n.name in ("download_excel_combined", "_xlsx_response")]
     for fn in fns:
         fn.decorator_list = []
+    from qai_utils.brand import BRAND
     ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
+          "BRAND": BRAND,
           "current_user": lambda t: {"id": "u"}, "RESULT_DIR": RESULT_DIR,
           "_RESULT_ID_RE": _re.compile(r"^[a-zA-Z0-9_-]+$"),
           "print": lambda *a, **k: None}
@@ -226,7 +228,7 @@ def test_combined_endpoint_returns_one_workbook():
                                             x_session_token="tok")
         wb = openpyxl.load_workbook(io.BytesIO(res.body), read_only=True)
         assert wb.sheetnames == ["목록", "1_result", "2_result", "2_raw"], wb.sheetnames
-        assert 'filename="qai_results_' in res.headers["content-disposition"]
+        assert 'filename="WAVE_results_' in res.headers["content-disposition"]
 
         for bad in ("", "../x", ",".join(f"r{i}" for i in range(31))):
             try:
@@ -424,7 +426,9 @@ def test_combined_endpoint_serves_csv_zip_through_the_worker():
            and n.name in ("download_excel_combined", "_xlsx_response")]
     for fn in fns:
         fn.decorator_list = []
+    from qai_utils.brand import BRAND
     ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
+          "BRAND": BRAND,
           "current_user": lambda t: {"id": "u"}, "RESULT_DIR": RESULT_DIR,
           "_RESULT_ID_RE": _re.compile(r"^[a-zA-Z0-9_-]+$"), "print": lambda *a, **k: None}
     exec(compile(ast.Module(body=fns, type_ignores=[]), str(app), "exec"), ns)
@@ -433,7 +437,7 @@ def test_combined_endpoint_serves_csv_zip_through_the_worker():
     try:
         res = ns["download_excel_combined"](",".join(rids), "csvzip", "tok")
         assert res.media_type == "application/zip"
-        assert 'filename="qai_results_' in res.headers["content-disposition"]
+        assert 'filename="WAVE_results_' in res.headers["content-disposition"]
         assert res.headers["content-disposition"].rstrip('"').endswith(".zip")
         with zipfile.ZipFile(io.BytesIO(res.body)) as z:
             assert z.namelist() == ["00_목록.csv", "1_result.csv", "2_result.csv", "2_raw.csv"]
@@ -535,7 +539,9 @@ def test_card_excel_endpoint_switches_to_zip_for_big_tabs():
            and n.name in ("download_excel", "_xlsx_response")]
     for fn in fns:
         fn.decorator_list = []
+    from qai_utils.brand import BRAND
     ns = {"Optional": Optional, "Header": Header, "HTTPException": HTTPException, "Path": Path,
+          "BRAND": BRAND,
           "current_user": lambda t: {"id": "u"}, "print": lambda *a, **k: None,
           "_result_path": lambda rid: RESULT_DIR / f"{rid}.json"}
     exec(compile(ast.Module(body=fns, type_ignores=[]), str(app), "exec"), ns)

@@ -62,6 +62,7 @@ from qai_utils import http_timeout as _http_timeout  # noqa: E402
 _http_timeout.install()
 from hermes_bridge.hermes_session_agent import stream_agent
 from bigdataquery_func import bdq_login
+from qai_utils.brand import BRAND  # 화면 이름(상태 라벨·다운로드 파일 이름)
 from qai_utils.json_encoder import SafeEncoder as _SafeEncoder
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -306,7 +307,7 @@ async def _lifespan(_app):
         _retention_task.cancel()
 
 
-app = FastAPI(title="Q:AI", lifespan=_lifespan)
+app = FastAPI(title=BRAND, lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -1198,9 +1199,9 @@ async def post_message_stream(
                             agent_payload = {**agent_payload, "insights": [INTERRUPTED_ANSWER]}
                         agent_payload = {**agent_payload, "interrupted": True, "status": {
                             **(agent_payload.get("status") or {}),
-                            "label": "Q:AI · 중단됨", "detail": "새 질문으로 이어갑니다"}}
+                            "label": f"{BRAND} · 중단됨", "detail": "새 질문으로 이어갑니다"}}
                     if not agent_payload.get("status"):
-                        agent_payload = {**agent_payload, "status": {"label": "Q:AI · 응답", "detail": answer}}
+                        agent_payload = {**agent_payload, "status": {"label": f"{BRAND} · 응답", "detail": answer}}
                     # 응답시간(질문→완료)을 상태줄 detail 에 붙인다 → 프론트가 "detail · model" 로
                     # 렌더하므로 "…응답 · 3.2s · GaussO4.1" 형태로 보인다.
                     elapsed = round(_time.monotonic() - _t0, 1)
@@ -1221,7 +1222,7 @@ async def post_message_stream(
             print(f"[ERROR][producer] stream_agent 실패: {exc!r}")
             traceback.print_exc()
             error_msg = f"AI 응답 오류: {exc}"
-            err_payload = {"status": {"label": "Q:AI · Error", "detail": str(exc)}}
+            err_payload = {"status": {"label": f"{BRAND} · Error", "detail": str(exc)}}
             append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
             stream_session.put({"event": "done"})
         finally:
@@ -1937,7 +1938,7 @@ def download_excel_combined(ids: str = "", fmt: str = "auto",
 
     from datetime import datetime as _dt, timedelta as _td, timezone as _tz
     stamp = _dt.now(_tz(_td(hours=9))).strftime("%Y%m%d_%H%M")
-    return _xlsx_response(results, f"qai_results_{stamp}", "전체 다운로드", fmt=fmt)
+    return _xlsx_response(results, f"{BRAND}_results_{stamp}", "전체 다운로드", fmt=fmt)
 
 
 @app.get("/api/download")

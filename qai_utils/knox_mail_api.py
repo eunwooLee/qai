@@ -12,7 +12,7 @@ DSDN 참고:
   - https://dsdn.samsungds.net/question/1643082363028115456
   - https://dsdn.samsungds.net/question/1647452947153424384
 
-⚠️ Q:AI 서버에서는 KNOX_USER_ID / KNOX_SENDER_EMAIL 을 쓰지 않는다
+⚠️ WAVE 서버에서는 KNOX_USER_ID / KNOX_SENDER_EMAIL 을 쓰지 않는다
 ───────────────────────────────────────────────────────────────────────────────
 발신자는 **로그인한 실제 사용자**여야 한다. app_server 의 발송 경로는 세션에서
 loginid 를 꺼내 user_id / sender_email 을 매번 명시로 넘기므로, 아래 두 기본값은

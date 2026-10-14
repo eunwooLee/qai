@@ -1,6 +1,6 @@
-# Q:AI Quality Plugin (Hermes 프로젝트 로컬 플러그인)
+# WAVE Quality Plugin (Hermes 프로젝트 로컬 플러그인)
 
-기존 Q:AI 품질 업무 함수를 **수정 없이** Hermes Tool로 노출하기 위한 플러그인.
+기존 WAVE 품질 업무 함수를 **수정 없이** Hermes Tool로 노출하기 위한 플러그인.
 LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 Agent Runtime(의도 이해·Tool 선택·
 반복 호출·결과 종합)만 담당하는 것이 목표.
 

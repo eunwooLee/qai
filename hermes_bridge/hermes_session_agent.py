@@ -42,6 +42,8 @@ from typing import AsyncGenerator, Optional
 
 import httpx
 
+from qai_utils.brand import BRAND as _BRAND
+
 HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
 HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
 
@@ -439,7 +441,7 @@ async def stream_agent(
         async with httpx.AsyncClient(timeout=None) as client:
             err = await _ensure_session(client, session_id, model)
             if err:
-                yield _done(f"AI 응답 오류: {err}", label="Q:AI · Error",
+                yield _done(f"AI 응답 오류: {err}", label=f"{_BRAND} · Error",
                             detail=err, model=model, last_node=None)
                 return
 
@@ -558,12 +560,12 @@ async def stream_agent(
                         print(f"[hermes] 카드 회수/정리 실패(무시) "
                               f"thread={thread_id!r}: {e!r}", flush=True)
     except httpx.HTTPError as e:
-        yield _done(f"Hermes 연결 오류: {e}", label="Q:AI · Error",
+        yield _done(f"Hermes 연결 오류: {e}", label=f"{_BRAND} · Error",
                     detail=str(e), model=model, last_node=last_node_box["v"])
         return
 
     if state["errored"]:
-        yield _done(f"AI 응답 오류: {state['errored']}", label="Q:AI · Error",
+        yield _done(f"AI 응답 오류: {state['errored']}", label=f"{_BRAND} · Error",
                     detail=str(state["errored"]), model=model, last_node=last_node_box["v"])
         return
 
@@ -580,6 +582,6 @@ async def stream_agent(
     # 카드가 여러 장이면 개수를 붙인다("데이터 응답 · 2건").
     status_detail = f"데이터 응답 · {len(artifacts)}건" if len(artifacts) > 1 else (
         "데이터 응답" if artifacts else "일반 응답")
-    yield _done(answer, label="Q:AI · Hermes", detail=status_detail,
+    yield _done(answer, label=f"{_BRAND} · Hermes", detail=status_detail,
                 model=model, last_node=last_node_box["v"], usage=state["usage"],
                 reasoning=reasoning_final, artifacts=artifacts)

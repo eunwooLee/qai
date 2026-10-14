@@ -1,6 +1,6 @@
-# Q:AI Agent 지시문 (Hermes 가 CWD 에서 자동 로드)
+# WAVE Agent 지시문 (Hermes 가 CWD 에서 자동 로드)
 
-> **이 문서는 Q:AI 웹 화면 뒤에서 도는 에이전트용이다.**
+> **이 문서는 WAVE 웹 화면 뒤에서 도는 에이전트용이다.**
 > 이 저장소를 연 코딩 에이전트(OpenCode·Roo·Claude Code 등)나 우리 MCP 를 붙인
 > 외부 클라이언트는 **대상이 아니다.** 아래의 화면·카드·`execute_code`·스킬은
 > 전부 Hermes 게이트웨이 안에서만 존재한다. 외부에서 우리 MCP 툴을 쓸 때 필요한

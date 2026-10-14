@@ -1,6 +1,6 @@
-# Q:AI Quality Plugin — Hermes 프로젝트 로컬 플러그인
+# WAVE Quality Plugin — Hermes 프로젝트 로컬 플러그인
 #
-# 목적: 기존 Q:AI 품질 업무 함수를 Hermes Tool로 노출한다.
+# 목적: 기존 WAVE 품질 업무 함수를 Hermes Tool로 노출한다.
 # 현재 단계(PoC-0): calculator 하나만 감싼 스모크테스트.
 #   → "프로젝트 플러그인이 (특히 API Server/gateway에서) 로드되고 Tool 호출이 되는가"를 확인하는 최소 단위.
 #
@@ -9,8 +9,8 @@
 #     tool 선언 키가 `tools`가 맞는지 실제 Hermes 스키마로 확인할 것.
 name: quality_plugin
 version: 0.2.0
-description: "Q:AI 품질 업무 함수를 Hermes Tool로 노출 (기존 함수 재사용, LangGraph는 워크플로우 라이브러리)"
-author: "Q:AI"
+description: "WAVE 품질 업무 함수를 Hermes Tool로 노출 (기존 함수 재사용, LangGraph는 워크플로우 라이브러리)"
+author: "WAVE"
 hooks: []
 provides:
   tools:

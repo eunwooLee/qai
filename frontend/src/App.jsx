@@ -484,8 +484,11 @@ function SplitLabel({ value }) {
   );
 }
 
+// 예전 이름(Q:AI)으로 DB 에 저장된 지난 답변의 라벨도 지금 이름으로 보여 준다(DB 는 그대로).
+const LEGACY_BRAND_RE = /^Q:AI(?=\s|$)/;
+
 function AssistantLabel({ value }) {
-  const raw = value || "";
+  const raw = (value || "").replace(LEGACY_BRAND_RE, BRAND);
   const separatorMatch = raw.match(/\s[·•]\s/);
 
   if (!separatorMatch || separatorMatch.index == null) {
@@ -515,7 +518,7 @@ function PendingMessage({ stage }) {
       </div>
       <div>
         <span className="assistant-label">
-          <SplitLabel value="Q:AI · Hermes" />
+          <SplitLabel value={`${BRAND} · Hermes`} />
         </span>
         <div className="assistant-detail">
           <span className="loading-dots">
@@ -2311,7 +2314,7 @@ function AlertModal({ message, onClose }) {
  *  조각이라면 앱 CSS 를 받아 잘 맞지만, **문서가 자기 CSS 를 들고 오면 무너진다**:
  *    · 앱의 .insight-markdown 규칙(제목 색·th 배경·td 테두리 등 21개)과 충돌한다.
  *    · innerHTML 로 들어간 <style> 도 브라우저가 적용하는데 **문서 전역에 먹는다** —
- *      문서 안의 `body { background }` 한 줄이 Q:AI 화면 전체를 덮어쓴다(실측).
+ *      문서 안의 `body { background }` 한 줄이 WAVE 화면 전체를 덮어쓴다(실측).
  *  iframe 은 그 둘을 한 번에 없앤다. 대신 앱 테마(라이트/네이비) 전환은 따라오지
  *  않으므로, 배경·글자색은 문서가 자기 CSS 로 정해야 한다.
  *
@@ -2320,7 +2323,7 @@ function AlertModal({ message, onClose }) {
  *     allow-scripts 다(우리 HTML 은 .html 첨부로 나가 브라우저에서 스크립트가 돈다).
  *     allow-same-origin 은 **절대 함께 주지 않는다** — 둘이 같이 있으면 프레임이
  *     자기 sandbox 를 지울 수 있어 격리가 무너진다. allow-same-origin 이 없으므로
- *     문서 스크립트는 Q:AI 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
+ *     문서 스크립트는 WAVE 의 쿠키·localStorage(로그인 토큰)에 닿지 못하고,
  *     문서 자신도 localStorage 를 못 쓴다(쓰면 예외가 난다 — try 로 감쌀 것).
  *
  *  ⚠️ LLM 프롬프트는 이 파일이 아니라 docs/data.md·guide.md 를 읽는다
@@ -2567,7 +2570,7 @@ return (
  *  ⚠️ sandbox="allow-scripts" — 문서 안의 탭 전환 같은 스크립트는 돈다. 이 HTML 은
  *     .html 첨부 파일로도 나가고(브라우저로 열면 스크립트가 돈다) 그 모습을 보여 준다.
  *     폼·팝업·top 이동은 막히고 origin 은 불투명하다 — allow-same-origin 이 **없으므로**
- *     스크립트가 Q:AI 의 쿠키·localStorage(로그인 토큰)·화면에 닿지 못한다.
+ *     스크립트가 WAVE 의 쿠키·localStorage(로그인 토큰)·화면에 닿지 못한다.
  *     allow-same-origin 은 **절대** 함께 주지 않는다(프레임이 자기 sandbox 를 지울 수
  *     있어 격리가 통째로 무너진다).
  *  ⚠️ 메일 카드(MailCard)의 본문 미리보기도 같은 allow-scripts 다. 메일 프로그램은 본문의
@@ -2589,10 +2592,10 @@ const MAIL_BODY_LIMIT = 1024 * 1024;
  *  코드는 "마지막에 본 탭 기억" 때문에 이걸 흔히 쓰는데, 설정 코드 중간에서 예외가 나면
  *  그 뒤의 addEventListener 까지 같이 멈춰 **탭이 안 눌린다**(브라우저로 재현함 —
  *  파일을 직접 열면 멀쩡해서 더 헷갈렸다). 여기서 그 넷을 메모리 대체물로 바꿔 둔다.
- *  격리는 그대로다 — Q:AI 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다.
+ *  격리는 그대로다 — WAVE 의 진짜 저장소에 닿는 게 아니라 이 문서 안의 빈 저장소다.
  *
  *  문서 안 링크(<a href="#3장">, 목차)도 여기서 고친다. srcDoc 문서는 주소가 없어서
- *  "#3장" 이 **Q:AI 페이지 주소** 기준으로 해석되고, 문서 안에서 내려가는 대신 그 주소로
+ *  "#3장" 이 **WAVE 페이지 주소** 기준으로 해석되고, 문서 안에서 내려가는 대신 그 주소로
  *  이동하려다 막힌다(재현: 스크롤 0 그대로). 그런 링크를 눌렀을 때 대신 그 위치로 스크롤한다. */
 const SANDBOX_SHIM = "<script>(function(){function m(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}"
   + "[\"localStorage\",\"sessionStorage\"].forEach(function(n){try{window[n].getItem(\"_\")}catch(e){try{Object.defineProperty(window,n,{value:m(),configurable:true})}catch(_){}}});"
@@ -3511,7 +3514,7 @@ function ResultsDownloadButton({ artifacts, token }) {
 function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
   const effectiveStatus = payload.status ||
-    (message.content ? { label: "Q:AI · 응답", detail: message.content } : null);
+    (message.content ? { label: `${BRAND} · 응답`, detail: message.content } : null);
   const artifacts = normalizeArtifacts(payload);
   // 답변이 너무 커서 저장할 때 insights 사본을 뺀 메시지 — 답변은 content 에 있다
   // (qai_store._fit_payload 4단계).
@@ -4306,7 +4309,7 @@ if (activeThread) {
                     try {
                       const data = await api(token, `/api/threads/${threadId}/messages/note`, {
                         method: "POST",
-                        body: JSON.stringify({ content: "", payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } } }),
+                        body: JSON.stringify({ content: "", payload: { status: { label: `${BRAND} · 중지됨`, detail: "답변이 중지됐습니다." } } }),
                       });
                       setSession((prev) => ({
                         ...prev,
@@ -4580,7 +4583,7 @@ const deleteThread = async (threadId) => {
         id: `local-stop-${tid}-${Date.now()}`,
         role: "assistant",
         content: "",
-        payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } },
+        payload: { status: { label: `${BRAND} · 중지됨`, detail: "답변이 중지됐습니다." } },
       });
       return { ...prev, activeThread: { ...prev.activeThread, messages: optimistic } };
     });
@@ -4609,7 +4612,7 @@ const deleteThread = async (threadId) => {
         method: "POST",
         body: JSON.stringify({
           content: "",
-          payload: { status: { label: "Q:AI · 중지됨", detail: "답변이 중지됐습니다." } },
+          payload: { status: { label: `${BRAND} · 중지됨`, detail: "답변이 중지됐습니다." } },
         }),
       });
       setSession((prev) => ({
@@ -4921,7 +4924,7 @@ const deleteThread = async (threadId) => {
       // 남기므로 여기선 처리하지 않는다 → 중복 방지)
       if (!sawDone && !isAbort) {
         try {
-          const notePayload = { content: "", payload: { status: { label: "Q:AI · 오류", detail: String(err.message || err) } } };
+          const notePayload = { content: "", payload: { status: { label: `${BRAND} · 오류`, detail: String(err.message || err) } } };
           const data = await api(session.token, `/api/threads/${threadId}/messages/note`, {
             method: "POST",
             body: JSON.stringify(notePayload),
@@ -5147,7 +5150,7 @@ const deleteThread = async (threadId) => {
                 <WaveLines />
                 <div className="hero-upper">
                   <div className="hero-heading">
-                    <span className="hero-eyebrow">Transforming Quality with AI Agents</span>
+                    <span className="hero-eyebrow">Work with AI-Agents for Value Evolution</span>
                     <h1>{BRAND}</h1>
                   </div>
                 </div>
