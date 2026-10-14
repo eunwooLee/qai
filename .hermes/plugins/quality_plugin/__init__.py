@@ -169,7 +169,13 @@ def register(ctx: Any) -> None:
     # [임시 점검] 개인 스킬 POC 2단계 — 압축 뒤에도 대화 주인을 찾는지 실제 게이트웨이에서 본다.
     # QAI_DEBUG_WHOAMI=1 일 때만 등록한다. 툴셋이 따로라 config.yaml 의
     # platform_toolsets.api_server 에 qai_debug 를 넣어야 웹에서 보인다(점검이 끝나면 뺀다).
-    if os.environ.get("QAI_DEBUG_WHOAMI") == "1":
+    # 켜짐·꺼짐을 **항상** 찍는다 — 안 뜨면 "코드가 안 들어왔다", 꺼짐이면 "값이 안 왔다"로
+    # 바로 갈린다(환경변수는 게이트웨이를 띄운 창에서만 유효하다. .hermes/.env 가 확실하다).
+    _whoami_raw = os.environ.get("QAI_DEBUG_WHOAMI")
+    _whoami_on = (_whoami_raw or "").strip().strip('"').strip("'").lower() in {"1", "true", "yes", "on"}
+    print(f"[quality_plugin] 점검 툴 qai_whoami: {'켜짐' if _whoami_on else '꺼짐'} "
+          f"(QAI_DEBUG_WHOAMI={_whoami_raw!r})", flush=True)
+    if _whoami_on:
         from .whoami_debug import WHOAMI_SCHEMA, whoami_handler
         ctx.register_tool(
             name="qai_whoami",
