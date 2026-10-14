@@ -205,6 +205,16 @@ def test_인자에_사용자를_받지_않는다():
     assert "kwargs.get(\"session_id\")" in src
 
 
+def test_초안_카드가_답변_저장에서_살아남는다():
+    """저장할 카드 칸 목록에 없으면 새로고침 뒤 초안 카드가 사라진다(저장 버튼도 함께)."""
+    if _skip():
+        return
+    s, _ = _setup()
+    slim = s.slim_payload_for_storage({"artifacts": [
+        {"id": "skill::skd_1", "skill_draft": {"draft_id": "skd_1", "status": "pending"}}]})
+    assert slim["artifacts"][0].get("skill_draft", {}).get("draft_id") == "skd_1", slim
+
+
 def test_플러그인이_등록한다():
     src = (PLUGIN_DIR / "__init__.py").read_text(encoding="utf-8")
     for name in ("personal_skills_list", "personal_skill_view", "personal_skill_propose"):

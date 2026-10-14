@@ -1,4 +1,4 @@
-import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, forwardRef, Fragment, memo, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
 import { createPortal } from "react-dom";
 import WaveLines from "./WaveLines";
@@ -3266,7 +3266,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -3370,6 +3370,160 @@ function ClarifyCard({ clarify, onAnswer }) {
   );
 }
 
+// ── 스킬북 ───────────────────────────────────────────────────────────────────
+// 스킬북 페이지를 여는 함수. 대화 속 초안 카드(답변 안 깊은 곳)가 "스킬북에서 보기" 를
+// 띄울 때 쓴다 — 답변 컴포넌트를 몇 겹 지나 내려보내지 않으려고 context 로 둔다.
+const SkillbookNav = createContext(null);
+
+/** 개인 스킬 초안 카드 — 대화 중 에이전트가 제안한 스킬. **여기 [저장] 이 개인 스킬을
+ *  만드는 유일한 길**이다(스킬북 페이지에는 "새로 만들기" 가 없다).
+ *
+ *  왜 버튼이 화면에 있나: 메일 카드와 같다. 툴에 "저장" 인자를 두면 그 값을 채우는 건
+ *  LLM 이라 사용자가 확인했다는 보장이 없다. 저장은 세션 토큰이 실린 이 요청으로만 된다.
+ *
+ *  초기 상태는 답변에 저장된 payload 의 "pending" 이라, 저장하고 새로고침하면 버튼이
+ *  되살아난다 — 뜰 때 서버에 한 번 물어 실제 상태로 맞춘다(MailCard 와 같은 이유).
+ */
+function SkillDraftCard({ draft, token }) {
+  const openSkillbook = useContext(SkillbookNav);
+  const [status, setStatus] = useState(draft?.status || "pending");
+  const [savedId, setSavedId] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const [showPrev, setShowPrev] = useState(false);
+  const [form, setForm] = useState(() => ({
+    name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
+  }));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const draftId = draft?.draft_id;
+
+  useEffect(() => {
+    if (!draftId || !token) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const res = await api(token, `/api/skills/drafts/${draftId}`);
+        if (!alive) return;
+        setStatus(res.draft.status === "saving" ? "pending" : res.draft.status);
+        setSavedId(res.draft.saved_skill_id || null);
+      } catch (e) {
+        // 404 만 "사라짐" 으로 본다. 잠깐 끊긴 것으로 저장 버튼을 숨기면 안 된다.
+        if (alive && e?.status === 404) setStatus("gone");
+      }
+    })();
+    return () => { alive = false; };
+  }, [draftId, token]);
+
+  if (!draft) return null;
+  const isUpdate = draft.mode === "update";
+  const pending = status === "pending";
+
+  const decide = async (save) => {
+    if (busy || !pending) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (save) {
+        const res = await api(token, `/api/skills/drafts/${draftId}/save`, {
+          method: "POST", body: JSON.stringify(form),
+        });
+        setSavedId(res.skill?.id || null);
+        setStatus("saved");
+        setEditing(false);
+      } else {
+        await api(token, `/api/skills/drafts/${draftId}/discard`, { method: "POST" });
+        setStatus("discarded");
+      }
+    } catch (e) {
+      setError(e.message || "처리하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const shown = showPrev && draft.prev ? draft.prev : form;
+  return (
+    <section className="insight-card card mail-card skill-card">
+      <div className="card-top-accent"></div>
+      <div className="mail-head">
+        <span className="material-symbols-outlined">{isUpdate ? "edit_note" : "bookmark_add"}</span>
+        <span className="mail-title">
+          {status === "saved" ? "개인 스킬에 저장했습니다" : isUpdate ? "개인 스킬 수정안" : "개인 스킬 초안"}
+        </span>
+        <span className="skill-chip">나만 보임</span>
+      </div>
+
+      {editing && pending ? (
+        <div className="skill-form">
+          <label>이름<input value={form.name} maxLength={64}
+                           onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+          <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
+            <input value={form.description} maxLength={300}
+                   onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+          <label>절차
+            <textarea className="skill-textarea" value={form.body} rows={14}
+                      onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
+        </div>
+      ) : (
+        <>
+          <dl className="mail-fields">
+            <dt>이름</dt><dd>{shown.name}</dd>
+            <dt>설명</dt><dd>{shown.description}</dd>
+          </dl>
+          <div className="mail-preview-label skill-body-label">
+            {showPrev ? "변경 전 절차" : "절차"}
+            {isUpdate && draft.prev ? (
+              <button type="button" className="skill-link" onClick={() => setShowPrev((v) => !v)}>
+                {showPrev ? "수정안 보기" : "변경 전 보기"}
+              </button>
+            ) : null}
+          </div>
+          <div className="skill-body"><MarkdownContent content={shown.body} style={NO_TOP_MARGIN} /></div>
+        </>
+      )}
+
+      {error ? (
+        <p className="mail-error">
+          <span className="material-symbols-outlined">error</span>
+          {error}
+        </p>
+      ) : null}
+
+      <div className="mail-actions">
+        {pending ? (
+          <>
+            <button type="button" className="secondary-button" onClick={() => { setShowPrev(false); setEditing((v) => !v); }}>
+              {editing ? "편집 닫기" : "고치기"}
+            </button>
+            <button type="button" className="secondary-button" onClick={() => decide(false)} disabled={busy}>
+              취소
+            </button>
+            <button type="button" className="mail-send" onClick={() => decide(true)} disabled={busy}>
+              {busy ? "저장 중…" : isUpdate ? "수정 저장" : "저장"}
+            </button>
+          </>
+        ) : status === "saved" ? (
+          <>
+            {openSkillbook ? (
+              <button type="button" className="secondary-button" onClick={() => openSkillbook(savedId)}>
+                스킬북에서 보기
+              </button>
+            ) : null}
+            <span className="mail-sent">
+              <span className="material-symbols-outlined">check_circle</span>
+              저장됨
+            </span>
+          </>
+        ) : (
+          <span className="mail-sent mail-stale">
+            {status === "discarded" ? "취소한 초안입니다" : "초안을 찾을 수 없습니다(보관기간이 지났을 수 있습니다)"}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function ArtifactCards({ artifacts, token, onClarify }) {
   const list = artifacts || [];
 
@@ -3390,6 +3544,7 @@ function ArtifactCards({ artifacts, token, onClarify }) {
       <HtmlPreviewCard docs={(a.html || []).filter((d) => !claimed.has(d?.body_id))} token={token} />
       <MailCard mail={a.mail} token={token} />
       <ClarifyCard clarify={a.clarify} onAnswer={onClarify} />
+      <SkillDraftCard draft={a.skill_draft} token={token} />
     </Fragment>
   ));
 }
@@ -3823,6 +3978,309 @@ function ThreadList({ threads, activeThreadId, streamingThreadIds, onSelect, onF
   );
 }
 
+/** 스킬북 — 공용 스킬(모두에게 보임, 읽기 전용)과 내 개인 스킬(나만 보임)을 보는 곳.
+ *
+ *  개인 스킬은 여기서 **보고·고치고·지운다.** 새로 만드는 버튼은 일부러 없다 — 처음 만드는
+ *  길은 대화뿐이다(에이전트가 실제로 한 절차를 바탕으로 초안을 쓰고 카드에서 저장).
+ *  빈 칸에서 절차를 처음부터 쓰기는 어렵고, 실제로 돌아간 절차가 더 믿을 만하다.
+ *
+ *  "AI 로 수정" 은 고친 **초안만** 받아 편집기에 채운다. 저장은 사용자가 [저장] 을 눌러야
+ *  된다 — 서버의 /revise 는 아무것도 저장하지 않는다.
+ *
+ *  공용 스킬은 관리자가 저장소에서 고친다. 여기서 고치는 길이 없다(서버에도 없다).
+ */
+function SkillbookPage({ token, focusId, onClose }) {
+  const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [tab, setTab] = useState("personal");
+  const [sel, setSel] = useState(null);           // {kind: "personal"|"public", key}
+  const [detail, setDetail] = useState(null);
+  const [detailError, setDetailError] = useState("");
+  const [mode, setMode] = useState("view");       // view | edit | ai
+  const [form, setForm] = useState({ name: "", description: "", body: "" });
+  const [aiText, setAiText] = useState("");
+  const [aiNote, setAiNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      const res = await api(token, "/api/skills");
+      setData(res);
+      setLoadError("");
+      return res;
+    } catch (e) {
+      setLoadError(e.message || "스킬북을 불러오지 못했습니다.");
+      return null;
+    }
+  }, [token]);
+
+  useEffect(() => { reload(); }, [reload]);
+
+  // 초안 카드의 "스킬북에서 보기" 로 들어오면 그 스킬을 바로 연다.
+  useEffect(() => {
+    if (focusId) { setTab("personal"); setSel({ kind: "personal", key: focusId }); }
+  }, [focusId]);
+
+  useEffect(() => {
+    if (!sel) { setDetail(null); return undefined; }
+    let alive = true;
+    setDetail(null);
+    setDetailError("");
+    setMode("view");
+    setAiNote("");
+    setActionError("");
+    const path = sel.kind === "personal"
+      ? `/api/skills/personal/${encodeURIComponent(sel.key)}`
+      : `/api/skills/public/${encodeURIComponent(sel.key)}`;
+    api(token, path).then((res) => {
+      if (alive) setDetail(res.skill);
+    }).catch((e) => {
+      if (alive) setDetailError(e.status === 404 ? "스킬을 찾을 수 없습니다(지워졌을 수 있습니다)." : (e.message || "불러오지 못했습니다."));
+    });
+    return () => { alive = false; };
+  }, [sel, token]);
+
+  const personal = data?.personal || [];
+  const publicSkills = data?.public || [];
+  const list = tab === "personal" ? personal : publicSkills;
+  const isPersonal = sel?.kind === "personal";
+
+  const startEdit = (initial) => {
+    setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
+    setActionError("");
+    setMode("edit");
+  };
+
+  const saveEdit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await api(token, `/api/skills/personal/${detail.id}`, {
+        method: "PUT", body: JSON.stringify(form),
+      });
+      setDetail(res.skill);
+      setMode("view");
+      setAiNote("");
+      reload();
+    } catch (e) {
+      setActionError(e.message || "저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const askAi = async () => {
+    if (busy || !aiText.trim()) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await api(token, `/api/skills/personal/${detail.id}/revise`, {
+        method: "POST",
+        body: JSON.stringify({ instruction: aiText }),
+      });
+      setAiNote(res.draft.summary || "AI 가 고친 초안입니다.");
+      startEdit({ name: res.draft.name, description: res.draft.description, body: res.draft.body });
+    } catch (e) {
+      setActionError(e.message || "AI 수정에 실패했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doDelete = async () => {
+    setConfirmDelete(false);
+    setBusy(true);
+    setActionError("");
+    try {
+      await api(token, `/api/skills/personal/${detail.id}`, { method: "DELETE" });
+      setSel(null);
+      reload();
+    } catch (e) {
+      setActionError(e.message || "삭제하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="skillbook">
+      <div className="skillbook-head">
+        <div>
+          <h2>스킬북</h2>
+          <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.</p>
+        </div>
+        <button type="button" className="secondary-button" onClick={onClose}>
+          <span className="material-symbols-outlined">arrow_back</span>
+          대화로
+        </button>
+      </div>
+
+      <div className="skillbook-tabs" role="tablist">
+        {[["personal", "내 스킬", personal.length], ["public", "공용 스킬", publicSkills.length]].map(([k, label, n]) => (
+          <button key={k} type="button" role="tab" aria-selected={tab === k}
+                  className={tab === k ? "skillbook-tab active" : "skillbook-tab"}
+                  onClick={() => { setTab(k); setSel(null); }}>
+            {label}<span className="skillbook-count">{data ? n : "·"}</span>
+          </button>
+        ))}
+      </div>
+
+      {loadError ? (
+        <p className="mail-error"><span className="material-symbols-outlined">error</span>{loadError}</p>
+      ) : null}
+
+      <div className="skillbook-grid">
+        <div className="skill-list">
+          {tab === "personal" ? (
+            <p className="skill-list-note">
+              <span className="material-symbols-outlined">lock</span>
+              나만 보입니다{data ? ` · ${personal.length}/${data.personal_limit}` : ""}
+            </p>
+          ) : (
+            <p className="skill-list-note">
+              <span className="material-symbols-outlined">groups</span>
+              모두에게 보입니다 · 읽기 전용
+            </p>
+          )}
+          {data && !list.length ? (
+            <div className="skill-empty">
+              {tab === "personal" ? (
+                <>
+                  <strong>아직 개인 스킬이 없습니다</strong>
+                  <span>대화에서 어떤 절차를 마친 뒤 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면
+                    초안 카드가 뜹니다. 카드에서 [저장] 을 누르면 여기에 생깁니다.</span>
+                </>
+              ) : <span>공용 스킬이 없습니다.</span>}
+            </div>
+          ) : null}
+          {list.map((sk) => {
+            const key = tab === "personal" ? sk.id : sk.name;
+            const active = sel && sel.kind === tab && sel.key === key;
+            return (
+              <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
+                      onClick={() => setSel({ kind: tab, key })}>
+                <span className="skill-item-name">{sk.name}</span>
+                <span className="skill-item-desc">{sk.description}</span>
+                {sk.updated_at ? <span className="skill-item-date">{formatDate(sk.updated_at)} 수정</span> : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="skill-detail">
+          {!sel ? (
+            <div className="skill-detail-empty">
+              <span className="material-symbols-outlined">local_library</span>
+              왼쪽에서 스킬을 고르세요.
+            </div>
+          ) : detailError ? (
+            <p className="mail-error"><span className="material-symbols-outlined">error</span>{detailError}</p>
+          ) : !detail ? (
+            <div className="skill-detail-empty">불러오는 중…</div>
+          ) : mode === "edit" ? (
+            <div className="skill-form">
+              {aiNote ? (
+                <p className="skill-ai-note">
+                  <span className="material-symbols-outlined">auto_awesome</span>
+                  <span><strong>AI 수정안</strong> — {aiNote} 확인하고 [저장] 을 눌러야 바뀝니다.</span>
+                </p>
+              ) : null}
+              <label>이름<input value={form.name} maxLength={64}
+                               onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
+                <input value={form.description} maxLength={300}
+                       onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+              <label>절차
+                <textarea className="skill-textarea" value={form.body} rows={18}
+                          onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
+              {actionError ? (
+                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
+              ) : null}
+              <div className="mail-actions">
+                <button type="button" className="secondary-button"
+                        onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                <button type="button" className="mail-send" onClick={saveEdit} disabled={busy}>
+                  {busy ? "저장 중…" : "저장"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="skill-detail-head">
+                <div>
+                  <h3>{detail.name}</h3>
+                  <p>{detail.description}</p>
+                </div>
+                <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>
+              </div>
+              {isPersonal ? (
+                <div className="skill-toolbar">
+                  <button type="button" className="secondary-button" onClick={() => startEdit()}>
+                    <span className="material-symbols-outlined">edit</span>직접 수정
+                  </button>
+                  <button type="button" className={mode === "ai" ? "secondary-button active" : "secondary-button"}
+                          onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
+                    <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
+                  </button>
+                  <button type="button" className="secondary-button skill-danger" onClick={() => setConfirmDelete(true)}>
+                    <span className="material-symbols-outlined">delete</span>삭제
+                  </button>
+                </div>
+              ) : null}
+              {isPersonal && mode === "ai" ? (
+                <div className="skill-ai-box">
+                  <textarea className="skill-textarea" rows={3} value={aiText} maxLength={2000}
+                            placeholder="무엇을 고칠지 적어 주세요. 예: 2단계 뒤에 SPC 등급 확인을 넣어줘 / 주의사항을 더 짧게"
+                            onChange={(e) => setAiText(e.target.value)} />
+                  <div className="mail-actions">
+                    <span className="skill-hint">초안만 만듭니다 — 저장 전에는 바뀌지 않습니다.</span>
+                    <button type="button" className="mail-send" onClick={askAi} disabled={busy || !aiText.trim()}>
+                      {busy ? "만드는 중…" : "초안 만들기"}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {actionError ? (
+                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
+              ) : null}
+              <div className="skill-body skill-body--page">
+                <MarkdownContent content={detail.body} style={NO_TOP_MARGIN} />
+              </div>
+              {detail.updated_at ? <p className="skill-meta">마지막 수정 {formatDate(detail.updated_at)}</p> : null}
+            </>
+          )}
+        </div>
+      </div>
+
+      {confirmDelete && detail ? createPortal(
+        <div className="modal-backdrop" onClick={() => setConfirmDelete(false)}>
+          <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="delete-modal-icon">
+              <span className="material-symbols-outlined">delete_forever</span>
+            </div>
+            <h3 className="delete-modal-title">스킬 삭제</h3>
+            <p className="delete-modal-desc">
+              <strong>'{detail.name}'</strong> 스킬을 삭제할까요?<br />
+              삭제한 스킬은 복구할 수 없습니다.
+            </p>
+            <div className="delete-modal-actions">
+              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmDelete(false)}>취소</button>
+              <button type="button" className="delete-modal-confirm" onClick={doDelete}>
+                <span className="material-symbols-outlined">delete</span>
+                삭제
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+    </div>
+  );
+}
+
 function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   useEffect(() => {
     const handler = (e) => {
@@ -3934,6 +4392,14 @@ export default function App() {
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
   const [docOpen, setDocOpen] = useState(false);
+  // 본문 자리에 무엇을 그리나 — 대화(chat) 또는 스킬북(skills). 대화를 고르거나 새로
+  // 시작하면 대화로 돌아온다. skillFocus 는 초안 카드의 "스킬북에서 보기" 가 넘긴 스킬 id.
+  const [view, setView] = useState("chat");
+  const [skillFocus, setSkillFocus] = useState(null);
+  const openSkillbook = useCallback((skillId = null) => {
+    setSkillFocus(skillId);
+    setView("skills");
+  }, []);
 
   useEffect(() => {
     localStorage.setItem("qai_model", selectedModel);
@@ -4476,18 +4942,21 @@ const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
   const createThread = async () => {
     const data = await api(session.token, "/api/threads", { method: "POST" });
     setComposerValue("");
+    setView("chat");
     applyWorkspace(data);
   };
 
   // 화면만 초기화 (DB 스레드 생성 없음) — 브랜드/New Chat 클릭용
   const goNewChat = () => {
     setComposerValue("");
+    setView("chat");
     setSession((prev) => ({ ...prev, activeThread: null }));
   };
 
   const selectThread = async (threadId) => {
     const data = await api(session.token, `/api/threads/${threadId}`);
     setComposerValue("");
+    setView("chat");
     applyWorkspace(data);
   };
 
@@ -5019,7 +5488,7 @@ const deleteThread = async (threadId) => {
   }
 
   return (
-    <>
+    <SkillbookNav.Provider value={openSkillbook}>
       <div className={`app-shell ${sidebarCollapsed ? "sidebar-collapsed" : ""}`}>
         <aside className={`sidebar ${sidebarCollapsed ? "collapsed" : ""}`}>
           <div className="brand">
@@ -5048,6 +5517,12 @@ const deleteThread = async (threadId) => {
           <button className="primary-nav" onClick={createThread}>
             <span className="material-symbols-outlined">edit_square</span>
             <span className="primary-nav-label">새 대화</span>
+          </button>
+
+          <button type="button" className={view === "skills" ? "side-nav active" : "side-nav"}
+                  onClick={() => openSkillbook()} title="스킬북">
+            <span className="material-symbols-outlined">local_library</span>
+            <span className="primary-nav-label">스킬북</span>
           </button>
 
           <div className="sidebar-section">
@@ -5144,6 +5619,11 @@ const deleteThread = async (threadId) => {
             </div>
           </header>
 
+          {view === "skills" ? (
+            <main className="canvas canvas--skills">
+              <SkillbookPage token={session.token} focusId={skillFocus} onClose={() => setView("chat")} />
+            </main>
+          ) : (
           <main className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>
             {!messages.length && !pendingUser && !initializing ? (
               <div className="hero-state">
@@ -5252,6 +5732,7 @@ const deleteThread = async (threadId) => {
               ) : null}
             </div>
           </main>
+          )}
 
           {showScrollTop ? (
             <button
@@ -5265,13 +5746,13 @@ const deleteThread = async (threadId) => {
             </button>
           ) : null}
 
-          {messages.length || pendingUser ? (
+          {view === "chat" && (messages.length || pendingUser) ? (
             <footer className="composer-wrap">{composerForm}</footer>
           ) : null}
         </div>
       </div>
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
-    </>
+    </SkillbookNav.Provider>
   );
 }

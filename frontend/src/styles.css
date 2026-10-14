@@ -5058,3 +5058,424 @@ tbody tr:last-child td {
 .sidebar ::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* ── 스킬북 ─────────────────────────────────────────────────────────────────
+   사이드바 "스킬북"(새 대화 아래·최근 대화 위), 스킬북 페이지, 대화 속 초안 카드.
+   색은 전부 토큰이다 — 사이드바는 자기 네이비 토큰을, 다크 모드는 styles-dark.css 의
+   토큰을 그대로 받는다(따로 덧칠할 것이 없게). */
+
+.side-nav {
+  margin: 0 10px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.side-nav:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.side-nav.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.side-nav .material-symbols-outlined {
+  font-size: 20px;
+  color: inherit;
+}
+
+.sidebar.collapsed .side-nav {
+  justify-content: center;
+  padding: 8px;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+.canvas--skills {
+  padding-bottom: 60px;
+}
+
+.skillbook {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.skillbook-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.skillbook-head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.skillbook-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.skillbook-head .secondary-button,
+.skill-toolbar .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.skillbook-head .secondary-button .material-symbols-outlined,
+.skill-toolbar .secondary-button .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.skillbook-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.skillbook-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skillbook-tab:hover { color: var(--text); }
+
+.skillbook-tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+.skillbook-count {
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.skillbook-tab.active .skillbook-count {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.skillbook-grid {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-list-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-list-note .material-symbols-outlined { font-size: 15px; }
+
+.skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.skill-item:hover { background: var(--surface-soft); }
+
+.skill-item.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.skill-item-name {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.skill-item-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-item-date {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.skill-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 16px;
+  border: 1px dashed var(--outline);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+
+.skill-empty strong { color: var(--text); font-size: 13px; }
+
+.skill-detail {
+  min-width: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.skill-detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.skill-detail-empty .material-symbols-outlined { font-size: 30px; }
+
+.skill-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.skill-detail-head h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.skill-detail-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+
+.skill-chip {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.skill-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.skill-toolbar .secondary-button.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.skill-danger:hover {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.skill-ai-box {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+
+.skill-ai-box .mail-actions { margin-top: 8px; }
+
+.skill-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-ai-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.skill-ai-note .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--primary);
+}
+
+.skill-body {
+  max-height: 340px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+
+.skill-body--page {
+  max-height: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.skill-body-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.skill-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skill-link:hover { text-decoration: underline; }
+
+.skill-meta {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.skill-form label em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.skill-form input,
+.skill-textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.skill-textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.skill-form input:focus,
+.skill-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+@media (max-width: 900px) {
+  .skillbook-grid { grid-template-columns: 1fr; }
+}
+
+/* 스킬 본문의 제목(## 언제 쓰나 / ## 절차 / ## 주의)은 문서 제목이 아니라 구획 이름이다.
+   답변용 크기(브라우저 기본 h2)로 두면 짧은 절차가 제목만 크게 보인다. */
+.skill-body .insight-markdown h1,
+.skill-body .insight-markdown h2,
+.skill-body .insight-markdown h3 {
+  font-size: 14.5px;
+  margin: 16px 0 6px;
+}
+
+.skill-body .insight-markdown > div:first-child > :first-child { margin-top: 0; }
+
+/* AI 수정 요청은 절차 원문이 아니라 말이다 — 고정폭 글꼴을 쓰지 않는다. */
+.skill-ai-box .skill-textarea {
+  font-family: var(--font-sans);
+  font-size: 13px;
+}

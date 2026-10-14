@@ -783,7 +783,8 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
 
 
 # 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
-_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "title", "removed"})
+_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "skill_draft",
+                            "title", "removed"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
