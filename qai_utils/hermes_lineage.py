@@ -7,9 +7,13 @@ Hermes 의 tool_executor 가 `session_id=agent.session_id` 로 넘긴다). app_s
 주인을 확인한 뒤 `session_id = thread_id` 로 Hermes 를 돌리므로, 보통은 이 값이 곧
 우리 thread_id 다.
 
-그런데 대화가 길어져 **압축되면 Hermes 가 session_id 를 새 랜덤 값으로 바꾼다**
-(`YYYYMMDD_HHMMSS_xxxxxx`). 그 턴의 나머지 툴 호출은 새 값을 받고, 우리 DB 에는 그런
-대화가 없다. 압축이 거듭되면 자식의 자식이 생기고, 위임(subagent) 세션도 자식으로 붙는다.
+session_id 가 thread_id 와 달라지는 경우는 둘이다:
+  - **위임(subagent)** — 자식 세션이 새 ID 로 뜨고 부모를 적어 둔다. 그 안의 툴 호출은
+    자식 ID 를 받는다. 기본 설정에서도 일어난다.
+  - **압축 + `compression.in_place: false`** — Hermes 가 session_id 를 새 랜덤 값
+    (`YYYYMMDD_HHMMSS_xxxxxx`)으로 바꾼다. 0.19.0 부터 기본값은 `in_place: true` 라
+    압축해도 ID 가 그대로다(게이트웨이 실측 2026-10 — 압축 2번 뒤에도 thread_id 그대로).
+    누가 설정을 끄면 되살아나므로 막아 둔다.
 
 Hermes 는 각 세션의 부모를 state.db 의 `sessions.parent_session_id` 에 적어 둔다
 (0.19.0 은 create_session(..., parent_session_id=), 0.19.1 이후는
