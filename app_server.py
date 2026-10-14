@@ -604,6 +604,21 @@ def serve_index():
     )
 
 
+# 빌드 결과(dist) 바로 아래의 아이콘. "/" 와 /assets 만 내주면 브라우저 탭 아이콘이 404 다
+# (vite 개발 서버에서만 보였다). 이름을 정해 두고 그 파일만 내준다 — 경로를 받아 열지 않는다.
+_ROOT_ICONS = {"favicon.ico": "image/x-icon", "apple-touch-icon.png": "image/png"}
+
+
+@app.get("/favicon.ico")
+@app.get("/apple-touch-icon.png")
+def serve_root_icon(request: Request):
+    name = request.url.path.lstrip("/")
+    path = FRONTEND_DIST_DIR / name
+    if name not in _ROOT_ICONS or not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type=_ROOT_ICONS[name])
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}

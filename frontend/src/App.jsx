@@ -1,8 +1,8 @@
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
-import { Bot, Waves } from "lucide-react";
 import { createPortal } from "react-dom";
 import WaveLines from "./WaveLines";
+import WaveMark from "./WaveMark";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
@@ -3089,7 +3089,7 @@ function AssistantStatus({ status }) {
   return (
     <div className="assistant-status">
       <div className="assistant-badge">
-        <Bot size={21} strokeWidth={2} />
+        <WaveMark size={21} />
       </div>
       <div>
         <span className="assistant-label">
@@ -3868,7 +3868,7 @@ function LoginOverlay({ error, onRetry, retryLabel = "다시 로그인" }) {
       <div className="login-card">
         <div className="login-header">
           <div className="login-mark">
-            <Waves size={32} strokeWidth={1.75} />
+            <WaveMark size={32} />
           </div>
           <h3>{BRAND}</h3>
         </div>
@@ -5026,7 +5026,7 @@ const deleteThread = async (threadId) => {
             {!sidebarCollapsed ? (
               <>
                 <div className="brand-mark" onClick={goNewChat} style={{ cursor: "pointer" }}>
-                  <Waves size={18} strokeWidth={2} />
+                  <WaveMark size={18} />
                 </div>
                 <div className="brand-text" onClick={goNewChat} style={{ cursor: "pointer" }}>
                   <h1>{BRAND}</h1>
