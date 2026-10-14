@@ -165,3 +165,17 @@ def register(ctx: Any) -> None:
         handler=T.audit_alarm_handler,
         is_async=True,
     )
+
+    # [임시 점검] 개인 스킬 POC 2단계 — 압축 뒤에도 대화 주인을 찾는지 실제 게이트웨이에서 본다.
+    # QAI_DEBUG_WHOAMI=1 일 때만 등록한다. 툴셋이 따로라 config.yaml 의
+    # platform_toolsets.api_server 에 qai_debug 를 넣어야 웹에서 보인다(점검이 끝나면 뺀다).
+    if os.environ.get("QAI_DEBUG_WHOAMI") == "1":
+        from .whoami_debug import WHOAMI_SCHEMA, whoami_handler
+        ctx.register_tool(
+            name="qai_whoami",
+            toolset="qai_debug",
+            schema=WHOAMI_SCHEMA,
+            handler=whoami_handler,
+        )
+        print("[quality_plugin] ⚠️ 점검용 qai_whoami 등록(QAI_DEBUG_WHOAMI=1) — 운영에서는 끌 것",
+              flush=True)

@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import sqlite3
 import sys
 import tempfile
 import threading
@@ -46,45 +45,22 @@ from datetime import datetime
 from pathlib import Path
 
 
-# ── 실제로 쓸 해석기 후보 ───────────────────────────────────────────────────
-# Hermes 내부 함수(밑줄로 시작 — 바뀔 수 있다)에 기대지 않고, 표 이름·열 이름만 쓴다.
-# 읽기 전용으로 연다 — 플러그인은 게이트웨이가 쓰는 state.db 를 건드리면 안 된다.
-
-_MAX_DEPTH = 100
+# ── 해석기 — 운영 코드(qai_utils/hermes_lineage.py)를 그대로 시험한다 ────────────
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from qai_utils import hermes_lineage as L                         # noqa: E402
 
 
 def root_session_id(db_path: Path, session_id: str) -> str | None:
-    """session_id 의 부모를 끝까지 따라가 처음 세션 ID 를 돌려준다. 모르는 ID 면 None."""
-    if not session_id:
-        return None
-    uri = f"file:{db_path}?mode=ro"
-    conn = sqlite3.connect(uri, uri=True, timeout=5)
-    try:
-        current, seen = session_id, set()
-        for _ in range(_MAX_DEPTH):
-            if current in seen:              # 고리 — 깨진 DB. 판단하지 않는다
-                return None
-            seen.add(current)
-            row = conn.execute(
-                "SELECT parent_session_id FROM sessions WHERE id = ?", (current,)
-            ).fetchone()
-            if row is None:                  # Hermes 가 모르는 ID
-                return None
-            parent = row[0]
-            if not parent:
-                return current
-            current = parent
-        return None                          # 너무 깊다 — 판단하지 않는다
-    finally:
-        conn.close()
+    return L.root_session_id(session_id, db_path)
 
 
 def owner_of_session(db_path: Path, session_id: str, thread_owner) -> str | None:
     """세션 → 처음 세션 → QAI 대화 주인. 하나라도 모르면 None(= 거부)."""
-    root = root_session_id(db_path, session_id)
-    if root is None:
-        return None
-    return thread_owner(root)               # 운영에선 qai_store.get_thread_owner
+    got = L.owner_of_session(session_id, db_path=db_path,
+                             thread_owner=lambda t: ({"user_id": thread_owner(t)}
+                                                     if thread_owner(t) else None))
+    return got["user_id"] if got else None
 
 
 def can_view_skill(db_path: Path, session_id: str, skill_owner: str,
