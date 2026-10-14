@@ -1658,6 +1658,159 @@ def get_stored_body(body_id: str, x_session_token: Optional[str] = Header(defaul
     return JSONResponse({"body_id": body_id, "title": body_title(body_id), "html": html})
 
 
+# ── 스킬북 ────────────────────────────────────────────────────────────────────
+#
+# 공용 스킬(SKILL.md, 모두에게 보임)은 **읽기만**, 개인 스킬(DB, 본인만)은 보기·고치기·
+# 지우기. 개인 스킬을 처음 만드는 길은 대화뿐이다 — 에이전트가 personal_skill_propose 로
+# 초안 카드를 띄우고, 사용자가 카드에서 [저장] 을 누르면 아래 drafts/{id}/save 가 받는다.
+#
+# ⚠️ 모든 개인 스킬 경로는 **세션 사용자의 user_id 로만** 찾는다(qai_store 함수가 거른다).
+#    남의 id 는 404 다 — 403 으로 구분하면 남의 스킬이 있는지 떠볼 수 있다.
+
+class SkillBody(BaseModel):
+    name: str
+    description: str
+    body: str
+
+
+class SkillDraftSave(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    body: Optional[str] = None
+
+
+class SkillReviseRequest(BaseModel):
+    instruction: str
+    # 화면에서 아직 저장 안 한 편집본을 고치게 할 때. 없으면 저장된 내용을 고친다.
+    name: Optional[str] = None
+    description: Optional[str] = None
+    body: Optional[str] = None
+
+
+def _skill_error(e: Exception):
+    from qai_store import SkillValidationError
+    if isinstance(e, SkillValidationError):
+        raise HTTPException(status_code=400, detail=str(e))
+    raise e
+
+
+@app.get("/api/skills")
+def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills
+    from qai_utils.skillbook import list_public_skills
+    return {"public": list_public_skills(),
+            "personal": list_personal_skills(user["id"]),
+            "personal_limit": PERSONAL_SKILL_LIMIT}
+
+
+@app.get("/api/skills/public/{name}")
+def skillbook_public(name: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    current_user(x_session_token)
+    from qai_utils.skillbook import get_public_skill
+    skill = get_public_skill(name)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="공용 스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+@app.get("/api/skills/personal/{skill_id}")
+def skillbook_personal(skill_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import get_personal_skill
+    skill = get_personal_skill(user["id"], skill_id)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+@app.put("/api/skills/personal/{skill_id}")
+def skillbook_update(skill_id: str, payload: SkillBody,
+                     x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import update_personal_skill
+    try:
+        skill = update_personal_skill(user["id"], skill_id, name=payload.name,
+                                      description=payload.description, body=payload.body)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+@app.delete("/api/skills/personal/{skill_id}")
+def skillbook_delete(skill_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import delete_personal_skill
+    if not delete_personal_skill(user["id"], skill_id):
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"ok": True}
+
+
+@app.post("/api/skills/personal/{skill_id}/revise")
+async def skillbook_revise(skill_id: str, payload: SkillReviseRequest,
+                           x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """AI 로 수정 — 고친 **초안만** 돌려준다. 저장은 화면이 PUT 으로 한다."""
+    user = current_user(x_session_token)
+    instruction = (payload.instruction or "").strip()
+    if not instruction:
+        raise HTTPException(status_code=400, detail="무엇을 고칠지 적어 주세요.")
+    if len(instruction) > 2000:
+        raise HTTPException(status_code=400, detail="요청은 2,000자 이하로 적어 주세요.")
+    from qai_store import get_personal_skill
+    saved = await asyncio.to_thread(get_personal_skill, user["id"], skill_id)
+    if saved is None:
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    current = {k: (getattr(payload, k) if getattr(payload, k) is not None else saved[k])
+               for k in ("name", "description", "body")}
+    from qai_utils.skillbook import revise_skill
+    try:
+        draft = await revise_skill(current, instruction)
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    return {"draft": draft}
+
+
+@app.get("/api/skills/drafts/{draft_id}")
+def skillbook_draft(draft_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """대화 속 초안 카드가 새로고침 뒤에도 상태(저장됨·취소됨)를 되찾게 한다."""
+    user = current_user(x_session_token)
+    from qai_store import get_skill_draft
+    draft = get_skill_draft(user["id"], draft_id)
+    if draft is None:
+        raise HTTPException(status_code=404, detail="초안을 찾을 수 없습니다.")
+    return {"draft": {k: draft[k] for k in ("id", "status", "saved_skill_id", "skill_id", "name")}}
+
+
+@app.post("/api/skills/drafts/{draft_id}/save")
+def skillbook_draft_save(draft_id: str, payload: SkillDraftSave,
+                         x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """대화 속 초안 카드의 [저장]. **스킬이 만들어지는 유일한 길**이다(사람이 누른다)."""
+    user = current_user(x_session_token)
+    from qai_store import decide_skill_draft
+    try:
+        got = decide_skill_draft(user["id"], draft_id, save=True, loginid=user.get("loginid") or "",
+                                 name=payload.name, description=payload.description, body=payload.body)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="초안을 찾을 수 없습니다.")
+    if got["already"] and got["draft"]["status"] != "saved":
+        raise HTTPException(status_code=409, detail="이미 취소한 초안입니다.")
+    return {"skill": got["skill"], "status": got["draft"]["status"]}
+
+
+@app.post("/api/skills/drafts/{draft_id}/discard")
+def skillbook_draft_discard(draft_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import decide_skill_draft
+    got = decide_skill_draft(user["id"], draft_id, save=False)
+    if got is None:
+        raise HTTPException(status_code=404, detail="초안을 찾을 수 없습니다.")
+    return {"status": got["draft"]["status"]}
+
+
 @app.get("/api/mail/{pending_id}")
 def get_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(default=None)):
     """발송 대기 건의 현재 상태. 새로고침 후에도 카드가 상태를 되찾게 한다."""
