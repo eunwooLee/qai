@@ -118,7 +118,12 @@ def main() -> int:
     hs = _load_hermes(a.hermes_src)
     db_path = home / "state.db"
     db = hs.SessionDB(db_path)
-    print(f"Hermes SessionDB: {hs.__file__}\n임시 state.db: {db_path}\n")
+    try:
+        from importlib.metadata import version as _ver
+        hv = _ver("hermes-agent")
+    except Exception:                                             # noqa: BLE001
+        hv = "알 수 없음(소스에서 실행)"
+    print(f"Hermes {hv} — {hs.__file__}\n임시 state.db: {db_path}\n")
 
     # QAI 쪽 — 대화 주인(운영에선 chat_threads). 아이디는 thread_id 모양으로.
     t_a, t_b = f"thr_{uuid.uuid4().hex[:12]}", f"thr_{uuid.uuid4().hex[:12]}"
@@ -135,17 +140,27 @@ def main() -> int:
     compressed = [{"role": "user", "content": "[요약] 앞선 대화"},
                   {"role": "assistant", "content": "알겠습니다."}]
 
-    # Hermes 가 압축할 때 부르는 함수 그대로 — A 를 두 번 압축, B 를 한 번.
+    # Hermes 가 압축할 때 하는 일 그대로 — A 를 두 번 압축, B 를 한 번.
+    # 버전마다 방식이 다르다(부모를 적는 열은 같다):
+    #   0.19.0      end_session(부모, "compression") + create_session(자식, parent_session_id=부모)
+    #   0.19.1 이후 publish_compression_child(...) 한 번(위 두 일을 한 트랜잭션으로)
+    def compress(parent: str, child: str) -> None:
+        if hasattr(db, "publish_compression_child"):
+            db.publish_compression_child(parent_session_id=parent, child_session_id=child,
+                                         source="api_server", messages=compressed,
+                                         require_compression_lease=False)
+        else:
+            db.end_session(parent, "compression")
+            db.create_session(child, "api_server", model="GaussO3.7",
+                              parent_session_id=parent)
+            for m in compressed:
+                db.append_message(child, m["role"], m["content"])
+
+    print(f"압축 방식: {'publish_compression_child' if hasattr(db, 'publish_compression_child') else 'end_session + create_session(parent_session_id)'}")
     a1, a2, b1 = _new_id(), _new_id(), _new_id()
-    db.publish_compression_child(parent_session_id=t_a, child_session_id=a1,
-                                 source="api_server", messages=compressed,
-                                 require_compression_lease=False)
-    db.publish_compression_child(parent_session_id=a1, child_session_id=a2,
-                                 source="api_server", messages=compressed,
-                                 require_compression_lease=False)
-    db.publish_compression_child(parent_session_id=t_b, child_session_id=b1,
-                                 source="api_server", messages=compressed,
-                                 require_compression_lease=False)
+    compress(t_a, a1)
+    compress(a1, a2)
+    compress(t_b, b1)
     # 압축된 A 에서 띄운 위임(subagent) 세션.
     sub = f"sub_{uuid.uuid4().hex[:8]}"
     db.create_session(sub, "subagent", parent_session_id=a2)
@@ -201,10 +216,11 @@ def main() -> int:
         t.join()
     check("동시 4,000번 조회에서 섞임 없음", not bad, f"틀린 것 {len(bad)}건")
 
-    # 7. Hermes 자체 계보 함수와 같은가
-    same = all(root_session_id(db_path, sid) == db._session_lineage_root_to_tip(sid)[0]
-               for _, sid, _, _ in cases)
-    check("Hermes 계보 함수와 같은 결과", same)
+    # 7. Hermes 자체 계보 함수와 같은가(있는 버전에서만)
+    if hasattr(db, "_session_lineage_root_to_tip"):
+        same = all(root_session_id(db_path, sid) == db._session_lineage_root_to_tip(sid)[0]
+                   for _, sid, _, _ in cases)
+        check("Hermes 계보 함수와 같은 결과", same)
 
     # 덤: 압축된 부모는 어떻게 남나 — 다음 턴 동작을 판단하는 근거
     row = db._conn.execute("SELECT end_reason FROM sessions WHERE id = ?", (t_a,)).fetchone()
