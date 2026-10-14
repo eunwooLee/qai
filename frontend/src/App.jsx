@@ -1,6 +1,6 @@
 import { forwardRef, Fragment, memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FixedSizeList as VirtualList } from "react-window";
-import { Bot } from "lucide-react";
+import { Bot, Waves } from "lucide-react";
 import { createPortal } from "react-dom";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
@@ -209,6 +209,50 @@ function initialModel(models = FALLBACK_MODELS, defaultModel = FALLBACK_DEFAULT_
   } catch {
     return defaultModel;      // 저장소를 못 쓰는 브라우저(사생활 보호 모드 등)
   }
+}
+
+// 화면에 보이는 서비스 이름. 사이드바·첫 화면·로그인 카드가 이 값을 쓴다
+// (브라우저 탭 제목은 index.html 의 <title>). 내부 이름(qai_* 저장소 키, QAI_* 환경변수,
+// MCP 서버 이름)은 그대로 둔다 — 바꾸면 로그인·도구 연결이 끊긴다.
+const BRAND = "WAVE";
+
+// 첫 화면 배경의 흐르는 물결 선.
+// 선마다 한 주기(period)만큼 옆으로 밀었다가 처음으로 돌아가며 끝없이 흐른다 — 사인파라
+// 한 주기를 밀면 처음 모양과 똑같아 이음매가 없다. 선마다 주기·속도를 달리해 겹쳐 흐르게 했다.
+// SVG 안이 아니라 SVG 요소 자체를 transform 으로 움직인다 — 그래야 브라우저가 GPU 로
+// 옮기기만 하고 매 프레임 다시 그리지 않는다.
+const HERO_WAVE_HEIGHT = 220;
+const HERO_WAVE_SPAN = 3200;   // 넓은 모니터(2560px)도 덮는 길이
+const HERO_WAVES = Array.from({ length: 7 }, (_, i) => {
+  const period = 900 + i * 60;
+  const amp = 44 - i * 3;
+  const y0 = 80 + i * 10;
+  const width = HERO_WAVE_SPAN + period;
+  let d = "";
+  for (let x = 0; x <= width; x += 12) {
+    const y = y0 + amp * Math.sin((2 * Math.PI * x) / period + i * 0.55);
+    d += `${x === 0 ? "M" : " L"}${x},${y.toFixed(1)}`;
+  }
+  return { d, width, period, opacity: Math.min((0.05 + 0.025 * i) * 1.9, 0.45), duration: 28 + i * 6 };
+});
+
+function HeroWaves() {
+  return (
+    <div className="hero-waves" aria-hidden="true">
+      {HERO_WAVES.map((w, i) => (
+        <svg
+          key={i}
+          className="hero-wave-line"
+          width={w.width}
+          height={HERO_WAVE_HEIGHT}
+          viewBox={`0 0 ${w.width} ${HERO_WAVE_HEIGHT}`}
+          style={{ "--wave-shift": `-${w.period}px`, animationDuration: `${w.duration}s`, opacity: w.opacity }}
+        >
+          <path d={w.d} />
+        </svg>
+      ))}
+    </div>
+  );
 }
 
 // 스트리밍 중 해석 칸에 말을 보여 주기 시작하는 길이(글자). App 의 pendingAnswer 참고.
@@ -3859,9 +3903,9 @@ function LoginOverlay({ error, onRetry, retryLabel = "다시 로그인" }) {
       <div className="login-card">
         <div className="login-header">
           <div className="login-mark">
-            <Bot size={32} strokeWidth={1.75} />
+            <Waves size={32} strokeWidth={1.75} />
           </div>
-          <h3>Q:AI</h3>
+          <h3>{BRAND}</h3>
         </div>
         {error ? (
           <>
@@ -5017,10 +5061,10 @@ const deleteThread = async (threadId) => {
             {!sidebarCollapsed ? (
               <>
                 <div className="brand-mark" onClick={goNewChat} style={{ cursor: "pointer" }}>
-                  <Bot size={18} strokeWidth={2} />
+                  <Waves size={18} strokeWidth={2} />
                 </div>
                 <div className="brand-text" onClick={goNewChat} style={{ cursor: "pointer" }}>
-                  <h1>Q:AI</h1>
+                  <h1>{BRAND}</h1>
                 </div>
               </>
             ) : null}
@@ -5138,10 +5182,11 @@ const deleteThread = async (threadId) => {
           <main className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>
             {!messages.length && !pendingUser && !initializing ? (
               <div className="hero-state">
+                <HeroWaves />
                 <div className="hero-upper">
                   <div className="hero-heading">
                     <span className="hero-eyebrow">Transforming Quality with AI Agents</span>
-                    <h1>Q:AI</h1>
+                    <h1>{BRAND}</h1>
                   </div>
                 </div>
                 <div className="hero-lower">
