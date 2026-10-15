@@ -6204,15 +6204,30 @@ tbody tr:last-child td {
 
 .skill-share-card:hover {
   border-color: color-mix(in srgb, var(--primary) 60%, var(--outline));
-  box-shadow: var(--shadow-md);
   transform: translateY(-2px);
 }
 
 .skill-share-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-/* 내가 올린 카드 — 왼쪽 파란 띠로만 표시 */
-.skill-share-card.is-mine { box-shadow: inset 3px 0 0 var(--primary); }
-.skill-share-card.is-mine:hover { box-shadow: inset 3px 0 0 var(--primary), var(--shadow-md); }
+/* 왼쪽 띠 — 모든 카드는 파랑, 내가 공유 중인 카드는 초록 띠 + 연한 초록 면
+   (공유·업데이트 성공 알림 .skill-notice 와 같은 초록) */
+.skill-share-card { --card-stripe: var(--primary); box-shadow: inset 4px 0 0 var(--card-stripe); }
+.skill-share-card:hover { box-shadow: inset 4px 0 0 var(--card-stripe), var(--shadow-md); }
+
+.skill-share-card.is-mine {
+  --card-stripe: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, var(--outline));
+  background: color-mix(in srgb, var(--success) 12%, var(--surface));
+}
+
+.skill-share-card.is-mine:hover { border-color: var(--success); }
+
+.skill-share-card.is-mine .skill-mine-badge {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: color-mix(in srgb, var(--success) 70%, #000);
+}
+
+.skill-share-card.is-mine .skill-share-card-foot { border-top-color: color-mix(in srgb, var(--success) 30%, var(--outline)); }
 
 .skill-share-card-top {
   display: flex;
