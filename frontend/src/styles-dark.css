@@ -376,3 +376,4 @@
 /* 내 공유 카드 배지 — 어두운 바탕에서는 초록 글자를 밝게 */
 [data-theme="dark"] .skill-share-card.is-mine .skill-mine-badge { color: var(--success); }
 [data-theme="dark"] .delete-modal-confirm--primary { background: linear-gradient(135deg, #6b84f5, #4f6ae6); }
+[data-theme="dark"] .se-dirty { color: var(--warning); }

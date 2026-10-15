@@ -4462,6 +4462,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [aiElapsed, setAiElapsed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [editPreview, setEditPreview] = useState(false);   // 수정 화면 본문 — 편집 | 미리보기
   // 삭제 확인 창 — {kind: "skill"} 또는 {kind: "folder", path}
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [query, setQuery] = useState("");
@@ -4712,12 +4713,17 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 
   const startEdit = (initial) => {
     setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
+    setEditPreview(false);
     setActionError("");
     setMode("edit");
   };
 
+  // AI 수정안은 처음부터 바뀐 상태다(저장해야 반영) — 원본과 비교한다.
+  const editDirty = !!detail && (form.name !== detail.name || form.description !== detail.description
+    || form.body !== detail.body);
+
   const saveEdit = async () => {
-    if (busy) return;
+    if (busy || !editDirty) return;
     setBusy(true);
     setActionError("");
     try {
@@ -4989,31 +4995,68 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : !detail ? (
             <div className="skill-detail-empty">불러오는 중…</div>
           ) : mode === "edit" ? (
-            <div className="skill-form">
+            // 수정 — 위에 고정된 머리(무엇을 고치는지 · 저장 안 됨 · 취소/저장), 이름·설명,
+            // 그리고 본문은 보기 화면과 같은 SKILL.md 틀 안에서 [편집 | 미리보기] 로 고친다.
+            <div className="skill-form se"
+                 onKeyDown={(e) => {
+                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveEdit(); }
+                 }}>
+              <div className="se-head">
+                <div className="se-head-main">
+                  <span className="se-eyebrow">
+                    <span className="material-symbols-outlined">{aiNote ? "auto_awesome" : "edit"}</span>
+                    {aiNote ? "AI 수정안 검토" : "스킬 수정"}
+                  </span>
+                  {editDirty ? <span className="se-dirty">저장 안 됨</span> : null}
+                </div>
+                <div className="se-actions">
+                  <button type="button" className="sb-btn sb-btn--danger"
+                          onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                  <button type="button" className="sb-btn sb-btn--primary" onClick={saveEdit}
+                          disabled={busy || !editDirty} title="Ctrl+S">
+                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
+                  </button>
+                </div>
+              </div>
               {aiNote ? (
                 <p className="skill-ai-note">
                   <span className="material-symbols-outlined">auto_awesome</span>
                   <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
                 </p>
               ) : null}
-              <label>이름<input value={form.name} maxLength={64}
-                               onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-              <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
-                <input value={form.description} maxLength={300}
-                       onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-              <label>절차
-                <textarea className="skill-textarea" value={form.body} rows={18}
-                          onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
               {actionError ? (
                 <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
               ) : null}
-              <div className="mail-actions">
-                <button type="button" className="secondary-button"
-                        onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
-                <button type="button" className="mail-send" onClick={saveEdit} disabled={busy}>
-                  {busy ? "저장 중…" : "저장"}
-                </button>
-              </div>
+              <label className="se-field">
+                <span className="se-label">이름</span>
+                <input className="se-name" value={form.name} maxLength={64}
+                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="se-field">
+                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
+                <input value={form.description} maxLength={300}
+                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
+              </label>
+              <section className="sd-file se-file">
+                <div className="sd-file-bar">
+                  <span className="material-symbols-outlined">description</span>
+                  <span className="sd-file-name">SKILL.md</span>
+                  <span className="se-seg" role="tablist">
+                    <button type="button" role="tab" aria-selected={!editPreview}
+                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
+                    <button type="button" role="tab" aria-selected={editPreview}
+                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
+                  </span>
+                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
+                </div>
+                {editPreview ? (
+                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
+                ) : (
+                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
+                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
+                )}
+              </section>
             </div>
           ) : (
             <>
