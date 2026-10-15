@@ -112,6 +112,26 @@ def test_내장_툴보다_먼저_로드돼도_숨긴다():
     assert fn is not None and fn() is False, "늦게 등록되는 skill_manage 를 숨기지 못했다"
 
 
+def test_코드_실행으로_스킬_파일을_쓰는_우회도_막는다():
+    """격리 없는 PC 에서 execute_code 로 .hermes/skills/<분류>/<이름>/SKILL.md 를 직접 썼다."""
+    reg = _Registry(["skill_manage"])
+    mod = _load(reg)
+    ctx = _Ctx()
+    mod.apply(ctx)
+    hook = ctx.hooks["pre_tool_call"][0]
+    bad = [
+        "open(r'C:\\Users\\x\\QAI\\.hermes\\skills\\qai-work\\a\\SKILL.md','w').write(s)",
+        "from pathlib import Path\nPath(os.environ['HERMES_HOME'])/'skills'",
+        "p = base / 'skill.md'",
+    ]
+    for code in bad:
+        got = hook(tool_name="execute_code", args={"code": code}, session_id="s")
+        assert got and got["action"] == "block", f"안 막혔다: {code}"
+    assert hook(tool_name="mcp__x__execute_code", args={"code": bad[0]})["action"] == "block"
+    ok = "import pandas as pd\ndf = pd.read_csv('/input/a.csv')\nprint(df['CPK'].mean())"
+    assert hook(tool_name="execute_code", args={"code": ok}) is None, "평범한 계산 코드까지 막았다"
+
+
 def test_숨기기가_실패해도_훅은_걸린다():
     """등록 순서가 바뀌어 skill_manage 가 아직 없으면 — 실패로 기록하되 훅은 이미 걸려 있다."""
     reg = _Registry(["skills_list"])

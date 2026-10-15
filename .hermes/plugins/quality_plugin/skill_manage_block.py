@@ -38,9 +38,25 @@ skills_list · skill_view · **skill_manage** 셋으로 같이 들어온다(tool
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any
 
 BLOCKED_TOOLS = frozenset({"skill_manage"})
+
+# execute_code 로 스킬 파일을 직접 쓰는 우회도 막는다(아래 _code_touches_skills 참고).
+_EXEC_TOOL_NAMES = ("execute_code",)
+_SKILL_FILE_PATTERNS = (
+    re.compile(r"skill\.md", re.I),                       # SKILL.md 를 만들거나 고치는 코드
+    re.compile(r"\.hermes[\\/]+skills", re.I),          # .hermes/skills 경로
+    re.compile(r"HERMES_HOME"),                           # 스킬 폴더를 찾아가는 첫걸음
+)
+
+EXEC_BLOCK_MESSAGE = (
+    "코드 실행으로 스킬 파일(SKILL.md, .hermes/skills)을 만들거나 고칠 수 없습니다. "
+    "사용자가 절차를 스킬로 저장해 달라고 하면 personal_skill_propose 로 개인 스킬 초안을 "
+    "만드세요(사용자가 카드에서 [저장] 을 누릅니다). 다른 방법으로 다시 시도하지 마세요."
+)
 
 BLOCK_MESSAGE = (
     "이 서비스에서는 공용 스킬을 만들거나 고칠 수 없습니다(관리자만 관리합니다). "
@@ -93,7 +109,35 @@ def hide_from_registry() -> list[str]:
     return hidden
 
 
+def _is_exec(tool_name: str) -> bool:
+    name = str(tool_name or "")
+    return any(name == n or name.endswith("__" + n) for n in _EXEC_TOOL_NAMES)
+
+
+def _code_touches_skills(args: Any) -> bool:
+    """execute_code 의 코드가 스킬 파일·폴더를 건드리는가.
+
+    왜 필요한가 — skill_manage 를 막아도 **코드 실행으로 파일을 직접 쓰면** 공용 스킬 폴더에
+    들어간다. 격리(QAI_SANDBOX_EXEC=require, 리눅스 bwrap)가 있으면 그 폴더가 안 보이지만,
+    Windows 개발 PC 처럼 격리가 없는 곳에서는 그대로 써진다(실제로 동료 질문에
+    .hermes/skills/qai-work/<이름>/SKILL.md 가 생겼다). 품질 데이터 계산 코드는 SKILL.md·
+    .hermes/skills·HERMES_HOME 을 쓸 일이 없으므로 이 셋이 보이면 막는다.
+    """
+    if isinstance(args, dict):
+        code = args.get("code")
+        text = code if isinstance(code, str) else json.dumps(args, ensure_ascii=False)
+    else:
+        text = str(args or "")
+    return any(p.search(text) for p in _SKILL_FILE_PATTERNS)
+
+
 def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
+    if _is_exec(tool_name):
+        if not _code_touches_skills(args):
+            return None
+        print(f"[quality_plugin] ⛔ execute_code 로 스킬 파일 쓰기 차단 "
+              f"session={str(kwargs.get('session_id') or '')[:40]}", flush=True)
+        return {"action": "block", "message": EXEC_BLOCK_MESSAGE}
     if tool_name not in BLOCKED_TOOLS:
         return None
     action = (args or {}).get("action") if isinstance(args, dict) else None

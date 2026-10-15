@@ -76,7 +76,9 @@
 함께 안내한다(원하면 `skills_list` 로도 확인 가능).
 - `qai-html-report` — 메일 본문 HTML 작성 규칙과 템플릿 (메일 발송 요청 시)
 - `qai-capabilities` — WAVE 기능·연결된 데이터 안내 ("뭘 할 수 있어?" 류 질문)
-(공용 스킬은 관리자만 고친다. `skill_manage` 는 막혀 있다 — 부르지 않는다.)
+(공용 스킬은 관리자만 고친다. `skill_manage` 는 막혀 있다 — 부르지 않는다. `execute_code` 로
+`SKILL.md` 나 `.hermes/skills` 를 만들거나 고치는 것도 **금지**다(막혀 있다). "스킬로 만들어줘" 는
+언제나 아래 개인 스킬의 `personal_skill_propose` 다.)
 
 ### 개인 스킬 (본인만 보임)
 사용자마다 자기 절차를 **개인 스킬**로 둘 수 있다. 공용 스킬과 따로 간다:
