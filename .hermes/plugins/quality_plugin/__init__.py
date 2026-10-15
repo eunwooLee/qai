@@ -1,21 +1,13 @@
 """Quality Plugin — 등록 진입점.
 
-Hermes는 플러그인 로드 시 이 모듈의 register(ctx) 를 호출한다.
-여기서 schemas.py 의 스키마와 tools.py 의 핸들러를 ctx.register_tool 로 연결한다.
-
-⚠️ 설치된 Hermes에서 검증 필요:
-  - ctx.register_tool(...) 의 정확한 키워드 인자(name/toolset/schema/handler,
-    async Tool 시 is_async=True, 내장 툴 덮어쓸 때만 override=True).
-    확정된 부분: name/toolset/schema/handler 및 handler(args, **kw)->json 문자열.
+Hermes는 플러그인 로드 시 이 모듈의 register(ctx) 를 호출한다. 품질 데이터 툴은 MCP 서버로
+옮겼고, 여기 남은 일은 게이트웨이 런타임 패치·skill_manage 차단·개인 스킬 툴·clarify 다.
 """
 
 from __future__ import annotations
 
 import os
 from typing import Any
-
-from . import schemas as S
-from . import tools as T
 
 
 def register(ctx: Any) -> None:
@@ -89,96 +81,9 @@ def register(ctx: Any) -> None:
         # 조용히 삼키면 "왜 스킬이 안 생기지?"를 진단할 수 없다 → 이유는 남긴다.
         print(f"[quality_plugin] qai-capabilities 생성 건너뜀: {e!r}", flush=True)
 
-    # ── MCP 로 이관된 툴 — 기본적으로 등록하지 않는다 ──────────────────────
-    # 아래 툴들은 MCP 서버(mcp_server/tools/)에도 있다. 둘 다 등록되면 LLM 이
-    # 호출할 때마다 아무거나 골라 **결과가 들쭉날쭉**해진다. 실제로 한 답변 안에서
-    # 1·3번째는 MCP, 2번째는 플러그인이 걸려 카드가 하나만 빠지는 사고가 났다
-    # (플러그인 경로는 QAI_PROGRESS_URL 이 없으면 아티팩트를 조용히 버린다).
-    #
-    # 이관이 끝나 MCP 쪽이 기능적으로 앞서므로(정지·실패 필터·ref 발급·진단 로그)
-    # **기본값을 '등록 안 함'으로 뒤집었다.** MCP 에 문제가 생기면
-    # QAI_PLUGIN_KEEP_MIGRATED=1 로 예전 동작으로 되돌린다.
-    _keep_migrated = os.getenv("QAI_PLUGIN_KEEP_MIGRATED", "").strip().lower() in ("1", "true", "yes")
-    if not _keep_migrated:
-        print("[quality_plugin] MCP 이관 툴 등록 생략 "
-              "(qai_calculator, query_quality_data, get_lot_info, cpk_ppk_calculation, "
-              "spc_grade_item, spc_integrated_setting, audit_alarm) — MCP 서버 것만 사용. "
-              "되돌리려면 QAI_PLUGIN_KEEP_MIGRATED=1", flush=True)
-    else:
-        print("[quality_plugin] ⚠️ MCP 이관 툴을 플러그인에도 등록한다 "
-              "(QAI_PLUGIN_KEEP_MIGRATED=1) — MCP 와 중복이라 호출마다 다른 쪽이 걸릴 수 있다.",
-              flush=True)
-        # (sync) PoC-0 스모크테스트
-        ctx.register_tool(
-            name="qai_calculator",
-            toolset="quality",
-            schema=S.QAI_CALCULATOR_SCHEMA,
-            handler=T.qai_calculator_handler,
-        )
-
-        # (async) PoC-1 핵심: 내부에서 run_sql_agent_graph 실행
-        ctx.register_tool(
-            name="query_quality_data",
-            toolset="quality",
-            schema=S.QUERY_QUALITY_DATA_SCHEMA,
-            handler=T.query_quality_data_handler,
-            is_async=True,
-        )
-
-        # LOT 조회 — mcp_server/tools/lot/get_lot_info.py 로 이관됨
-        ctx.register_tool(
-            name="get_lot_info",
-            toolset="quality",
-            schema=S.GET_LOT_INFO_SCHEMA,
-            handler=T.get_lot_info_handler,
-            is_async=True,
-        )
-
-    # RAG 는 MCP(/mcp-rag, qairag)로 이관됐다 — 여기서 등록하지 않는다.
-    #
-    # ⚠️ 둘 다 등록하면 LLM 이 호출할 때마다 아무거나 골라 **결과가 들쭉날쭉**해진다.
-    #    위 _keep_migrated 블록의 사고와 같은 종류다(한 답변 안에서 어떤 호출은 MCP,
-    #    어떤 호출은 플러그인이 걸렸다). 이관된 툴은 한쪽만 살린다.
-    #    되돌려야 하면 QAI_PLUGIN_KEEP_MIGRATED=1 로 아래를 살린다.
-    if _keep_migrated:
-        ctx.register_tool(
-            name="search_quality_documents",
-            toolset="quality",
-            schema=S.SEARCH_QUALITY_DOCUMENTS_SCHEMA,
-            handler=T.search_quality_documents_handler,
-        )
-
-    # CPK·SPC·알람 4개도 MCP 로 옮겼다(quality_metro_* 등). 위와 같은 이유로 기본은
-    # 등록하지 않는다 — 둘 다 있으면 호출마다 아무거나 걸린다. 되살리려면 QAI_PLUGIN_KEEP_MIGRATED=1.
-    if _keep_migrated:
-        ctx.register_tool(
-            name="cpk_ppk_calculation",
-            toolset="quality",
-            schema=S.CPK_PPK_CALCULATION_SCHEMA,
-            handler=T.cpk_ppk_calculation_handler,
-            is_async=True,
-        )
-        ctx.register_tool(
-            name="spc_grade_item",
-            toolset="quality",
-            schema=S.SPC_GRADE_ITEM_SCHEMA,
-            handler=T.spc_grade_item_handler,
-            is_async=True,
-        )
-        ctx.register_tool(
-            name="spc_integrated_setting",
-            toolset="quality",
-            schema=S.SPC_INTEGRATED_SETTING_SCHEMA,
-            handler=T.spc_integrated_setting_handler,
-            is_async=True,
-        )
-        ctx.register_tool(
-            name="audit_alarm",
-            toolset="quality",
-            schema=S.AUDIT_ALARM_SCHEMA,
-            handler=T.audit_alarm_handler,
-            is_async=True,
-        )
+    # 품질 데이터 툴은 전부 MCP 서버(mcp_server/tools/)에 있다. 플러그인에는 옛 툴을 두지
+    # 않는다 — 둘 다 있으면 호출마다 아무거나 걸려 결과가 들쭉날쭉했다(한 답변 안에서
+    # 1·3번째는 MCP, 2번째는 플러그인이 걸려 카드가 하나만 빠진 사고).
 
     # 개인 스킬 — 본인만 보이는 플레이북(DB). 누구 것인지는 Hermes 가 넣는 session_id 로
     # 정한다(인자로 받지 않는다). 첫 턴에 이름·설명 목록만 붙인다. 자세한 내용: personal_skills.py

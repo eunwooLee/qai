@@ -16,10 +16,15 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 
 | 파일 | 역할 |
 |------|------|
-| `plugin.yaml` | 매니페스트 (name/version/description/provides.tools) |
-| `__init__.py` | `register(ctx)` — 스키마↔핸들러를 `ctx.register_tool`로 연결 |
-| `schemas.py`  | Tool JSON schema (LLM이 보는 description) |
-| `tools.py`    | 핸들러 — 기존 qai 함수 import 후 호출, JSON 문자열 반환 |
+| `plugin.yaml` | 매니페스트 (provides_tools / provides_hooks — 표시용, 등록에는 안 쓰인다) |
+| `__init__.py` | `register(ctx)` — 패치 적용, skill_manage 차단, 개인 스킬 툴·훅 등록 |
+| `personal_skills.py` | 개인 스킬 툴 3개 + 첫 턴 목록(pre_llm_call) |
+| `skill_manage_block.py` | 웹에서 skill_manage 차단(공용 스킬 폴더 보호) |
+| `*_patch.py` | 게이트웨이 런타임 패치(세션 격리·정지·모델 전환·추론 스트리밍) |
+| `clarify_bridge.py` | 웹에서 clarify(되묻기) 카드 연결 |
+| `capabilities_skill.py` | 사용 가이드로 qai-capabilities 스킬 생성 |
+
+품질 데이터 툴(옛 `tools.py`·`schemas.py`)은 MCP 서버(`mcp_server/tools/`)로 옮기고 지웠다.
 
 ## 활성화 방법 (실제 Hermes 0.18.2 로 검증 완료 ✅)
 

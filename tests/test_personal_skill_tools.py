@@ -84,16 +84,14 @@ def _setup():
     pkg = types.ModuleType("qp")
     pkg.__path__ = [str(PLUGIN_DIR)]
     sys.modules["qp"] = pkg
-    tools = types.ModuleType("qp.tools")
-
-    async def _post_artifact(thread_id, artifact, artifact_id=None):
-        _posted.append({"thread_id": thread_id, "artifact": artifact, "artifact_id": artifact_id})
-    tools._post_artifact = _post_artifact
-    sys.modules["qp.tools"] = tools
     spec = importlib.util.spec_from_file_location("qp.personal_skills", PLUGIN_DIR / "personal_skills.py")
     ps = importlib.util.module_from_spec(spec)
     sys.modules["qp.personal_skills"] = ps
     spec.loader.exec_module(ps)
+
+    async def _post_card(thread_id, artifact, artifact_id):
+        _posted.append({"thread_id": thread_id, "artifact": artifact, "artifact_id": artifact_id})
+    ps._post_card = _post_card
     _posted.clear()
     return qai_store, ps
 
