@@ -53,17 +53,33 @@ def _never_available() -> bool:
     return False
 
 
+# 툴 이름 → 그 툴을 등록하는 Hermes 모듈(import 하면 스스로 registry.register 한다).
+_DEFINING_MODULE = {"skill_manage": "tools.skill_manager_tool"}
+
+
 def hide_from_registry() -> list[str]:
     """skill_manage 를 툴 목록에서 뺀다. 숨긴 이름 목록을 돌려준다.
 
-    등록돼 있지 않으면 RuntimeError — 숨기지 못한 것을 성공으로 기록하지 않는다
+    ⚠️ 게이트웨이는 플러그인을 **내장 툴보다 먼저** 로드할 때가 있다 — 설정을 읽는 단계
+       (gateway/config.py)에서 discover_plugins() 가 돌고, 내장 툴은 그 뒤 model_tools 를
+       import 할 때 등록된다. 그때는 skill_manage 가 아직 없다(운영 PC 에서 실제로 났다).
+       그래서 없으면 정의 모듈을 **먼저 import** 해 등록시킨 뒤 숨긴다. 나중에 Hermes 가
+       내장 툴을 훑을 때는 이미 import 된 모듈이라 다시 등록하지 않는다 — 숨긴 항목이
+       그대로 남는다(0.19.0 으로 그 순서를 재현해 확인).
+
+    그래도 없으면 RuntimeError — 숨기지 못한 것을 성공으로 기록하지 않는다
     (훅이 실행은 막지만, 모델은 툴이 있는 줄 알고 계속 시도한다).
     """
+    import importlib
+
     from tools.registry import registry
 
     hidden: list[str] = []
     for name in sorted(BLOCKED_TOOLS):
         entry = registry.get_entry(name)
+        if entry is None and name in _DEFINING_MODULE:
+            importlib.import_module(_DEFINING_MODULE[name])
+            entry = registry.get_entry(name)
         if entry is None:
             raise RuntimeError(f"{name} 가 아직 등록 전이라 숨기지 못했습니다 "
                                f"(pre_tool_call 차단은 걸려 있습니다)")

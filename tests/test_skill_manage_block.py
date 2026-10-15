@@ -85,10 +85,38 @@ def test_호출을_막는다():
     assert hooks[0](tool_name="skill_view", args={"name": "x"}) is None, "skill_view 는 통과해야 한다"
 
 
+def test_내장_툴보다_먼저_로드돼도_숨긴다():
+    """게이트웨이는 설정을 읽다가 플러그인을 먼저 로드한다 — 그때 skill_manage 가 아직 없다.
+    정의 모듈을 import 하면 등록되므로 그걸 먼저 하고 숨겨야 한다(운영 PC 에서 실제로 났다)."""
+    reg = _Registry(["skills_list"])
+    mod = _load(reg)
+    defining = types.ModuleType("tools.skill_manager_tool")
+    reg_on_import = lambda: reg._tools.setdefault("skill_manage", _Entry("skill_manage"))
+    sys.modules.pop("tools.skill_manager_tool", None)
+
+    import importlib
+    real_import = importlib.import_module
+
+    def fake_import(name, *a, **k):
+        if name == "tools.skill_manager_tool":
+            reg_on_import()
+            sys.modules[name] = defining
+            return defining
+        return real_import(name, *a, **k)
+    importlib.import_module = fake_import
+    try:
+        mod.apply(_Ctx())
+    finally:
+        importlib.import_module = real_import
+    fn = reg.get_entry("skill_manage").check_fn
+    assert fn is not None and fn() is False, "늦게 등록되는 skill_manage 를 숨기지 못했다"
+
+
 def test_숨기기가_실패해도_훅은_걸린다():
     """등록 순서가 바뀌어 skill_manage 가 아직 없으면 — 실패로 기록하되 훅은 이미 걸려 있다."""
     reg = _Registry(["skills_list"])
     mod = _load(reg)
+    sys.modules["tools.skill_manager_tool"] = types.ModuleType("tools.skill_manager_tool")  # 등록 안 하는 모듈
     ctx = _Ctx()
     try:
         mod.apply(ctx)
