@@ -5909,3 +5909,253 @@ tbody tr:last-child td {
 }
 
 .skill-ai-btn .material-symbols-outlined { font-size: 17px; }
+
+/* ── 스킬 공유 탭 ─────────────────────────────────────────────────────────── */
+.skillbook-tab-icon { font-size: 17px; }
+
+.skill-share-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border: 1px dashed var(--primary);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.skill-share-open:hover { filter: brightness(1.05); }
+.skill-share-open .material-symbols-outlined { font-size: 18px; }
+
+.skill-sort {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.skill-sort button {
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skill-sort button.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.skill-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-item-author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-like-count,
+.skill-import-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.skill-like-count .material-symbols-outlined,
+.skill-import-count .material-symbols-outlined { font-size: 14px; }
+
+.skill-like-count.liked { color: var(--danger); }
+.skill-like-count.liked .material-symbols-outlined { font-variation-settings: "FILL" 1; }
+
+.skill-nick-badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-strong);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.skill-mine-badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.skill-shared-meta {
+  margin-top: 6px !important;
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+}
+
+.skill-like-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.skill-like-btn:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.skill-like-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.skill-like-btn .material-symbols-outlined { font-size: 18px; }
+
+.skill-like-btn.liked {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.skill-like-btn.liked .material-symbols-outlined { font-variation-settings: "FILL" 1; }
+
+.skill-confirm-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.skill-import-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.skill-import-warn .material-symbols-outlined { font-size: 16px; }
+
+.skill-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.skill-notice .material-symbols-outlined { font-size: 18px; color: var(--success); }
+
+.skill-share-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-share-picker h3 { margin: 0; font-size: 17px; font-weight: 800; }
+.skill-share-picker .skill-hint { margin: 0; line-height: 1.55; }
+
+.skill-share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.skill-share-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.skill-share-option.active { border-color: var(--primary); background: var(--primary-soft); }
+.skill-share-option .material-symbols-outlined { font-size: 19px; color: var(--primary); }
+
+.skill-share-option span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skill-share-option strong { font-size: 13.5px; }
+
+.skill-share-option em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-share-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.skill-share-author > span { font-weight: 700; color: var(--text-soft); }
+
+.skill-share-author label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.skill-nick-input {
+  padding: 7px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-nick-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.skill-chip--shared { background: var(--primary-soft); color: var(--primary); }
+.skill-ai-btn:disabled { opacity: 0.6; cursor: not-allowed; }

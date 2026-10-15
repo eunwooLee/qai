@@ -302,6 +302,12 @@ def test_공유_가져오기_좋아요():
     assert got2["name"] == "CD 점검 (김 2)", got2["name"]
     assert s.get_shared_skill("u1", sh["id"])["import_count"] == 2
     try:
+        s.share_personal_skill("u2", got["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("가져온 사본을 내 이름으로 다시 공유했다")
+    try:
         s.import_shared_skill("u1", sh["id"])
     except s.SkillValidationError:
         pass

@@ -1890,6 +1890,9 @@ def share_personal_skill(user_id: str, skill_id: str, *, author_name: str = "",
     skill = get_personal_skill(user_id, skill_id)
     if skill is None or skill["id"] != skill_id:
         raise SkillValidationError("공유할 스킬을 찾지 못했습니다.")
+    if skill.get("source_shared_id"):
+        # 남이 공유한 걸 가져온 사본을 내 이름으로 다시 올리면 원작자가 지워진다.
+        raise SkillValidationError("공유에서 가져온 스킬은 다시 공유할 수 없습니다(원본 공유를 이용하세요).")
     if skill_id in my_shares(user_id):
         raise SkillValidationError("이미 공유한 스킬입니다. 공유 탭에서 '공유본 업데이트' 를 쓰세요.")
     shared_id = _skill_id("ss")
