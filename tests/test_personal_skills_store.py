@@ -31,6 +31,9 @@ _DDL = [
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
         folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
+    """CREATE TABLE personal_skill_folders (
+        user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, path))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
@@ -187,6 +190,48 @@ def test_폴더():
             pass
         else:
             raise AssertionError(f"{bad!r} 가 통과했다")
+
+
+def test_폴더_만들기_이름바꾸기_지우기():
+    if _skip():
+        return
+    s = _store()
+    s.create_skill_folder("u1", "계측")
+    s.create_skill_folder("u1", "빈 폴더")
+    a = s.create_personal_skill("u1", name="A", description="d", body="b", folder="계측/포토")
+    b = s.create_personal_skill("u1", name="B", description="d", body="b", folder="계측")
+    assert s.list_skill_folders("u1") == ["계측", "계측/포토", "빈 폴더"], s.list_skill_folders("u1")
+    assert s.list_skill_folders("u2") == [], "남의 폴더가 보인다"
+    try:
+        s.create_skill_folder("u1", "계측")
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("같은 폴더를 두 번 만들었다")
+
+    # 이름 바꾸기 — 하위 폴더와 안의 스킬이 함께 간다
+    s.rename_skill_folder("u1", "계측", "측정")
+    assert s.list_skill_folders("u1") == ["빈 폴더", "측정", "측정/포토"], s.list_skill_folders("u1")
+    assert s.get_personal_skill("u1", a["id"])["folder"] == "측정/포토"
+    assert s.get_personal_skill("u1", b["id"])["folder"] == "측정"
+    for old, new, why in [("측정", "측정/안", "자기 안으로"), ("측정", "빈 폴더/측정", "세 단계가 된다"),
+                          ("측정", "빈 폴더", "이미 있는 이름"), ("없음", "x", "없는 폴더")]:
+        try:
+            s.rename_skill_folder("u1", old, new)
+        except s.SkillValidationError:
+            pass
+        else:
+            raise AssertionError(f"{why} 가 통과했다")
+
+    # 끌어다 놓기
+    assert s.move_personal_skill("u1", b["id"], "빈 폴더")["folder"] == "빈 폴더"
+    assert s.move_personal_skill("u2", b["id"], "") is None, "남의 스킬을 옮겼다"
+
+    # 지우기 — 스킬은 지우지 않고 위로 올린다
+    moved = s.delete_skill_folder("u1", "측정")
+    assert moved == 1 and s.get_personal_skill("u1", a["id"])["folder"] == "", "스킬이 위로 안 올라왔다"
+    assert s.list_skill_folders("u1") == ["빈 폴더"]
+    assert s.get_personal_skill("u1", a["id"]) is not None, "폴더를 지우다 스킬이 지워졌다"
 
 
 def main() -> int:

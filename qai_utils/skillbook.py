@@ -150,8 +150,15 @@ _REVISE_SYSTEM = (
 )
 
 
-def _revise_model() -> str:
-    from qai_utils.llm_conn import DEFAULT_MODEL_NAME
+def _revise_model(requested: str | None = None) -> str:
+    """화면에서 대화에 쓰던 모델을 그대로 쓴다 — 그 모델은 지금 동작하는 게 확인된 모델이다.
+
+    예전엔 models.yaml 의 기본 모델로 고정했는데, 그 주소가 PC 와 달라 AI 수정만 실패했다.
+    모르는 이름이면 QAI_SKILL_REVISE_LLM → 기본 모델 순으로 떨어진다.
+    """
+    from qai_utils.llm_conn import DEFAULT_MODEL_NAME, MODEL_ENV
+    if requested and requested in MODEL_ENV:
+        return requested
     return (os.getenv("QAI_SKILL_REVISE_LLM") or "").strip() or DEFAULT_MODEL_NAME
 
 
@@ -170,17 +177,27 @@ def _extract_json(text: str) -> dict[str, Any]:
     return data
 
 
-async def revise_skill(skill: dict[str, Any], instruction: str) -> dict[str, Any]:
-    """고친 초안을 돌려준다(저장하지 않는다). 실패하면 RuntimeError(한국어 메시지)."""
+async def revise_skill(skill: dict[str, Any], instruction: str, model: str | None = None) -> dict[str, Any]:
+    """고친 초안을 돌려준다(저장하지 않는다). 실패하면 RuntimeError(한국어 메시지).
+
+    ⚠️ 실패 원인을 **그대로** 올린다(예외 이름 + 메시지 앞부분). "AI 호출 실패" 만 보여서는
+       주소가 틀렸는지·인증인지·시간 초과인지 가를 수 없었다. 로그에는 전부 남긴다.
+    """
     from qai_utils.llm_conn import build_llm_kwargs
 
-    kwargs = build_llm_kwargs(_revise_model())
+    name = _revise_model(model)
+    kwargs = build_llm_kwargs(name)
     if not kwargs.get("base_url") or not kwargs.get("model"):
-        raise RuntimeError("AI 수정에 쓸 모델 설정이 비어 있습니다(관리자 확인 필요).")
+        raise RuntimeError(f"AI 수정에 쓸 모델({name}) 설정이 비어 있습니다(관리자 확인 필요).")
     kwargs["timeout"] = 120
     kwargs["max_retries"] = 1
-    from langchain_openai import ChatOpenAI
-    llm = ChatOpenAI(**kwargs)
+    try:
+        from langchain_openai import ChatOpenAI
+        llm = ChatOpenAI(**kwargs)
+    except Exception as e:                                        # noqa: BLE001
+        # 키 누락 같은 설정 오류는 여기서 난다 — 밖으로 새면 화면엔 이유 없는 500 만 보인다.
+        print(f"[skillbook] AI 수정 모델 준비 실패 model={name}: {e!r}", flush=True)
+        raise RuntimeError(f"AI 모델 준비 실패({name} · {type(e).__name__}): {str(e)[:200]}") from e
 
     user = (
         f"[지금 스킬]\n이름: {skill['name']}\n설명: {skill['description']}\n본문:\n{skill['body']}\n\n"
@@ -189,11 +206,14 @@ async def revise_skill(skill: dict[str, Any], instruction: str) -> dict[str, Any
     try:
         res = await llm.ainvoke([("system", _REVISE_SYSTEM), ("user", user)])
     except Exception as e:                                        # noqa: BLE001
-        raise RuntimeError(f"AI 호출 실패: {type(e).__name__}") from e
+        print(f"[skillbook] AI 수정 실패 model={name} base_url={kwargs.get('base_url')}: {e!r}", flush=True)
+        raise RuntimeError(f"AI 호출 실패({name} · {type(e).__name__}): {str(e)[:200]}") from e
+    content = getattr(res, "content", "") or ""
     try:
-        data = _extract_json(getattr(res, "content", "") or "")
+        data = _extract_json(content)
     except Exception as e:                                        # noqa: BLE001
-        raise RuntimeError("AI 답을 읽지 못했습니다. 요청을 조금 바꿔 다시 시도해 주세요.") from e
+        print(f"[skillbook] AI 수정 답을 못 읽음 model={name}: {content[:500]!r}", flush=True)
+        raise RuntimeError("AI 답을 읽지 못했습니다(JSON 이 아님). 요청을 조금 바꿔 다시 시도해 주세요.") from e
     return {
         "name": str(data.get("name") or skill["name"]),
         "description": str(data.get("description") or skill["description"]),

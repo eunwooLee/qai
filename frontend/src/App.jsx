@@ -3989,7 +3989,7 @@ function ThreadList({ threads, activeThreadId, streamingThreadIds, onSelect, onF
  *
  *  공용 스킬은 관리자가 저장소에서 고친다. 여기서 고치는 길이 없다(서버에도 없다).
  */
-function SkillbookPage({ token, focusId, onClose }) {
+function SkillbookPage({ token, focusId, onClose, model }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState("personal");
@@ -3997,15 +3997,22 @@ function SkillbookPage({ token, focusId, onClose }) {
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
   const [mode, setMode] = useState("view");       // view | edit | ai
-  const [form, setForm] = useState({ name: "", description: "", body: "", folder: "" });
+  const [form, setForm] = useState({ name: "", description: "", body: "" });
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // 삭제 확인 창 — {kind: "skill"} 또는 {kind: "folder", path}
+  const [confirmDelete, setConfirmDelete] = useState(null);
   const [query, setQuery] = useState("");
   // 펼친 공용 스킬 폴더. "" = 분류 없이 바로 있는 스킬 — 처음엔 그것만 펼쳐 둔다.
   const [openFolders, setOpenFolders] = useState(() => new Set(["public:", "personal:"]));
+  // 내 스킬 폴더 편집(VS Code 탐색기처럼 목록 안에서 바로) — {mode: "new", parent} | {mode: "rename", path}
+  const [folderEdit, setFolderEdit] = useState(null);
+  const [folderName, setFolderName] = useState("");
+  const folderSubmitting = useRef(false);
+  const [dropTarget, setDropTarget] = useState(null);   // 끌고 있는 스킬을 놓을 폴더 경로("" = 분류 없음)
+  const [listError, setListError] = useState("");
 
   const reload = useCallback(async () => {
     try {
@@ -4053,31 +4060,44 @@ function SkillbookPage({ token, focusId, onClose }) {
   // 검색 — 이름·설명·분류에서 찾는다. 공용 스킬이 수십 개라 폴더만으로는 찾기 힘들다.
   const q = query.trim().toLowerCase();
   const matches = (sk) => !q || [sk.name, sk.description, sk.category, sk.folder].some((v) => (v || "").toLowerCase().includes(q));
-  // 내 스킬 편집기의 폴더 고르기 — 이미 쓰는 폴더 목록.
-  const personalFolders = [...new Set(personal.map((sk) => sk.folder).filter(Boolean))].sort();
   const list = (tab === "personal" ? personal : publicSkills).filter(matches);
+  const personalFolderList = data?.personal_folders || [];
 
   // 폴더 — 공용은 파일의 분류 폴더 그대로(.hermes/skills/<분류>/<하위분류>/<스킬>/),
-  // 내 스킬은 스킬마다 정해 둔 folder 값. 위 폴더 아래 하위 폴더 한 단계까지 묶는다.
+  // 내 스킬은 스킬북에서 만든 폴더(빈 폴더 포함). 위 폴더 아래 하위 폴더 한 단계까지.
   // 폴더 없는 스킬은 맨 위 "분류 없음" 에.
   const folderOf = (sk) => (tab === "personal" ? sk.folder : sk.category) || "";
   const folders = useMemo(() => {
     const top = new Map();
-    for (const sk of list) {
-      const [head = "", ...rest] = folderOf(sk).split("/");
+    const ensure = (head, sub) => {
       if (!top.has(head)) top.set(head, { skills: [], subs: new Map() });
       const g = top.get(head);
-      const sub = rest.join("/");
-      if (!sub) g.skills.push(sk);
-      else {
-        if (!g.subs.has(sub)) g.subs.set(sub, []);
-        g.subs.get(sub).push(sk);
+      if (sub && !g.subs.has(sub)) g.subs.set(sub, []);
+      return g;
+    };
+    // 내 스킬은 빈 폴더도 보인다(새 폴더를 만들고 끌어다 넣는다). 검색 중에는 찾은 것만.
+    if (tab === "personal" && !q) {
+      ensure("");
+      for (const path of personalFolderList) {
+        const [h, ...r] = path.split("/");
+        ensure(h, r.join("/"));
       }
     }
+    for (const sk of list) {
+      const [head = "", ...rest] = folderOf(sk).split("/");
+      const sub = rest.join("/");
+      const g = ensure(head, sub);
+      (sub ? g.subs.get(sub) : g.skills).push(sk);
+    }
     return [...top.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-  }, [list, tab]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [list, tab, personalFolderList, q]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // 폴더가 하나도 없으면 폴더 머리 없이 바로 늘어놓는다.
+  const flat = tab === "personal"
+    ? !personalFolderList.length && !(folderEdit?.mode === "new")
+    : folders.length <= 1 && (folders[0]?.[0] ?? "") === "";
 
   const folderKey = (head) => `${tab}:${head}`;
+  const openFolder = (head) => setOpenFolders((prev) => new Set(prev).add(`personal:${head}`));
   const toggleFolder = (head) => setOpenFolders((prev) => {
     const key = folderKey(head);
     const next = new Set(prev);
@@ -4085,12 +4105,137 @@ function SkillbookPage({ token, focusId, onClose }) {
     return next;
   });
 
+  // ── 내 스킬 폴더: 만들기·이름 바꾸기·지우기·끌어다 놓기 ────────────────────
+  const startFolder = (edit) => {
+    setFolderEdit(edit);
+    setFolderName(edit.mode === "rename" ? edit.path.split("/").pop() : "");
+    setListError("");
+    if (edit.mode === "new" && edit.parent) openFolder(edit.parent);
+  };
+
+  const submitFolder = async () => {
+    // Enter 와 blur 가 겹쳐 두 번 오는 것을 막는다.
+    if (!folderEdit || folderSubmitting.current) return;
+    const name = folderName.trim();
+    if (!name || name.includes("/")) {
+      if (name.includes("/")) setListError("폴더 이름에 / 는 쓸 수 없습니다.");
+      setFolderEdit(null);
+      return;
+    }
+    folderSubmitting.current = true;
+    try {
+      if (folderEdit.mode === "new") {
+        const path = folderEdit.parent ? `${folderEdit.parent}/${name}` : name;
+        await api(token, "/api/skills/folders", { method: "POST", body: JSON.stringify({ path }) });
+        openFolder(path.split("/")[0]);
+      } else {
+        const parent = folderEdit.path.split("/").slice(0, -1).join("/");
+        const newPath = parent ? `${parent}/${name}` : name;
+        if (newPath !== folderEdit.path) {
+          await api(token, "/api/skills/folders", {
+            method: "PATCH", body: JSON.stringify({ path: folderEdit.path, new_path: newPath }),
+          });
+          if (!parent) openFolder(newPath);
+        }
+      }
+      setFolderEdit(null);
+      setListError("");
+      await reload();
+      if (sel?.kind === "personal") setSel({ ...sel });   // 보고 있던 스킬의 폴더 표시를 새로
+    } catch (e) {
+      setListError(e.message || "폴더를 저장하지 못했습니다.");
+    } finally {
+      folderSubmitting.current = false;
+    }
+  };
+
+  const deleteFolder = async (path) => {
+    setListError("");
+    try {
+      await api(token, `/api/skills/folders?path=${encodeURIComponent(path)}`, { method: "DELETE" });
+      await reload();
+      if (sel?.kind === "personal") setSel({ ...sel });
+    } catch (e) {
+      setListError(e.message || "폴더를 지우지 못했습니다.");
+    }
+  };
+
+  const moveSkill = async (skillId, path) => {
+    const sk = personal.find((x) => x.id === skillId);
+    if (!sk || (sk.folder || "") === path) return;
+    setListError("");
+    try {
+      const res = await api(token, `/api/skills/personal/${skillId}/folder`, {
+        method: "PATCH", body: JSON.stringify({ path }),
+      });
+      if (path) openFolder(path.split("/")[0]);
+      await reload();
+      if (sel?.kind === "personal" && sel.key === skillId) setDetail(res.skill);
+    } catch (e) {
+      setListError(e.message || "옮기지 못했습니다.");
+    }
+  };
+
+  const SKILL_MIME = "application/x-wave-skill";
+  const dropProps = (path) => (tab !== "personal" || q ? {} : {
+    onDragOver: (e) => {
+      if (!e.dataTransfer.types.includes(SKILL_MIME)) return;
+      e.preventDefault();
+      e.stopPropagation();          // 하위 폴더에 놓을 때 위 폴더가 가로채지 않게
+      e.dataTransfer.dropEffect = "move";
+      if (dropTarget !== path) setDropTarget(path);
+    },
+    onDrop: (e) => {
+      const id = e.dataTransfer.getData(SKILL_MIME);
+      if (!id) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDropTarget(null);
+      moveSkill(id, path);
+    },
+  });
+
+  const folderInput = (
+    <input className="skill-folder-input" autoFocus value={folderName} maxLength={30}
+           placeholder="폴더 이름 (Enter)"
+           onChange={(e) => setFolderName(e.target.value)}
+           onKeyDown={(e) => {
+             if (e.key === "Enter") { e.preventDefault(); submitFolder(); }
+             if (e.key === "Escape") setFolderEdit(null);
+           }}
+           onBlur={submitFolder} />
+  );
+
+  const folderActions = (path, canAddSub) => (tab !== "personal" || !path ? null : (
+    <span className="skill-folder-actions">
+      {canAddSub ? (
+        <button type="button" title="하위 폴더 만들기" onClick={() => startFolder({ mode: "new", parent: path })}>
+          <span className="material-symbols-outlined">create_new_folder</span>
+        </button>
+      ) : null}
+      <button type="button" title="이름 바꾸기" onClick={() => startFolder({ mode: "rename", path })}>
+        <span className="material-symbols-outlined">edit</span>
+      </button>
+      <button type="button" title="폴더 지우기(안의 스킬은 위로 옮겨집니다)"
+              onClick={() => setConfirmDelete({ kind: "folder", path })}>
+        <span className="material-symbols-outlined">delete</span>
+      </button>
+    </span>
+  ));
+
   const renderItem = (sk) => {
     const key = tab === "personal" ? sk.id : sk.name;
     const active = sel && sel.kind === tab && sel.key === key;
+    const draggable = tab === "personal" && !q;
     return (
       <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
-              onClick={() => setSel({ kind: tab, key })}>
+              onClick={() => setSel({ kind: tab, key })}
+              draggable={draggable}
+              onDragStart={draggable ? (e) => {
+                e.dataTransfer.setData(SKILL_MIME, sk.id);
+                e.dataTransfer.effectAllowed = "move";
+              } : undefined}
+              onDragEnd={draggable ? () => setDropTarget(null) : undefined}>
         <span className="skill-item-name">{sk.name}</span>
         <span className="skill-item-desc">{sk.description}</span>
         {sk.updated_at ? <span className="skill-item-date">{formatDate(sk.updated_at)} 수정</span> : null}
@@ -4099,8 +4244,7 @@ function SkillbookPage({ token, focusId, onClose }) {
   };
 
   const startEdit = (initial) => {
-    setForm({ folder: detail.folder || "",
-              ...(initial || { name: detail.name, description: detail.description, body: detail.body }) });
+    setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
     setActionError("");
     setMode("edit");
   };
@@ -4131,7 +4275,7 @@ function SkillbookPage({ token, focusId, onClose }) {
     try {
       const res = await api(token, `/api/skills/personal/${detail.id}/revise`, {
         method: "POST",
-        body: JSON.stringify({ instruction: aiText }),
+        body: JSON.stringify({ instruction: aiText, model }),
       });
       setAiNote(res.draft.summary || "AI 가 고친 초안입니다.");
       startEdit({ name: res.draft.name, description: res.draft.description, body: res.draft.body });
@@ -4143,7 +4287,9 @@ function SkillbookPage({ token, focusId, onClose }) {
   };
 
   const doDelete = async () => {
-    setConfirmDelete(false);
+    const target = confirmDelete;
+    setConfirmDelete(null);
+    if (target?.kind === "folder") { deleteFolder(target.path); return; }
     setBusy(true);
     setActionError("");
     try {
@@ -4200,18 +4346,38 @@ function SkillbookPage({ token, focusId, onClose }) {
               </button>
             ) : null}
           </label>
-          {tab === "personal" ? (
-            <p className="skill-list-note">
-              <span className="material-symbols-outlined">lock</span>
-              나만 보입니다{data ? ` · ${personal.length}/${data.personal_limit}` : ""}
-            </p>
-          ) : (
-            <p className="skill-list-note">
-              <span className="material-symbols-outlined">groups</span>
-              모두에게 보입니다 · 읽기 전용
-            </p>
-          )}
-          {data && !q && !list.length ? (
+          <div className="skill-list-bar">
+            {tab === "personal" ? (
+              <p className="skill-list-note">
+                <span className="material-symbols-outlined">lock</span>
+                나만 보입니다{data ? ` · ${personal.length}/${data.personal_limit}` : ""}
+              </p>
+            ) : (
+              <p className="skill-list-note">
+                <span className="material-symbols-outlined">groups</span>
+                모두에게 보입니다 · 읽기 전용
+              </p>
+            )}
+            {tab === "personal" ? (
+              <button type="button" className="skill-icon-btn" title="새 폴더"
+                      onClick={() => startFolder({ mode: "new", parent: "" })}>
+                <span className="material-symbols-outlined">create_new_folder</span>
+              </button>
+            ) : null}
+          </div>
+          {tab === "personal" && personalFolderList.length && personal.length && !q ? (
+            <p className="skill-list-hint">스킬을 끌어서 폴더에 넣을 수 있습니다.</p>
+          ) : null}
+          {listError ? (
+            <p className="mail-error"><span className="material-symbols-outlined">error</span>{listError}</p>
+          ) : null}
+          {folderEdit?.mode === "new" && !folderEdit.parent ? (
+            <div className="skill-folder-new">
+              <span className="material-symbols-outlined">create_new_folder</span>
+              {folderInput}
+            </div>
+          ) : null}
+          {data && !q && !list.length && !(tab === "personal" && personalFolderList.length) ? (
             <div className="skill-empty">
               {tab === "personal" ? (
                 <>
@@ -4225,34 +4391,75 @@ function SkillbookPage({ token, focusId, onClose }) {
           {data && q && !list.length ? (
             <div className="skill-empty"><span>'{query.trim()}' 에 맞는 스킬이 없습니다.</span></div>
           ) : null}
-          {/* 폴더가 없으면(전부 분류 없이 바로 있으면) 폴더 머리 없이 바로 늘어놓는다. */}
-          {folders.length <= 1 && (folders[0]?.[0] ?? "") === ""
+          {flat
             ? list.map(renderItem)
             : folders.map(([head, g]) => {
                 // 검색 중에는 전부 펼친다 — 찾은 것이 접힌 폴더 안에 숨으면 안 된다.
                 const open = !!q || openFolders.has(folderKey(head));
                 const count = g.skills.length + [...g.subs.values()].reduce((n, v) => n + v.length, 0);
+                const renaming = folderEdit?.mode === "rename" && folderEdit.path === head;
                 return (
-                  <div className="skill-folder" key={head || "_root"}>
-                    <button type="button" className="skill-folder-head" onClick={() => toggleFolder(head)}
-                            title={(tab === "public" && categoryDesc[head]) || undefined} aria-expanded={open}>
-                      <span className="material-symbols-outlined">{open ? "folder_open" : "folder"}</span>
-                      <span className="skill-folder-name">{head || "분류 없음"}</span>
-                      <span className="skillbook-count">{count}</span>
-                      <span className="material-symbols-outlined skill-folder-chevron">{open ? "expand_less" : "expand_more"}</span>
-                    </button>
+                  <div className={dropTarget === head ? "skill-folder is-drop" : "skill-folder"}
+                       key={head || "_root"} {...dropProps(head)}>
+                    <div className="skill-folder-row">
+                      {renaming ? (
+                        <div className="skill-folder-new">
+                          <span className="material-symbols-outlined">folder</span>
+                          {folderInput}
+                        </div>
+                      ) : (
+                        <button type="button" className="skill-folder-head" onClick={() => toggleFolder(head)}
+                                title={(tab === "public" && categoryDesc[head]) || undefined} aria-expanded={open}>
+                          <span className="material-symbols-outlined">{open ? "folder_open" : "folder"}</span>
+                          <span className="skill-folder-name">{head || "분류 없음"}</span>
+                          <span className="skillbook-count">{count}</span>
+                          <span className="material-symbols-outlined skill-folder-chevron">{open ? "expand_less" : "expand_more"}</span>
+                        </button>
+                      )}
+                      {renaming ? null : folderActions(head, true)}
+                    </div>
                     {open ? (
                       <div className="skill-folder-body">
-                        {g.skills.map(renderItem)}
-                        {[...g.subs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([sub, items]) => (
-                          <div className="skill-subfolder" key={sub}>
-                            <div className="skill-subfolder-head" title={(tab === "public" && categoryDesc[`${head}/${sub}`]) || undefined}>
-                              <span className="material-symbols-outlined">subdirectory_arrow_right</span>
-                              {sub}<span className="skillbook-count">{items.length}</span>
-                            </div>
-                            {items.map(renderItem)}
+                        {/* head 가 "" 인 "분류 없음" 과 맨 위 새 폴더(parent "")가 겹치지 않게 —
+                            겹치면 입력칸이 둘 생겨 서로 포커스를 뺏고 빈 채로 닫혔다. */}
+                        {folderEdit?.mode === "new" && folderEdit.parent && folderEdit.parent === head ? (
+                          <div className="skill-folder-new skill-folder-new--sub">
+                            <span className="material-symbols-outlined">subdirectory_arrow_right</span>
+                            {folderInput}
                           </div>
-                        ))}
+                        ) : null}
+                        {g.skills.map(renderItem)}
+                        {[...g.subs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([sub, items]) => {
+                          const path = `${head}/${sub}`;
+                          const subRenaming = folderEdit?.mode === "rename" && folderEdit.path === path;
+                          return (
+                            <div className={dropTarget === path ? "skill-subfolder is-drop" : "skill-subfolder"}
+                                 key={sub} {...dropProps(path)}>
+                              <div className="skill-folder-row">
+                                {subRenaming ? (
+                                  <div className="skill-folder-new skill-folder-new--sub">
+                                    <span className="material-symbols-outlined">subdirectory_arrow_right</span>
+                                    {folderInput}
+                                  </div>
+                                ) : (
+                                  <div className="skill-subfolder-head"
+                                       title={(tab === "public" && categoryDesc[path]) || undefined}>
+                                    <span className="material-symbols-outlined">subdirectory_arrow_right</span>
+                                    {sub}<span className="skillbook-count">{items.length}</span>
+                                  </div>
+                                )}
+                                {subRenaming ? null : folderActions(path, false)}
+                              </div>
+                              {items.map(renderItem)}
+                              {tab === "personal" && !items.length && !q ? (
+                                <p className="skill-folder-empty">비어 있음 — 스킬을 끌어다 놓으세요</p>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                        {tab === "personal" && !count && !g.subs.size && !q ? (
+                          <p className="skill-folder-empty">비어 있음 — 스킬을 끌어다 놓으세요</p>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -4278,18 +4485,8 @@ function SkillbookPage({ token, focusId, onClose }) {
                   <span><strong>AI 수정안</strong> — {aiNote} 확인하고 [저장] 을 눌러야 바뀝니다.</span>
                 </p>
               ) : null}
-              <div className="skill-form-row">
-                <label>이름<input value={form.name} maxLength={64}
-                                 onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-                <label>폴더 <em>— 새 이름을 쓰면 폴더가 생깁니다</em>
-                  <input value={form.folder} maxLength={61} list="skill-folder-options"
-                         placeholder="비우면 분류 없음 · 두 단계까지(예: 계측/공정능력)"
-                         onChange={(e) => setForm({ ...form, folder: e.target.value })} />
-                  <datalist id="skill-folder-options">
-                    {personalFolders.map((f) => <option key={f} value={f} />)}
-                  </datalist>
-                </label>
-              </div>
+              <label>이름<input value={form.name} maxLength={64}
+                               onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
               <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
                 <input value={form.description} maxLength={300}
                        onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
@@ -4333,7 +4530,7 @@ function SkillbookPage({ token, focusId, onClose }) {
                           onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
                     <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
                   </button>
-                  <button type="button" className="secondary-button skill-danger" onClick={() => setConfirmDelete(true)}>
+                  <button type="button" className="skill-danger-btn" onClick={() => setConfirmDelete({ kind: "skill" })}>
                     <span className="material-symbols-outlined">delete</span>삭제
                   </button>
                 </div>
@@ -4363,19 +4560,31 @@ function SkillbookPage({ token, focusId, onClose }) {
         </div>
       </div>
 
-      {confirmDelete && detail ? createPortal(
-        <div className="modal-backdrop" onClick={() => setConfirmDelete(false)}>
+      {confirmDelete && (confirmDelete.kind === "folder" || detail) ? createPortal(
+        <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
           <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
             <div className="delete-modal-icon">
               <span className="material-symbols-outlined">delete_forever</span>
             </div>
-            <h3 className="delete-modal-title">스킬 삭제</h3>
-            <p className="delete-modal-desc">
-              <strong>'{detail.name}'</strong> 스킬을 삭제할까요?<br />
-              삭제한 스킬은 복구할 수 없습니다.
-            </p>
+            {confirmDelete.kind === "folder" ? (
+              <>
+                <h3 className="delete-modal-title">폴더 삭제</h3>
+                <p className="delete-modal-desc">
+                  <strong>'{confirmDelete.path}'</strong> 폴더를 삭제할까요?<br />
+                  안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 className="delete-modal-title">스킬 삭제</h3>
+                <p className="delete-modal-desc">
+                  <strong>'{detail.name}'</strong> 스킬을 삭제할까요?<br />
+                  삭제한 스킬은 복구할 수 없습니다.
+                </p>
+              </>
+            )}
             <div className="delete-modal-actions">
-              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmDelete(false)}>취소</button>
+              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmDelete(null)}>취소</button>
               <button type="button" className="delete-modal-confirm" onClick={doDelete}>
                 <span className="material-symbols-outlined">delete</span>
                 삭제
@@ -5731,7 +5940,8 @@ const deleteThread = async (threadId) => {
 
           {view === "skills" ? (
             <main className="canvas canvas--skills">
-              <SkillbookPage token={session.token} focusId={skillFocus} onClose={() => setView("chat")} />
+              <SkillbookPage token={session.token} focusId={skillFocus} model={selectedModel}
+                             onClose={() => setView("chat")} />
             </main>
           ) : (
           <main className={`canvas ${!messages.length && !pendingUser && !initializing ? "canvas--hero" : ""}`}>

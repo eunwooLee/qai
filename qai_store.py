@@ -220,6 +220,17 @@ def init_db() -> None:
             FOREIGN KEY (user_id) REFERENCES app_users(id)
         ) CHARACTER SET utf8mb4
         """,
+        # 개인 스킬 폴더 — 스킬북 화면 정리용. 스킬의 folder 값만으로는 **빈 폴더**를
+        # 둘 수 없어서(새 폴더를 만들고 나중에 끌어다 넣는다) 폴더를 따로 적어 둔다.
+        # 목록은 이 표 ∪ 스킬들의 folder 다(list_skill_folders).
+        """
+        CREATE TABLE IF NOT EXISTS personal_skill_folders (
+            user_id    VARCHAR(36)  NOT NULL,
+            path       VARCHAR(100) NOT NULL,
+            created_at VARCHAR(64)  NOT NULL,
+            PRIMARY KEY (user_id, path)
+        ) CHARACTER SET utf8mb4
+        """,
         # 개인 스킬 초안 — 대화 중 에이전트가 제안한 것. 사용자가 카드에서 [저장] 을
         # 눌러야 personal_skills 로 간다(메일의 발송 대기와 같은 구조 — 저장 결정을
         # LLM 이 아니라 사람이 한다). skill_id 가 있으면 기존 스킬 수정 제안이다.
@@ -1560,3 +1571,126 @@ def decide_skill_draft(
              "da": utc_now(), "did": draft_id, "uid": user_id},
         )
     return {"draft": get_skill_draft(user_id, draft_id), "skill": skill, "already": False}
+
+
+# ── 개인 스킬 폴더 ───────────────────────────────────────────────────────────
+#
+# 폴더는 스킬북 화면 정리용 이름이다(에이전트가 스킬을 찾는 데는 안 쓰인다). 두 단계까지
+# ("계측/공정능력"). 스킬의 folder 칸이 곧 소속이고, personal_skill_folders 는 빈 폴더를
+# 남겨 두기 위한 표다.
+
+PERSONAL_SKILL_FOLDER_LIMIT = 100
+
+
+def _parents(path: str) -> list[str]:
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def list_skill_folders(user_id: str) -> list[str]:
+    """본인 폴더 전부(빈 폴더 포함, 상위 폴더 포함) — 경로 순."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("SELECT path FROM personal_skill_folders WHERE user_id = :uid"), {"uid": user_id},
+        ).fetchall()
+        used = conn.execute(
+            text("SELECT DISTINCT folder FROM personal_skills WHERE user_id = :uid AND folder <> ''"),
+            {"uid": user_id},
+        ).fetchall()
+    out: set[str] = set()
+    for path in [r.path for r in rows] + [r.folder for r in used]:
+        out.update(_parents(path))
+    return sorted(out)
+
+
+def create_skill_folder(user_id: str, path: str) -> str:
+    path = validate_folder(path)
+    if not path:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    existing = list_skill_folders(user_id)
+    if path in existing:
+        raise SkillValidationError(f"'{path}' 폴더가 이미 있습니다.")
+    if len(existing) >= PERSONAL_SKILL_FOLDER_LIMIT:
+        raise SkillValidationError(f"폴더는 {PERSONAL_SKILL_FOLDER_LIMIT}개까지 만들 수 있습니다.")
+    with get_conn() as conn:
+        conn.execute(
+            text("INSERT INTO personal_skill_folders (user_id, path, created_at) VALUES (:uid, :p, :ca)"),
+            {"uid": user_id, "p": path, "ca": utc_now()},
+        )
+    return path
+
+
+def _under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + "/")
+
+
+def rename_skill_folder(user_id: str, old: str, new: str) -> str:
+    """이름 바꾸기 = 옮기기. 하위 폴더와 그 안의 스킬도 함께 간다."""
+    old, new = validate_folder(old), validate_folder(new)
+    if not old or not new:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    if old == new:
+        return new
+    folders = list_skill_folders(user_id)
+    if old not in folders:
+        raise SkillValidationError(f"'{old}' 폴더를 찾지 못했습니다.")
+    if new in folders:
+        raise SkillValidationError(f"'{new}' 폴더가 이미 있습니다.")
+    if _under(new, old):
+        raise SkillValidationError("폴더를 자기 안으로 옮길 수 없습니다.")
+    moved = [f for f in folders if _under(f, old)]
+    remap = {f: new + f[len(old):] for f in moved}
+    if any(len(v.split("/")) > 2 for v in remap.values()):
+        raise SkillValidationError("하위 폴더가 있는 폴더는 다른 폴더 안으로 넣을 수 없습니다(두 단계까지).")
+    with get_conn() as conn:
+        for src, dst in remap.items():
+            conn.execute(
+                text("UPDATE personal_skills SET folder = :dst WHERE user_id = :uid AND folder = :src"),
+                {"dst": dst, "uid": user_id, "src": src},
+            )
+            conn.execute(
+                text("DELETE FROM personal_skill_folders WHERE user_id = :uid AND path = :src"),
+                {"uid": user_id, "src": src},
+            )
+            conn.execute(
+                text("INSERT INTO personal_skill_folders (user_id, path, created_at) VALUES (:uid, :p, :ca)"),
+                {"uid": user_id, "p": dst, "ca": utc_now()},
+            )
+    return new
+
+
+def delete_skill_folder(user_id: str, path: str) -> int:
+    """폴더를 지운다. 안의 스킬(하위 폴더 것까지)은 **지우지 않고** 위 폴더로 옮긴다.
+
+    반환: 옮긴 스킬 수.
+    """
+    path = validate_folder(path)
+    if not path:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    parent = "/".join(path.split("/")[:-1])
+    folders = [f for f in list_skill_folders(user_id) if _under(f, path)]
+    moved = 0
+    with get_conn() as conn:
+        for f in folders:
+            moved += conn.execute(
+                text("UPDATE personal_skills SET folder = :parent WHERE user_id = :uid AND folder = :f"),
+                {"parent": parent, "uid": user_id, "f": f},
+            ).rowcount or 0
+            conn.execute(
+                text("DELETE FROM personal_skill_folders WHERE user_id = :uid AND path = :f"),
+                {"uid": user_id, "f": f},
+            )
+    return moved
+
+
+def move_personal_skill(user_id: str, skill_id: str, folder: str) -> dict[str, Any] | None:
+    """스킬 하나를 폴더로 옮긴다(끌어다 놓기). 없거나 남의 것이면 None. "" = 분류 없음."""
+    folder = validate_folder(folder)
+    with get_conn() as conn:
+        res = conn.execute(
+            text("UPDATE personal_skills SET folder = :f WHERE id = :sid AND user_id = :uid"),
+            {"f": folder, "sid": skill_id, "uid": user_id},
+        )
+    if not (res.rowcount or 0):
+        return None
+    return get_personal_skill(user_id, skill_id)

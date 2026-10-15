@@ -1682,6 +1682,7 @@ class SkillDraftSave(BaseModel):
 
 class SkillReviseRequest(BaseModel):
     instruction: str
+    model: Optional[str] = None      # 화면에서 고른 대화 모델 — 그걸로 고친다
     # 화면에서 아직 저장 안 한 편집본을 고치게 할 때. 없으면 저장된 내용을 고친다.
     name: Optional[str] = None
     description: Optional[str] = None
@@ -1698,11 +1699,12 @@ def _skill_error(e: Exception):
 @app.get("/api/skills")
 def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
-    from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills
+    from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders
     from qai_utils.skillbook import list_public_categories, list_public_skills
     return {"public": list_public_skills(),
             "public_categories": list_public_categories(),
             "personal": list_personal_skills(user["id"]),
+            "personal_folders": list_skill_folders(user["id"]),
             "personal_limit": PERSONAL_SKILL_LIMIT}
 
 
@@ -1769,10 +1771,67 @@ async def skillbook_revise(skill_id: str, payload: SkillReviseRequest,
                for k in ("name", "description", "body")}
     from qai_utils.skillbook import revise_skill
     try:
-        draft = await revise_skill(current, instruction)
+        draft = await revise_skill(current, instruction, model=payload.model)
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
     return {"draft": draft}
+
+
+class SkillFolderRequest(BaseModel):
+    path: str = ""                   # 만들 폴더 / 옮길 곳("" = 분류 없음)
+    new_path: Optional[str] = None   # 이름 바꾸기
+
+
+@app.post("/api/skills/folders")
+def skillbook_folder_create(payload: SkillFolderRequest,
+                            x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import create_skill_folder, list_skill_folders
+    try:
+        create_skill_folder(user["id"], payload.path)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    return {"folders": list_skill_folders(user["id"])}
+
+
+@app.patch("/api/skills/folders")
+def skillbook_folder_rename(payload: SkillFolderRequest,
+                            x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import list_personal_skills, list_skill_folders, rename_skill_folder
+    try:
+        rename_skill_folder(user["id"], payload.path, payload.new_path or "")
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    return {"folders": list_skill_folders(user["id"]), "personal": list_personal_skills(user["id"])}
+
+
+@app.delete("/api/skills/folders")
+def skillbook_folder_delete(path: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """폴더만 지운다 — 안의 스킬은 위 폴더로 옮겨진다(지워지지 않는다)."""
+    user = current_user(x_session_token)
+    from qai_store import delete_skill_folder, list_personal_skills, list_skill_folders
+    try:
+        moved = delete_skill_folder(user["id"], path)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    return {"moved": moved, "folders": list_skill_folders(user["id"]),
+            "personal": list_personal_skills(user["id"])}
+
+
+@app.patch("/api/skills/personal/{skill_id}/folder")
+def skillbook_move(skill_id: str, payload: SkillFolderRequest,
+                   x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """끌어다 놓기 — 스킬 하나를 폴더로 옮긴다("" = 분류 없음)."""
+    user = current_user(x_session_token)
+    from qai_store import move_personal_skill
+    try:
+        skill = move_personal_skill(user["id"], skill_id, payload.path)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
 
 
 @app.get("/api/skills/drafts/{draft_id}")

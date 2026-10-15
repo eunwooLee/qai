@@ -5688,3 +5688,142 @@ tbody tr:last-child td {
   .skillbook-hero { flex-wrap: wrap; }
   .skill-form-row { grid-template-columns: 1fr; }
 }
+
+/* 내 스킬 폴더 — VS Code 탐색기처럼 목록 안에서 만들고·이름 바꾸고·끌어다 넣는다. */
+.skill-list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-list-bar .skill-list-note { margin: 0; }
+
+.skill-icon-btn,
+.skill-folder-actions button {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.skill-icon-btn:hover,
+.skill-folder-actions button:hover {
+  background: var(--surface-soft);
+  color: var(--primary);
+}
+
+.skill-icon-btn .material-symbols-outlined { font-size: 20px; }
+.skill-folder-actions .material-symbols-outlined { font-size: 17px; }
+
+.skill-list-hint {
+  margin: -2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-folder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.skill-folder-row > .skill-folder-head,
+.skill-folder-row > .skill-subfolder-head { flex: 1; min-width: 0; }
+
+/* 폴더 동작은 마우스를 올렸을 때만 — 늘 보이면 목록이 버튼으로 어지럽다. */
+.skill-folder-actions {
+  position: absolute;
+  right: 34px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+/* 버튼이 나오면 그 자리의 개수는 숨긴다 — 겹쳐 보였다. */
+.skill-folder-row:hover .skillbook-count,
+.skill-folder-row:focus-within .skillbook-count { visibility: hidden; }
+
+.skill-subfolder .skill-folder-actions { right: 0; }
+
+.skill-folder-row:hover .skill-folder-actions,
+.skill-folder-actions:focus-within { opacity: 1; }
+
+.skill-folder-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  flex: 1;
+}
+
+.skill-folder-new > .material-symbols-outlined {
+  font-size: 20px;
+  color: var(--primary);
+}
+
+.skill-folder-new--sub > .material-symbols-outlined {
+  font-size: 16px;
+  color: var(--text-soft);
+}
+
+.skill-folder-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--primary);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* 끌어다 놓을 자리 — 놓으면 들어갈 폴더를 분명히 보여 준다. */
+.skill-folder.is-drop,
+.skill-subfolder.is-drop {
+  border-radius: 12px;
+  background: var(--primary-soft);
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+}
+
+.skill-folder-empty {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--outline);
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-item[draggable="true"] { cursor: grab; }
+.skill-item[draggable="true"]:active { cursor: grabbing; }
+
+/* 삭제 — 되돌릴 수 없는 동작이라 빨간 버튼으로 구분한다. */
+.skill-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.skill-danger-btn:hover { filter: brightness(1.1); }
+.skill-danger-btn .material-symbols-outlined { font-size: 17px; }

@@ -32,6 +32,9 @@ _DDL = [
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
         folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
+    """CREATE TABLE personal_skill_folders (
+        user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (user_id, path))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
@@ -48,6 +51,7 @@ def _client():
         with _state["engine"].begin() as conn:
             conn.execute(text("DELETE FROM personal_skills"))
             conn.execute(text("DELETE FROM personal_skill_drafts"))
+            conn.execute(text("DELETE FROM personal_skill_folders"))
         return _state["client"], _state["store"]
     engine = create_engine("sqlite://", future=True, connect_args={"check_same_thread": False},
                            poolclass=sqlalchemy.pool.StaticPool)
@@ -188,6 +192,26 @@ def test_초안_저장은_본인만_한_번():
     assert c.post(f"/api/skills/drafts/{d2['id']}/save", headers=_h("tok1"), json={}).status_code == 409
 
 
+def test_폴더_API():
+    if _skip():
+        return
+    c, s = _client()
+    mine = s.create_personal_skill("u1", name="A", description="d", body="b")
+    r = c.post("/api/skills/folders", headers=_h("tok1"), json={"path": "계측"})
+    assert r.status_code == 200 and r.json()["folders"] == ["계측"], r.text
+    assert c.post("/api/skills/folders", headers=_h("tok1"), json={"path": "계측"}).status_code == 400
+    r = c.patch(f"/api/skills/personal/{mine['id']}/folder", headers=_h("tok1"), json={"path": "계측"})
+    assert r.json()["skill"]["folder"] == "계측", r.text
+    assert c.patch(f"/api/skills/personal/{mine['id']}/folder", headers=_h("tok2"),
+                   json={"path": ""}).status_code == 404, "남의 스킬을 옮겼다"
+    r = c.patch("/api/skills/folders", headers=_h("tok1"), json={"path": "계측", "new_path": "측정"})
+    assert r.json()["personal"][0]["folder"] == "측정", r.text
+    assert c.get("/api/skills", headers=_h("tok1")).json()["personal_folders"] == ["측정"]
+    r = c.delete("/api/skills/folders", headers=_h("tok1"), params={"path": "측정"})
+    assert r.json()["moved"] == 1 and r.json()["personal"][0]["folder"] == "", r.text
+    assert c.get("/api/skills", headers=_h("tok2")).json()["personal_folders"] == []
+
+
 def test_공용_스킬은_읽기만():
     if _skip():
         return
@@ -211,19 +235,20 @@ def test_AI_수정은_저장하지_않는다():
     import qai_utils.skillbook as sb
     seen = {}
 
-    async def fake_revise(skill, instruction):
-        seen.update(skill=skill, instruction=instruction)
+    async def fake_revise(skill, instruction, model=None):
+        seen.update(skill=skill, instruction=instruction, model=model)
         return {"name": skill["name"], "description": skill["description"],
                 "body": skill["body"] + "\n## 주의\n- 추가", "summary": "주의 추가"}
     orig = sb.revise_skill
     sb.revise_skill = fake_revise
     try:
         r = c.post(f"/api/skills/personal/{mine['id']}/revise", headers=_h("tok1"),
-                   json={"instruction": "주의 추가", "body": "편집 중인 본문"})
+                   json={"instruction": "주의 추가", "body": "편집 중인 본문", "model": "GaussO4.1"})
     finally:
         sb.revise_skill = orig
     assert r.status_code == 200, r.text
     assert seen["skill"]["body"] == "편집 중인 본문", "화면의 편집본이 아니라 저장본을 고쳤다"
+    assert seen["model"] == "GaussO4.1", "화면에서 고른 모델로 고치지 않는다"
     assert "주의" in r.json()["draft"]["body"]
     assert s.get_personal_skill("u1", mine["id"])["body"] == "v1", "AI 수정이 바로 저장됐다"
     r = c.post(f"/api/skills/personal/{mine['id']}/revise", headers=_h("tok1"), json={"instruction": " "})
