@@ -4451,7 +4451,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
 function SkillbookPage({ token, focusId, onClose, model }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTab] = useState("personal");
+  const [tab, setTab] = useState("public");   // 처음 열면 공용 스킬(첫 탭)
   const [sel, setSel] = useState(null);           // {kind: "personal"|"public", key}
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
