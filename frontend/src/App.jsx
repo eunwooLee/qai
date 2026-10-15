@@ -4112,14 +4112,31 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     ? <><span className="skill-nick-badge">닉네임</span>{x.author_name}</>
     : <>{x.author_name || "이름 없음"}{x.author_dept ? ` · ${x.author_dept}` : ""}</>);
 
-  return (
-    <div className="skillbook-grid">
-      <div className="skill-list">
-        <button type="button" className="skill-share-open" onClick={() => {
-          setPicker({ skillId: null, mode: "name", nickname: "", q: "" }); setSelId(null);
-        }}>
-          <span className="material-symbols-outlined">ios_share</span>내 스킬 공유하기
+  const closeModal = () => { setSelId(null); setPicker(null); setConfirmUnshare(false); };
+  useEffect(() => {
+    if (!selId && !picker) return undefined;
+    const onKey = (e) => { if (e.key === "Escape") closeModal(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selId, picker]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  const noticeBar = notice ? (
+    <p className="skill-notice">
+      <span className="material-symbols-outlined">check_circle</span>
+      {notice.text}
+      {notice.skillId ? (
+        <button type="button" className="skill-link" onClick={() => { closeModal(); onImported?.(notice.skillId); }}>
+          내 스킬에서 보기
         </button>
+      ) : null}
+    </p>
+  ) : null;
+  const errorBar = error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null;
+
+  return (
+    <div className="skill-shared">
+      {/* 위: 검색 · 정렬 · 공유하기 */}
+      <div className="skill-shared-bar">
         <label className="skill-search">
           <span className="material-symbols-outlined">search</span>
           <input value={query} placeholder="이름·설명·작성자로 찾기" onChange={(e) => setQuery(e.target.value)} />
@@ -4134,22 +4151,37 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             <button key={k} type="button" className={sort === k ? "active" : ""} onClick={() => setSort(k)}>{label}</button>
           ))}
         </div>
-        {list && !shown.length ? (
-          <div className="skill-empty">
-            <span>{q ? `'${query.trim()}' 에 맞는 공유 스킬이 없습니다.` : "아직 공유된 스킬이 없습니다. 첫 스킬을 공유해 보세요."}</span>
-          </div>
-        ) : null}
+        <button type="button" className="skill-share-open" onClick={() => {
+          setPicker({ skillId: null, mode: "name", nickname: "", q: "" }); setSelId(null); setNotice(null);
+        }}>
+          <span className="material-symbols-outlined">ios_share</span>내 스킬 공유하기
+        </button>
+      </div>
+      {!selId && !picker ? errorBar : null}
+      {!selId && !picker ? noticeBar : null}
+
+      {/* 카드 — 한 줄에 여러 장. 누르면 상세가 팝업으로 뜬다. */}
+      {list && !shown.length ? (
+        <div className="skill-empty">
+          <span>{q ? `'${query.trim()}' 에 맞는 공유 스킬이 없습니다.` : "아직 공유된 스킬이 없습니다. 첫 스킬을 공유해 보세요."}</span>
+        </div>
+      ) : null}
+      <div className="skill-card-grid">
         {shown.map((x) => (
-          <button key={x.id} type="button" className={selId === x.id ? "skill-item active" : "skill-item"}
-                  onClick={() => { setSelId(x.id); setPicker(null); setNotice(null); }}>
-            <span className="skill-item-name">{x.name}{x.mine ? <span className="skill-mine-badge">내 공유</span> : null}</span>
-            <span className="skill-item-desc">{x.description}</span>
-            <span className="skill-item-meta">
-              <span className="skill-item-author">{authorLine(x)}</span>
+          <button key={x.id} type="button" className={x.mine ? "skill-share-card is-mine" : "skill-share-card"}
+                  onClick={() => { setSelId(x.id); setPicker(null); setNotice(null); setError(""); }}>
+            <span className="skill-share-card-top">
+              <span className="material-symbols-outlined skill-share-card-icon">menu_book</span>
+              {x.mine ? <span className="skill-mine-badge">내 공유</span> : null}
               <span className={x.liked ? "skill-like-count liked" : "skill-like-count"}>
                 <span className="material-symbols-outlined">favorite</span>{x.likes}
               </span>
-              <span className="skill-import-count">
+            </span>
+            <span className="skill-share-card-name">{x.name}</span>
+            <span className="skill-share-card-desc">{x.description}</span>
+            <span className="skill-share-card-foot">
+              <span className="skill-item-author">{authorLine(x)}</span>
+              <span className="skill-import-count" title="가져간 수">
                 <span className="material-symbols-outlined">download</span>{x.import_count}
               </span>
             </span>
@@ -4157,126 +4189,134 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
         ))}
       </div>
 
-      <div className="skill-detail">
-        {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
-        {notice ? (
-          <p className="skill-notice">
-            <span className="material-symbols-outlined">check_circle</span>
-            {notice.text}
-            {notice.skillId ? (
-              <button type="button" className="skill-link" onClick={() => onImported?.(notice.skillId)}>내 스킬에서 보기</button>
-            ) : null}
-          </p>
-        ) : null}
-        {picker ? (
-          <div className="skill-share-picker">
-            <h3>내 스킬 공유하기</h3>
-            <p className="skill-hint">공유하는 순간의 내용이 올라갑니다. 이후 내 스킬을 고쳐도 공유본은 그대로이고,
-              '공유본 업데이트' 를 눌러야 바뀝니다.</p>
-            <label className="skill-search">
-              <span className="material-symbols-outlined">search</span>
-              <input value={picker.q} placeholder="공유할 내 스킬 찾기"
-                     onChange={(e) => setPicker({ ...picker, q: e.target.value })} />
-            </label>
-            <div className="skill-share-options">
-              {shareable.filter((sk) => !picker.q.trim() || sk.name.toLowerCase().includes(picker.q.trim().toLowerCase()))
-                .map((sk) => (
-                  <button key={sk.id} type="button"
-                          className={picker.skillId === sk.id ? "skill-share-option active" : "skill-share-option"}
-                          onClick={() => setPicker({ ...picker, skillId: sk.id })}>
-                    <span className="material-symbols-outlined">{picker.skillId === sk.id ? "radio_button_checked" : "radio_button_unchecked"}</span>
-                    <span><strong>{sk.name}</strong><em>{sk.description}</em></span>
+      {/* 상세 팝업 */}
+      {selId ? createPortal(
+        <div className="modal-backdrop" onClick={closeModal}>
+          <div className="skill-modal" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="skill-modal-close" aria-label="닫기" onClick={closeModal}>
+              <span className="material-symbols-outlined">close</span>
+            </button>
+            {errorBar}
+            {noticeBar}
+            {!detail ? (
+              <div className="skill-detail-empty">불러오는 중…</div>
+            ) : (
+              <>
+                <div className="skill-detail-head">
+                  <div>
+                    <h3>{detail.name}</h3>
+                    <p>{detail.description}</p>
+                    <p className="skill-shared-meta">
+                      {authorLine(detail)} · 공유 {formatDate(detail.created_at)}
+                      {detail.updated_at !== detail.created_at ? ` · 업데이트 ${formatDate(detail.updated_at)}` : ""}
+                      {` · 가져감 ${detail.import_count}`}
+                    </p>
+                  </div>
+                  <button type="button" className={detail.liked ? "skill-like-btn liked" : "skill-like-btn"}
+                          disabled={busy || detail.mine} onClick={doLike}
+                          title={detail.mine ? "내가 공유한 스킬에는 좋아요를 누를 수 없습니다" : detail.liked ? "좋아요 취소" : "좋아요"}>
+                    <span className="material-symbols-outlined">favorite</span>{detail.likes}
                   </button>
-                ))}
-              {!shareable.length ? <p className="skill-hint">공유할 수 있는 내 스킬이 없습니다(모두 공유했거나 아직 없습니다).</p> : null}
-            </div>
-            <div className="skill-share-author">
-              <span>작성자 표시</span>
-              <label><input type="radio" checked={picker.mode === "name"}
-                            onChange={() => setPicker({ ...picker, mode: "name" })} /> 이름·부서</label>
-              <label><input type="radio" checked={picker.mode === "nick"}
-                            onChange={() => setPicker({ ...picker, mode: "nick", nickname: picker.nickname || myNickname })} /> 닉네임</label>
-              {picker.mode === "nick" ? (
-                <input className="skill-nick-input" value={picker.nickname} maxLength={20}
-                       placeholder="닉네임(2~20자)" onChange={(e) => setPicker({ ...picker, nickname: e.target.value })} />
-              ) : null}
-            </div>
-            {picker.mode === "nick" ? (
-              <p className="skill-hint">닉네임은 계정당 하나이고 다른 사람과 겹칠 수 없습니다. 화면에는 닉네임만 보이지만,
-                운영 관리를 위해 실제 계정은 서버에 기록됩니다.</p>
-            ) : null}
-            <div className="mail-actions">
-              <button type="button" className="secondary-button" onClick={() => setPicker(null)}>닫기</button>
-              <button type="button" className="mail-send" disabled={busy || !picker.skillId ||
-                (picker.mode === "nick" && (picker.nickname || "").trim().length < 2)} onClick={doShare}>
-                {busy ? "공유 중…" : "공유하기"}
-              </button>
-            </div>
-          </div>
-        ) : !selId ? (
-          <div className="skill-detail-empty">
-            <span className="material-symbols-outlined">diversity_3</span>
-            왼쪽에서 공유된 스킬을 고르거나, 내 스킬을 공유해 보세요.
-          </div>
-        ) : !detail ? (
-          <div className="skill-detail-empty">불러오는 중…</div>
-        ) : (
-          <>
-            <div className="skill-detail-head">
-              <div>
-                <h3>{detail.name}</h3>
-                <p>{detail.description}</p>
-                <p className="skill-shared-meta">
-                  {authorLine(detail)} · 공유 {formatDate(detail.created_at)}
-                  {detail.updated_at !== detail.created_at ? ` · 업데이트 ${formatDate(detail.updated_at)}` : ""}
-                  {` · 가져감 ${detail.import_count}`}
-                </p>
-              </div>
-              <button type="button" className={detail.liked ? "skill-like-btn liked" : "skill-like-btn"}
-                      disabled={busy || detail.mine} onClick={doLike}
-                      title={detail.mine ? "내가 공유한 스킬에는 좋아요를 누를 수 없습니다" : detail.liked ? "좋아요 취소" : "좋아요"}>
-                <span className="material-symbols-outlined">favorite</span>{detail.likes}
-              </button>
-            </div>
-            <div className="skill-toolbar">
-              {detail.mine ? (
-                <>
-                  <button type="button" className="secondary-button" disabled={busy} onClick={doRefresh}>
-                    <span className="material-symbols-outlined">sync</span>공유본 업데이트
-                  </button>
-                  {confirmUnshare ? (
-                    <span className="skill-confirm-inline">
-                      공유를 취소할까요?
-                      <button type="button" className="skill-danger-btn" disabled={busy} onClick={doUnshare}>취소하기</button>
-                      <button type="button" className="secondary-button" onClick={() => setConfirmUnshare(false)}>아니요</button>
-                    </span>
+                </div>
+                <div className="skill-toolbar">
+                  {detail.mine ? (
+                    <>
+                      <button type="button" className="secondary-button" disabled={busy} onClick={doRefresh}>
+                        <span className="material-symbols-outlined">sync</span>공유본 업데이트
+                      </button>
+                      {confirmUnshare ? (
+                        <span className="skill-confirm-inline">
+                          공유를 취소할까요?
+                          <button type="button" className="skill-danger-btn" disabled={busy} onClick={doUnshare}>취소하기</button>
+                          <button type="button" className="secondary-button" onClick={() => setConfirmUnshare(false)}>아니요</button>
+                        </span>
+                      ) : (
+                        <button type="button" className="skill-danger-btn" onClick={() => setConfirmUnshare(true)}>
+                          <span className="material-symbols-outlined">link_off</span>공유 취소
+                        </button>
+                      )}
+                    </>
                   ) : (
-                    <button type="button" className="skill-danger-btn" onClick={() => setConfirmUnshare(true)}>
-                      <span className="material-symbols-outlined">link_off</span>공유 취소
+                    <button type="button" className="skill-ai-btn" disabled={busy} onClick={doImport}>
+                      <span className="material-symbols-outlined">download</span>내 스킬로 가져오기
                     </button>
                   )}
-                </>
-              ) : (
-                <button type="button" className="skill-ai-btn" disabled={busy} onClick={doImport}>
-                  <span className="material-symbols-outlined">download</span>내 스킬로 가져오기
+                  <button type="button" className="secondary-button" disabled={busy} onClick={doDownload}>
+                    <span className="material-symbols-outlined">description</span>SKILL.md 내려받기
+                  </button>
+                </div>
+                {!detail.mine ? (
+                  <p className="skill-hint skill-import-warn">
+                    <span className="material-symbols-outlined">info</span>
+                    가져오면 이 절차가 내 에이전트의 지시가 됩니다. 아래 내용을 확인하고 가져오세요.
+                  </p>
+                ) : null}
+                <div className="skill-body skill-modal-body">
+                  <MarkdownContent content={detail.body} style={NO_TOP_MARGIN} />
+                </div>
+              </>
+            )}
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+
+      {/* 내 스킬 공유하기 팝업 */}
+      {picker ? createPortal(
+        <div className="modal-backdrop" onClick={closeModal}>
+          <div className="skill-modal skill-modal--narrow" role="dialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="skill-modal-close" aria-label="닫기" onClick={closeModal}>
+              <span className="material-symbols-outlined">close</span>
+            </button>
+            <div className="skill-share-picker">
+              <h3>내 스킬 공유하기</h3>
+              <p className="skill-hint">공유하는 순간의 내용이 올라갑니다. 이후 내 스킬을 고쳐도 공유본은 그대로이고,
+                '공유본 업데이트' 를 눌러야 바뀝니다.</p>
+              {errorBar}
+              <label className="skill-search">
+                <span className="material-symbols-outlined">search</span>
+                <input value={picker.q} placeholder="공유할 내 스킬 찾기"
+                       onChange={(e) => setPicker({ ...picker, q: e.target.value })} />
+              </label>
+              <div className="skill-share-options">
+                {shareable.filter((sk) => !picker.q.trim() || sk.name.toLowerCase().includes(picker.q.trim().toLowerCase()))
+                  .map((sk) => (
+                    <button key={sk.id} type="button"
+                            className={picker.skillId === sk.id ? "skill-share-option active" : "skill-share-option"}
+                            onClick={() => setPicker({ ...picker, skillId: sk.id })}>
+                      <span className="material-symbols-outlined">{picker.skillId === sk.id ? "radio_button_checked" : "radio_button_unchecked"}</span>
+                      <span><strong>{sk.name}</strong><em>{sk.description}</em></span>
+                    </button>
+                  ))}
+                {!shareable.length ? <p className="skill-hint">공유할 수 있는 내 스킬이 없습니다(모두 공유했거나 아직 없습니다).</p> : null}
+              </div>
+              <div className="skill-share-author">
+                <span>작성자 표시</span>
+                <label><input type="radio" checked={picker.mode === "name"}
+                              onChange={() => setPicker({ ...picker, mode: "name" })} /> 이름·부서</label>
+                <label><input type="radio" checked={picker.mode === "nick"}
+                              onChange={() => setPicker({ ...picker, mode: "nick", nickname: picker.nickname || myNickname })} /> 닉네임</label>
+                {picker.mode === "nick" ? (
+                  <input className="skill-nick-input" value={picker.nickname} maxLength={20}
+                         placeholder="닉네임(2~20자)" onChange={(e) => setPicker({ ...picker, nickname: e.target.value })} />
+                ) : null}
+              </div>
+              {picker.mode === "nick" ? (
+                <p className="skill-hint">닉네임은 계정당 하나이고 다른 사람과 겹칠 수 없습니다. 화면에는 닉네임만 보이지만,
+                  운영 관리를 위해 실제 계정은 서버에 기록됩니다.</p>
+              ) : null}
+              <div className="mail-actions">
+                <button type="button" className="secondary-button" onClick={closeModal}>닫기</button>
+                <button type="button" className="mail-send" disabled={busy || !picker.skillId ||
+                  (picker.mode === "nick" && (picker.nickname || "").trim().length < 2)} onClick={doShare}>
+                  {busy ? "공유 중…" : "공유하기"}
                 </button>
-              )}
-              <button type="button" className="secondary-button" disabled={busy} onClick={doDownload}>
-                <span className="material-symbols-outlined">description</span>SKILL.md 내려받기
-              </button>
+              </div>
             </div>
-            {!detail.mine ? (
-              <p className="skill-hint skill-import-warn">
-                <span className="material-symbols-outlined">info</span>
-                가져오면 이 절차가 내 에이전트의 지시가 됩니다. 아래 내용을 확인하고 가져오세요.
-              </p>
-            ) : null}
-            <div className="skill-body skill-body--page">
-              <MarkdownContent content={detail.body} style={NO_TOP_MARGIN} />
-            </div>
-          </>
-        )}
-      </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
     </div>
   );
 }
