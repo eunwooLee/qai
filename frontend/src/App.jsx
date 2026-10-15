@@ -4448,7 +4448,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
  *
  *  공용 스킬은 관리자가 저장소에서 고친다. 여기서 고치는 길이 없다(서버에도 없다).
  */
-function SkillbookPage({ token, focusId, onClose, model, personalOn = true }) {
+function SkillbookPage({ token, focusId, onClose, model }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState("public");   // 처음 열면 공용 스킬(첫 탭)
@@ -4498,10 +4498,8 @@ function SkillbookPage({ token, focusId, onClose, model, personalOn = true }) {
 
   // 초안 카드의 "스킬북에서 보기" 로 들어오면 그 스킬을 바로 연다.
   useEffect(() => {
-    if (focusId && personalOn) { setTab("personal"); setSel({ kind: "personal", key: focusId }); }
-  }, [focusId, personalOn]);
-  // 꺼져 있는데 다른 탭에 있으면 공용으로 되돌린다.
-  useEffect(() => { if (!personalOn && tab !== "public") { setTab("public"); setSel(null); } }, [personalOn, tab]);
+    if (focusId) { setTab("personal"); setSel({ kind: "personal", key: focusId }); }
+  }, [focusId]);
 
   useEffect(() => {
     if (!sel) { setDetail(null); return undefined; }
@@ -4814,7 +4812,7 @@ function SkillbookPage({ token, focusId, onClose, model, personalOn = true }) {
           <span className="skillbook-eyebrow">Skill Book</span>
           <h2>스킬북</h2>
           <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.
-            {personalOn ? <><br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다.</> : null}</p>
+            <br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다.</p>
         </div>
         <button type="button" className="secondary-button skillbook-back" onClick={onClose}>
           <span className="material-symbols-outlined">arrow_back</span>
@@ -4824,7 +4822,7 @@ function SkillbookPage({ token, focusId, onClose, model, personalOn = true }) {
 
       <div className="skillbook-tabs" role="tablist">
         {[["public", "공용 스킬", publicSkills.length], ["personal", "내 스킬", personal.length],
-          ["shared", "스킬 공유", null]].filter(([k]) => personalOn || k === "public").map(([k, label, n]) => (
+          ["shared", "스킬 공유", null]].map(([k, label, n]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k}
                   className={tab === k ? "skillbook-tab active" : "skillbook-tab"}
                   onClick={() => { setTab(k); setSel(null); setShareIntent(null); setSharedFocus(null); }}>
@@ -5306,8 +5304,6 @@ export default function App() {
     try { return localStorage.getItem("qai_model") || FALLBACK_DEFAULT_MODEL; } catch { return FALLBACK_DEFAULT_MODEL; }
   });
   const [modelList, setModelList] = useState(FALLBACK_MODELS);
-  // 스킬북 내 스킬·스킬 공유 탭을 보일지 — 서버 QAI_PERSONAL_SKILLS(/api/config). 못 받으면 보인다.
-  const [personalSkillsOn, setPersonalSkillsOn] = useState(true);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
@@ -5536,7 +5532,6 @@ export default function App() {
         setModelList(cfg.models);
         setSelectedModel(initialModel(cfg.models, def));
       }
-      setPersonalSkillsOn(cfg.personal_skills !== false);
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
@@ -6545,7 +6540,6 @@ const deleteThread = async (threadId) => {
           {view === "skills" ? (
             <main className="canvas canvas--skills">
               <SkillbookPage token={session.token} focusId={skillFocus} model={selectedModel}
-                             personalOn={personalSkillsOn}
                              onClose={() => setView("chat")} />
             </main>
           ) : (
