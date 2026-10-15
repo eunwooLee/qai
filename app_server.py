@@ -462,6 +462,8 @@ for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH),
 load_dotenv()
 
 SSO_LOGIN_URL = os.getenv("SSO_LOGIN_URL", "")
+# 스킬북의 내 스킬·스킬 공유 탭 — 0 이면 화면에서 숨긴다(공용 스킬만). 데이터·API·에이전트는 그대로.
+SKILLBOOK_PERSONAL = os.getenv("QAI_PERSONAL_SKILLS", "1").strip().lower() not in ("0", "false", "no", "off")
 SSO_VERIFY_URL = os.getenv("SSO_VERIFY_URL", "")
 
 
@@ -913,7 +915,8 @@ def get_config() -> dict:
     from qai_utils import model_registry
     return {"sso_login_url": SSO_LOGIN_URL,
             "models": model_registry.names(),
-            "default_model": model_registry.default_model()}
+            "default_model": model_registry.default_model(),
+            "personal_skills": SKILLBOOK_PERSONAL}
 
 
 @app.post("/api/sso/callback")
