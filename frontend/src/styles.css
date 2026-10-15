@@ -5479,3 +5479,108 @@ tbody tr:last-child td {
   font-family: var(--font-sans);
   font-size: 13px;
 }
+
+/* 스킬북 — 검색과 공용 스킬 폴더(.hermes/skills/<분류>/<하위분류>/<스킬>/ 그대로). */
+.skill-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.skill-search:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.skill-search .material-symbols-outlined { font-size: 18px; }
+
+.skill-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-search button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.skill-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skill-folder-head:hover { background: var(--surface-soft); }
+
+.skill-folder-head .material-symbols-outlined {
+  font-size: 19px;
+  color: var(--text-soft);
+}
+
+.skill-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-folder-chevron { font-size: 18px; }
+
+.skill-folder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--outline);
+}
+
+.skill-subfolder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-subfolder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.skill-subfolder-head .material-symbols-outlined { font-size: 16px; }

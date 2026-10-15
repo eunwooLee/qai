@@ -77,7 +77,11 @@ def _hermes_owned(skills_dir: Path) -> set[str]:
 
 
 def _scan() -> list[dict[str, Any]]:
-    """[{name, description, path}] — 이름 순. 카테고리 폴더 아래(skills/<분류>/<이름>/)도 찾는다."""
+    """[{name, description, category, path}] — 이름 순.
+
+    category 는 스킬 폴더의 상위 폴더 경로다(Hermes 의 skills/<분류>/<이름>/ 구조 —
+    두 단계까지 있다: productivity/ocr-and-documents/<이름>). 최상위에 바로 있으면 "".
+    """
     found: dict[str, dict[str, Any]] = {}
     for base in public_skill_dirs():
         if not base.is_dir():
@@ -95,12 +99,33 @@ def _scan() -> list[dict[str, Any]]:
             name = meta.get("name") or f.parent.name
             if name in skip or f.parent.name in skip or name in found:
                 continue
-            found[name] = {"name": name, "description": meta.get("description", ""), "path": f}
+            found[name] = {"name": name, "description": meta.get("description", ""),
+                           "category": "/".join(rel[:-2]), "base": base, "path": f}
     return [found[k] for k in sorted(found)]
 
 
 def list_public_skills() -> list[dict[str, Any]]:
-    return [{"name": s["name"], "description": s["description"]} for s in _scan()]
+    return [{"name": s["name"], "description": s["description"], "category": s["category"]}
+            for s in _scan()]
+
+
+def list_public_categories() -> dict[str, str]:
+    """{분류 경로: 설명} — 분류 폴더의 DESCRIPTION.md(Hermes 형식, 머리말 description)."""
+    out: dict[str, str] = {}
+    for s in _scan():
+        cat = s["category"]
+        if not cat or cat in out:
+            continue
+        desc = ""
+        f = s["base"].joinpath(*cat.split("/")) / "DESCRIPTION.md"
+        try:
+            if f.is_file():
+                meta, body = _parse(f.read_text(encoding="utf-8"))
+                desc = meta.get("description") or body.strip().split("\n", 1)[0]
+        except Exception:                                         # noqa: BLE001
+            pass
+        out[cat] = desc
+    return out
 
 
 def get_public_skill(name: str) -> dict[str, Any] | None:

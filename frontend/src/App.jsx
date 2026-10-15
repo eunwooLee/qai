@@ -4003,6 +4003,9 @@ function SkillbookPage({ token, focusId, onClose }) {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [query, setQuery] = useState("");
+  // 펼친 공용 스킬 폴더. "" = 분류 없이 바로 있는 스킬 — 처음엔 그것만 펼쳐 둔다.
+  const [openFolders, setOpenFolders] = useState(() => new Set([""]));
 
   const reload = useCallback(async () => {
     try {
@@ -4044,8 +4047,51 @@ function SkillbookPage({ token, focusId, onClose }) {
 
   const personal = data?.personal || [];
   const publicSkills = data?.public || [];
-  const list = tab === "personal" ? personal : publicSkills;
   const isPersonal = sel?.kind === "personal";
+  const categoryDesc = data?.public_categories || {};
+
+  // 검색 — 이름·설명·분류에서 찾는다. 공용 스킬이 수십 개라 폴더만으로는 찾기 힘들다.
+  const q = query.trim().toLowerCase();
+  const matches = (sk) => !q || [sk.name, sk.description, sk.category].some((v) => (v || "").toLowerCase().includes(q));
+  const list = (tab === "personal" ? personal : publicSkills).filter(matches);
+
+  // 공용 스킬의 폴더 — 파일의 분류 폴더 그대로(.hermes/skills/<분류>/<하위분류>/<스킬>/).
+  // 위 폴더 아래 하위 폴더 한 단계까지 묶는다. 분류 없이 바로 있는 스킬은 맨 위에.
+  const folders = useMemo(() => {
+    const top = new Map();
+    for (const sk of list) {
+      if (tab !== "public") break;
+      const [head = "", ...rest] = (sk.category || "").split("/");
+      if (!top.has(head)) top.set(head, { skills: [], subs: new Map() });
+      const g = top.get(head);
+      const sub = rest.join("/");
+      if (!sub) g.skills.push(sk);
+      else {
+        if (!g.subs.has(sub)) g.subs.set(sub, []);
+        g.subs.get(sub).push(sk);
+      }
+    }
+    return [...top.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+  }, [list, tab]);
+
+  const toggleFolder = (key) => setOpenFolders((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+
+  const renderItem = (sk) => {
+    const key = tab === "personal" ? sk.id : sk.name;
+    const active = sel && sel.kind === tab && sel.key === key;
+    return (
+      <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
+              onClick={() => setSel({ kind: tab, key })}>
+        <span className="skill-item-name">{sk.name}</span>
+        <span className="skill-item-desc">{sk.description}</span>
+        {sk.updated_at ? <span className="skill-item-date">{formatDate(sk.updated_at)} 수정</span> : null}
+      </button>
+    );
+  };
 
   const startEdit = (initial) => {
     setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
@@ -4134,6 +4180,15 @@ function SkillbookPage({ token, focusId, onClose }) {
 
       <div className="skillbook-grid">
         <div className="skill-list">
+          <label className="skill-search">
+            <span className="material-symbols-outlined">search</span>
+            <input value={query} placeholder="이름·설명으로 찾기" onChange={(e) => setQuery(e.target.value)} />
+            {query ? (
+              <button type="button" aria-label="지우기" onClick={() => setQuery("")}>
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            ) : null}
+          </label>
           {tab === "personal" ? (
             <p className="skill-list-note">
               <span className="material-symbols-outlined">lock</span>
@@ -4145,7 +4200,7 @@ function SkillbookPage({ token, focusId, onClose }) {
               모두에게 보입니다 · 읽기 전용
             </p>
           )}
-          {data && !list.length ? (
+          {data && !q && !list.length ? (
             <div className="skill-empty">
               {tab === "personal" ? (
                 <>
@@ -4156,18 +4211,42 @@ function SkillbookPage({ token, focusId, onClose }) {
               ) : <span>공용 스킬이 없습니다.</span>}
             </div>
           ) : null}
-          {list.map((sk) => {
-            const key = tab === "personal" ? sk.id : sk.name;
-            const active = sel && sel.kind === tab && sel.key === key;
-            return (
-              <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
-                      onClick={() => setSel({ kind: tab, key })}>
-                <span className="skill-item-name">{sk.name}</span>
-                <span className="skill-item-desc">{sk.description}</span>
-                {sk.updated_at ? <span className="skill-item-date">{formatDate(sk.updated_at)} 수정</span> : null}
-              </button>
-            );
-          })}
+          {data && q && !list.length ? (
+            <div className="skill-empty"><span>'{query.trim()}' 에 맞는 스킬이 없습니다.</span></div>
+          ) : null}
+          {/* 폴더가 없으면(전부 분류 없이 바로 있으면) 폴더 머리 없이 바로 늘어놓는다. */}
+          {tab === "personal" || (folders.length <= 1 && (folders[0]?.[0] ?? "") === "")
+            ? list.map(renderItem)
+            : folders.map(([head, g]) => {
+                // 검색 중에는 전부 펼친다 — 찾은 것이 접힌 폴더 안에 숨으면 안 된다.
+                const open = !!q || openFolders.has(head);
+                const count = g.skills.length + [...g.subs.values()].reduce((n, v) => n + v.length, 0);
+                return (
+                  <div className="skill-folder" key={head || "_root"}>
+                    <button type="button" className="skill-folder-head" onClick={() => toggleFolder(head)}
+                            title={categoryDesc[head] || undefined} aria-expanded={open}>
+                      <span className="material-symbols-outlined">{open ? "folder_open" : "folder"}</span>
+                      <span className="skill-folder-name">{head || "분류 없음"}</span>
+                      <span className="skillbook-count">{count}</span>
+                      <span className="material-symbols-outlined skill-folder-chevron">{open ? "expand_less" : "expand_more"}</span>
+                    </button>
+                    {open ? (
+                      <div className="skill-folder-body">
+                        {g.skills.map(renderItem)}
+                        {[...g.subs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([sub, items]) => (
+                          <div className="skill-subfolder" key={sub}>
+                            <div className="skill-subfolder-head" title={categoryDesc[`${head}/${sub}`] || undefined}>
+                              <span className="material-symbols-outlined">subdirectory_arrow_right</span>
+                              {sub}<span className="skillbook-count">{items.length}</span>
+                            </div>
+                            {items.map(renderItem)}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
         </div>
 
         <div className="skill-detail">

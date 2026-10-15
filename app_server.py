@@ -1698,8 +1698,9 @@ def _skill_error(e: Exception):
 def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
     from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills
-    from qai_utils.skillbook import list_public_skills
+    from qai_utils.skillbook import list_public_categories, list_public_skills
     return {"public": list_public_skills(),
+            "public_categories": list_public_categories(),
             "personal": list_personal_skills(user["id"]),
             "personal_limit": PERSONAL_SKILL_LIMIT}
 

@@ -124,6 +124,10 @@ def test_목록은_공용과_내_것만():
     assert sorted(pub) == ["gen-skill", "nested-skill", "sample-skill"], \
         f"Hermes 내장·허브·보관 스킬이 섞였거나 빠졌다: {sorted(pub)}"
     assert pub["sample-skill"] == "시험용 공용 스킬", "같은 이름이면 HERMES_HOME/skills 쪽이 이겨야 한다"
+    cats = {x["name"]: x["category"] for x in data["public"]}
+    assert cats == {"gen-skill": "", "nested-skill": "category", "sample-skill": ""}, \
+        f"분류 폴더가 화면 폴더로 안 넘어온다: {cats}"
+    assert "public_categories" in data
     assert c.get("/api/skills").status_code == 401, "로그인 없이 열린다"
 
 
