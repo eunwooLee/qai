@@ -5851,3 +5851,14 @@ tbody tr:last-child td {
 }
 
 .skill-ai-go .material-symbols-outlined { font-size: 17px; }
+
+/* 초안 카드의 취소·저장 묶음 — 오른쪽 끝에 붙여 둔다(.mail-send 의 margin-left:auto 를 묶음이 대신). */
+.skill-card-decide {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.skill-card-decide .mail-send { margin-left: 0; }
+.skill-danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }

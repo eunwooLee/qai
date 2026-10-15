@@ -3493,14 +3493,17 @@ function SkillDraftCard({ draft, token }) {
         {pending ? (
           <>
             <button type="button" className="secondary-button" onClick={() => { setShowPrev(false); setEditing((v) => !v); }}>
-              {editing ? "편집 닫기" : "고치기"}
+              {editing ? "수정 완료" : "수정"}
             </button>
-            <button type="button" className="secondary-button" onClick={() => decide(false)} disabled={busy}>
-              취소
-            </button>
-            <button type="button" className="mail-send" onClick={() => decide(true)} disabled={busy}>
-              {busy ? "저장 중…" : isUpdate ? "수정 저장" : "저장"}
-            </button>
+            {/* 취소·저장은 오른쪽에 나란히 — 취소는 초안을 버리는 동작이라 빨간색으로 구분한다. */}
+            <span className="skill-card-decide">
+              <button type="button" className="skill-danger-btn" onClick={() => decide(false)} disabled={busy}>
+                취소
+              </button>
+              <button type="button" className="mail-send" onClick={() => decide(true)} disabled={busy}>
+                {busy ? "저장 중…" : isUpdate ? "수정 저장" : "저장"}
+              </button>
+            </span>
           </>
         ) : status === "saved" ? (
           <>
