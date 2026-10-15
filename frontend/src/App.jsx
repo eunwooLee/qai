@@ -4200,16 +4200,15 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
           <button key={x.id} type="button" className={x.mine ? "skill-share-card is-mine" : "skill-share-card"}
                   onClick={() => { setSelId(x.id); setPicker(null); setNotice(null); setError(""); }}>
             <span className="skill-share-card-top">
-              <span className="material-symbols-outlined skill-share-card-icon">menu_book</span>
+              <span className="skill-share-card-name">{x.name}</span>
               {x.mine ? <span className="skill-mine-badge">내 공유</span> : null}
-              <span className={x.liked ? "skill-like-count liked" : "skill-like-count"}>
-                <span className="material-symbols-outlined">favorite</span>{x.likes}
-              </span>
             </span>
-            <span className="skill-share-card-name">{x.name}</span>
             <span className="skill-share-card-desc">{x.description}</span>
             <span className="skill-share-card-foot">
               <span className="skill-item-author">{authorLine(x)}</span>
+              <span className={x.liked ? "skill-like-count liked" : "skill-like-count"} title="좋아요">
+                <span className="material-symbols-outlined">favorite</span>{x.likes}
+              </span>
               <span className="skill-import-count" title="가져간 수">
                 <span className="material-symbols-outlined">download</span>{x.import_count}
               </span>
@@ -4950,8 +4949,10 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                     </span>
                   ) : null}
                   {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
-                  {isPersonal && myShares[detail.id] ? <span className="skill-chip skill-chip--shared">공유 중</span> : null}
-                  <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>
+                  {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
+                  {isPersonal && myShares[detail.id]
+                    ? <span className="skill-chip skill-chip--shared">공유 중</span>
+                    : <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>}
                 </div>
               </div>
               {isPersonal ? (

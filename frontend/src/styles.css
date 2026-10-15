@@ -6185,12 +6185,14 @@ tbody tr:last-child td {
   gap: 12px;
 }
 
+/* 공유 카드 — 이름이 첫 줄, 설명 두 줄, 바닥에 작성자 · 좋아요 · 가져간 수.
+   아이콘 타일은 모든 카드에 같은 그림이라 정보가 없어 뺐다. */
 .skill-share-card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  min-height: 168px;
-  padding: 16px;
+  gap: 6px;
+  min-height: 140px;
+  padding: 18px 18px 14px;
   border: 1px solid var(--outline);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -6201,47 +6203,44 @@ tbody tr:last-child td {
 }
 
 .skill-share-card:hover {
-  border-color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 60%, var(--outline));
   box-shadow: var(--shadow-md);
-  transform: translateY(-1px);
+  transform: translateY(-2px);
 }
 
-.skill-share-card.is-mine { border-color: color-mix(in srgb, var(--primary) 45%, var(--outline)); }
+.skill-share-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* 내가 올린 카드 — 왼쪽 파란 띠로만 표시 */
+.skill-share-card.is-mine { box-shadow: inset 3px 0 0 var(--primary); }
+.skill-share-card.is-mine:hover { box-shadow: inset 3px 0 0 var(--primary), var(--shadow-md); }
 
 .skill-share-card-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
 }
 
-.skill-share-card-top .skill-like-count { margin-left: auto; font-size: 12.5px; font-weight: 700; }
-.skill-share-card-top .skill-like-count .material-symbols-outlined { font-size: 16px; }
-.skill-share-card-top .skill-mine-badge { margin-left: 0; }
-
-.skill-share-card-icon {
-  width: 32px;
-  height: 32px;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 19px;
-}
+.skill-share-card-top .skill-mine-badge { margin: 2px 0 0 auto; flex-shrink: 0; }
 
 .skill-share-card-name {
-  font-size: 14.5px;
+  min-width: 0;
+  font-size: 15px;
   font-weight: 800;
-  line-height: 1.35;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .skill-share-card-desc {
   flex: 1;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--text-soft);
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -6249,12 +6248,17 @@ tbody tr:last-child td {
 .skill-share-card-foot {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--outline);
-  font-size: 11.5px;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--outline-soft, var(--outline));
+  font-size: 12px;
   color: var(--text-muted);
 }
+
+.skill-share-card-foot .skill-like-count,
+.skill-share-card-foot .skill-import-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+.skill-share-card-foot .material-symbols-outlined { font-size: 15px; }
 
 /* 팝업 — 상세·공유하기. 본문이 길면 팝업 안에서만 스크롤한다. */
 .skill-modal {
