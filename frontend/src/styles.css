@@ -5748,9 +5748,16 @@ tbody tr:last-child td {
   transition: opacity 0.12s;
 }
 
-/* 버튼이 나오면 그 자리의 개수는 숨긴다 — 겹쳐 보였다. */
-.skill-folder-row:hover .skillbook-count,
-.skill-folder-row:focus-within .skillbook-count { visibility: hidden; }
+/* 폴더 버튼은 개수·꺾쇠 **왼쪽**에 띄운다 — 개수를 가리지 않게(개수는 늘 보인다).
+   폴더 줄 전체에 hover 배경을 깔고 버튼 뒤도 같은 색으로 채워, 긴 폴더 이름 위에
+   겹쳐도 글자가 비치지 않게 한다. */
+.skill-folder > .skill-folder-row > .skill-folder-actions {
+  right: 76px;
+  background: var(--surface-soft);
+  border-radius: 7px;
+}
+
+.skill-folder-row:hover > .skill-folder-head { background: var(--surface-soft); }
 
 .skill-subfolder .skill-folder-actions { right: 0; }
 
