@@ -1192,6 +1192,21 @@ def purge_expired_download_tokens(*, grace_days: float = 1.0) -> int:
         ).rowcount
 
 
+def purge_old_skill_drafts(*, days: float = 7.0) -> int:
+    """만든 지 days 지난 개인 스킬 초안을 지운다(저장·취소·방치 모두). retention 이 부른다.
+
+    초안은 [저장] 을 누르기 전 잠깐 두는 곳이라 오래 둘 이유가 없다. 저장된 스킬은
+    personal_skills 에 따로 있으므로 지워도 남는다. 오래된 대화의 카드는 "초안을 찾을 수
+    없습니다" 로 바뀐다(SkillDraftCard 가 404 를 그렇게 보여 준다).
+    """
+    cutoff = (datetime.now(_KST) - timedelta(days=max(0.0, days))).isoformat()
+    with get_conn() as conn:
+        return conn.execute(
+            text("DELETE FROM personal_skill_drafts WHERE created_at < :cut"),
+            {"cut": cutoff},
+        ).rowcount
+
+
 # ── MCP 툴 호출 이력 ──────────────────────────────────────────────────────────
 
 def record_tool_call(

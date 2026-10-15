@@ -234,6 +234,23 @@ def test_폴더_만들기_이름바꾸기_지우기():
     assert s.get_personal_skill("u1", a["id"]) is not None, "폴더를 지우다 스킬이 지워졌다"
 
 
+def test_오래된_초안은_지운다():
+    if _skip():
+        return
+    s = _store()
+    old = s.create_skill_draft("u1", name="옛", description="d", body="b")
+    new = s.create_skill_draft("u1", name="새", description="d", body="b")
+    saved = s.create_skill_draft("u1", name="저장", description="d", body="b")
+    s.decide_skill_draft("u1", saved["id"], save=True)
+    from sqlalchemy import text as _t
+    with s.get_conn() as conn:          # 8일 전에 만든 것으로
+        conn.execute(_t("UPDATE personal_skill_drafts SET created_at = :c WHERE id IN (:a, :b)"),
+                     {"c": "2000-01-01T00:00:00+09:00", "a": old["id"], "b": saved["id"]})
+    assert s.purge_old_skill_drafts(days=7) == 2
+    assert s.get_skill_draft("u1", old["id"]) is None and s.get_skill_draft("u1", new["id"]) is not None
+    assert [x["name"] for x in s.list_personal_skills("u1")] == ["저장"], "초안을 지우다 저장된 스킬까지 지웠다"
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -222,6 +222,17 @@ def sweep_and_log(*, dry_run: bool = False) -> dict:
         except Exception as e:                                   # noqa: BLE001
             print(f"[retention] 토큰 정리 실패(계속 진행): {e!r}", flush=True)
 
+    # 개인 스킬 초안 — 결과 파일과 같은 보관기간(QAI_RETENTION_DAYS, 기본 7일). 꺼져 있으면
+    # 같이 안 지운다. 저장된 스킬은 다른 표(personal_skills)라 영향이 없다.
+    if not dry_run and report["enabled"]:
+        try:
+            from qai_store import purge_old_skill_drafts
+            gone = purge_old_skill_drafts(days=report["days"])
+            if gone:
+                print(f"[retention] {report['days']:g}일 지난 스킬 초안 {gone}건 정리", flush=True)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"[retention] 스킬 초안 정리 실패(계속 진행): {e!r}", flush=True)
+
     if not report["enabled"]:
         print(f"[retention] 꺼짐({ENV_DAYS}={retention_days()}) — 결과 파일을 지우지 않습니다.",
               flush=True)

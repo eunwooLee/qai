@@ -4000,6 +4000,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [form, setForm] = useState({ name: "", description: "", body: "" });
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
+  const [aiElapsed, setAiElapsed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   // 삭제 확인 창 — {kind: "skill"} 또는 {kind: "folder", path}
@@ -4272,6 +4273,9 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     if (busy || !aiText.trim()) return;
     setBusy(true);
     setActionError("");
+    setAiElapsed(0);
+    const started = Date.now();
+    const tick = setInterval(() => setAiElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     try {
       const res = await api(token, `/api/skills/personal/${detail.id}/revise`, {
         method: "POST",
@@ -4282,6 +4286,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     } catch (e) {
       setActionError(e.message || "AI 수정에 실패했습니다.");
     } finally {
+      clearInterval(tick);
       setBusy(false);
     }
   };
@@ -4482,7 +4487,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               {aiNote ? (
                 <p className="skill-ai-note">
                   <span className="material-symbols-outlined">auto_awesome</span>
-                  <span><strong>AI 수정안</strong> — {aiNote} 확인하고 [저장] 을 눌러야 바뀝니다.</span>
+                  <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
                 </p>
               ) : null}
               <label>이름<input value={form.name} maxLength={64}
@@ -4537,12 +4542,21 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               ) : null}
               {isPersonal && mode === "ai" ? (
                 <div className="skill-ai-box">
-                  <textarea className="skill-textarea" rows={3} value={aiText} maxLength={2000}
+                  <textarea className="skill-textarea" rows={3} value={aiText} maxLength={2000} disabled={busy}
                             placeholder="무엇을 고칠지 적어 주세요. 예: 2단계 뒤에 SPC 등급 확인을 넣어줘 / 주의사항을 더 짧게"
                             onChange={(e) => setAiText(e.target.value)} />
                   <div className="mail-actions">
-                    <span className="skill-hint">초안만 만듭니다 — 저장 전에는 바뀌지 않습니다.</span>
-                    <button type="button" className="mail-send" onClick={askAi} disabled={busy || !aiText.trim()}>
+                    {busy ? (
+                      // 모델에 따라 수십 초 걸린다 — 멈춘 것처럼 보이지 않게 도는 표시와 경과 시간을 둔다.
+                      <span className="skill-ai-progress">
+                        <span className="material-symbols-outlined skill-spin">progress_activity</span>
+                        {model || "AI"} 가 수정안을 만들고 있습니다 · {aiElapsed}초
+                      </span>
+                    ) : (
+                      <span className="skill-hint">초안만 만듭니다 — 저장 전에는 바뀌지 않습니다.</span>
+                    )}
+                    <button type="button" className="mail-send skill-ai-go" onClick={askAi} disabled={busy || !aiText.trim()}>
+                      {busy ? <span className="material-symbols-outlined skill-spin">progress_activity</span> : null}
                       {busy ? "만드는 중…" : "초안 만들기"}
                     </button>
                   </div>

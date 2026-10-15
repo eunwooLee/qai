@@ -5827,3 +5827,27 @@ tbody tr:last-child td {
 
 .skill-danger-btn:hover { filter: brightness(1.1); }
 .skill-danger-btn .material-symbols-outlined { font-size: 17px; }
+
+/* AI 수정안 만드는 중 — 도는 표시와 경과 시간(모델에 따라 수십 초 걸린다). */
+.skill-spin {
+  display: inline-block;
+  animation: thread-icon-rotate 1s linear infinite;
+}
+
+.skill-ai-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--primary);
+}
+
+.skill-ai-progress .material-symbols-outlined { font-size: 18px; }
+
+.skill-ai-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-ai-go .material-symbols-outlined { font-size: 17px; }
