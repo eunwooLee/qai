@@ -70,6 +70,16 @@ def _client():
             raise HTTPException(status_code=401, detail="no")
         return dict(u)
     app_server.current_user = fake_current_user
+    # 공용 스킬은 임시 폴더로 — 실제 폴더 내용(PC 마다 다르다)에 테스트가 기대지 않게.
+    import tempfile
+    import qai_utils.skillbook as sb
+    pub = Path(tempfile.mkdtemp(prefix="pub_skills_"))
+    (pub / "sample-skill").mkdir()
+    (pub / "sample-skill" / "SKILL.md").write_text(
+        "---\nname: sample-skill\ndescription: 시험용 공용 스킬\n---\n\n## Procedure\n1. a\n",
+        encoding="utf-8")
+    (pub / "no-skill-md").mkdir()                 # SKILL.md 없는 폴더는 목록에 안 나온다
+    sb.PUBLIC_SKILL_DIR = pub
     client = TestClient(app_server.app)        # with 블록 없이 — 기동 훅(init_db 등)을 안 돌린다
     _state.update(client=client, store=qai_store, engine=engine, app=app_server)
     return client, qai_store
@@ -96,7 +106,7 @@ def test_목록은_공용과_내_것만():
     assert r.status_code == 200, r.text
     data = r.json()
     assert [x["name"] for x in data["personal"]] == ["내 것"], data["personal"]
-    assert "lot-analysis" in [x["name"] for x in data["public"]], data["public"]
+    assert [x["name"] for x in data["public"]] == ["sample-skill"], data["public"]
     assert c.get("/api/skills").status_code == 401, "로그인 없이 열린다"
 
 
@@ -154,7 +164,7 @@ def test_공용_스킬은_읽기만():
     if _skip():
         return
     c, _ = _client()
-    r = c.get("/api/skills/public/lot-analysis", headers=_h("tok1"))
+    r = c.get("/api/skills/public/sample-skill", headers=_h("tok1"))
     assert r.status_code == 200 and "## Procedure" in r.json()["skill"]["body"], r.text
     assert "---" not in r.json()["skill"]["body"][:5], "머리말이 본문에 섞였다"
     for bad in ("..%2F..%2FAGENTS.md", "../../AGENTS", "nope"):

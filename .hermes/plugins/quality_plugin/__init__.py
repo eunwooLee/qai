@@ -101,7 +101,8 @@ def register(ctx: Any) -> None:
     _keep_migrated = os.getenv("QAI_PLUGIN_KEEP_MIGRATED", "").strip().lower() in ("1", "true", "yes")
     if not _keep_migrated:
         print("[quality_plugin] MCP 이관 툴 등록 생략 "
-              "(qai_calculator, query_quality_data, get_lot_info) — MCP 서버 것만 사용. "
+              "(qai_calculator, query_quality_data, get_lot_info, cpk_ppk_calculation, "
+              "spc_grade_item, spc_integrated_setting, audit_alarm) — MCP 서버 것만 사용. "
               "되돌리려면 QAI_PLUGIN_KEEP_MIGRATED=1", flush=True)
     else:
         print("[quality_plugin] ⚠️ MCP 이관 툴을 플러그인에도 등록한다 "
@@ -147,36 +148,37 @@ def register(ctx: Any) -> None:
             handler=T.search_quality_documents_handler,
         )
 
-    # (async) 아래는 기존 LangChain @tool 을 ainvoke 로 호출(동기/비동기 모두 안전).
-    #          이 체크아웃에 함수가 없으면 "미연결" JSON 을 반환.
-    ctx.register_tool(
-        name="cpk_ppk_calculation",
-        toolset="quality",
-        schema=S.CPK_PPK_CALCULATION_SCHEMA,
-        handler=T.cpk_ppk_calculation_handler,
-        is_async=True,
-    )
-    ctx.register_tool(
-        name="spc_grade_item",
-        toolset="quality",
-        schema=S.SPC_GRADE_ITEM_SCHEMA,
-        handler=T.spc_grade_item_handler,
-        is_async=True,
-    )
-    ctx.register_tool(
-        name="spc_integrated_setting",
-        toolset="quality",
-        schema=S.SPC_INTEGRATED_SETTING_SCHEMA,
-        handler=T.spc_integrated_setting_handler,
-        is_async=True,
-    )
-    ctx.register_tool(
-        name="audit_alarm",
-        toolset="quality",
-        schema=S.AUDIT_ALARM_SCHEMA,
-        handler=T.audit_alarm_handler,
-        is_async=True,
-    )
+    # CPK·SPC·알람 4개도 MCP 로 옮겼다(quality_metro_* 등). 위와 같은 이유로 기본은
+    # 등록하지 않는다 — 둘 다 있으면 호출마다 아무거나 걸린다. 되살리려면 QAI_PLUGIN_KEEP_MIGRATED=1.
+    if _keep_migrated:
+        ctx.register_tool(
+            name="cpk_ppk_calculation",
+            toolset="quality",
+            schema=S.CPK_PPK_CALCULATION_SCHEMA,
+            handler=T.cpk_ppk_calculation_handler,
+            is_async=True,
+        )
+        ctx.register_tool(
+            name="spc_grade_item",
+            toolset="quality",
+            schema=S.SPC_GRADE_ITEM_SCHEMA,
+            handler=T.spc_grade_item_handler,
+            is_async=True,
+        )
+        ctx.register_tool(
+            name="spc_integrated_setting",
+            toolset="quality",
+            schema=S.SPC_INTEGRATED_SETTING_SCHEMA,
+            handler=T.spc_integrated_setting_handler,
+            is_async=True,
+        )
+        ctx.register_tool(
+            name="audit_alarm",
+            toolset="quality",
+            schema=S.AUDIT_ALARM_SCHEMA,
+            handler=T.audit_alarm_handler,
+            is_async=True,
+        )
 
     # 개인 스킬 — 본인만 보이는 플레이북(DB). 누구 것인지는 Hermes 가 넣는 session_id 로
     # 정한다(인자로 받지 않는다). 첫 턴에 이름·설명 목록만 붙인다. 자세한 내용: personal_skills.py
