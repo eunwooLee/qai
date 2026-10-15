@@ -4237,7 +4237,6 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             ) : (
               <>
                 <header className="sd-head">
-                  <span className="sd-icon material-symbols-outlined" aria-hidden="true">menu_book</span>
                   <div className="sd-head-main">
                     <h2 id="sd-title" className="sd-title">{detail.name}</h2>
                     <p className="sd-desc">{detail.description}</p>
@@ -4273,7 +4272,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                       <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={doRefresh}>
                         <span className="material-symbols-outlined">sync</span>공유본 업데이트
                       </button>
-                      <button type="button" className="sb-btn sb-btn--danger-soft" onClick={() => setConfirmUnshare(true)}>
+                      <button type="button" className="sb-btn sb-btn--danger" onClick={() => setConfirmUnshare(true)}>
                         <span className="material-symbols-outlined">link_off</span>공유 취소
                       </button>
                     </>
@@ -4938,7 +4937,6 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : (
             <>
               <div className="skill-detail-head sd-page-head">
-                <span className="sd-icon material-symbols-outlined" aria-hidden="true">menu_book</span>
                 <div className="sd-head-main">
                   <h2 className="sd-title">{detail.name}</h2>
                   <p className="sd-desc">{detail.description}</p>

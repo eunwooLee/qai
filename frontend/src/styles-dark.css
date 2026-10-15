@@ -369,6 +369,6 @@
   color: var(--primary);
 }
 
-/* 스킬 상세 — 어두운 바탕에서 초록 동작 버튼은 한 단계 밝게, 글자는 어둡게 */
-[data-theme="dark"] .sb-btn--success { background: #2fb57a; color: #08130d; }
-[data-theme="dark"] .sb-btn--success:hover:not(:disabled) { background: #3dd68c; }
+/* 스킬 상세 버튼 — 어두운 바탕에서는 [새 대화] 처럼 같은 색 계열을 한 단계 밝게 */
+[data-theme="dark"] .sb-btn--primary { background: linear-gradient(135deg, #6b84f5, #4f6ae6); }
+[data-theme="dark"] .sb-btn--success { background: linear-gradient(135deg, #2f9e5b, #23864b); }

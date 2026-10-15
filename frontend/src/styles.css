@@ -6319,8 +6319,9 @@ tbody tr:last-child td {
 .sb-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 .sb-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
+/* 파랑은 사이드바 [새 대화] 와 같은 색 — 화면 안에서 파랑이 두 가지로 보이지 않게 */
 .sb-btn--primary {
-  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
   color: #fff;
 }
 
@@ -6479,21 +6480,8 @@ tbody tr:last-child td {
   border-left: 1px solid var(--outline);
 }
 
-/* ── 스킬 상세 2차 — 아이콘 타일, 파일 보기 본문, 초록 동작 버튼 ───────────────────
-   제목 앞 아이콘 타일은 카드(.skill-share-card-icon)와 같은 모양이라 "그 카드가 열렸다"
-   가 이어 보인다. 본문은 상자 속 상자 대신 이름 띠가 붙은 파일 보기. */
-.sd-icon {
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--primary-soft);
-  color: var(--primary);
-  font-size: 24px;
-}
-
+/* ── 스킬 상세 2차 — 파일 보기 본문, 초록 동작 버튼 ─────────────────────────────
+   본문은 상자 속 상자 대신 이름 띠가 붙은 파일 보기. */
 .sd-page-head { display: flex; align-items: flex-start; gap: 14px; }
 .sd-page-head .skill-chips { margin-left: auto; }
 
@@ -6539,21 +6527,11 @@ tbody tr:last-child td {
 }
 
 .sb-btn--success {
-  background: #047857;
+  background: linear-gradient(135deg, #16a34a, #15803d);
   color: #fff;
 }
 
-.sb-btn--success:hover:not(:disabled) { background: #065f46; }
-
-/* 공유 취소는 확인 창이 한 번 더 뜬다 — 바닥 줄에서는 연한 빨강으로 두어 초록·파랑과
-   셋이 다 진하게 겹치지 않게 한다. */
-.sb-btn--danger-soft {
-  background: color-mix(in srgb, var(--danger) 10%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
-  color: var(--danger);
-}
-
-.sb-btn--danger-soft:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.sb-btn--success:hover:not(:disabled) { filter: brightness(1.08); }
 
 .sd-foot { background: var(--surface); }
 
