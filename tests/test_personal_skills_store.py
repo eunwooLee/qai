@@ -29,7 +29,7 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
@@ -167,6 +167,26 @@ def test_수정_제안은_본인_스킬에만():
     got = s.decide_skill_draft("u1", d["id"], save=True)
     assert got["skill"]["id"] == mine["id"] and got["skill"]["body"] == "v2"
     assert len(s.list_personal_skills("u1")) == 1, "수정인데 새 스킬이 생겼다"
+
+
+def test_폴더():
+    if _skip():
+        return
+    s = _store()
+    a = s.create_personal_skill("u1", name="A", description="d", body="b", folder=" 계측 / 공정능력 ")
+    assert a["folder"] == "계측/공정능력", a["folder"]
+    assert s.list_personal_skills("u1")[0]["folder"] == "계측/공정능력"
+    kept = s.update_personal_skill("u1", a["id"], name="A", description="d", body="b2")
+    assert kept["folder"] == "계측/공정능력", "폴더를 안 보냈는데 지워졌다"
+    moved = s.update_personal_skill("u1", a["id"], name="A", description="d", body="b2", folder="")
+    assert moved["folder"] == "", "폴더 빼기가 안 된다"
+    for bad in ("a/b/c", "x" * 31):
+        try:
+            s.validate_folder(bad)
+        except s.SkillValidationError:
+            pass
+        else:
+            raise AssertionError(f"{bad!r} 가 통과했다")
 
 
 def main() -> int:

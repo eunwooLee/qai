@@ -3997,7 +3997,7 @@ function SkillbookPage({ token, focusId, onClose }) {
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
   const [mode, setMode] = useState("view");       // view | edit | ai
-  const [form, setForm] = useState({ name: "", description: "", body: "" });
+  const [form, setForm] = useState({ name: "", description: "", body: "", folder: "" });
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -4005,7 +4005,7 @@ function SkillbookPage({ token, focusId, onClose }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [query, setQuery] = useState("");
   // 펼친 공용 스킬 폴더. "" = 분류 없이 바로 있는 스킬 — 처음엔 그것만 펼쳐 둔다.
-  const [openFolders, setOpenFolders] = useState(() => new Set([""]));
+  const [openFolders, setOpenFolders] = useState(() => new Set(["public:", "personal:"]));
 
   const reload = useCallback(async () => {
     try {
@@ -4052,16 +4052,19 @@ function SkillbookPage({ token, focusId, onClose }) {
 
   // 검색 — 이름·설명·분류에서 찾는다. 공용 스킬이 수십 개라 폴더만으로는 찾기 힘들다.
   const q = query.trim().toLowerCase();
-  const matches = (sk) => !q || [sk.name, sk.description, sk.category].some((v) => (v || "").toLowerCase().includes(q));
+  const matches = (sk) => !q || [sk.name, sk.description, sk.category, sk.folder].some((v) => (v || "").toLowerCase().includes(q));
+  // 내 스킬 편집기의 폴더 고르기 — 이미 쓰는 폴더 목록.
+  const personalFolders = [...new Set(personal.map((sk) => sk.folder).filter(Boolean))].sort();
   const list = (tab === "personal" ? personal : publicSkills).filter(matches);
 
-  // 공용 스킬의 폴더 — 파일의 분류 폴더 그대로(.hermes/skills/<분류>/<하위분류>/<스킬>/).
-  // 위 폴더 아래 하위 폴더 한 단계까지 묶는다. 분류 없이 바로 있는 스킬은 맨 위에.
+  // 폴더 — 공용은 파일의 분류 폴더 그대로(.hermes/skills/<분류>/<하위분류>/<스킬>/),
+  // 내 스킬은 스킬마다 정해 둔 folder 값. 위 폴더 아래 하위 폴더 한 단계까지 묶는다.
+  // 폴더 없는 스킬은 맨 위 "분류 없음" 에.
+  const folderOf = (sk) => (tab === "personal" ? sk.folder : sk.category) || "";
   const folders = useMemo(() => {
     const top = new Map();
     for (const sk of list) {
-      if (tab !== "public") break;
-      const [head = "", ...rest] = (sk.category || "").split("/");
+      const [head = "", ...rest] = folderOf(sk).split("/");
       if (!top.has(head)) top.set(head, { skills: [], subs: new Map() });
       const g = top.get(head);
       const sub = rest.join("/");
@@ -4072,9 +4075,11 @@ function SkillbookPage({ token, focusId, onClose }) {
       }
     }
     return [...top.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
-  }, [list, tab]);
+  }, [list, tab]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const toggleFolder = (key) => setOpenFolders((prev) => {
+  const folderKey = (head) => `${tab}:${head}`;
+  const toggleFolder = (head) => setOpenFolders((prev) => {
+    const key = folderKey(head);
     const next = new Set(prev);
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
@@ -4094,7 +4099,8 @@ function SkillbookPage({ token, focusId, onClose }) {
   };
 
   const startEdit = (initial) => {
-    setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
+    setForm({ folder: detail.folder || "",
+              ...(initial || { name: detail.name, description: detail.description, body: detail.body }) });
     setActionError("");
     setMode("edit");
   };
@@ -4153,12 +4159,21 @@ function SkillbookPage({ token, focusId, onClose }) {
 
   return (
     <div className="skillbook">
-      <div className="skillbook-head">
-        <div>
-          <h2>스킬북</h2>
-          <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.</p>
+      <div className="skillbook-hero">
+        <div className="skillbook-hero-mark">
+          <span className="material-symbols-outlined">local_library</span>
         </div>
-        <button type="button" className="secondary-button" onClick={onClose}>
+        <div className="skillbook-hero-text">
+          <span className="skillbook-eyebrow">Skill Book</span>
+          <h2>스킬북</h2>
+          <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.
+            <br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다.</p>
+        </div>
+        <div className="skillbook-stats">
+          <div><strong>{data ? personal.length : "–"}</strong><span>내 스킬</span></div>
+          <div><strong>{data ? publicSkills.length : "–"}</strong><span>공용 스킬</span></div>
+        </div>
+        <button type="button" className="secondary-button skillbook-back" onClick={onClose}>
           <span className="material-symbols-outlined">arrow_back</span>
           대화로
         </button>
@@ -4215,16 +4230,16 @@ function SkillbookPage({ token, focusId, onClose }) {
             <div className="skill-empty"><span>'{query.trim()}' 에 맞는 스킬이 없습니다.</span></div>
           ) : null}
           {/* 폴더가 없으면(전부 분류 없이 바로 있으면) 폴더 머리 없이 바로 늘어놓는다. */}
-          {tab === "personal" || (folders.length <= 1 && (folders[0]?.[0] ?? "") === "")
+          {folders.length <= 1 && (folders[0]?.[0] ?? "") === ""
             ? list.map(renderItem)
             : folders.map(([head, g]) => {
                 // 검색 중에는 전부 펼친다 — 찾은 것이 접힌 폴더 안에 숨으면 안 된다.
-                const open = !!q || openFolders.has(head);
+                const open = !!q || openFolders.has(folderKey(head));
                 const count = g.skills.length + [...g.subs.values()].reduce((n, v) => n + v.length, 0);
                 return (
                   <div className="skill-folder" key={head || "_root"}>
                     <button type="button" className="skill-folder-head" onClick={() => toggleFolder(head)}
-                            title={categoryDesc[head] || undefined} aria-expanded={open}>
+                            title={(tab === "public" && categoryDesc[head]) || undefined} aria-expanded={open}>
                       <span className="material-symbols-outlined">{open ? "folder_open" : "folder"}</span>
                       <span className="skill-folder-name">{head || "분류 없음"}</span>
                       <span className="skillbook-count">{count}</span>
@@ -4235,7 +4250,7 @@ function SkillbookPage({ token, focusId, onClose }) {
                         {g.skills.map(renderItem)}
                         {[...g.subs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([sub, items]) => (
                           <div className="skill-subfolder" key={sub}>
-                            <div className="skill-subfolder-head" title={categoryDesc[`${head}/${sub}`] || undefined}>
+                            <div className="skill-subfolder-head" title={(tab === "public" && categoryDesc[`${head}/${sub}`]) || undefined}>
                               <span className="material-symbols-outlined">subdirectory_arrow_right</span>
                               {sub}<span className="skillbook-count">{items.length}</span>
                             </div>
@@ -4267,8 +4282,18 @@ function SkillbookPage({ token, focusId, onClose }) {
                   <span><strong>AI 수정안</strong> — {aiNote} 확인하고 [저장] 을 눌러야 바뀝니다.</span>
                 </p>
               ) : null}
-              <label>이름<input value={form.name} maxLength={64}
-                               onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+              <div className="skill-form-row">
+                <label>이름<input value={form.name} maxLength={64}
+                                 onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
+                <label>폴더 <em>— 새 이름을 쓰면 폴더가 생깁니다</em>
+                  <input value={form.folder} maxLength={61} list="skill-folder-options"
+                         placeholder="비우면 분류 없음 · 두 단계까지(예: 계측/공정능력)"
+                         onChange={(e) => setForm({ ...form, folder: e.target.value })} />
+                  <datalist id="skill-folder-options">
+                    {personalFolders.map((f) => <option key={f} value={f} />)}
+                  </datalist>
+                </label>
+              </div>
               <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
                 <input value={form.description} maxLength={300}
                        onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
@@ -4293,7 +4318,15 @@ function SkillbookPage({ token, focusId, onClose }) {
                   <h3>{detail.name}</h3>
                   <p>{detail.description}</p>
                 </div>
-                <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>
+                <div className="skill-chips">
+                  {(isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category) ? (
+                    <span className="skill-chip skill-chip--folder">
+                      <span className="material-symbols-outlined">folder</span>
+                      {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
+                    </span>
+                  ) : null}
+                  <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>
+                </div>
               </div>
               {isPersonal ? (
                 <div className="skill-toolbar">

@@ -211,6 +211,7 @@ def init_db() -> None:
             name             VARCHAR(64)  NOT NULL,
             description      VARCHAR(500) NOT NULL,
             body             MEDIUMTEXT   NOT NULL,
+            folder           VARCHAR(100) NOT NULL DEFAULT '',
             source_thread_id VARCHAR(36),
             created_at       VARCHAR(64)  NOT NULL,
             updated_at       VARCHAR(64)  NOT NULL,
@@ -262,6 +263,7 @@ def init_db() -> None:
         ("message_feedback", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "question_content", "LONGTEXT"),
         ("message_feedback", "answer_content", "LONGTEXT"),
+        ("personal_skills", "folder", "VARCHAR(100) NOT NULL DEFAULT ''"),
     ]
 
     # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
@@ -1276,6 +1278,7 @@ PERSONAL_SKILL_NAME_MAX = 64
 PERSONAL_SKILL_DESC_MAX = 300
 PERSONAL_SKILL_BODY_MAX = 20000
 PERSONAL_SKILL_LIMIT = 50          # 사용자당 개수 — 목록이 매 대화 첫 턴에 실린다
+PERSONAL_SKILL_FOLDER_MAX = 30     # 폴더 이름 한 마디 길이. "계측/공정능력" 처럼 두 단계까지
 
 
 class SkillValidationError(ValueError):
@@ -1306,12 +1309,27 @@ def validate_skill_fields(name: Any, description: Any, body: Any) -> tuple[str, 
     return name, description, body
 
 
+def validate_folder(folder: Any) -> str:
+    """스킬북 화면의 폴더 — 정리용 이름일 뿐 경로가 아니다. "" 는 폴더 없음.
+
+    공용 스킬 폴더와 같게 두 단계까지("계측/공정능력"). 앞뒤 공백·빈 마디는 지운다.
+    """
+    parts = [" ".join(p.split()) for p in str(folder or "").replace("\\", "/").split("/")]
+    parts = [p for p in parts if p]
+    if len(parts) > 2:
+        raise SkillValidationError("폴더는 두 단계까지 만들 수 있습니다(예: 계측/공정능력).")
+    for part in parts:
+        if len(part) > PERSONAL_SKILL_FOLDER_MAX:
+            raise SkillValidationError(f"폴더 이름은 {PERSONAL_SKILL_FOLDER_MAX}자 이하여야 합니다: {part}")
+    return "/".join(parts)
+
+
 def list_personal_skills(user_id: str) -> list[dict[str, Any]]:
     """본인 스킬 목록 — 본문은 싣지 않는다(목록은 가볍게, 본문은 열 때만)."""
     with get_conn() as conn:
         rows = conn.execute(
             text("""
-                SELECT id, name, description, created_at, updated_at
+                SELECT id, name, description, folder, created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid
                  ORDER BY updated_at DESC
@@ -1329,7 +1347,7 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
             text("""
-                SELECT id, name, description, body, source_thread_id, created_at, updated_at
+                SELECT id, name, description, body, folder, source_thread_id, created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid AND (id = :key OR name = :key)
                  ORDER BY (id = :key) DESC
@@ -1356,8 +1374,10 @@ def create_personal_skill(
     body: str,
     loginid: str = "",
     source_thread_id: str | None = None,
+    folder: str = "",
 ) -> dict[str, Any]:
     name, description, body = validate_skill_fields(name, description, body)
+    folder = validate_folder(folder)
     skill_id = _skill_id("sk")
     now = utc_now()
     with get_conn() as conn:
@@ -1373,11 +1393,12 @@ def create_personal_skill(
         conn.execute(
             text("""
                 INSERT INTO personal_skills
-                    (id, user_id, loginid, name, description, body, source_thread_id, created_at, updated_at)
-                VALUES (:id, :uid, :lid, :name, :desc, :body, :tid, :ca, :ua)
+                    (id, user_id, loginid, name, description, body, folder, source_thread_id, created_at, updated_at)
+                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ca, :ua)
             """),
             {"id": skill_id, "uid": user_id, "lid": loginid or "", "name": name,
-             "desc": description, "body": body, "tid": source_thread_id, "ca": now, "ua": now},
+             "desc": description, "body": body, "folder": folder, "tid": source_thread_id,
+             "ca": now, "ua": now},
         )
     return get_personal_skill(user_id, skill_id)
 
@@ -1389,9 +1410,11 @@ def update_personal_skill(
     name: str,
     description: str,
     body: str,
+    folder: str | None = None,
 ) -> dict[str, Any] | None:
-    """본인 스킬을 고친다. 없거나 남의 것이면 None."""
+    """본인 스킬을 고친다. 없거나 남의 것이면 None. folder 가 None 이면 폴더는 그대로 둔다."""
     name, description, body = validate_skill_fields(name, description, body)
+    folder = None if folder is None else validate_folder(folder)
     with get_conn() as conn:
         owned = conn.execute(
             text("SELECT id FROM personal_skills WHERE id = :sid AND user_id = :uid"),
@@ -1404,11 +1427,12 @@ def update_personal_skill(
         conn.execute(
             text("""
                 UPDATE personal_skills
-                   SET name = :name, description = :desc, body = :body, updated_at = :ua
+                   SET name = :name, description = :desc, body = :body,
+                       folder = COALESCE(:folder, folder), updated_at = :ua
                  WHERE id = :sid AND user_id = :uid
             """),
-            {"name": name, "desc": description, "body": body, "ua": utc_now(),
-             "sid": skill_id, "uid": user_id},
+            {"name": name, "desc": description, "body": body, "folder": folder,
+             "ua": utc_now(), "sid": skill_id, "uid": user_id},
         )
     return get_personal_skill(user_id, skill_id)
 

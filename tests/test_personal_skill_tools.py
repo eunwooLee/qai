@@ -40,7 +40,7 @@ _APP_DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,

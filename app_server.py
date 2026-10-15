@@ -1671,6 +1671,7 @@ class SkillBody(BaseModel):
     name: str
     description: str
     body: str
+    folder: Optional[str] = None     # 스킬북 정리용 폴더("" = 폴더 없음). 안 보내면 그대로
 
 
 class SkillDraftSave(BaseModel):
@@ -1732,7 +1733,8 @@ def skillbook_update(skill_id: str, payload: SkillBody,
     from qai_store import update_personal_skill
     try:
         skill = update_personal_skill(user["id"], skill_id, name=payload.name,
-                                      description=payload.description, body=payload.body)
+                                      description=payload.description, body=payload.body,
+                                      folder=payload.folder)
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if skill is None:

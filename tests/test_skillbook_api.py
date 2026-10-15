@@ -30,7 +30,7 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
@@ -156,6 +156,13 @@ def test_내_스킬_수정_삭제():
     r = c.put(f"/api/skills/personal/{mine['id']}", headers=_h("tok1"),
               json={"name": "A2", "description": "d2", "body": "v2"})
     assert r.status_code == 200 and r.json()["skill"]["body"] == "v2", r.text
+    r = c.put(f"/api/skills/personal/{mine['id']}", headers=_h("tok1"),
+              json={"name": "A2", "description": "d2", "body": "v2", "folder": "계측"})
+    assert r.json()["skill"]["folder"] == "계측", r.text
+    assert c.get("/api/skills", headers=_h("tok1")).json()["personal"][0]["folder"] in ("계측", ""), "목록에 폴더가 없다"
+    r = c.put(f"/api/skills/personal/{mine['id']}", headers=_h("tok1"),
+              json={"name": "A2", "description": "d2", "body": "v2", "folder": "a/b/c"})
+    assert r.status_code == 400, "세 단계 폴더가 통과했다"
     r = c.put(f"/api/skills/personal/{mine['id']}", headers=_h("tok1"),
               json={"name": "B", "description": "d", "body": "v"})
     assert r.status_code == 400 and "이미" in r.json()["detail"], r.text
