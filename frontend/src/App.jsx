@@ -4169,10 +4169,6 @@ function SkillbookPage({ token, focusId, onClose }) {
           <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.
             <br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다.</p>
         </div>
-        <div className="skillbook-stats">
-          <div><strong>{data ? personal.length : "–"}</strong><span>내 스킬</span></div>
-          <div><strong>{data ? publicSkills.length : "–"}</strong><span>공용 스킬</span></div>
-        </div>
         <button type="button" className="secondary-button skillbook-back" onClick={onClose}>
           <span className="material-symbols-outlined">arrow_back</span>
           대화로

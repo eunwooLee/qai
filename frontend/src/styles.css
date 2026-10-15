@@ -5594,20 +5594,12 @@ tbody tr:last-child td {
 
 .skill-subfolder-head .material-symbols-outlined { font-size: 16px; }
 
-/* 스킬북 머리 — 아이콘·소개·개수. 연한 강조색 판 위에 올려 페이지 첫인상을 잡는다. */
+/* 스킬북 머리 — 아이콘·소개. 판(테두리·배경)은 두지 않는다 — 개수는 아래 탭에 이미 있다. */
 .skillbook-hero {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 16px;
   margin-bottom: 22px;
-  padding: 22px 24px;
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-lg);
-  background:
-    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--primary) 12%, transparent) 0%, transparent 55%),
-    linear-gradient(135deg, color-mix(in srgb, var(--primary) 6%, var(--surface)), var(--surface) 70%);
-  overflow: hidden;
 }
 
 .skillbook-hero-mark {
@@ -5653,33 +5645,6 @@ tbody tr:last-child td {
 .skillbook-hero p em {
   font-style: normal;
   color: var(--text);
-}
-
-.skillbook-stats {
-  display: flex;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.skillbook-stats > div {
-  min-width: 78px;
-  padding: 10px 14px;
-  border: 1px solid var(--outline);
-  border-radius: var(--radius-md);
-  background: var(--surface);
-  text-align: center;
-}
-
-.skillbook-stats strong {
-  display: block;
-  font-size: 20px;
-  font-weight: 800;
-  color: var(--text);
-}
-
-.skillbook-stats span {
-  font-size: 11.5px;
-  color: var(--text-muted);
 }
 
 .skillbook-back {
