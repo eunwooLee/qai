@@ -6209,15 +6209,15 @@ tbody tr:last-child td {
 
 .skill-share-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-/* 왼쪽 띠 — 모든 카드는 파랑, 내가 공유 중인 카드는 초록(면은 칠하지 않는다) */
-.skill-share-card { --card-stripe: var(--primary); box-shadow: inset 4px 0 0 var(--card-stripe); }
-.skill-share-card:hover { box-shadow: inset 4px 0 0 var(--card-stripe), var(--shadow-md); }
-
-.skill-share-card.is-mine { --card-stripe: var(--success); }
+/* 띠 — 다른 사람 카드는 띠 없이, 내가 공유 중인 카드만 위쪽 초록 띠(UI2 에서 가져옴) */
+.skill-share-card.is-mine { border-top: 2px solid var(--sb-green); padding-top: 21px; }
 
 .skill-share-card.is-mine .skill-mine-badge {
-  background: color-mix(in srgb, var(--success) 20%, transparent);
-  color: color-mix(in srgb, var(--success) 70%, #000);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sb-green) 9%, var(--surface));
+  color: var(--sb-green);
+  font-size: 10px;
 }
 
 .skill-share-card-top {
@@ -6684,3 +6684,54 @@ tbody tr:last-child td {
 }
 
 .se-textarea:focus { outline: none; }
+
+/* ── 스킬북 — UI2 브랜치에서 가져온 것 ─────────────────────────────────────────
+   공유 카드 간격·크기, [내 스킬 공유하기] 채운 파랑, 목록에서 고른 스킬의 왼쪽 띠. */
+:root {
+  --sb-blue: #2563eb;
+  --sb-selected: #eff5ff;
+  --sb-green: #047857;
+}
+
+.skill-card-grid {
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+}
+
+.skill-share-card {
+  min-height: 180px;
+  padding: 22px 20px 16px;
+  gap: 12px;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px #0f172a05;
+}
+
+.skill-share-card:hover {
+  transform: none;
+  border-color: var(--sb-blue);
+  box-shadow: 0 4px 14px #0f172a0a;
+}
+
+.skill-share-card-name { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.skill-share-card-desc { font-size: 13px; line-height: 1.75; }
+.skill-share-card-foot { gap: 10px; margin-top: 8px; padding-top: 14px; font-size: 11.5px; }
+
+.skill-share-open {
+  min-height: 40px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 3px #1d4ed814;
+}
+
+.skill-share-open:hover { background: #1d4ed8; filter: none; }
+
+/* 내 스킬·공용 스킬 목록 — 고른 스킬은 연한 파랑 면 + 왼쪽 파란 띠 */
+.skill-item.active {
+  background: var(--sb-selected);
+  border-color: color-mix(in srgb, var(--sb-blue) 24%, var(--surface));
+  box-shadow: inset 3px 0 var(--sb-blue);
+}
