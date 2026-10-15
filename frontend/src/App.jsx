@@ -4821,7 +4821,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       </div>
 
       <div className="skillbook-tabs" role="tablist">
-        {[["personal", "내 스킬", personal.length], ["public", "공용 스킬", publicSkills.length],
+        {[["public", "공용 스킬", publicSkills.length], ["personal", "내 스킬", personal.length],
           ["shared", "스킬 공유", null]].map(([k, label, n]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k}
                   className={tab === k ? "skillbook-tab active" : "skillbook-tab"}
