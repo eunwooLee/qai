@@ -30,6 +30,9 @@
   --warning: #f59e0b;
   --danger: #dc2626;
   --ring: #1e40af;
+  /* 첫 화면 물결 선(WaveLines.jsx) 색·세기. 가닥별 진하기는 JS 가 --wave-opacity 에 곱한다. */
+  --wave: #2563eb;
+  --wave-opacity: 0.32;
   /* 그림자는 '떠 있다'를 알리는 최소한만 준다. 값을 키우면 요소마다 후광이 생겨
      화면이 지저분해진다 — sm/md/lg 의 단계 차이는 유지하되 전체를 낮췄다. */
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.03);
@@ -136,7 +139,9 @@ button {
   --primary-soft: rgba(96, 165, 250, 0.16);
   --text: #f1f5f9;
   --text-soft: #b6c2d9;
-  --text-muted: #64748b;
+  /* "최근 대화" 글자·대화 날짜가 쓴다. #64748b 는 네이비 위에서 3.7:1 로 흐려 잘 안 보였다 —
+     다크 사이드바(#a0a4ac)와 밝기를 맞춘다(상대 휘도 0.36 ≈ 0.37). */
+  --text-muted: #94a3b8;
   --outline: rgba(255, 255, 255, 0.08);
   position: fixed;
   inset: 0 auto 0 0;
@@ -1009,6 +1014,43 @@ button {
 
 .hero-state > * {
   pointer-events: auto;
+}
+
+/* 흐르는 물결 선 배경(WaveLines.jsx). 색·세기는 :root 의 --wave / --wave-opacity(다크는
+   styles-dark.css). 리본은 hero 한가운데가 아니라 **조금 위**를 가로지른다(translateY(-74%)) —
+   정확히 반을 걸치면 입력창에 가려 리본의 아래쪽 절반이 보이지 않는다.
+   ⚠️ 위 `.hero-state > *` 보다 뒤에 둔다 — 같은 구체성이라 앞에 두면 pointer-events 가
+      auto 로 덮여 물결이 클릭을 가로챈다. */
+.waves {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  /* ⚠️ width 를 반드시 준다. svg 는 replaced element 라 left:0 + right:0 만으로는
+     늘어나지 않고 viewBox 의 고유 폭(1200)을 그대로 쓴다 — 창이 그보다 좁으면
+     오른쪽이 화면 밖으로 넘쳐 잘린다. */
+  width: 100%;
+  height: 380px;
+  transform: translateY(-74%);
+  pointer-events: none;
+  z-index: 0;
+  /* 좌우 끝을 투명하게 — 선이 화면 가장자리에서 뚝 끊기지 않고 서서히 사라진다. */
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10%, #000 90%, transparent 100%);
+}
+
+.waves path {
+  fill: none;
+  stroke: var(--wave);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+/* hero 내용은 물결 위에 그려져야 한다(.waves 가 z-index: 0). */
+.hero-state > .hero-upper,
+.hero-state > .hero-lower {
+  position: relative;
+  z-index: 1;
 }
 
 .hero-upper {
@@ -4381,7 +4423,7 @@ tbody tr:last-child td {
   }
 
   .hero-state {
-    position: static;
+    position: relative;     /* static 이면 물결 선(.waves)이 기준을 잃는다 — 배치는 static 과 같다 */
     margin-left: 0;
     inset: auto;
     flex: 1;
@@ -5015,4 +5057,1516 @@ tbody tr:last-child td {
 .sidebar::-webkit-scrollbar-corner,
 .sidebar ::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* ── 스킬북 ─────────────────────────────────────────────────────────────────
+   사이드바 "스킬북"(새 대화 아래·최근 대화 위), 스킬북 페이지, 대화 속 초안 카드.
+   색은 전부 토큰이다 — 사이드바는 자기 네이비 토큰을, 다크 모드는 styles-dark.css 의
+   토큰을 그대로 받는다(따로 덧칠할 것이 없게). */
+
+.side-nav {
+  margin: 0 10px;
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  /* 새 대화(흰 글씨)와 같은 밝기 — --text-soft 로 두면 바로 위 버튼보다 한 톤 흐려 보였다. */
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.side-nav:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+
+.side-nav.active {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+.side-nav .material-symbols-outlined {
+  font-size: 20px;
+  color: inherit;
+}
+
+.sidebar.collapsed .side-nav {
+  justify-content: center;
+  padding: 8px;
+  margin: 0 auto;
+  border-radius: 8px;
+}
+
+.canvas--skills {
+  padding-bottom: 60px;
+}
+
+/* 대화 칼럼(1120px)에 맞추지 않는다 — 목록·본문 두 칸이라 좁아 보였다.
+   다만 아주 넓은 화면에서 한 줄이 끝없이 길어지지 않게 상한은 둔다. */
+.skillbook {
+  max-width: 1360px;
+  margin: 0 auto;
+}
+
+.skillbook-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.skillbook-head h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.skillbook-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-soft);
+}
+
+.skillbook-head .secondary-button,
+.skill-toolbar .secondary-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.skillbook-head .secondary-button .material-symbols-outlined,
+.skill-toolbar .secondary-button .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.skillbook-tabs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.skillbook-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skillbook-tab:hover { color: var(--text); }
+
+.skillbook-tab.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+.skillbook-count {
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.skillbook-tab.active .skillbook-count {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.skillbook-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 360px) 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.skill-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-list-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-list-note .material-symbols-outlined { font-size: 15px; }
+
+.skill-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.skill-item:hover { background: var(--surface-soft); }
+
+.skill-item.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.skill-item-name {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.skill-item-desc {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-item-date {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.skill-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 16px;
+  border: 1px dashed var(--outline);
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+
+.skill-empty strong { color: var(--text); font-size: 13px; }
+
+.skill-detail {
+  min-width: 0;
+  padding: 20px 22px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.skill-detail-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 48px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.skill-detail-empty .material-symbols-outlined { font-size: 30px; }
+
+.skill-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.skill-detail-head h3 {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.skill-detail-head p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-soft);
+}
+
+.skill-chip {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-soft);
+  color: var(--text-soft);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.skill-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.skill-toolbar .secondary-button.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.skill-danger:hover {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.skill-ai-box {
+  margin-bottom: 14px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+}
+
+.skill-ai-box .mail-actions { margin-top: 8px; }
+
+.skill-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-ai-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.skill-ai-note .material-symbols-outlined {
+  font-size: 18px;
+  color: var(--primary);
+}
+
+.skill-body {
+  max-height: 340px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  background: var(--surface-soft);
+  font-size: 13px;
+}
+
+.skill-body--page {
+  max-height: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.skill-body-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.skill-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skill-link:hover { text-decoration: underline; }
+
+.skill-meta {
+  margin: 14px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.skill-form label em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.skill-form input,
+.skill-textarea {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.skill-textarea {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.skill-form input:focus,
+.skill-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+@media (max-width: 900px) {
+  .skillbook-grid { grid-template-columns: 1fr; }
+}
+
+/* 스킬 본문의 제목(## 언제 쓰나 / ## 절차 / ## 주의)은 문서 제목이 아니라 구획 이름이다.
+   답변용 크기(브라우저 기본 h2)로 두면 짧은 절차가 제목만 크게 보인다. */
+.skill-body .insight-markdown h1,
+.skill-body .insight-markdown h2,
+.skill-body .insight-markdown h3 {
+  font-size: 14.5px;
+  margin: 16px 0 6px;
+}
+
+.skill-body .insight-markdown > div:first-child > :first-child { margin-top: 0; }
+
+/* AI 수정 요청은 절차 원문이 아니라 말이다 — 고정폭 글꼴을 쓰지 않는다. */
+.skill-ai-box .skill-textarea {
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+/* 스킬북 — 검색과 공용 스킬 폴더(.hermes/skills/<분류>/<하위분류>/<스킬>/ 그대로). */
+.skill-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.skill-search:focus-within {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.skill-search .material-symbols-outlined { font-size: 18px; }
+
+.skill-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-search button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.skill-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* 폴더 이름은 그 안의 스킬 이름(13.5px)보다 한 단계 커야 위계가 맞는다 — 작으면
+   펼쳤을 때 안쪽 제목이 더 커 보여 어색했다. 굵은 한글이 붙어 보여 자간을 조금 연다. */
+.skill-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-align: left;
+  cursor: pointer;
+}
+
+.skill-folder-head:hover { background: var(--surface-soft); }
+
+.skill-folder-head .material-symbols-outlined {
+  font-size: 21px;
+  color: var(--primary);
+}
+
+.skill-folder-head .skill-folder-chevron { color: var(--text-muted); }
+
+.skill-folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-folder-chevron { font-size: 18px; }
+
+.skill-folder-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 1px solid var(--outline);
+}
+
+.skill-subfolder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.skill-subfolder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-soft);
+}
+
+.skill-subfolder-head .material-symbols-outlined { font-size: 16px; }
+
+/* 스킬북 머리 — 아이콘·소개. 판(테두리·배경)은 두지 않는다 — 개수는 아래 탭에 이미 있다. */
+.skillbook-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.skillbook-hero-mark {
+  flex-shrink: 0;
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  box-shadow: 0 6px 16px color-mix(in srgb, var(--primary) 28%, transparent);
+}
+
+.skillbook-hero-mark .material-symbols-outlined { font-size: 28px; }
+
+.skillbook-hero-text { flex: 1; min-width: 0; }
+
+.skillbook-eyebrow {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--primary);
+}
+
+.skillbook-hero h2 {
+  margin: 0 0 6px;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.skillbook-hero p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+
+/* 내 스킬을 만드는 말 — 그대로 따라 쓰면 되는 문장이라 강조색으로 눈에 띄게. */
+.skillbook-hero p em,
+.skill-empty em {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.skillbook-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.skillbook-back .material-symbols-outlined { font-size: 17px; }
+
+.skill-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.skill-chips .skill-chip { margin-left: 0; }
+
+.skill-chip--folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+
+.skill-chip--folder .material-symbols-outlined { font-size: 14px; }
+
+.skill-form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: end;          /* 설명 글이 있는 칸과 없는 칸의 입력창 높이를 맞춘다 */
+}
+
+@media (max-width: 900px) {
+  .skillbook-hero { flex-wrap: wrap; }
+  .skill-form-row { grid-template-columns: 1fr; }
+}
+
+/* 내 스킬 폴더 — VS Code 탐색기처럼 목록 안에서 만들고·이름 바꾸고·끌어다 넣는다. */
+.skill-list-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.skill-list-bar .skill-list-note { margin: 0; }
+
+.skill-icon-btn,
+.skill-folder-actions button {
+  display: grid;
+  place-items: center;
+  padding: 5px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.skill-icon-btn:hover,
+.skill-folder-actions button:hover {
+  background: var(--surface-soft);
+  color: var(--primary);
+}
+
+.skill-icon-btn .material-symbols-outlined { font-size: 20px; }
+.skill-folder-actions .material-symbols-outlined { font-size: 17px; }
+
+.skill-list-hint {
+  margin: -2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-folder-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.skill-folder-row > .skill-folder-head,
+.skill-folder-row > .skill-subfolder-head { flex: 1; min-width: 0; }
+
+/* 폴더 동작은 마우스를 올렸을 때만 — 늘 보이면 목록이 버튼으로 어지럽다. */
+.skill-folder-actions {
+  position: absolute;
+  right: 34px;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+/* 폴더 버튼은 개수·꺾쇠 **왼쪽**에 띄운다 — 개수를 가리지 않게(개수는 늘 보인다).
+   폴더 줄 전체에 hover 배경을 깔고 버튼 뒤도 같은 색으로 채워, 긴 폴더 이름 위에
+   겹쳐도 글자가 비치지 않게 한다. */
+.skill-folder > .skill-folder-row > .skill-folder-actions {
+  right: 76px;
+  background: var(--surface-soft);
+  border-radius: 7px;
+}
+
+.skill-folder-row:hover > .skill-folder-head { background: var(--surface-soft); }
+
+.skill-subfolder .skill-folder-actions { right: 0; }
+
+.skill-folder-row:hover .skill-folder-actions,
+.skill-folder-actions:focus-within { opacity: 1; }
+
+.skill-folder-new {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  flex: 1;
+}
+
+.skill-folder-new > .material-symbols-outlined {
+  font-size: 20px;
+  color: var(--primary);
+}
+
+.skill-folder-new--sub > .material-symbols-outlined {
+  font-size: 16px;
+  color: var(--text-soft);
+}
+
+.skill-folder-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--primary);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+/* 끌어다 놓을 자리 — 놓으면 들어갈 폴더를 분명히 보여 준다. */
+.skill-folder.is-drop,
+.skill-subfolder.is-drop {
+  border-radius: 12px;
+  background: var(--primary-soft);
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+}
+
+.skill-folder-empty {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px dashed var(--outline);
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-item[draggable="true"] { cursor: grab; }
+.skill-item[draggable="true"]:active { cursor: grabbing; }
+
+/* 삭제 — 되돌릴 수 없는 동작이라 빨간 버튼으로 구분한다. */
+.skill-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.skill-danger-btn:hover { filter: brightness(1.1); }
+.skill-danger-btn .material-symbols-outlined { font-size: 17px; }
+
+/* AI 수정안 만드는 중 — 도는 표시와 경과 시간(모델에 따라 수십 초 걸린다). */
+.skill-spin {
+  display: inline-block;
+  animation: thread-icon-rotate 1s linear infinite;
+}
+
+.skill-ai-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--primary);
+}
+
+.skill-ai-progress .material-symbols-outlined { font-size: 18px; }
+
+.skill-ai-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skill-ai-go .material-symbols-outlined { font-size: 17px; }
+
+/* 초안 카드의 취소·저장 묶음 — 오른쪽 끝에 붙여 둔다(.mail-send 의 margin-left:auto 를 묶음이 대신). */
+.skill-card-decide {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.skill-card-decide .mail-send { margin-left: 0; }
+.skill-danger-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* 취소·저장은 같은 크기로 — 글자 수가 같아도 버튼마다 여백이 달라 크기가 어긋났다. */
+.skill-card-decide .skill-danger-btn,
+.skill-card-decide .mail-send {
+  min-width: 76px;
+  padding: 10px 18px;
+  justify-content: center;
+  line-height: 1.2;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+
+/* AI 로 수정 — 직접 수정(회색 계열)과 구분해 강조색으로. 열려 있을 때는 한 톤 진하게. */
+.skill-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s, box-shadow 0.15s;
+}
+
+.skill-ai-btn:hover { filter: brightness(1.08); }
+
+.skill-ai-btn.active {
+  filter: brightness(0.92);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, #fff 35%, transparent);
+}
+
+.skill-ai-btn .material-symbols-outlined { font-size: 17px; }
+
+/* ── 스킬 공유 탭 ─────────────────────────────────────────────────────────── */
+.skillbook-tab-icon { font-size: 17px; }
+
+.skill-share-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  border: 1px dashed var(--primary);
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.skill-share-open:hover { filter: brightness(1.05); }
+.skill-share-open .material-symbols-outlined { font-size: 18px; }
+
+.skill-sort {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+}
+
+.skill-sort button {
+  flex: 1;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.skill-sort button.active {
+  background: var(--surface);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.skill-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.skill-item-author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-like-count,
+.skill-import-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.skill-like-count .material-symbols-outlined,
+.skill-import-count .material-symbols-outlined { font-size: 14px; }
+
+.skill-like-count.liked { color: var(--danger); }
+.skill-like-count.liked .material-symbols-outlined { font-variation-settings: "FILL" 1; }
+
+.skill-nick-badge {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-strong);
+  color: var(--text-soft);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.skill-mine-badge {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-size: 10.5px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+.skill-shared-meta {
+  margin-top: 6px !important;
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+}
+
+.skill-like-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.skill-like-btn:hover:not(:disabled) { border-color: var(--danger); color: var(--danger); }
+.skill-like-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+.skill-like-btn .material-symbols-outlined { font-size: 18px; }
+
+.skill-like-btn.liked {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.skill-like-btn.liked .material-symbols-outlined { font-variation-settings: "FILL" 1; }
+
+.skill-confirm-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.skill-import-warn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.skill-import-warn .material-symbols-outlined { font-size: 16px; }
+
+.skill-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.skill-notice .material-symbols-outlined { font-size: 18px; color: var(--success); }
+
+.skill-share-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.skill-share-picker h3 { margin: 0; font-size: 17px; font-weight: 800; }
+.skill-share-picker .skill-hint { margin: 0; line-height: 1.55; }
+
+.skill-share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow: auto;
+}
+
+.skill-share-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--outline);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.skill-share-option.active { border-color: var(--primary); background: var(--primary-soft); }
+.skill-share-option .material-symbols-outlined { font-size: 19px; color: var(--primary); }
+
+.skill-share-option span:last-child {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.skill-share-option strong { font-size: 13.5px; }
+
+.skill-share-option em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--text-soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-share-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.skill-share-author > span { font-weight: 700; color: var(--text-soft); }
+
+.skill-share-author label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.skill-nick-input {
+  padding: 7px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-nick-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+
+.skill-chip--shared { background: var(--primary-soft); color: var(--primary); }
+.skill-ai-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+
+/* 스킬 공유 — 카드 목록 + 상세 팝업. 한 줄에 여러 장이라 수십 개여도 스크롤이 짧다. */
+.skill-shared {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.skill-shared-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.skill-shared-bar .skill-search { flex: 1; min-width: 240px; }
+.skill-shared-bar .skill-sort { flex-shrink: 0; }
+.skill-shared-bar .skill-sort button { flex: none; padding: 6px 12px; }
+.skill-shared-bar .skill-share-open { flex-shrink: 0; }
+
+.skill-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+/* 공유 카드 — 이름이 첫 줄, 설명 두 줄, 바닥에 작성자 · 좋아요 · 가져간 수.
+   아이콘 타일은 모든 카드에 같은 그림이라 정보가 없어 뺐다. */
+.skill-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 140px;
+  padding: 18px 18px 14px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+
+.skill-share-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 60%, var(--outline));
+  transform: translateY(-2px);
+}
+
+.skill-share-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* 왼쪽 띠 — 모든 카드는 파랑, 내가 공유 중인 카드는 초록(면은 칠하지 않는다) */
+.skill-share-card { --card-stripe: var(--primary); box-shadow: inset 4px 0 0 var(--card-stripe); }
+.skill-share-card:hover { box-shadow: inset 4px 0 0 var(--card-stripe), var(--shadow-md); }
+
+.skill-share-card.is-mine { --card-stripe: var(--success); }
+
+.skill-share-card.is-mine .skill-mine-badge {
+  background: color-mix(in srgb, var(--success) 20%, transparent);
+  color: color-mix(in srgb, var(--success) 70%, #000);
+}
+
+.skill-share-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.skill-share-card-top .skill-mine-badge { margin: 2px 0 0 auto; flex-shrink: 0; }
+
+.skill-share-card-name {
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-share-card-desc {
+  flex: 1;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-share-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--outline-soft, var(--outline));
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.skill-share-card-foot .skill-like-count,
+.skill-share-card-foot .skill-import-count { font-weight: 600; font-variant-numeric: tabular-nums; }
+.skill-share-card-foot .material-symbols-outlined { font-size: 15px; }
+
+/* 팝업 — 상세·공유하기. 본문이 길면 팝업 안에서만 스크롤한다. */
+.skill-modal {
+  position: relative;
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 24px 26px;
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.skill-modal--narrow { width: min(640px, calc(100vw - 32px)); }
+
+.skill-modal .skill-detail-head { padding-right: 36px; }
+
+.skill-modal-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.skill-modal-close:hover { background: var(--surface-soft); color: var(--text); }
+
+.skill-modal-body {
+  max-height: none;
+  padding: 14px 16px;
+}
+
+/* ── 스킬 상세 — 버튼·머리·본문 정리 ─────────────────────────────────────────
+   버튼은 한 가지 크기(.sb-btn, 높이 38px)에 역할별 색만 다르게 — 크기가 제각각이라
+   어긋나 보였다. 주 동작=파랑 채움, 보조=연한 면, 되돌릴 수 없는 동작=빨강 채움. */
+.sb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.15s, background 0.15s, border-color 0.15s;
+}
+
+.sb-btn .material-symbols-outlined { font-size: 18px; }
+.sb-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.sb-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* 파랑은 사이드바 [새 대화] 와 같은 색 — 화면 안에서 파랑이 두 가지로 보이지 않게 */
+.sb-btn--primary {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  color: #fff;
+}
+
+.sb-btn--primary:hover:not(:disabled) { filter: brightness(1.08); }
+.sb-btn--primary.is-on { box-shadow: inset 0 0 0 2px color-mix(in srgb, #fff 40%, transparent); filter: brightness(0.92); }
+
+.sb-btn--ghost {
+  background: var(--surface-soft);
+  border-color: var(--outline);
+  color: var(--text);
+}
+
+.sb-btn--ghost:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+
+.sb-btn--danger {
+  background: var(--danger);
+  color: #fff;
+}
+
+.sb-btn--danger:hover:not(:disabled) { filter: brightness(1.1); }
+
+/* 팝업 — 머리 / 본문(스크롤) / 바닥 세 칸. 머리·바닥은 고정이라 버튼이 늘 같은 자리에. */
+.skill-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.sd-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 24px 24px 18px;
+  border-bottom: 1px solid var(--outline);
+}
+
+.sd-head-main { flex: 1; min-width: 0; }
+
+.sd-head-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 제목은 본문 소제목(14.5px)보다 확실히 크게 — 이름과 본문이 구분이 안 됐다. */
+.sd-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+
+.sd-desc {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-soft);
+}
+
+.sd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sd-author { color: var(--text-soft); font-weight: 600; }
+
+.sd-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: pointer;
+}
+
+.sd-close:hover { background: var(--surface-soft); color: var(--text); }
+
+.sd-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 24px 22px;
+}
+
+.sd-scroll > .skill-notice,
+.sd-scroll > .mail-error { margin-top: 0; }
+
+.sd-section {
+  margin: 4px 0 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.sd-scroll > .sd-section:not(:first-child) { margin-top: 18px; }
+
+.sd-warn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 16px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.sd-warn .material-symbols-outlined { font-size: 17px; color: var(--warning); }
+
+.sd-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--outline);
+  background: var(--surface-soft);
+}
+
+.sd-foot-spacer { flex: 1; }
+
+/* 확인 창은 상세 팝업 위에 */
+.modal-backdrop--top { z-index: 60; }
+
+/* 내 스킬 상세(페이지) — 같은 제목 크기, 동작 줄은 묶음별로 */
+.sd-page-head { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--outline); }
+
+.sd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+.sd-actions-group {
+  display: flex;
+  gap: 8px;
+}
+
+.sd-actions-group + .sd-actions-group {
+  padding-left: 10px;
+  border-left: 1px solid var(--outline);
+}
+
+/* ── 스킬 상세 2차 — 파일 보기 본문, 초록 동작 버튼 ─────────────────────────────
+   본문은 상자 속 상자 대신 이름 띠가 붙은 파일 보기. */
+.sd-page-head { display: flex; align-items: flex-start; gap: 14px; }
+.sd-page-head .skill-chips { margin-left: auto; }
+
+.sd-file {
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.sd-file-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--outline);
+  background: var(--surface-soft);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sd-file-bar .material-symbols-outlined { font-size: 16px; }
+.sd-file-name { font-family: var(--font-mono, ui-monospace, monospace); font-weight: 600; color: var(--text-soft); }
+.sd-file-lines { margin-left: auto; }
+
+.sd-file-body.skill-body {
+  max-height: none;
+  padding: 16px 20px 18px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-size: 13.5px;
+  line-height: 1.7;
+}
+
+/* 본문 구획 제목(## 언제 쓰나 / ## 절차) — 왼쪽 막대로 구획을 짚는다 */
+.sd-file-body .insight-markdown h1,
+.sd-file-body .insight-markdown h2,
+.sd-file-body .insight-markdown h3 {
+  padding-left: 9px;
+  border-left: 3px solid var(--primary);
+  line-height: 1.3;
+}
+
+.sb-btn--success {
+  background: linear-gradient(135deg, #16a34a, #15803d);
+  color: #fff;
+}
+
+.sb-btn--success:hover:not(:disabled) { filter: brightness(1.08); }
+
+.sd-foot { background: var(--surface); }
+
+.sd-foot-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.sd-foot-hint .material-symbols-outlined { font-size: 15px; color: var(--warning); }
+
+/* 스킬북 확인 창 — 삭제 확인(빨강)과 같은 모양에 색만 다르게 */
+.delete-modal-icon--ok { background: color-mix(in srgb, var(--success) 14%, transparent); }
+.delete-modal-icon--ok .material-symbols-outlined { color: var(--success); }
+.delete-modal-icon--info { background: var(--primary-soft); }
+.delete-modal-icon--info .material-symbols-outlined { color: var(--primary); }
+.delete-modal-confirm--primary {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.25);
+}
+.delete-modal-confirm--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
+  filter: brightness(1.08);
 }

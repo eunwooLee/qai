@@ -388,6 +388,22 @@ def test_GaussO4_는_dep_ticket_으로_인증한다():
     assert kw["model"] == "gausso4-1"
 
 
+def test_CodeLLM_은_extraData_를_본문에_싣는다():
+    """CodeLLM 게이트웨이는 본문 extraData 로 클라이언트를 확인한다. 없으면 403
+    ("Client identifies as 'opencode' but is missing required client_version/session_id").
+    Hermes 는 config.yaml 의 extra_body 로 보내지만 직접 호출(SQL·스킬북 AI 수정)은 빠져 있었다."""
+    kw = _kwargs_for("CodeLLMPro",
+                     API_BASE_URL_CODELLM="https://llm-gateway.example/v1", JWT="j", XKey="x")
+    extra = (kw.get("extra_body") or {}).get("extraData") or {}
+    assert extra.get("clientName") and extra.get("clientVersion") and extra.get("sessionId"), kw.get("extra_body")
+    kw2 = _kwargs_for("CodeLLMPro",
+                      API_BASE_URL_CODELLM="https://llm-gateway.example/v1", JWT="j", XKey="x")
+    assert kw["extra_body"] is not kw2["extra_body"], "호출마다 새로 복사해야 한다(공유하면 값이 샌다)"
+    apigw = _kwargs_for("GaussO4.1", **{"API_BASE_URL_GAUSSO4.1": "http://apigw.example/v1",
+                                        "CREDENTIAL_KEY": "t"})
+    assert "extra_body" not in apigw, "APIGW 에는 extraData 를 보내지 않는다"
+
+
 def test_TLS_검증을_끌_때_async_클라이언트도_준다():
     """SQL 그래프는 async 로 돈다. sync 만 주면 async 호출은 langchain 이 기본
     클라이언트를 새로 만들어 **검증을 켠 채로** 나가 인증서 오류로 죽는다."""

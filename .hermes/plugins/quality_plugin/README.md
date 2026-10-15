@@ -1,6 +1,6 @@
-# Q:AI Quality Plugin (Hermes 프로젝트 로컬 플러그인)
+# WAVE Quality Plugin (Hermes 프로젝트 로컬 플러그인)
 
-기존 Q:AI 품질 업무 함수를 **수정 없이** Hermes Tool로 노출하기 위한 플러그인.
+기존 WAVE 품질 업무 함수를 **수정 없이** Hermes Tool로 노출하기 위한 플러그인.
 LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 Agent Runtime(의도 이해·Tool 선택·
 반복 호출·결과 종합)만 담당하는 것이 목표.
 
@@ -68,11 +68,11 @@ LangGraph는 워크플로우 라이브러리로 유지하고, Hermes는 상위 A
 실제 함수가 있는 브랜치/환경에선 `_safe_invoke_langchain_tool` 이 그대로 연결한다.
 미존재 Tool의 `parameters` 는 실제 함수 시그니처로 최종 검증 필요.
 
-## Skill 플레이북 (`skills/`)
+## 공용 스킬
 
-- `lot-analysis` — LOT 이상 분석 절차 (query_quality_data → get_lot_info → spc_grade_item → cpk).
-- `cpk-review` — 공정능력 검토 절차.
-- `ocap-response` — 알람/이상 대응 절차 (audit_alarm → query_quality_data → search_quality_documents).
+- `skills/qai-capabilities` — 기동 때 사용 가이드로 생성된다(capabilities_skill.py).
+- `qai-html-report` 는 `.hermes/skills/` 에 있다(HERMES_HOME/skills).
+- 개인 스킬은 파일이 아니라 DB 다 — `personal_skills.py` 참고.
 
 ## 다음 단계
 

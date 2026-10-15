@@ -1,7 +1,7 @@
 """공통 도메인 컨텍스트 — 모든 에이전트가 공유하는 값 그라운딩 규칙 / 용어집 / 기능·데이터 안내.
 
 - common_context(): 값 해석 규칙 + 도메인 용어집 (가벼움 → tool/sql/rag/normal 공통 주입)
-- capabilities(): Q:AI 사용법 + 가능한 데이터(docs) → "뭘 할 수 있어/어떤 데이터 있어" 류 답변용(normal)
+- capabilities(): WAVE 사용법 + 가능한 데이터(docs) → "뭘 할 수 있어/어떤 데이터 있어" 류 답변용(normal)
 파일 내용은 프로세스 시작 시 1회 로드해 캐시한다(운영 중 파일 바꾸면 재기동 필요).
 """
 from __future__ import annotations
@@ -151,7 +151,7 @@ def load_capabilities() -> str:
             print(f"[domain] {name} 읽기 실패(안내 문서 일부 누락): {e!r}", flush=True)
     if not parts:
         return ""
-    return "[Q:AI 기능·사용법·가능한 데이터 안내]\n" + "\n\n".join(parts)
+    return "[WAVE 기능·사용법·가능한 데이터 안내]\n" + "\n\n".join(parts)
 
 
 @lru_cache(maxsize=1)

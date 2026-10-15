@@ -1,24 +1,22 @@
-# Q:AI Quality Plugin — Hermes 프로젝트 로컬 플러그인
+# WAVE Quality Plugin — Hermes 프로젝트 로컬 플러그인
 #
-# 목적: 기존 Q:AI 품질 업무 함수를 Hermes Tool로 노출한다.
-# 현재 단계(PoC-0): calculator 하나만 감싼 스모크테스트.
-#   → "프로젝트 플러그인이 (특히 API Server/gateway에서) 로드되고 Tool 호출이 되는가"를 확인하는 최소 단위.
-#
-# ⚠️ 설치된 Hermes에서 검증 필요한 필드:
-#   - `provides.tools` 키 이름: async 예제 플러그인은 `provides.commands`를 씀.
-#     tool 선언 키가 `tools`가 맞는지 실제 Hermes 스키마로 확인할 것.
+# 품질 데이터 툴은 MCP 서버(mcp_server/)로 옮겼다. 이 플러그인에 남은 일:
+#   - 게이트웨이 런타임 패치(세션 격리·정지·모델 전환·추론 스트리밍·skill_manage 차단)
+#   - 개인 스킬 툴 3개 + 첫 턴 목록
+#   - clarify 연결, qai-capabilities 스킬 생성
 name: quality_plugin
 version: 0.2.0
-description: "Q:AI 품질 업무 함수를 Hermes Tool로 노출 (기존 함수 재사용, LangGraph는 워크플로우 라이브러리)"
-author: "Q:AI"
-hooks: []
-provides:
-  tools:
-    - qai_calculator          # 스모크테스트
-    - query_quality_data      # 핵심: run_sql_agent_graph 래핑(async)
-    - search_quality_documents # RAG
-    - get_lot_info
-    - cpk_ppk_calculation
-    - spc_grade_item
-    - spc_integrated_setting
-    - audit_alarm
+description: "WAVE 품질 업무 함수를 Hermes Tool로 노출 (기존 함수 재사용, LangGraph는 워크플로우 라이브러리)"
+author: "WAVE"
+provides_hooks:
+  - pre_tool_call   # skill_manage 차단
+  - pre_llm_call    # 첫 턴 개인 스킬 목록
+# Hermes 가 읽는 키는 provides_tools / provides_hooks 다(0.19.0 hermes_cli/plugins.py).
+# **등록에는 쓰이지 않는다** — 실제 등록은 __init__.py 의 register() 가 한다. 여기 목록은
+# `hermes plugins` 같은 관리 화면 표시용이라, 기본으로 등록되는 것만 적는다.
+# MCP 로 옮긴 툴(query_quality_data·get_lot_info·CPK·SPC·알람 등)은 QAI_PLUGIN_KEEP_MIGRATED=1
+# 일 때만 플러그인에도 등록되므로 여기 적지 않는다.
+provides_tools:
+  - personal_skills_list    # 개인 스킬 목록(본인 것만)
+  - personal_skill_view     # 개인 스킬 본문
+  - personal_skill_propose  # 개인 스킬 초안 카드(저장은 사용자가)

@@ -199,6 +199,100 @@ def init_db() -> None:
             KEY idx_mcp_tool_calls_tool (tool_name)
         ) CHARACTER SET utf8mb4
         """,
+        # 개인 스킬 — **본인만 보인다.** 공용 스킬(SKILL.md 파일)과 따로 둔다.
+        #
+        # 모든 조회·수정이 user_id 로 거른다(아래 함수들). 이름은 사용자 안에서만
+        # 겹치지 않으면 된다 — 남과 같은 이름이어도 서로 안 보이므로 문제없다.
+        """
+        CREATE TABLE IF NOT EXISTS personal_skills (
+            id               VARCHAR(16)  PRIMARY KEY,
+            user_id          VARCHAR(36)  NOT NULL,
+            loginid          VARCHAR(255) NOT NULL DEFAULT '',
+            name             VARCHAR(64)  NOT NULL,
+            description      VARCHAR(500) NOT NULL,
+            body             MEDIUMTEXT   NOT NULL,
+            folder           VARCHAR(100) NOT NULL DEFAULT '',
+            source_thread_id VARCHAR(36),
+            created_at       VARCHAR(64)  NOT NULL,
+            updated_at       VARCHAR(64)  NOT NULL,
+            UNIQUE KEY uq_personal_skills_user_name (user_id, name),
+            KEY idx_personal_skills_user (user_id),
+            FOREIGN KEY (user_id) REFERENCES app_users(id)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 개인 스킬 폴더 — 스킬북 화면 정리용. 스킬의 folder 값만으로는 **빈 폴더**를
+        # 둘 수 없어서(새 폴더를 만들고 나중에 끌어다 넣는다) 폴더를 따로 적어 둔다.
+        # 목록은 이 표 ∪ 스킬들의 folder 다(list_skill_folders).
+        """
+        CREATE TABLE IF NOT EXISTS personal_skill_folders (
+            user_id    VARCHAR(36)  NOT NULL,
+            path       VARCHAR(100) NOT NULL,
+            created_at VARCHAR(64)  NOT NULL,
+            PRIMARY KEY (user_id, path)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 스킬 공유 — 내 스킬을 공유하면 그 순간의 **사본**이 여기 올라간다(내 스킬을 고쳐도
+        # 공유본은 그대로, '공유본 업데이트' 를 눌러야 바뀐다). 남이 가져가면 그 사람의
+        # personal_skills 에 또 사본이 생긴다 — 실시간으로 묶지 않는다(남이 고친 절차가 내
+        # 에이전트 동작을 몰래 바꾸면 안 된다). 작성자 이름·부서는 공유 시점 값을 적어 둔다.
+        """
+        CREATE TABLE IF NOT EXISTS shared_skills (
+            id              VARCHAR(16)  PRIMARY KEY,
+            owner_user_id   VARCHAR(36)  NOT NULL,
+            source_skill_id VARCHAR(16),
+            name            VARCHAR(64)  NOT NULL,
+            description     VARCHAR(500) NOT NULL,
+            body            MEDIUMTEXT   NOT NULL,
+            author_name     VARCHAR(255) NOT NULL DEFAULT '',
+            author_dept     VARCHAR(255) NOT NULL DEFAULT '',
+            author_is_nickname TINYINT NOT NULL DEFAULT 0,
+            owner_loginid   VARCHAR(255) NOT NULL DEFAULT '',
+            import_count    INT NOT NULL DEFAULT 0,
+            created_at      VARCHAR(64)  NOT NULL,
+            updated_at      VARCHAR(64)  NOT NULL,
+            UNIQUE KEY uq_shared_skills_source (owner_user_id, source_skill_id),
+            KEY idx_shared_skills_updated (updated_at)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 공유 닉네임 — 실명 대신 쓸 이름. 계정당 하나, 사람끼리 겹치지 않는다(남인 척 방지).
+        # ⚠️ 닉네임으로 올려도 shared_skills 에는 owner_user_id·owner_loginid 가 **항상** 남는다
+        #    — 화면·API 로는 절대 내보내지 않지만 관리자는 DB 로 누가 올렸는지 찾을 수 있다.
+        """
+        CREATE TABLE IF NOT EXISTS skill_nicknames (
+            user_id    VARCHAR(36) PRIMARY KEY,
+            nickname   VARCHAR(30) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            UNIQUE KEY uq_skill_nicknames_nickname (nickname)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 좋아요 — (공유 스킬, 사용자) 쌍이 PK 라 계정당 한 번만 된다(구조적으로).
+        """
+        CREATE TABLE IF NOT EXISTS shared_skill_likes (
+            shared_id  VARCHAR(16) NOT NULL,
+            user_id    VARCHAR(36) NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (shared_id, user_id)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 개인 스킬 초안 — 대화 중 에이전트가 제안한 것. 사용자가 카드에서 [저장] 을
+        # 눌러야 personal_skills 로 간다(메일의 발송 대기와 같은 구조 — 저장 결정을
+        # LLM 이 아니라 사람이 한다). skill_id 가 있으면 기존 스킬 수정 제안이다.
+        """
+        CREATE TABLE IF NOT EXISTS personal_skill_drafts (
+            id          VARCHAR(16)  PRIMARY KEY,
+            user_id     VARCHAR(36)  NOT NULL,
+            thread_id   VARCHAR(36),
+            skill_id    VARCHAR(16),
+            name        VARCHAR(64)  NOT NULL,
+            description VARCHAR(500) NOT NULL,
+            body        MEDIUMTEXT   NOT NULL,
+            status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+            saved_skill_id VARCHAR(16),
+            created_at  VARCHAR(64)  NOT NULL,
+            decided_at  VARCHAR(64),
+            KEY idx_personal_skill_drafts_user (user_id)
+        ) CHARACTER SET utf8mb4
+        """,
     ]
 
     migrations: list[tuple[str, str, str]] = [
@@ -223,6 +317,10 @@ def init_db() -> None:
         ("message_feedback", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "question_content", "LONGTEXT"),
         ("message_feedback", "answer_content", "LONGTEXT"),
+        ("personal_skills", "folder", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("personal_skills", "source_shared_id", "VARCHAR(16)"),
+        ("shared_skills", "author_is_nickname", "TINYINT NOT NULL DEFAULT 0"),
+        ("shared_skills", "owner_loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ]
 
     # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
@@ -744,7 +842,8 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
 
 
 # 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
-_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "title", "removed"})
+_ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "skill_draft",
+                            "title", "removed"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
@@ -1139,6 +1238,21 @@ def purge_expired_download_tokens(*, grace_days: float = 1.0) -> int:
         ).rowcount
 
 
+def purge_old_skill_drafts(*, days: float = 7.0) -> int:
+    """만든 지 days 지난 개인 스킬 초안을 지운다(저장·취소·방치 모두). retention 이 부른다.
+
+    초안은 [저장] 을 누르기 전 잠깐 두는 곳이라 오래 둘 이유가 없다. 저장된 스킬은
+    personal_skills 에 따로 있으므로 지워도 남는다. 오래된 대화의 카드는 "초안을 찾을 수
+    없습니다" 로 바뀐다(SkillDraftCard 가 404 를 그렇게 보여 준다).
+    """
+    cutoff = (datetime.now(_KST) - timedelta(days=max(0.0, days))).isoformat()
+    with get_conn() as conn:
+        return conn.execute(
+            text("DELETE FROM personal_skill_drafts WHERE created_at < :cut"),
+            {"cut": cutoff},
+        ).rowcount
+
+
 # ── MCP 툴 호출 이력 ──────────────────────────────────────────────────────────
 
 def record_tool_call(
@@ -1223,3 +1337,677 @@ def list_tool_calls(
             params,
         ).fetchall()
     return [row._asdict() for row in rows]
+
+
+# ── 개인 스킬 ─────────────────────────────────────────────────────────────────
+#
+# ⚠️ **모든 함수가 user_id 를 받고 그걸로 거른다.** id 만으로 찾는 함수를 만들지 않는다 —
+#    "이 id 가 누구 것인가" 를 부르는 쪽이 따로 확인하게 두면 언젠가 한 곳에서 빠진다.
+#    게이트웨이 툴은 user_id 를 세션 계보(qai_utils/hermes_lineage)로, app_server 는
+#    로그인 세션으로 정한다. **LLM 이 넣은 값으로 정하지 않는다.**
+
+PERSONAL_SKILL_NAME_MAX = 64
+PERSONAL_SKILL_DESC_MAX = 300
+PERSONAL_SKILL_BODY_MAX = 20000
+PERSONAL_SKILL_LIMIT = 50          # 사용자당 개수 — 목록이 매 대화 첫 턴에 실린다
+PERSONAL_SKILL_FOLDER_MAX = 30     # 폴더 이름 한 마디 길이. "계측/공정능력" 처럼 두 단계까지
+
+
+class SkillValidationError(ValueError):
+    """사용자/모델에게 그대로 보여 줄 수 있는 검증 실패(한국어 메시지)."""
+
+
+def _skill_id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(5)}"
+
+
+def validate_skill_fields(name: Any, description: Any, body: Any) -> tuple[str, str, str]:
+    """이름·설명·본문을 다듬고 검사한다. 문제가 있으면 SkillValidationError."""
+    name = " ".join(str(name or "").split())
+    description = " ".join(str(description or "").split())
+    body = str(body or "").replace("\r\n", "\n").strip()
+    if not name:
+        raise SkillValidationError("스킬 이름이 비었습니다.")
+    if len(name) > PERSONAL_SKILL_NAME_MAX:
+        raise SkillValidationError(f"스킬 이름은 {PERSONAL_SKILL_NAME_MAX}자 이하여야 합니다(지금 {len(name)}자).")
+    if not description:
+        raise SkillValidationError("설명이 비었습니다 — 언제 쓰는 스킬인지 한 줄로 적어 주세요.")
+    if len(description) > PERSONAL_SKILL_DESC_MAX:
+        raise SkillValidationError(f"설명은 {PERSONAL_SKILL_DESC_MAX}자 이하여야 합니다(지금 {len(description)}자).")
+    if not body:
+        raise SkillValidationError("본문(절차)이 비었습니다.")
+    if len(body) > PERSONAL_SKILL_BODY_MAX:
+        raise SkillValidationError(f"본문은 {PERSONAL_SKILL_BODY_MAX:,}자 이하여야 합니다(지금 {len(body):,}자).")
+    return name, description, body
+
+
+def validate_folder(folder: Any) -> str:
+    """스킬북 화면의 폴더 — 정리용 이름일 뿐 경로가 아니다. "" 는 폴더 없음.
+
+    공용 스킬 폴더와 같게 두 단계까지("계측/공정능력"). 앞뒤 공백·빈 마디는 지운다.
+    """
+    parts = [" ".join(p.split()) for p in str(folder or "").replace("\\", "/").split("/")]
+    parts = [p for p in parts if p]
+    if len(parts) > 2:
+        raise SkillValidationError("폴더는 두 단계까지 만들 수 있습니다(예: 계측/공정능력).")
+    for part in parts:
+        if len(part) > PERSONAL_SKILL_FOLDER_MAX:
+            raise SkillValidationError(f"폴더 이름은 {PERSONAL_SKILL_FOLDER_MAX}자 이하여야 합니다: {part}")
+    return "/".join(parts)
+
+
+def list_personal_skills(user_id: str) -> list[dict[str, Any]]:
+    """본인 스킬 목록 — 본문은 싣지 않는다(목록은 가볍게, 본문은 열 때만)."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT id, name, description, folder, source_shared_id, created_at, updated_at
+                  FROM personal_skills
+                 WHERE user_id = :uid
+                 ORDER BY updated_at DESC
+            """),
+            {"uid": user_id},
+        ).fetchall()
+    return [row._asdict() for row in rows]
+
+
+def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
+    """id 또는 이름으로 **본인** 스킬 하나. 남의 것이면 없는 것과 같다(None)."""
+    key = str(key or "").strip()
+    if not user_id or not key:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT id, name, description, body, folder, source_thread_id, source_shared_id,
+                       created_at, updated_at
+                  FROM personal_skills
+                 WHERE user_id = :uid AND (id = :key OR name = :key)
+                 ORDER BY (id = :key) DESC
+                 LIMIT 1
+            """),
+            {"uid": user_id, "key": key},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def _name_taken(conn, user_id: str, name: str, *, except_id: str | None = None) -> bool:
+    row = conn.execute(
+        text("SELECT id FROM personal_skills WHERE user_id = :uid AND name = :name"),
+        {"uid": user_id, "name": name},
+    ).fetchone()
+    return row is not None and row.id != except_id
+
+
+def create_personal_skill(
+    user_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    loginid: str = "",
+    source_thread_id: str | None = None,
+    folder: str = "",
+    source_shared_id: str | None = None,
+) -> dict[str, Any]:
+    name, description, body = validate_skill_fields(name, description, body)
+    folder = validate_folder(folder)
+    skill_id = _skill_id("sk")
+    now = utc_now()
+    with get_conn() as conn:
+        cnt = conn.execute(
+            text("SELECT COUNT(*) AS cnt FROM personal_skills WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).fetchone().cnt
+        if cnt >= PERSONAL_SKILL_LIMIT:
+            raise SkillValidationError(
+                f"개인 스킬은 {PERSONAL_SKILL_LIMIT}개까지 만들 수 있습니다. 스킬북에서 안 쓰는 것을 지워 주세요.")
+        if _name_taken(conn, user_id, name):
+            raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다. 다른 이름을 쓰거나 기존 스킬을 수정해 주세요.")
+        conn.execute(
+            text("""
+                INSERT INTO personal_skills
+                    (id, user_id, loginid, name, description, body, folder, source_thread_id,
+                     source_shared_id, created_at, updated_at)
+                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ssid, :ca, :ua)
+            """),
+            {"id": skill_id, "uid": user_id, "lid": loginid or "", "name": name,
+             "desc": description, "body": body, "folder": folder, "tid": source_thread_id,
+             "ssid": source_shared_id, "ca": now, "ua": now},
+        )
+    return get_personal_skill(user_id, skill_id)
+
+
+def update_personal_skill(
+    user_id: str,
+    skill_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    folder: str | None = None,
+) -> dict[str, Any] | None:
+    """본인 스킬을 고친다. 없거나 남의 것이면 None. folder 가 None 이면 폴더는 그대로 둔다."""
+    name, description, body = validate_skill_fields(name, description, body)
+    folder = None if folder is None else validate_folder(folder)
+    with get_conn() as conn:
+        owned = conn.execute(
+            text("SELECT id FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            {"sid": skill_id, "uid": user_id},
+        ).fetchone()
+        if owned is None:
+            return None
+        if _name_taken(conn, user_id, name, except_id=skill_id):
+            raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다.")
+        conn.execute(
+            text("""
+                UPDATE personal_skills
+                   SET name = :name, description = :desc, body = :body,
+                       folder = COALESCE(:folder, folder), updated_at = :ua
+                 WHERE id = :sid AND user_id = :uid
+            """),
+            {"name": name, "desc": description, "body": body, "folder": folder,
+             "ua": utc_now(), "sid": skill_id, "uid": user_id},
+        )
+    return get_personal_skill(user_id, skill_id)
+
+
+def delete_personal_skill(user_id: str, skill_id: str) -> bool:
+    with get_conn() as conn:
+        res = conn.execute(
+            text("DELETE FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            {"sid": skill_id, "uid": user_id},
+        )
+    return (res.rowcount or 0) > 0
+
+
+def create_skill_draft(
+    user_id: str,
+    *,
+    name: str,
+    description: str,
+    body: str,
+    thread_id: str | None = None,
+    skill_id: str | None = None,
+) -> dict[str, Any]:
+    """대화 중 제안된 초안을 대기로 둔다. 저장은 사용자가 카드에서 한다.
+
+    skill_id 를 주면 기존 스킬 수정 제안이다 — **본인 것인지 여기서 확인한다.**
+    """
+    name, description, body = validate_skill_fields(name, description, body)
+    if skill_id and get_personal_skill(user_id, skill_id) is None:
+        raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+    draft_id = _skill_id("skd")
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO personal_skill_drafts
+                    (id, user_id, thread_id, skill_id, name, description, body, status, created_at)
+                VALUES (:id, :uid, :tid, :sid, :name, :desc, :body, 'pending', :ca)
+            """),
+            {"id": draft_id, "uid": user_id, "tid": thread_id, "sid": skill_id or None,
+             "name": name, "desc": description, "body": body, "ca": utc_now()},
+        )
+    return get_skill_draft(user_id, draft_id)
+
+
+def get_skill_draft(user_id: str, draft_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT id, thread_id, skill_id, name, description, body, status,
+                       saved_skill_id, created_at, decided_at
+                  FROM personal_skill_drafts
+                 WHERE id = :did AND user_id = :uid
+            """),
+            {"did": draft_id, "uid": user_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def decide_skill_draft(
+    user_id: str,
+    draft_id: str,
+    *,
+    save: bool,
+    loginid: str = "",
+    name: str | None = None,
+    description: str | None = None,
+    body: str | None = None,
+) -> dict[str, Any] | None:
+    """[저장]/[취소]. 저장이면 personal_skills 에 만들거나(새 스킬) 고친다(수정 제안).
+
+    카드에서 사용자가 고친 값(name/description/body)이 오면 그걸로 저장한다.
+    이미 결정된 초안은 다시 결정하지 않는다(두 번 눌러 두 개가 생기지 않게).
+    반환: {"draft": ..., "skill": ...} — 없거나 남의 것이면 None.
+    """
+    draft = get_skill_draft(user_id, draft_id)
+    if draft is None:
+        return None
+    if draft["status"] != "pending":
+        skill = get_personal_skill(user_id, draft["saved_skill_id"]) if draft["saved_skill_id"] else None
+        return {"draft": draft, "skill": skill, "already": True}
+
+    # 먼저 선점한다 — 두 번 눌러 동시에 와도 하나만 'saving' 으로 바꾼다(나머지는 이미 결정됨).
+    with get_conn() as conn:
+        claimed = conn.execute(
+            text("""
+                UPDATE personal_skill_drafts SET status = 'saving'
+                 WHERE id = :did AND user_id = :uid AND status = 'pending'
+            """),
+            {"did": draft_id, "uid": user_id},
+        ).rowcount
+    if not claimed:
+        draft = get_skill_draft(user_id, draft_id)
+        skill = get_personal_skill(user_id, draft["saved_skill_id"]) if draft and draft["saved_skill_id"] else None
+        return {"draft": draft, "skill": skill, "already": True}
+
+    skill = None
+    try:
+        if save:
+            n = draft["name"] if name is None else name
+            d = draft["description"] if description is None else description
+            b = draft["body"] if body is None else body
+            if draft["skill_id"]:
+                skill = update_personal_skill(user_id, draft["skill_id"], name=n, description=d, body=b)
+                if skill is None:
+                    raise SkillValidationError("수정할 스킬이 그사이 지워졌습니다.")
+            else:
+                skill = create_personal_skill(user_id, name=n, description=d, body=b,
+                                              loginid=loginid, source_thread_id=draft["thread_id"])
+    except Exception:
+        # 이름 중복 등 — 대기로 되돌려 사용자가 고쳐서 다시 누를 수 있게.
+        with get_conn() as conn:
+            conn.execute(
+                text("UPDATE personal_skill_drafts SET status = 'pending' "
+                     "WHERE id = :did AND user_id = :uid AND status = 'saving'"),
+                {"did": draft_id, "uid": user_id},
+            )
+        raise
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                UPDATE personal_skill_drafts
+                   SET status = :st, saved_skill_id = :ssid, decided_at = :da
+                 WHERE id = :did AND user_id = :uid AND status = 'saving'
+            """),
+            {"st": "saved" if save else "discarded", "ssid": (skill or {}).get("id"),
+             "da": utc_now(), "did": draft_id, "uid": user_id},
+        )
+    return {"draft": get_skill_draft(user_id, draft_id), "skill": skill, "already": False}
+
+
+# ── 개인 스킬 폴더 ───────────────────────────────────────────────────────────
+#
+# 폴더는 스킬북 화면 정리용 이름이다(에이전트가 스킬을 찾는 데는 안 쓰인다). 두 단계까지
+# ("계측/공정능력"). 스킬의 folder 칸이 곧 소속이고, personal_skill_folders 는 빈 폴더를
+# 남겨 두기 위한 표다.
+
+PERSONAL_SKILL_FOLDER_LIMIT = 100
+
+
+def _parents(path: str) -> list[str]:
+    parts = path.split("/")
+    return ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
+def list_skill_folders(user_id: str) -> list[str]:
+    """본인 폴더 전부(빈 폴더 포함, 상위 폴더 포함) — 경로 순."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("SELECT path FROM personal_skill_folders WHERE user_id = :uid"), {"uid": user_id},
+        ).fetchall()
+        used = conn.execute(
+            text("SELECT DISTINCT folder FROM personal_skills WHERE user_id = :uid AND folder <> ''"),
+            {"uid": user_id},
+        ).fetchall()
+    out: set[str] = set()
+    for path in [r.path for r in rows] + [r.folder for r in used]:
+        out.update(_parents(path))
+    return sorted(out)
+
+
+def create_skill_folder(user_id: str, path: str) -> str:
+    path = validate_folder(path)
+    if not path:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    existing = list_skill_folders(user_id)
+    if path in existing:
+        raise SkillValidationError(f"'{path}' 폴더가 이미 있습니다.")
+    if len(existing) >= PERSONAL_SKILL_FOLDER_LIMIT:
+        raise SkillValidationError(f"폴더는 {PERSONAL_SKILL_FOLDER_LIMIT}개까지 만들 수 있습니다.")
+    with get_conn() as conn:
+        conn.execute(
+            text("INSERT INTO personal_skill_folders (user_id, path, created_at) VALUES (:uid, :p, :ca)"),
+            {"uid": user_id, "p": path, "ca": utc_now()},
+        )
+    return path
+
+
+def _under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + "/")
+
+
+def rename_skill_folder(user_id: str, old: str, new: str) -> str:
+    """이름 바꾸기 = 옮기기. 하위 폴더와 그 안의 스킬도 함께 간다."""
+    old, new = validate_folder(old), validate_folder(new)
+    if not old or not new:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    if old == new:
+        return new
+    folders = list_skill_folders(user_id)
+    if old not in folders:
+        raise SkillValidationError(f"'{old}' 폴더를 찾지 못했습니다.")
+    if new in folders:
+        raise SkillValidationError(f"'{new}' 폴더가 이미 있습니다.")
+    if _under(new, old):
+        raise SkillValidationError("폴더를 자기 안으로 옮길 수 없습니다.")
+    moved = [f for f in folders if _under(f, old)]
+    remap = {f: new + f[len(old):] for f in moved}
+    if any(len(v.split("/")) > 2 for v in remap.values()):
+        raise SkillValidationError("하위 폴더가 있는 폴더는 다른 폴더 안으로 넣을 수 없습니다(두 단계까지).")
+    with get_conn() as conn:
+        for src, dst in remap.items():
+            conn.execute(
+                text("UPDATE personal_skills SET folder = :dst WHERE user_id = :uid AND folder = :src"),
+                {"dst": dst, "uid": user_id, "src": src},
+            )
+            conn.execute(
+                text("DELETE FROM personal_skill_folders WHERE user_id = :uid AND path = :src"),
+                {"uid": user_id, "src": src},
+            )
+            conn.execute(
+                text("INSERT INTO personal_skill_folders (user_id, path, created_at) VALUES (:uid, :p, :ca)"),
+                {"uid": user_id, "p": dst, "ca": utc_now()},
+            )
+    return new
+
+
+def delete_skill_folder(user_id: str, path: str) -> int:
+    """폴더를 지운다. 안의 스킬(하위 폴더 것까지)은 **지우지 않고** 위 폴더로 옮긴다.
+
+    반환: 옮긴 스킬 수.
+    """
+    path = validate_folder(path)
+    if not path:
+        raise SkillValidationError("폴더 이름이 비었습니다.")
+    parent = "/".join(path.split("/")[:-1])
+    folders = [f for f in list_skill_folders(user_id) if _under(f, path)]
+    moved = 0
+    with get_conn() as conn:
+        for f in folders:
+            moved += conn.execute(
+                text("UPDATE personal_skills SET folder = :parent WHERE user_id = :uid AND folder = :f"),
+                {"parent": parent, "uid": user_id, "f": f},
+            ).rowcount or 0
+            conn.execute(
+                text("DELETE FROM personal_skill_folders WHERE user_id = :uid AND path = :f"),
+                {"uid": user_id, "f": f},
+            )
+    return moved
+
+
+def move_personal_skill(user_id: str, skill_id: str, folder: str) -> dict[str, Any] | None:
+    """스킬 하나를 폴더로 옮긴다(끌어다 놓기). 없거나 남의 것이면 None. "" = 분류 없음."""
+    folder = validate_folder(folder)
+    with get_conn() as conn:
+        res = conn.execute(
+            text("UPDATE personal_skills SET folder = :f WHERE id = :sid AND user_id = :uid"),
+            {"f": folder, "sid": skill_id, "uid": user_id},
+        )
+    if not (res.rowcount or 0):
+        return None
+    return get_personal_skill(user_id, skill_id)
+
+
+# ── 스킬 공유 ───────────────────────────────────────────────────────────────
+#
+# 공유본은 **사본**이다(shared_skills). 고치기·지우기는 공유한 사람만, 가져오기·좋아요는
+# 공유한 사람 말고 누구나. 남의 공유본을 고치는 길은 없다 — 가져가서 내 사본을 고친다.
+
+SHARED_SORTS = {
+    "likes": "likes DESC, s.updated_at DESC",
+    "recent": "s.updated_at DESC",
+    "imports": "s.import_count DESC, s.updated_at DESC",
+}
+
+
+def list_shared_skills(viewer_id: str, *, sort: str = "likes") -> list[dict[str, Any]]:
+    """공유 탭 목록 — 본문은 싣지 않는다. 좋아요 수·내가 눌렀는지·내 것인지를 붙인다."""
+    order = SHARED_SORTS.get(sort, SHARED_SORTS["likes"])
+    with get_conn() as conn:
+        rows = conn.execute(
+            text(f"""
+                SELECT s.id, s.name, s.description, s.author_name, s.author_dept,
+                       s.author_is_nickname,
+                       s.import_count, s.created_at, s.updated_at, s.owner_user_id,
+                       s.source_skill_id,
+                       (SELECT COUNT(*) FROM shared_skill_likes l WHERE l.shared_id = s.id) AS likes,
+                       (SELECT COUNT(*) FROM shared_skill_likes l
+                         WHERE l.shared_id = s.id AND l.user_id = :uid) AS liked
+                  FROM shared_skills s
+                 ORDER BY {order}
+            """),
+            {"uid": viewer_id},
+        ).fetchall()
+    return [_shared_view(r._asdict(), viewer_id) for r in rows]
+
+
+def _shared_view(row: dict[str, Any], viewer_id: str) -> dict[str, Any]:
+    """밖으로 내보낼 모양 — owner_user_id 는 빼고 '내 것인가' 만 남긴다."""
+    owner = row.pop("owner_user_id", None)
+    row.pop("owner_loginid", None)           # 추적용 — 화면·API 로는 절대 내보내지 않는다
+    row["mine"] = owner == viewer_id
+    row["author_is_nickname"] = bool(row.get("author_is_nickname"))
+    if "likes" in row:
+        row["likes"] = int(row["likes"] or 0)
+        row["liked"] = bool(row.get("liked"))
+    if not row["mine"]:
+        row.pop("source_skill_id", None)     # 남의 개인 스킬 id 는 보일 이유가 없다
+    return row
+
+
+def get_shared_skill(viewer_id: str, shared_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT s.*,
+                       (SELECT COUNT(*) FROM shared_skill_likes l WHERE l.shared_id = s.id) AS likes,
+                       (SELECT COUNT(*) FROM shared_skill_likes l
+                         WHERE l.shared_id = s.id AND l.user_id = :uid) AS liked
+                  FROM shared_skills s WHERE s.id = :sid
+            """),
+            {"sid": shared_id, "uid": viewer_id},
+        ).fetchone()
+    return _shared_view(row._asdict(), viewer_id) if row else None
+
+
+def my_shares(user_id: str) -> dict[str, str]:
+    """{내 개인 스킬 id: 공유본 id} — 내 스킬 화면의 '공유됨' 표시와 공유 대상 고르기용."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("SELECT id, source_skill_id FROM shared_skills WHERE owner_user_id = :uid"),
+            {"uid": user_id},
+        ).fetchall()
+    return {r.source_skill_id: r.id for r in rows if r.source_skill_id}
+
+
+SKILL_NICKNAME_MIN, SKILL_NICKNAME_MAX = 2, 20
+
+
+def get_skill_nickname(user_id: str) -> str:
+    with get_conn() as conn:
+        row = conn.execute(text("SELECT nickname FROM skill_nicknames WHERE user_id = :uid"),
+                           {"uid": user_id}).fetchone()
+    return row.nickname if row else ""
+
+
+def set_skill_nickname(user_id: str, nickname: str) -> str:
+    """닉네임을 정하거나 바꾼다. 남이 쓰는 닉네임이면 SkillValidationError.
+
+    바꾸면 내가 닉네임으로 올린 공유본의 작성자 표시도 함께 바뀐다(한 사람이 여러
+    닉네임으로 보이지 않게).
+    """
+    nickname = " ".join(str(nickname or "").split())
+    if not (SKILL_NICKNAME_MIN <= len(nickname) <= SKILL_NICKNAME_MAX):
+        raise SkillValidationError(f"닉네임은 {SKILL_NICKNAME_MIN}~{SKILL_NICKNAME_MAX}자로 적어 주세요.")
+    with get_conn() as conn:
+        other = conn.execute(
+            text("SELECT user_id FROM skill_nicknames WHERE nickname = :n AND user_id <> :uid"),
+            {"n": nickname, "uid": user_id},
+        ).fetchone()
+        if other is not None:
+            raise SkillValidationError(f"'{nickname}' 은(는) 다른 사람이 쓰고 있습니다.")
+        mine = conn.execute(text("SELECT nickname FROM skill_nicknames WHERE user_id = :uid"),
+                            {"uid": user_id}).fetchone()
+        if mine is None:
+            conn.execute(
+                text("INSERT INTO skill_nicknames (user_id, nickname, updated_at) VALUES (:uid, :n, :ua)"),
+                {"uid": user_id, "n": nickname, "ua": utc_now()},
+            )
+        elif mine.nickname != nickname:
+            conn.execute(text("UPDATE skill_nicknames SET nickname = :n, updated_at = :ua WHERE user_id = :uid"),
+                         {"n": nickname, "ua": utc_now(), "uid": user_id})
+            conn.execute(
+                text("UPDATE shared_skills SET author_name = :n "
+                     "WHERE owner_user_id = :uid AND author_is_nickname = 1"),
+                {"n": nickname, "uid": user_id},
+            )
+    return nickname
+
+
+def share_personal_skill(user_id: str, skill_id: str, *, author_name: str = "",
+                         author_dept: str = "", loginid: str = "",
+                         nickname: str | None = None) -> dict[str, Any]:
+    """내 스킬의 **지금 내용**을 공유본으로 올린다. 이미 공유했으면 SkillValidationError.
+
+    nickname 을 주면 실명 대신 그 닉네임으로 보인다(계정당 하나 — set_skill_nickname).
+    어느 쪽이든 owner_user_id·owner_loginid 는 남는다(추적용, 밖으로 안 나간다).
+    """
+    use_nick = nickname is not None
+    if use_nick:
+        author_name, author_dept = set_skill_nickname(user_id, nickname), ""
+    skill = get_personal_skill(user_id, skill_id)
+    if skill is None or skill["id"] != skill_id:
+        raise SkillValidationError("공유할 스킬을 찾지 못했습니다.")
+    if skill.get("source_shared_id"):
+        # 남이 공유한 걸 가져온 사본을 내 이름으로 다시 올리면 원작자가 지워진다.
+        raise SkillValidationError("공유에서 가져온 스킬은 다시 공유할 수 없습니다(원본 공유를 이용하세요).")
+    if skill_id in my_shares(user_id):
+        raise SkillValidationError("이미 공유한 스킬입니다. 공유 탭에서 '공유본 업데이트' 를 쓰세요.")
+    shared_id = _skill_id("ss")
+    now = utc_now()
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO shared_skills
+                    (id, owner_user_id, source_skill_id, name, description, body,
+                     author_name, author_dept, author_is_nickname, owner_loginid,
+                     import_count, created_at, updated_at)
+                VALUES (:id, :uid, :src, :name, :desc, :body, :an, :ad, :nick, :lid, 0, :ca, :ua)
+            """),
+            {"id": shared_id, "uid": user_id, "src": skill_id, "name": skill["name"],
+             "desc": skill["description"], "body": skill["body"], "an": author_name[:255],
+             "ad": author_dept[:255], "nick": 1 if use_nick else 0, "lid": (loginid or "")[:255],
+             "ca": now, "ua": now},
+        )
+    return get_shared_skill(user_id, shared_id)
+
+
+def refresh_shared_skill(user_id: str, shared_id: str) -> dict[str, Any] | None:
+    """공유본을 원본(내 스킬)의 지금 내용으로 바꾼다. 내 공유본이 아니면 None."""
+    cur = get_shared_skill(user_id, shared_id)
+    if cur is None or not cur["mine"]:
+        return None
+    skill = get_personal_skill(user_id, cur.get("source_skill_id") or "")
+    if skill is None:
+        raise SkillValidationError("원본 스킬이 지워져 업데이트할 수 없습니다. 공유를 취소하고 다시 공유하세요.")
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                UPDATE shared_skills SET name = :name, description = :desc, body = :body, updated_at = :ua
+                 WHERE id = :sid AND owner_user_id = :uid
+            """),
+            {"name": skill["name"], "desc": skill["description"], "body": skill["body"],
+             "ua": utc_now(), "sid": shared_id, "uid": user_id},
+        )
+    return get_shared_skill(user_id, shared_id)
+
+
+def unshare_skill(user_id: str, shared_id: str) -> bool:
+    """공유 취소 — 내 공유본만. 이미 가져간 사람의 사본은 그대로 남는다."""
+    with get_conn() as conn:
+        n = conn.execute(
+            text("DELETE FROM shared_skills WHERE id = :sid AND owner_user_id = :uid"),
+            {"sid": shared_id, "uid": user_id},
+        ).rowcount or 0
+        if n:
+            conn.execute(text("DELETE FROM shared_skill_likes WHERE shared_id = :sid"), {"sid": shared_id})
+    return n > 0
+
+
+def import_shared_skill(user_id: str, shared_id: str, *, loginid: str = "") -> dict[str, Any] | None:
+    """공유본을 내 스킬로 **복사**한다. 이름이 겹치면 '(작성자)' 를 붙인다. 없으면 None."""
+    shared = get_shared_skill(user_id, shared_id)
+    if shared is None:
+        return None
+    if shared["mine"]:
+        raise SkillValidationError("내가 공유한 스킬은 이미 내 스킬에 있습니다.")
+    taken = {s["name"] for s in list_personal_skills(user_id)}
+    base = shared["name"]
+    name = base
+    if name in taken:
+        tag = shared.get("author_name") or "가져옴"
+        name = f"{base} ({tag})"[:PERSONAL_SKILL_NAME_MAX]
+        n = 2
+        while name in taken:
+            suffix = f" ({tag} {n})"
+            name = base[:PERSONAL_SKILL_NAME_MAX - len(suffix)] + suffix
+            n += 1
+    skill = create_personal_skill(user_id, name=name, description=shared["description"],
+                                  body=shared["body"], loginid=loginid, source_shared_id=shared_id)
+    with get_conn() as conn:
+        conn.execute(text("UPDATE shared_skills SET import_count = import_count + 1 WHERE id = :sid"),
+                     {"sid": shared_id})
+    return skill
+
+
+def toggle_shared_like(user_id: str, shared_id: str) -> dict[str, Any] | None:
+    """좋아요 누르기/취소 — 계정당 한 번(PK). 내 공유본에는 못 누른다. 없으면 None."""
+    shared = get_shared_skill(user_id, shared_id)
+    if shared is None:
+        return None
+    if shared["mine"]:
+        raise SkillValidationError("내가 공유한 스킬에는 좋아요를 누를 수 없습니다.")
+    with get_conn() as conn:
+        if shared["liked"]:
+            conn.execute(text("DELETE FROM shared_skill_likes WHERE shared_id = :sid AND user_id = :uid"),
+                         {"sid": shared_id, "uid": user_id})
+        else:
+            # 두 번 눌러 동시에 와도 PK 가 한 줄만 허용한다 — 중복이면 이미 누른 것이다.
+            try:
+                conn.execute(
+                    text("INSERT INTO shared_skill_likes (shared_id, user_id, created_at) VALUES (:sid, :uid, :ca)"),
+                    {"sid": shared_id, "uid": user_id, "ca": utc_now()},
+                )
+            except Exception as e:                                # noqa: BLE001
+                if "uplicate" not in str(e) and "UNIQUE" not in str(e):
+                    raise
+    after = get_shared_skill(user_id, shared_id)
+    return {"liked": after["liked"], "likes": after["likes"]}
+
+
+def shared_skill_markdown(shared: dict[str, Any]) -> str:
+    """관리자가 공용 스킬로 넣을 수 있게 SKILL.md 모양으로 — 머리말 + 본문."""
+    def q(v: str) -> str:
+        return '"' + str(v or "").replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return (
+        "---\n"
+        f"name: {q(shared['name'])}\n"
+        f"description: {q(shared['description'])}\n"
+        f"# 스킬북 공유본 {shared['id']} · 작성 {shared.get('author_name') or '-'}"
+        f"({shared.get('author_dept') or '-'}) · 좋아요 {shared.get('likes', 0)} · "
+        f"가져감 {shared.get('import_count', 0)} · 수정 {shared.get('updated_at', '')}\n"
+        "---\n\n"
+        f"{shared['body'].rstrip()}\n"
+    )

@@ -1,6 +1,6 @@
 """Quality Plugin — Tool handlers.
 
-기존 Q:AI 업무 함수를 import 해서 Hermes Tool 핸들러로 감싼다.
+기존 WAVE 업무 함수를 import 해서 Hermes Tool 핸들러로 감싼다.
 원칙:
   - 기존 함수/로직은 수정하지 않는다 (비파괴). 여기서는 호출만 한다.
   - 핸들러는 (args: dict, **kwargs) 를 받고 **JSON 문자열**을 반환한다.

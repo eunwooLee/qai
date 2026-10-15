@@ -59,10 +59,11 @@ EXPECTED = {
     "session_interrupt": "정지 시 게이트웨이 에이전트 인터럽트",
     "model_route": "세션 경로 멀티모델 전환",
     "reasoning_stream": "추론 실시간 스트리밍",
+    "skill_manage_block": "웹에서 skill_manage 차단 — 공용 스킬 폴더 쓰기 금지",
 }
 
 # 안 붙으면 데이터가 섞이거나 조용히 틀리는 것들 — 로그를 더 크게 남긴다.
-CRITICAL = ("session_isolation", "session_interrupt")
+CRITICAL = ("session_isolation", "session_interrupt", "skill_manage_block")
 
 
 def record(results: dict[str, Any]) -> None:
