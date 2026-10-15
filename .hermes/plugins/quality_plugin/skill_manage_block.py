@@ -33,7 +33,7 @@ skills_list · skill_view · **skill_manage** 셋으로 같이 들어온다(tool
 실패하면 patch_status 에 "skill_manage_block" 으로 남고 중요(CRITICAL)로 찍힌다.
 
 ⚠️ 개인 스킬은 이 툴을 쓰지 않는다 — personal_skill_* (DB) 로 따로 간다.
-⚠️ 공용 스킬은 관리자가 저장소의 파일(.hermes/plugins/quality_plugin/skills)로 고친다.
+⚠️ 공용 스킬은 관리자가 저장소의 파일(.hermes/skills · 플러그인 skills)로 고친다.
 """
 
 from __future__ import annotations

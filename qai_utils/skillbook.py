@@ -2,7 +2,15 @@
 
 공용 스킬은 **읽기만** 한다
 ───────────────────────────────────────────────────────────────────────────────
-공용 스킬은 저장소의 SKILL.md 파일(.hermes/plugins/quality_plugin/skills/<이름>/)이다.
+공용 스킬은 SKILL.md 파일이고 두 곳에 있다(에이전트가 보는 곳과 같다):
+
+    .hermes/skills/<이름>/                     HERMES_HOME/skills — 우리가 둔 스킬(qai-html-report)
+    .hermes/plugins/quality_plugin/skills/     config 의 skills.external_dirs — 생성되는 qai-capabilities
+
+HERMES_HOME/skills 에는 Hermes 가 자기 내장 스킬을 깔기도 한다(.bundled_manifest·
+.hub/lock.json 에 이름이 적힌다). 그건 우리 업무 스킬이 아니라 목록에서 뺀다.
+같은 이름이 두 곳에 있으면 HERMES_HOME/skills 쪽이 이긴다(Hermes 와 같은 순서).
+
 관리자가 저장소에서 고치고 배포한다. 화면에서 고치는 길은 만들지 않는다 — 모두가 보는
 절차를 한 사람이 화면에서 바꾸면 안 되고, 게이트웨이의 skill_manage 도 같은 이유로
 막아 뒀다(skill_manage_block.py).
@@ -24,7 +32,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-PUBLIC_SKILL_DIR = Path(__file__).resolve().parents[1] / ".hermes" / "plugins" / "quality_plugin" / "skills"
+_REPO_HERMES = Path(__file__).resolve().parents[1] / ".hermes"
+
+
+def public_skill_dirs() -> list[Path]:
+    """공용 스킬을 찾는 폴더 — 앞쪽이 우선. 테스트는 이 함수를 바꿔 끼운다."""
+    home = Path(os.environ.get("HERMES_HOME") or _REPO_HERMES)
+    return [home / "skills", _REPO_HERMES / "plugins" / "quality_plugin" / "skills"]
+
 
 _FRONT = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.S)
 
@@ -42,29 +57,56 @@ def _parse(text: str) -> tuple[dict[str, str], str]:
     return meta, text[m.end():]
 
 
+def _hermes_owned(skills_dir: Path) -> set[str]:
+    """Hermes 가 깐 내장·허브 스킬 이름(.bundled_manifest = "이름:해시" 줄, .hub/lock.json)."""
+    names: set[str] = set()
+    try:
+        manifest = skills_dir / ".bundled_manifest"
+        if manifest.is_file():
+            for line in manifest.read_text(encoding="utf-8").splitlines():
+                n = line.split(":", 1)[0].strip()
+                if n:
+                    names.add(n)
+        lock = skills_dir / ".hub" / "lock.json"
+        if lock.is_file():
+            installed = (json.loads(lock.read_text(encoding="utf-8")) or {}).get("installed") or {}
+            names.update(str(k) for k in installed)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[skillbook] 내장 스킬 목록 읽기 실패(무시) {skills_dir}: {e!r}", flush=True)
+    return names
+
+
+def _scan() -> list[dict[str, Any]]:
+    """[{name, description, path}] — 이름 순. 카테고리 폴더 아래(skills/<분류>/<이름>/)도 찾는다."""
+    found: dict[str, dict[str, Any]] = {}
+    for base in public_skill_dirs():
+        if not base.is_dir():
+            continue
+        skip = _hermes_owned(base)
+        for f in sorted(base.rglob("SKILL.md")):
+            rel = f.relative_to(base).parts
+            if any(part.startswith(".") for part in rel):     # .archive · .hub 등
+                continue
+            try:
+                meta, _ = _parse(f.read_text(encoding="utf-8"))
+            except Exception as e:                                # noqa: BLE001
+                print(f"[skillbook] 공용 스킬 읽기 실패 {f}: {e!r}", flush=True)
+                continue
+            name = meta.get("name") or f.parent.name
+            if name in skip or f.parent.name in skip or name in found:
+                continue
+            found[name] = {"name": name, "description": meta.get("description", ""), "path": f}
+    return [found[k] for k in sorted(found)]
+
+
 def list_public_skills() -> list[dict[str, Any]]:
-    out = []
-    if not PUBLIC_SKILL_DIR.is_dir():
-        return out
-    for d in sorted(PUBLIC_SKILL_DIR.iterdir()):
-        f = d / "SKILL.md"
-        if not f.is_file():
-            continue
-        try:
-            meta, _ = _parse(f.read_text(encoding="utf-8"))
-        except Exception as e:                                    # noqa: BLE001
-            print(f"[skillbook] 공용 스킬 읽기 실패 {f}: {e!r}", flush=True)
-            continue
-        out.append({"name": meta.get("name") or d.name, "description": meta.get("description", ""),
-                    "dir": d.name})
-    return out
+    return [{"name": s["name"], "description": s["description"]} for s in _scan()]
 
 
 def get_public_skill(name: str) -> dict[str, Any] | None:
-    for s in list_public_skills():
-        if name in (s["name"], s["dir"]):
-            text = (PUBLIC_SKILL_DIR / s["dir"] / "SKILL.md").read_text(encoding="utf-8")
-            _, body = _parse(text)
+    for s in _scan():
+        if s["name"] == name:
+            _, body = _parse(s["path"].read_text(encoding="utf-8"))
             return {"name": s["name"], "description": s["description"], "body": body.strip()}
     return None
 

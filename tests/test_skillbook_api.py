@@ -71,15 +71,29 @@ def _client():
         return dict(u)
     app_server.current_user = fake_current_user
     # 공용 스킬은 임시 폴더로 — 실제 폴더 내용(PC 마다 다르다)에 테스트가 기대지 않게.
+    # 두 곳을 흉내 낸다: HERMES_HOME/skills(우리 스킬 + Hermes 내장) · 플러그인 skills.
     import tempfile
     import qai_utils.skillbook as sb
-    pub = Path(tempfile.mkdtemp(prefix="pub_skills_"))
-    (pub / "sample-skill").mkdir()
-    (pub / "sample-skill" / "SKILL.md").write_text(
-        "---\nname: sample-skill\ndescription: 시험용 공용 스킬\n---\n\n## Procedure\n1. a\n",
-        encoding="utf-8")
-    (pub / "no-skill-md").mkdir()                 # SKILL.md 없는 폴더는 목록에 안 나온다
-    sb.PUBLIC_SKILL_DIR = pub
+    root = Path(tempfile.mkdtemp(prefix="pub_skills_"))
+    home, plug = root / "home_skills", root / "plugin_skills"
+
+    def _skill(base, name, desc, body="## Procedure\n1. a\n", folder=None):
+        d = base / (folder or name)
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {desc}\n---\n\n{body}",
+                                    encoding="utf-8")
+    _skill(home, "sample-skill", "시험용 공용 스킬")
+    _skill(home, "hermes-agent", "Hermes 내장 스킬")              # .bundled_manifest 에 있다
+    _skill(home, "hub-skill", "허브에서 깐 스킬")                  # .hub/lock.json 에 있다
+    _skill(home, "old", "보관된 스킬", folder=".archive/old")
+    _skill(home / "category", "nested-skill", "분류 폴더 아래 스킬")
+    (home / ".bundled_manifest").write_text("hermes-agent:abc123\n", encoding="utf-8")
+    (home / ".hub").mkdir()
+    (home / ".hub" / "lock.json").write_text('{"installed": {"hub-skill": {}}}', encoding="utf-8")
+    _skill(plug, "gen-skill", "생성되는 스킬")
+    _skill(plug, "sample-skill", "같은 이름 — HERMES_HOME 쪽이 이겨야 한다")
+    (plug / "no-skill-md").mkdir()                     # SKILL.md 없는 폴더는 목록에 안 나온다
+    sb.public_skill_dirs = lambda: [home, plug]
     client = TestClient(app_server.app)        # with 블록 없이 — 기동 훅(init_db 등)을 안 돌린다
     _state.update(client=client, store=qai_store, engine=engine, app=app_server)
     return client, qai_store
@@ -106,7 +120,10 @@ def test_목록은_공용과_내_것만():
     assert r.status_code == 200, r.text
     data = r.json()
     assert [x["name"] for x in data["personal"]] == ["내 것"], data["personal"]
-    assert [x["name"] for x in data["public"]] == ["sample-skill"], data["public"]
+    pub = {x["name"]: x["description"] for x in data["public"]}
+    assert sorted(pub) == ["gen-skill", "nested-skill", "sample-skill"], \
+        f"Hermes 내장·허브·보관 스킬이 섞였거나 빠졌다: {sorted(pub)}"
+    assert pub["sample-skill"] == "시험용 공용 스킬", "같은 이름이면 HERMES_HOME/skills 쪽이 이겨야 한다"
     assert c.get("/api/skills").status_code == 401, "로그인 없이 열린다"
 
 
