@@ -4347,7 +4347,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             </div>
             <h3 className="delete-modal-title">공유 취소</h3>
             <p className="delete-modal-desc">
-              <strong>'{detail.name}'</strong> 공유를 취소할까요?<br />
+              <strong>'{detail.name}'</strong><br />공유를 취소할까요?<br />
               이미 가져간 사람의 사본은 그대로 남습니다.
             </p>
             <div className="delete-modal-actions">
@@ -4430,7 +4430,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                        cancelLabel="닫기" confirmLabel="보러 가기" confirmIcon="arrow_forward"
                        onCancel={closeModal}
                        onConfirm={() => { const id = shareDone.id; setShareDone(null); onGoShared?.(id); }}>
-          <strong>'{shareDone.name}'</strong> 을(를) 공유했습니다.<br />스킬 공유 탭에서 보시겠어요?
+          <strong>'{shareDone.name}'</strong><br />스킬 공유 탭에서 보시겠어요?
         </SkillAskModal>
       ) : null}
     </div>
@@ -5010,7 +5010,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                   {editDirty ? <span className="se-dirty">저장 안 됨</span> : null}
                 </div>
                 <div className="se-actions">
-                  <button type="button" className="sb-btn sb-btn--danger"
+                  <button type="button" className="sb-btn sb-btn--ghost"
                           onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
                   <button type="button" className="sb-btn sb-btn--primary" onClick={saveEdit}
                           disabled={busy || !editDirty} title="Ctrl+S">
@@ -5154,7 +5154,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
         <SkillAskModal icon="sync" tone="info" title="공유본도 업데이트할까요?"
                        cancelLabel="나중에" confirmLabel="업데이트" confirmIcon="sync" busy={busy}
                        onCancel={() => setAskRefresh(null)} onConfirm={refreshShared}>
-          <strong>'{askRefresh.name}'</strong> 은(는) 공유 중입니다.<br />
+          <strong>'{askRefresh.name}'</strong><br />공유 중인 스킬입니다.<br />
           공유본은 저절로 바뀌지 않습니다.
         </SkillAskModal>
       ) : null}
@@ -5169,7 +5169,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               <>
                 <h3 className="delete-modal-title">폴더 삭제</h3>
                 <p className="delete-modal-desc">
-                  <strong>'{confirmDelete.path}'</strong> 폴더를 삭제할까요?<br />
+                  <strong>'{confirmDelete.path}'</strong><br />폴더를 삭제할까요?<br />
                   안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.
                 </p>
               </>
@@ -5177,7 +5177,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               <>
                 <h3 className="delete-modal-title">스킬 삭제</h3>
                 <p className="delete-modal-desc">
-                  <strong>'{detail.name}'</strong> 스킬을 삭제할까요?<br />
+                  <strong>'{detail.name}'</strong><br />스킬을 삭제할까요?<br />
                   삭제한 스킬은 복구할 수 없습니다.
                 </p>
               </>
@@ -5215,7 +5215,7 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
         </div>
         <h3 className="delete-modal-title">대화 삭제</h3>
         <p className="delete-modal-desc">
-          <strong>'{threadTitle}'</strong> 대화를 삭제할까요?<br />
+          <strong>'{threadTitle}'</strong><br />대화를 삭제할까요?<br />
           삭제된 대화는 복구할 수 없습니다.
         </p>
         <div className="delete-modal-actions">
