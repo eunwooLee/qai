@@ -4008,7 +4008,38 @@ function SkillFile({ body }) {
   );
 }
 
-function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, onSharedChange }) {
+// 스킬북 확인 창 — 대화 삭제 확인과 같은 모양. tone: "ok"(초록) | "info"(파랑)
+function SkillAskModal({ icon, tone = "info", title, children, cancelLabel, confirmLabel, confirmIcon, busy, onCancel, onConfirm }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel(); } };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [onCancel]);
+  return createPortal(
+    <div className="modal-backdrop modal-backdrop--top" onClick={onCancel}>
+      <div className="delete-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+        <div className={`delete-modal-icon delete-modal-icon--${tone}`}>
+          <span className="material-symbols-outlined">{icon}</span>
+        </div>
+        <h3 className="delete-modal-title">{title}</h3>
+        <p className="delete-modal-desc">{children}</p>
+        <div className="delete-modal-actions">
+          <button type="button" className="delete-modal-cancel" onClick={onCancel}>{cancelLabel}</button>
+          <button type="button" className="delete-modal-confirm delete-modal-confirm--primary" disabled={busy} onClick={onConfirm}>
+            {confirmIcon ? <span className="material-symbols-outlined">{confirmIcon}</span> : null}
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// modalOnly — 내 스킬 화면에서 [공유하기]/[공유 중 · 보기] 를 눌렀을 때. 탭을 옮기지 않고
+// 팝업만 띄우고, 닫으면 onClose 로 알려 원래 보던 화면이 그대로 남는다. 공유를 마치면
+// "보러 갈까요?" 를 묻고, [보러 가기] 일 때만 onGoShared 로 스킬 공유 탭으로 옮긴다.
+function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, onSharedChange, modalOnly, onClose, onGoShared }) {
   const [list, setList] = useState(null);
   const [myShares, setMyShares] = useState({});
   const [myNickname, setMyNickname] = useState("");
@@ -4020,6 +4051,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
   const [notice, setNotice] = useState(null);           // {text, skillId?}
   const [busy, setBusy] = useState(false);
   const [confirmUnshare, setConfirmUnshare] = useState(false);
+  const [shareDone, setShareDone] = useState(null);     // modalOnly 에서 공유를 마친 뒤 {id, name}
   // 내 스킬 공유하기 — 고른 스킬, 작성자 표시 방식, 닉네임
   const [picker, setPicker] = useState(null);           // null | {skillId, mode: "name"|"nick", nickname, q}
 
@@ -4075,6 +4107,11 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     const res = await api(token, "/api/skills/shared", { method: "POST", body: JSON.stringify(body) });
     setPicker(null);
     await reload();
+    if (modalOnly) {
+      onSharedChange?.();
+      setShareDone({ id: res.skill.id, name: res.skill.name });
+      return;
+    }
     setSelId(res.skill.id);
     setNotice({ text: `'${res.skill.name}' 을(를) 공유했습니다.` });
     onSharedChange?.();
@@ -4107,6 +4144,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     setNotice({ text: "공유를 취소했습니다. 이미 가져간 사람의 사본은 남습니다." });
     await reload();
     onSharedChange?.();
+    if (modalOnly) onClose?.();
   });
 
   // 내려받기는 세션 토큰 헤더가 필요해 <a href> 로 못 받는다 — fetch 로 받아 저장한다.
@@ -4130,7 +4168,10 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     ? <><span className="skill-nick-badge">닉네임</span>{x.author_name}</>
     : <>{x.author_name || "이름 없음"}{x.author_dept ? ` · ${x.author_dept}` : ""}</>);
 
-  const closeModal = () => { setSelId(null); setPicker(null); setConfirmUnshare(false); };
+  const closeModal = () => {
+    setSelId(null); setPicker(null); setConfirmUnshare(false); setShareDone(null);
+    if (modalOnly) onClose?.();
+  };
   useEffect(() => {
     if (!selId && !picker) return undefined;
     const onKey = (e) => {
@@ -4163,7 +4204,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
   const errorBar = error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null;
 
   return (
-    <div className="skill-shared">
+    <div className="skill-shared" style={modalOnly ? { display: "none" } : undefined}>
       {/* 위: 검색 · 정렬 · 공유하기 */}
       <div className="skill-shared-bar">
         <label className="skill-search">
@@ -4368,8 +4409,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                 ) : null}
               </div>
               {picker.mode === "nick" ? (
-                <p className="skill-hint">닉네임은 계정당 하나이고 다른 사람과 겹칠 수 없습니다. 화면에는 닉네임만 보이지만,
-                  운영 관리를 위해 실제 계정은 서버에 기록됩니다.</p>
+                <p className="skill-hint">닉네임은 계정당 하나이고 다른 사람과 겹칠 수 없습니다.</p>
               ) : null}
             </div>
             <footer className="sd-foot">
@@ -4383,6 +4423,15 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
           </div>
         </div>,
         document.body,
+      ) : null}
+
+      {shareDone ? (
+        <SkillAskModal icon="check_circle" tone="ok" title="공유했습니다"
+                       cancelLabel="닫기" confirmLabel="보러 가기" confirmIcon="arrow_forward"
+                       onCancel={closeModal}
+                       onConfirm={() => { const id = shareDone.id; setShareDone(null); onGoShared?.(id); }}>
+          <strong>'{shareDone.name}'</strong> 을(를) 공유했습니다.<br />스킬 공유 탭에서 보시겠어요?
+        </SkillAskModal>
       ) : null}
     </div>
   );
@@ -4427,6 +4476,9 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   // 스킬 공유 탭으로 넘길 것 — 내 스킬 화면의 '공유하기'(shareIntent) / '공유 탭에서 보기'(sharedFocus)
   const [shareIntent, setShareIntent] = useState(null);
   const [sharedFocus, setSharedFocus] = useState(null);
+  // 공유 중인 스킬을 고쳐 저장한 뒤 — 공유본도 바꿀지 묻는다 {sharedId, name}
+  const [askRefresh, setAskRefresh] = useState(null);
+  const [pageNotice, setPageNotice] = useState("");
   const myShares = data?.my_shares || {};
 
   const reload = useCallback(async () => {
@@ -4676,12 +4728,34 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       setMode("view");
       setAiNote("");
       reload();
+      if (myShares[res.skill.id]) setAskRefresh({ sharedId: myShares[res.skill.id], name: res.skill.name });
     } catch (e) {
       setActionError(e.message || "저장하지 못했습니다.");
     } finally {
       setBusy(false);
     }
   };
+
+  const refreshShared = async () => {
+    if (busy || !askRefresh) return;
+    setBusy(true);
+    try {
+      await api(token, `/api/skills/shared/${askRefresh.sharedId}`, { method: "PUT" });
+      setPageNotice("공유본도 지금 내용으로 업데이트했습니다.");
+    } catch (e) {
+      setActionError(e.message || "공유본을 업데이트하지 못했습니다.");
+    } finally {
+      setAskRefresh(null);
+      setBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!pageNotice) return undefined;
+    const t = setTimeout(() => setPageNotice(""), 4000);
+    return () => clearTimeout(t);
+  }, [pageNotice]);
+  useEffect(() => { setPageNotice(""); setAskRefresh(null); }, [sel]);
 
   const askAi = async () => {
     if (busy || !aiText.trim()) return;
@@ -4764,6 +4838,14 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                              if (skillId) { setTab("personal"); setSel({ kind: "personal", key: skillId }); }
                            }} />
       ) : (
+      <>
+      {/* 내 스킬에서 연 공유 팝업 — 탭은 그대로, 팝업만 */}
+      {shareIntent || sharedFocus ? (
+        <SharedSkillsPanel token={token} personal={personal} shareIntent={shareIntent} focusId={sharedFocus}
+                           modalOnly onSharedChange={reload}
+                           onClose={() => { setShareIntent(null); setSharedFocus(null); }}
+                           onGoShared={(id) => { setShareIntent(null); setSharedFocus(id); setTab("shared"); }} />
+      ) : null}
       <div className="skillbook-grid">
         <div className="skill-list">
           <label className="skill-search">
@@ -4972,12 +5054,12 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                     <div className="sd-actions-group">
                       {myShares[detail.id] ? (
                         <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => { setSharedFocus(myShares[detail.id]); setTab("shared"); }}>
+                                onClick={() => setSharedFocus(myShares[detail.id])}>
                           <span className="material-symbols-outlined">ios_share</span>공유 중 · 보기
                         </button>
                       ) : (
                         <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => { setShareIntent({ skillId: detail.id, at: Date.now() }); setTab("shared"); }}>
+                                onClick={() => setShareIntent({ skillId: detail.id, at: Date.now() })}>
                           <span className="material-symbols-outlined">ios_share</span>공유하기
                         </button>
                       )}
@@ -5014,12 +5096,25 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               {actionError ? (
                 <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
               ) : null}
+              {pageNotice ? (
+                <p className="skill-notice"><span className="material-symbols-outlined">check_circle</span>{pageNotice}</p>
+              ) : null}
               <SkillFile body={detail.body} />
             </>
           )}
         </div>
       </div>
+      </>
       )}
+
+      {askRefresh ? (
+        <SkillAskModal icon="sync" tone="info" title="공유본도 업데이트할까요?"
+                       cancelLabel="나중에" confirmLabel="업데이트" confirmIcon="sync" busy={busy}
+                       onCancel={() => setAskRefresh(null)} onConfirm={refreshShared}>
+          <strong>'{askRefresh.name}'</strong> 은(는) 공유 중입니다.<br />
+          공유본은 저절로 바뀌지 않습니다.
+        </SkillAskModal>
+      ) : null}
 
       {confirmDelete && (confirmDelete.kind === "folder" || detail) ? createPortal(
         <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>

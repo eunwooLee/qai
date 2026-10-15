@@ -6555,3 +6555,18 @@ tbody tr:last-child td {
 }
 
 .sd-foot-hint .material-symbols-outlined { font-size: 15px; color: var(--warning); }
+
+/* 스킬북 확인 창 — 삭제 확인(빨강)과 같은 모양에 색만 다르게 */
+.delete-modal-icon--ok { background: color-mix(in srgb, var(--success) 14%, transparent); }
+.delete-modal-icon--ok .material-symbols-outlined { color: var(--success); }
+.delete-modal-icon--info { background: var(--primary-soft); }
+.delete-modal-icon--info .material-symbols-outlined { color: var(--primary); }
+.delete-modal-confirm--primary {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.25);
+}
+.delete-modal-confirm--primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
+  filter: brightness(1.08);
+}
