@@ -5877,3 +5877,28 @@ tbody tr:last-child td {
   font-weight: 600;
   border-radius: 10px;
 }
+
+/* AI 로 수정 — 직접 수정(회색 계열)과 구분해 강조색으로. 열려 있을 때는 한 톤 진하게. */
+.skill-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary), var(--primary-strong));
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: filter 0.15s, box-shadow 0.15s;
+}
+
+.skill-ai-btn:hover { filter: brightness(1.08); }
+
+.skill-ai-btn.active {
+  filter: brightness(0.92);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, #fff 35%, transparent);
+}
+
+.skill-ai-btn .material-symbols-outlined { font-size: 17px; }

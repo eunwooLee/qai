@@ -4534,7 +4534,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                   <button type="button" className="secondary-button" onClick={() => startEdit()}>
                     <span className="material-symbols-outlined">edit</span>직접 수정
                   </button>
-                  <button type="button" className={mode === "ai" ? "secondary-button active" : "secondary-button"}
+                  <button type="button" className={mode === "ai" ? "skill-ai-btn active" : "skill-ai-btn"}
                           onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
                     <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
                   </button>
