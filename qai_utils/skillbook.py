@@ -212,6 +212,11 @@ async def revise_skill(skill: dict[str, Any], instruction: str, model: str | Non
         raise RuntimeError(f"AI 수정에 쓸 모델({name}) 설정이 비어 있습니다(관리자 확인 필요).")
     kwargs["timeout"] = 120
     kwargs["max_retries"] = 1
+    # APIGW 는 x-dep-ticket 헤더로 인증하고 api_key 는 보지 않는다. 그래도 openai SDK 는 키가
+    # 없으면 클라이언트를 만들지 않는다 — PC 에서 "The api_key client option must be set" 로
+    # 실패했다. SQL 그래프는 os.environ['OPENAI_API_KEY'] 에 가짜 값을 넣어 피해 가는데,
+    # 여기서는 전역 환경을 건드리지 않고 이 호출에만 넣는다(CodeLLM 은 이미 JWT 가 들어 있다).
+    kwargs.setdefault("api_key", os.getenv("OPENAI_API_KEY") or "unused-apigw")
     try:
         from langchain_openai import ChatOpenAI
         llm = ChatOpenAI(**kwargs)
