@@ -4011,7 +4011,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [folderEdit, setFolderEdit] = useState(null);
   const [folderName, setFolderName] = useState("");
   const folderSubmitting = useRef(false);
-  const [dropTarget, setDropTarget] = useState(null);   // 끌고 있는 스킬을 놓을 폴더 경로("" = 분류 없음)
+  const [dropTarget, setDropTarget] = useState(null);   // 끌고 있는 스킬을 놓을 폴더 경로("" = Common)
   const [listError, setListError] = useState("");
 
   const reload = useCallback(async () => {
@@ -4065,7 +4065,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 
   // 폴더 — 공용은 파일의 분류 폴더 그대로(.hermes/skills/<분류>/<하위분류>/<스킬>/),
   // 내 스킬은 스킬북에서 만든 폴더(빈 폴더 포함). 위 폴더 아래 하위 폴더 한 단계까지.
-  // 폴더 없는 스킬은 맨 위 "분류 없음" 에.
+  // 폴더 없는 스킬은 맨 위 "Common" 에.
   const folderOf = (sk) => (tab === "personal" ? sk.folder : sk.category) || "";
   const folders = useMemo(() => {
     const top = new Map();
@@ -4411,7 +4411,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                         <button type="button" className="skill-folder-head" onClick={() => toggleFolder(head)}
                                 title={(tab === "public" && categoryDesc[head]) || undefined} aria-expanded={open}>
                           <span className="material-symbols-outlined">{open ? "folder_open" : "folder"}</span>
-                          <span className="skill-folder-name">{head || "분류 없음"}</span>
+                          <span className="skill-folder-name">{head || "Common"}</span>
                           <span className="skillbook-count">{count}</span>
                           <span className="material-symbols-outlined skill-folder-chevron">{open ? "expand_less" : "expand_more"}</span>
                         </button>
@@ -4420,7 +4420,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                     </div>
                     {open ? (
                       <div className="skill-folder-body">
-                        {/* head 가 "" 인 "분류 없음" 과 맨 위 새 폴더(parent "")가 겹치지 않게 —
+                        {/* head 가 "" 인 "Common" 과 맨 위 새 폴더(parent "")가 겹치지 않게 —
                             겹치면 입력칸이 둘 생겨 서로 포커스를 뺏고 빈 채로 닫혔다. */}
                         {folderEdit?.mode === "new" && folderEdit.parent && folderEdit.parent === head ? (
                           <div className="skill-folder-new skill-folder-new--sub">

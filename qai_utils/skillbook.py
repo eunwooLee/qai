@@ -2,14 +2,17 @@
 
 공용 스킬은 **읽기만** 한다
 ───────────────────────────────────────────────────────────────────────────────
-공용 스킬은 SKILL.md 파일이고 두 곳에 있다(에이전트가 보는 곳과 같다):
-
-    .hermes/skills/<이름>/                     HERMES_HOME/skills — 우리가 둔 스킬(qai-html-report)
-    .hermes/plugins/quality_plugin/skills/     config 의 skills.external_dirs — 생성되는 qai-capabilities
+공용 스킬은 HERMES_HOME/skills(= .hermes/skills) 아래의 SKILL.md 파일이다. 하위 폴더가
+곧 분류다(<분류>/<하위분류>/<스킬>/SKILL.md). 플러그인 폴더(qai-capabilities 등 생성되는
+내부 안내 스킬)는 스킬북에 보이지 않는다 — 에이전트는 그대로 쓴다.
 
 HERMES_HOME/skills 에는 Hermes 가 자기 내장 스킬을 깔기도 한다(.bundled_manifest·
 .hub/lock.json 에 이름이 적힌다). 그건 우리 업무 스킬이 아니라 목록에서 뺀다.
-같은 이름이 두 곳에 있으면 HERMES_HOME/skills 쪽이 이긴다(Hermes 와 같은 순서).
+
+숨기기 — 두 가지
+  · 스킬북에서만 숨김(에이전트는 계속 씀): SKILL.md 머리말에 `skillbook: hidden`
+  · 아예 끔(에이전트도 못 씀): config.yaml 의 skills.disabled 에 이름 — Hermes 의 설정이다.
+    스킬북도 같은 목록을 읽어 뺀다(에이전트가 못 쓰는 스킬을 화면에 두지 않는다).
 
 관리자가 저장소에서 고치고 배포한다. 화면에서 고치는 길은 만들지 않는다 — 모두가 보는
 절차를 한 사람이 화면에서 바꾸면 안 되고, 게이트웨이의 skill_manage 도 같은 이유로
@@ -35,10 +38,25 @@ from typing import Any
 _REPO_HERMES = Path(__file__).resolve().parents[1] / ".hermes"
 
 
+def _hermes_home() -> Path:
+    return Path(os.environ.get("HERMES_HOME") or _REPO_HERMES)
+
+
 def public_skill_dirs() -> list[Path]:
-    """공용 스킬을 찾는 폴더 — 앞쪽이 우선. 테스트는 이 함수를 바꿔 끼운다."""
-    home = Path(os.environ.get("HERMES_HOME") or _REPO_HERMES)
-    return [home / "skills", _REPO_HERMES / "plugins" / "quality_plugin" / "skills"]
+    """공용 스킬을 찾는 폴더 — HERMES_HOME/skills 하나. 테스트는 이 함수를 바꿔 끼운다."""
+    return [_hermes_home() / "skills"]
+
+
+def disabled_skill_names() -> set[str]:
+    """config.yaml 의 skills.disabled — Hermes 가 끈 스킬. 못 읽으면 빈 집합(스킬북만의 일이다)."""
+    try:
+        import yaml
+        cfg = yaml.safe_load((_hermes_home() / "config.yaml").read_text(encoding="utf-8")) or {}
+        names = (cfg.get("skills") or {}).get("disabled") or []
+        return {str(n).strip() for n in names if str(n).strip()}
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[skillbook] skills.disabled 읽기 실패(무시): {e!r}", flush=True)
+        return set()
 
 
 _FRONT = re.compile(r"\A---\s*\n(.*?)\n---\s*\n?", re.S)
@@ -83,10 +101,11 @@ def _scan() -> list[dict[str, Any]]:
     두 단계까지 있다: productivity/ocr-and-documents/<이름>). 최상위에 바로 있으면 "".
     """
     found: dict[str, dict[str, Any]] = {}
+    disabled = disabled_skill_names()
     for base in public_skill_dirs():
         if not base.is_dir():
             continue
-        skip = _hermes_owned(base)
+        skip = _hermes_owned(base) | disabled
         for f in sorted(base.rglob("SKILL.md")):
             rel = f.relative_to(base).parts
             if any(part.startswith(".") for part in rel):     # .archive · .hub 등
@@ -98,6 +117,8 @@ def _scan() -> list[dict[str, Any]]:
                 continue
             name = meta.get("name") or f.parent.name
             if name in skip or f.parent.name in skip or name in found:
+                continue
+            if meta.get("skillbook", "").strip().lower() == "hidden":
                 continue
             found[name] = {"name": name, "description": meta.get("description", ""),
                            "category": "/".join(rel[:-2]), "base": base, "path": f}

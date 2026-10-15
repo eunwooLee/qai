@@ -94,10 +94,15 @@ def _client():
     (home / ".bundled_manifest").write_text("hermes-agent:abc123\n", encoding="utf-8")
     (home / ".hub").mkdir()
     (home / ".hub" / "lock.json").write_text('{"installed": {"hub-skill": {}}}', encoding="utf-8")
-    _skill(plug, "gen-skill", "생성되는 스킬")
-    _skill(plug, "sample-skill", "같은 이름 — HERMES_HOME 쪽이 이겨야 한다")
-    (plug / "no-skill-md").mkdir()                     # SKILL.md 없는 폴더는 목록에 안 나온다
-    sb.public_skill_dirs = lambda: [home, plug]
+    _skill(plug, "gen-skill", "플러그인 스킬 — 스킬북에는 안 나와야 한다")
+    # 숨김 두 가지: 머리말 skillbook: hidden / config.yaml skills.disabled
+    d = home / "hidden-one"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: hidden-one\ndescription: 숨김\nskillbook: hidden\n---\n\nx",
+                                encoding="utf-8")
+    _skill(home, "off-one", "꺼진 스킬")
+    sb.disabled_skill_names = lambda: {"off-one"}
+    sb.public_skill_dirs = lambda: [home]   # 운영과 같게 HERMES_HOME/skills 하나
     client = TestClient(app_server.app)        # with 블록 없이 — 기동 훅(init_db 등)을 안 돌린다
     _state.update(client=client, store=qai_store, engine=engine, app=app_server)
     return client, qai_store
@@ -125,11 +130,10 @@ def test_목록은_공용과_내_것만():
     data = r.json()
     assert [x["name"] for x in data["personal"]] == ["내 것"], data["personal"]
     pub = {x["name"]: x["description"] for x in data["public"]}
-    assert sorted(pub) == ["gen-skill", "nested-skill", "sample-skill"], \
-        f"Hermes 내장·허브·보관 스킬이 섞였거나 빠졌다: {sorted(pub)}"
-    assert pub["sample-skill"] == "시험용 공용 스킬", "같은 이름이면 HERMES_HOME/skills 쪽이 이겨야 한다"
+    assert sorted(pub) == ["nested-skill", "sample-skill"], \
+        f"내장·허브·보관·숨김·꺼진 스킬이 섞였거나 빠졌다: {sorted(pub)}"
     cats = {x["name"]: x["category"] for x in data["public"]}
-    assert cats == {"gen-skill": "", "nested-skill": "category", "sample-skill": ""}, \
+    assert cats == {"nested-skill": "category", "sample-skill": ""}, \
         f"분류 폴더가 화면 폴더로 안 넘어온다: {cats}"
     assert "public_categories" in data
     assert c.get("/api/skills").status_code == 401, "로그인 없이 열린다"
