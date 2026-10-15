@@ -29,11 +29,23 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_folders (
         user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
         PRIMARY KEY (user_id, path))""",
+    """CREATE TABLE shared_skills (
+        id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, source_skill_id TEXT,
+        name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
+        author_name TEXT NOT NULL DEFAULT '', author_dept TEXT NOT NULL DEFAULT '',
+        author_is_nickname INT NOT NULL DEFAULT 0, owner_loginid TEXT NOT NULL DEFAULT '',
+        import_count INT NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE (owner_user_id, source_skill_id))""",
+    """CREATE TABLE skill_nicknames (
+        user_id TEXT PRIMARY KEY, nickname TEXT NOT NULL UNIQUE, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE shared_skill_likes (
+        shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (shared_id, user_id))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
@@ -249,6 +261,113 @@ def test_오래된_초안은_지운다():
     assert s.purge_old_skill_drafts(days=7) == 2
     assert s.get_skill_draft("u1", old["id"]) is None and s.get_skill_draft("u1", new["id"]) is not None
     assert [x["name"] for x in s.list_personal_skills("u1")] == ["저장"], "초안을 지우다 저장된 스킬까지 지웠다"
+
+
+def test_공유_가져오기_좋아요():
+    if _skip():
+        return
+    s = _store()
+    mine = s.create_personal_skill("u1", name="CD 점검", description="d", body="v1")
+    sh = s.share_personal_skill("u1", mine["id"], author_name="김", author_dept="품질")
+    assert sh["mine"] and sh["author_name"] == "김" and sh["body"] == "v1"
+    try:
+        s.share_personal_skill("u1", mine["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("같은 스킬을 두 번 공유했다")
+    assert s.share_personal_skill.__name__ and s.my_shares("u1") == {mine["id"]: sh["id"]}
+    try:
+        s.share_personal_skill("u2", mine["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("남의 스킬을 공유했다")
+
+    # 남이 보면 내 개인 스킬 id 는 안 보인다
+    seen = s.get_shared_skill("u2", sh["id"])
+    assert not seen["mine"] and "source_skill_id" not in seen
+
+    # 공유본은 사본 — 내 스킬을 고쳐도 그대로, 업데이트를 눌러야 바뀐다
+    s.update_personal_skill("u1", mine["id"], name="CD 점검", description="d", body="v2")
+    assert s.get_shared_skill("u2", sh["id"])["body"] == "v1"
+    assert s.refresh_shared_skill("u2", sh["id"]) is None, "남의 공유본을 업데이트했다"
+    assert s.refresh_shared_skill("u1", sh["id"])["body"] == "v2"
+
+    # 가져오기 — 사본, 이름 겹치면 작성자를 붙인다
+    s.create_personal_skill("u2", name="CD 점검", description="d", body="내 것")
+    got = s.import_shared_skill("u2", sh["id"])
+    assert got["name"] == "CD 점검 (김)" and got["body"] == "v2" and got["source_shared_id"] == sh["id"]
+    got2 = s.import_shared_skill("u2", sh["id"])
+    assert got2["name"] == "CD 점검 (김 2)", got2["name"]
+    assert s.get_shared_skill("u1", sh["id"])["import_count"] == 2
+    try:
+        s.import_shared_skill("u1", sh["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("내 공유본을 내가 가져왔다")
+
+    # 좋아요 — 계정당 한 번, 다시 누르면 취소, 내 것엔 못 누름
+    assert s.toggle_shared_like("u2", sh["id"]) == {"liked": True, "likes": 1}
+    s.create_personal_skill("u3", name="x", description="d", body="b")
+    assert s.toggle_shared_like("u3", sh["id"]) == {"liked": True, "likes": 2}
+    assert s.toggle_shared_like("u2", sh["id"]) == {"liked": False, "likes": 1}
+    try:
+        s.toggle_shared_like("u1", sh["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("내 공유본에 좋아요를 눌렀다")
+    rows = s.list_shared_skills("u3")
+    assert rows[0]["likes"] == 1 and rows[0]["liked"] and "body" not in rows[0]
+
+    # 공유 취소 — 내 것만, 가져간 사본은 남는다
+    assert s.unshare_skill("u2", sh["id"]) is False
+    assert s.unshare_skill("u1", sh["id"]) is True
+    assert s.list_shared_skills("u2") == [] and s.get_personal_skill("u2", got["id"]) is not None
+    md = s.shared_skill_markdown({**sh, "body": "## 절차", "likes": 3})
+    assert md.startswith("---\nname: \"CD 점검\"") and "## 절차" in md
+
+
+def test_닉네임_공유는_추적된다():
+    if _skip():
+        return
+    s = _store()
+    a = s.create_personal_skill("u1", name="A", description="d", body="b")
+    b = s.create_personal_skill("u1", name="B", description="d", body="b")
+    sh = s.share_personal_skill("u1", a["id"], author_name="김실명", author_dept="품질",
+                                loginid="kim.real", nickname="  품질 고수 ")
+    assert sh["author_name"] == "품질 고수" and sh["author_dept"] == "" and sh["author_is_nickname"]
+    assert "owner_loginid" not in sh and "owner_user_id" not in sh, "추적값이 밖으로 나갔다"
+    from sqlalchemy import text as _t
+    with s.get_conn() as conn:
+        row = conn.execute(_t("SELECT owner_user_id, owner_loginid FROM shared_skills WHERE id = :i"),
+                           {"i": sh["id"]}).fetchone()
+    assert (row.owner_user_id, row.owner_loginid) == ("u1", "kim.real"), "누가 올렸는지 DB 에 안 남았다"
+    assert s.get_skill_nickname("u1") == "품질 고수"
+
+    s.create_personal_skill("u2", name="x", description="d", body="b")
+    try:
+        s.set_skill_nickname("u2", "품질 고수")
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("남의 닉네임을 쓸 수 있다")
+    for bad in ("a", "x" * 21, "   "):
+        try:
+            s.set_skill_nickname("u2", bad)
+        except s.SkillValidationError:
+            pass
+        else:
+            raise AssertionError(f"{bad!r} 닉네임이 통과했다")
+
+    # 실명 공유는 이름·부서 그대로, 닉네임을 바꾸면 닉네임 공유본만 따라 바뀐다
+    real = s.share_personal_skill("u1", b["id"], author_name="김실명", author_dept="품질", loginid="kim.real")
+    assert real["author_name"] == "김실명" and not real["author_is_nickname"]
+    s.set_skill_nickname("u1", "새 닉")
+    assert s.get_shared_skill("u2", sh["id"])["author_name"] == "새 닉"
+    assert s.get_shared_skill("u2", real["id"])["author_name"] == "김실명"
 
 
 def main() -> int:

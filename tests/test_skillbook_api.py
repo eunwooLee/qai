@@ -30,11 +30,23 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_folders (
         user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
         PRIMARY KEY (user_id, path))""",
+    """CREATE TABLE shared_skills (
+        id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, source_skill_id TEXT,
+        name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
+        author_name TEXT NOT NULL DEFAULT '', author_dept TEXT NOT NULL DEFAULT '',
+        author_is_nickname INT NOT NULL DEFAULT 0, owner_loginid TEXT NOT NULL DEFAULT '',
+        import_count INT NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        UNIQUE (owner_user_id, source_skill_id))""",
+    """CREATE TABLE skill_nicknames (
+        user_id TEXT PRIMARY KEY, nickname TEXT NOT NULL UNIQUE, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE shared_skill_likes (
+        shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (shared_id, user_id))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
@@ -42,7 +54,8 @@ _DDL = [
         created_at TEXT NOT NULL, decided_at TEXT)""",
 ]
 
-_USERS = {"tok1": {"id": "u1", "loginid": "kim.a"}, "tok2": {"id": "u2", "loginid": "lee.b"}}
+_USERS = {"tok1": {"id": "u1", "loginid": "kim.a", "username": "김가", "deptname": "품질1"},
+          "tok2": {"id": "u2", "loginid": "lee.b", "username": "이나", "deptname": "품질2"}}
 _state: dict = {}
 
 
@@ -52,6 +65,9 @@ def _client():
             conn.execute(text("DELETE FROM personal_skills"))
             conn.execute(text("DELETE FROM personal_skill_drafts"))
             conn.execute(text("DELETE FROM personal_skill_folders"))
+            conn.execute(text("DELETE FROM shared_skills"))
+            conn.execute(text("DELETE FROM shared_skill_likes"))
+            conn.execute(text("DELETE FROM skill_nicknames"))
         return _state["client"], _state["store"]
     engine = create_engine("sqlite://", future=True, connect_args={"check_same_thread": False},
                            poolclass=sqlalchemy.pool.StaticPool)
@@ -214,6 +230,44 @@ def test_폴더_API():
     r = c.delete("/api/skills/folders", headers=_h("tok1"), params={"path": "측정"})
     assert r.json()["moved"] == 1 and r.json()["personal"][0]["folder"] == "", r.text
     assert c.get("/api/skills", headers=_h("tok2")).json()["personal_folders"] == []
+
+
+def test_공유_API():
+    if _skip():
+        return
+    c, s = _client()
+    mine = s.create_personal_skill("u1", name="CD 점검", description="d", body="v1")
+    # 닉네임으로 공유
+    r = c.post("/api/skills/shared", headers=_h("tok1"), json={"skill_id": mine["id"], "nickname": "익명고수"})
+    assert r.status_code == 200, r.text
+    sid = r.json()["skill"]["id"]
+    assert c.post("/api/skills/shared", headers=_h("tok2"), json={"skill_id": mine["id"]}).status_code == 400
+    lst = c.get("/api/skills/shared", headers=_h("tok2")).json()
+    item = lst["shared"][0]
+    assert item["author_name"] == "익명고수" and item["author_is_nickname"] and not item["mine"]
+    blob = r.text + c.get(f"/api/skills/shared/{sid}", headers=_h("tok2")).text + str(lst)
+    for leak in ("kim.a", "김가", "품질1", "u1"):
+        assert leak not in blob, f"닉네임 공유에서 {leak!r} 가 새어 나갔다"
+    assert c.get("/api/skills/shared", headers=_h("tok1")).json()["my_nickname"] == "익명고수"
+    assert c.get("/api/skills", headers=_h("tok1")).json()["my_shares"] == {mine["id"]: sid}
+
+    # 좋아요 · 가져오기 · 다운로드
+    assert c.post(f"/api/skills/shared/{sid}/like", headers=_h("tok2")).json() == {"liked": True, "likes": 1}
+    assert c.post(f"/api/skills/shared/{sid}/like", headers=_h("tok1")).status_code == 400
+    got = c.post(f"/api/skills/shared/{sid}/import", headers=_h("tok2")).json()["skill"]
+    assert got["body"] == "v1" and s.get_personal_skill("u2", got["id"]) is not None
+    d = c.get(f"/api/skills/shared/{sid}/download", headers=_h("tok2"))
+    assert d.status_code == 200 and d.text.startswith("---\nname:") and "v1" in d.text
+    assert "attachment" in d.headers["content-disposition"] and "kim.a" not in d.text
+
+    # 업데이트·취소는 주인만
+    s.update_personal_skill("u1", mine["id"], name="CD 점검", description="d", body="v2")
+    assert c.put(f"/api/skills/shared/{sid}", headers=_h("tok2")).status_code == 404
+    assert c.put(f"/api/skills/shared/{sid}", headers=_h("tok1")).json()["skill"]["body"] == "v2"
+    assert c.put("/api/skills/nickname", headers=_h("tok2"), json={"nickname": "익명고수"}).status_code == 400
+    assert c.delete(f"/api/skills/shared/{sid}", headers=_h("tok2")).status_code == 404
+    assert c.delete(f"/api/skills/shared/{sid}", headers=_h("tok1")).status_code == 200
+    assert c.get(f"/api/skills/shared/{sid}", headers=_h("tok2")).status_code == 404
 
 
 def test_공용_스킬은_읽기만():

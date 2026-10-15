@@ -17,7 +17,7 @@ import pandas as pd
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
-    FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse,
+    FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse,
 )
 from html import escape as html_escape
 from fastapi.staticfiles import StaticFiles
@@ -1701,9 +1701,11 @@ def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dic
     user = current_user(x_session_token)
     from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders
     from qai_utils.skillbook import list_public_categories, list_public_skills
+    from qai_store import my_shares
     return {"public": list_public_skills(),
             "public_categories": list_public_categories(),
             "personal": list_personal_skills(user["id"]),
+            "my_shares": my_shares(user["id"]),
             "personal_folders": list_skill_folders(user["id"]),
             "personal_limit": PERSONAL_SKILL_LIMIT}
 
@@ -1832,6 +1834,137 @@ def skillbook_move(skill_id: str, payload: SkillFolderRequest,
     if skill is None:
         raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
     return {"skill": skill}
+
+
+# ── 스킬 공유 ────────────────────────────────────────────────────────────────
+#
+# 공유본은 사본이다(qai_store 의 '스킬 공유' 참고). 고치기·취소는 공유한 사람만, 가져오기·
+# 좋아요는 그 외 누구나. 작성자는 실명(이름·부서) 또는 닉네임 — 닉네임이어도 DB 에는
+# 실제 계정이 남는다(응답에는 안 나간다).
+
+class SkillShareRequest(BaseModel):
+    skill_id: str
+    nickname: Optional[str] = None   # 주면 실명 대신 이 닉네임으로 보인다
+
+
+class SkillNicknameRequest(BaseModel):
+    nickname: str
+
+
+@app.get("/api/skills/shared")
+def shared_list(sort: str = "likes", x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import get_skill_nickname, list_shared_skills, my_shares
+    return {"shared": list_shared_skills(user["id"], sort=sort),
+            "my_shares": my_shares(user["id"]),
+            "my_nickname": get_skill_nickname(user["id"])}
+
+
+@app.get("/api/skills/shared/{shared_id}")
+def shared_get(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import get_shared_skill
+    got = get_shared_skill(user["id"], shared_id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다(공유가 취소됐을 수 있습니다).")
+    return {"skill": got}
+
+
+@app.post("/api/skills/shared")
+def shared_create(payload: SkillShareRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import share_personal_skill
+    try:
+        got = share_personal_skill(user["id"], payload.skill_id,
+                                   author_name=user.get("username") or user.get("loginid") or "",
+                                   author_dept=user.get("deptname") or "",
+                                   loginid=user.get("loginid") or "",
+                                   nickname=payload.nickname)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    return {"skill": got}
+
+
+@app.put("/api/skills/shared/{shared_id}")
+def shared_refresh(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """공유본 업데이트 — 원본(내 스킬)의 지금 내용으로."""
+    user = current_user(x_session_token)
+    from qai_store import refresh_shared_skill
+    try:
+        got = refresh_shared_skill(user["id"], shared_id)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="내가 공유한 스킬이 아닙니다.")
+    return {"skill": got}
+
+
+@app.delete("/api/skills/shared/{shared_id}")
+def shared_delete(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    user = current_user(x_session_token)
+    from qai_store import unshare_skill
+    if not unshare_skill(user["id"], shared_id):
+        raise HTTPException(status_code=404, detail="내가 공유한 스킬이 아닙니다.")
+    return {"ok": True}
+
+
+@app.post("/api/skills/shared/{shared_id}/import")
+def shared_import(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다)."""
+    user = current_user(x_session_token)
+    from qai_store import import_shared_skill
+    try:
+        got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "")
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다.")
+    return {"skill": got}
+
+
+@app.post("/api/skills/shared/{shared_id}/like")
+def shared_like(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """좋아요 누르기/취소 — 계정당 한 번."""
+    user = current_user(x_session_token)
+    from qai_store import toggle_shared_like
+    try:
+        got = toggle_shared_like(user["id"], shared_id)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다.")
+    return got
+
+
+@app.get("/api/skills/shared/{shared_id}/download")
+def shared_download(shared_id: str, x_session_token: Optional[str] = Header(default=None)):
+    """SKILL.md 로 내려받기 — 관리자가 공용 스킬로 넣을 때 쓴다."""
+    user = current_user(x_session_token)
+    from urllib.parse import quote
+
+    from qai_store import get_shared_skill, shared_skill_markdown
+    got = get_shared_skill(user["id"], shared_id)
+    if got is None:
+        raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다.")
+    fname = _re.sub(r'[\\/:*?"<>|\s]+', "_", got["name"]).strip("_") or "skill"
+    return Response(
+        content=shared_skill_markdown(got).encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename=\"SKILL.md\"; "
+                                        f"filename*=UTF-8''{quote(fname + '_SKILL.md')}"},
+    )
+
+
+@app.put("/api/skills/nickname")
+def skill_nickname(payload: SkillNicknameRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """공유 닉네임 바꾸기 — 닉네임으로 올린 공유본의 작성자 표시도 함께 바뀐다."""
+    user = current_user(x_session_token)
+    from qai_store import set_skill_nickname
+    try:
+        nick = set_skill_nickname(user["id"], payload.nickname)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    return {"nickname": nick}
 
 
 @app.get("/api/skills/drafts/{draft_id}")

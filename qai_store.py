@@ -231,6 +231,49 @@ def init_db() -> None:
             PRIMARY KEY (user_id, path)
         ) CHARACTER SET utf8mb4
         """,
+        # 스킬 공유 — 내 스킬을 공유하면 그 순간의 **사본**이 여기 올라간다(내 스킬을 고쳐도
+        # 공유본은 그대로, '공유본 업데이트' 를 눌러야 바뀐다). 남이 가져가면 그 사람의
+        # personal_skills 에 또 사본이 생긴다 — 실시간으로 묶지 않는다(남이 고친 절차가 내
+        # 에이전트 동작을 몰래 바꾸면 안 된다). 작성자 이름·부서는 공유 시점 값을 적어 둔다.
+        """
+        CREATE TABLE IF NOT EXISTS shared_skills (
+            id              VARCHAR(16)  PRIMARY KEY,
+            owner_user_id   VARCHAR(36)  NOT NULL,
+            source_skill_id VARCHAR(16),
+            name            VARCHAR(64)  NOT NULL,
+            description     VARCHAR(500) NOT NULL,
+            body            MEDIUMTEXT   NOT NULL,
+            author_name     VARCHAR(255) NOT NULL DEFAULT '',
+            author_dept     VARCHAR(255) NOT NULL DEFAULT '',
+            author_is_nickname TINYINT NOT NULL DEFAULT 0,
+            owner_loginid   VARCHAR(255) NOT NULL DEFAULT '',
+            import_count    INT NOT NULL DEFAULT 0,
+            created_at      VARCHAR(64)  NOT NULL,
+            updated_at      VARCHAR(64)  NOT NULL,
+            UNIQUE KEY uq_shared_skills_source (owner_user_id, source_skill_id),
+            KEY idx_shared_skills_updated (updated_at)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 공유 닉네임 — 실명 대신 쓸 이름. 계정당 하나, 사람끼리 겹치지 않는다(남인 척 방지).
+        # ⚠️ 닉네임으로 올려도 shared_skills 에는 owner_user_id·owner_loginid 가 **항상** 남는다
+        #    — 화면·API 로는 절대 내보내지 않지만 관리자는 DB 로 누가 올렸는지 찾을 수 있다.
+        """
+        CREATE TABLE IF NOT EXISTS skill_nicknames (
+            user_id    VARCHAR(36) PRIMARY KEY,
+            nickname   VARCHAR(30) NOT NULL,
+            updated_at VARCHAR(64) NOT NULL,
+            UNIQUE KEY uq_skill_nicknames_nickname (nickname)
+        ) CHARACTER SET utf8mb4
+        """,
+        # 좋아요 — (공유 스킬, 사용자) 쌍이 PK 라 계정당 한 번만 된다(구조적으로).
+        """
+        CREATE TABLE IF NOT EXISTS shared_skill_likes (
+            shared_id  VARCHAR(16) NOT NULL,
+            user_id    VARCHAR(36) NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (shared_id, user_id)
+        ) CHARACTER SET utf8mb4
+        """,
         # 개인 스킬 초안 — 대화 중 에이전트가 제안한 것. 사용자가 카드에서 [저장] 을
         # 눌러야 personal_skills 로 간다(메일의 발송 대기와 같은 구조 — 저장 결정을
         # LLM 이 아니라 사람이 한다). skill_id 가 있으면 기존 스킬 수정 제안이다.
@@ -275,6 +318,9 @@ def init_db() -> None:
         ("message_feedback", "question_content", "LONGTEXT"),
         ("message_feedback", "answer_content", "LONGTEXT"),
         ("personal_skills", "folder", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("personal_skills", "source_shared_id", "VARCHAR(16)"),
+        ("shared_skills", "author_is_nickname", "TINYINT NOT NULL DEFAULT 0"),
+        ("shared_skills", "owner_loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ]
 
     # DDL은 트랜잭션 밖에서 커넥션 단위로 실행 (MySQL DDL은 암묵적 commit)
@@ -1355,7 +1401,7 @@ def list_personal_skills(user_id: str) -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(
             text("""
-                SELECT id, name, description, folder, created_at, updated_at
+                SELECT id, name, description, folder, source_shared_id, created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid
                  ORDER BY updated_at DESC
@@ -1373,7 +1419,8 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(
             text("""
-                SELECT id, name, description, body, folder, source_thread_id, created_at, updated_at
+                SELECT id, name, description, body, folder, source_thread_id, source_shared_id,
+                       created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid AND (id = :key OR name = :key)
                  ORDER BY (id = :key) DESC
@@ -1401,6 +1448,7 @@ def create_personal_skill(
     loginid: str = "",
     source_thread_id: str | None = None,
     folder: str = "",
+    source_shared_id: str | None = None,
 ) -> dict[str, Any]:
     name, description, body = validate_skill_fields(name, description, body)
     folder = validate_folder(folder)
@@ -1419,12 +1467,13 @@ def create_personal_skill(
         conn.execute(
             text("""
                 INSERT INTO personal_skills
-                    (id, user_id, loginid, name, description, body, folder, source_thread_id, created_at, updated_at)
-                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ca, :ua)
+                    (id, user_id, loginid, name, description, body, folder, source_thread_id,
+                     source_shared_id, created_at, updated_at)
+                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ssid, :ca, :ua)
             """),
             {"id": skill_id, "uid": user_id, "lid": loginid or "", "name": name,
              "desc": description, "body": body, "folder": folder, "tid": source_thread_id,
-             "ca": now, "ua": now},
+             "ssid": source_shared_id, "ca": now, "ua": now},
         )
     return get_personal_skill(user_id, skill_id)
 
@@ -1709,3 +1758,253 @@ def move_personal_skill(user_id: str, skill_id: str, folder: str) -> dict[str, A
     if not (res.rowcount or 0):
         return None
     return get_personal_skill(user_id, skill_id)
+
+
+# ── 스킬 공유 ───────────────────────────────────────────────────────────────
+#
+# 공유본은 **사본**이다(shared_skills). 고치기·지우기는 공유한 사람만, 가져오기·좋아요는
+# 공유한 사람 말고 누구나. 남의 공유본을 고치는 길은 없다 — 가져가서 내 사본을 고친다.
+
+SHARED_SORTS = {
+    "likes": "likes DESC, s.updated_at DESC",
+    "recent": "s.updated_at DESC",
+    "imports": "s.import_count DESC, s.updated_at DESC",
+}
+
+
+def list_shared_skills(viewer_id: str, *, sort: str = "likes") -> list[dict[str, Any]]:
+    """공유 탭 목록 — 본문은 싣지 않는다. 좋아요 수·내가 눌렀는지·내 것인지를 붙인다."""
+    order = SHARED_SORTS.get(sort, SHARED_SORTS["likes"])
+    with get_conn() as conn:
+        rows = conn.execute(
+            text(f"""
+                SELECT s.id, s.name, s.description, s.author_name, s.author_dept,
+                       s.author_is_nickname,
+                       s.import_count, s.created_at, s.updated_at, s.owner_user_id,
+                       s.source_skill_id,
+                       (SELECT COUNT(*) FROM shared_skill_likes l WHERE l.shared_id = s.id) AS likes,
+                       (SELECT COUNT(*) FROM shared_skill_likes l
+                         WHERE l.shared_id = s.id AND l.user_id = :uid) AS liked
+                  FROM shared_skills s
+                 ORDER BY {order}
+            """),
+            {"uid": viewer_id},
+        ).fetchall()
+    return [_shared_view(r._asdict(), viewer_id) for r in rows]
+
+
+def _shared_view(row: dict[str, Any], viewer_id: str) -> dict[str, Any]:
+    """밖으로 내보낼 모양 — owner_user_id 는 빼고 '내 것인가' 만 남긴다."""
+    owner = row.pop("owner_user_id", None)
+    row.pop("owner_loginid", None)           # 추적용 — 화면·API 로는 절대 내보내지 않는다
+    row["mine"] = owner == viewer_id
+    row["author_is_nickname"] = bool(row.get("author_is_nickname"))
+    if "likes" in row:
+        row["likes"] = int(row["likes"] or 0)
+        row["liked"] = bool(row.get("liked"))
+    if not row["mine"]:
+        row.pop("source_skill_id", None)     # 남의 개인 스킬 id 는 보일 이유가 없다
+    return row
+
+
+def get_shared_skill(viewer_id: str, shared_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT s.*,
+                       (SELECT COUNT(*) FROM shared_skill_likes l WHERE l.shared_id = s.id) AS likes,
+                       (SELECT COUNT(*) FROM shared_skill_likes l
+                         WHERE l.shared_id = s.id AND l.user_id = :uid) AS liked
+                  FROM shared_skills s WHERE s.id = :sid
+            """),
+            {"sid": shared_id, "uid": viewer_id},
+        ).fetchone()
+    return _shared_view(row._asdict(), viewer_id) if row else None
+
+
+def my_shares(user_id: str) -> dict[str, str]:
+    """{내 개인 스킬 id: 공유본 id} — 내 스킬 화면의 '공유됨' 표시와 공유 대상 고르기용."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("SELECT id, source_skill_id FROM shared_skills WHERE owner_user_id = :uid"),
+            {"uid": user_id},
+        ).fetchall()
+    return {r.source_skill_id: r.id for r in rows if r.source_skill_id}
+
+
+SKILL_NICKNAME_MIN, SKILL_NICKNAME_MAX = 2, 20
+
+
+def get_skill_nickname(user_id: str) -> str:
+    with get_conn() as conn:
+        row = conn.execute(text("SELECT nickname FROM skill_nicknames WHERE user_id = :uid"),
+                           {"uid": user_id}).fetchone()
+    return row.nickname if row else ""
+
+
+def set_skill_nickname(user_id: str, nickname: str) -> str:
+    """닉네임을 정하거나 바꾼다. 남이 쓰는 닉네임이면 SkillValidationError.
+
+    바꾸면 내가 닉네임으로 올린 공유본의 작성자 표시도 함께 바뀐다(한 사람이 여러
+    닉네임으로 보이지 않게).
+    """
+    nickname = " ".join(str(nickname or "").split())
+    if not (SKILL_NICKNAME_MIN <= len(nickname) <= SKILL_NICKNAME_MAX):
+        raise SkillValidationError(f"닉네임은 {SKILL_NICKNAME_MIN}~{SKILL_NICKNAME_MAX}자로 적어 주세요.")
+    with get_conn() as conn:
+        other = conn.execute(
+            text("SELECT user_id FROM skill_nicknames WHERE nickname = :n AND user_id <> :uid"),
+            {"n": nickname, "uid": user_id},
+        ).fetchone()
+        if other is not None:
+            raise SkillValidationError(f"'{nickname}' 은(는) 다른 사람이 쓰고 있습니다.")
+        mine = conn.execute(text("SELECT nickname FROM skill_nicknames WHERE user_id = :uid"),
+                            {"uid": user_id}).fetchone()
+        if mine is None:
+            conn.execute(
+                text("INSERT INTO skill_nicknames (user_id, nickname, updated_at) VALUES (:uid, :n, :ua)"),
+                {"uid": user_id, "n": nickname, "ua": utc_now()},
+            )
+        elif mine.nickname != nickname:
+            conn.execute(text("UPDATE skill_nicknames SET nickname = :n, updated_at = :ua WHERE user_id = :uid"),
+                         {"n": nickname, "ua": utc_now(), "uid": user_id})
+            conn.execute(
+                text("UPDATE shared_skills SET author_name = :n "
+                     "WHERE owner_user_id = :uid AND author_is_nickname = 1"),
+                {"n": nickname, "uid": user_id},
+            )
+    return nickname
+
+
+def share_personal_skill(user_id: str, skill_id: str, *, author_name: str = "",
+                         author_dept: str = "", loginid: str = "",
+                         nickname: str | None = None) -> dict[str, Any]:
+    """내 스킬의 **지금 내용**을 공유본으로 올린다. 이미 공유했으면 SkillValidationError.
+
+    nickname 을 주면 실명 대신 그 닉네임으로 보인다(계정당 하나 — set_skill_nickname).
+    어느 쪽이든 owner_user_id·owner_loginid 는 남는다(추적용, 밖으로 안 나간다).
+    """
+    use_nick = nickname is not None
+    if use_nick:
+        author_name, author_dept = set_skill_nickname(user_id, nickname), ""
+    skill = get_personal_skill(user_id, skill_id)
+    if skill is None or skill["id"] != skill_id:
+        raise SkillValidationError("공유할 스킬을 찾지 못했습니다.")
+    if skill_id in my_shares(user_id):
+        raise SkillValidationError("이미 공유한 스킬입니다. 공유 탭에서 '공유본 업데이트' 를 쓰세요.")
+    shared_id = _skill_id("ss")
+    now = utc_now()
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                INSERT INTO shared_skills
+                    (id, owner_user_id, source_skill_id, name, description, body,
+                     author_name, author_dept, author_is_nickname, owner_loginid,
+                     import_count, created_at, updated_at)
+                VALUES (:id, :uid, :src, :name, :desc, :body, :an, :ad, :nick, :lid, 0, :ca, :ua)
+            """),
+            {"id": shared_id, "uid": user_id, "src": skill_id, "name": skill["name"],
+             "desc": skill["description"], "body": skill["body"], "an": author_name[:255],
+             "ad": author_dept[:255], "nick": 1 if use_nick else 0, "lid": (loginid or "")[:255],
+             "ca": now, "ua": now},
+        )
+    return get_shared_skill(user_id, shared_id)
+
+
+def refresh_shared_skill(user_id: str, shared_id: str) -> dict[str, Any] | None:
+    """공유본을 원본(내 스킬)의 지금 내용으로 바꾼다. 내 공유본이 아니면 None."""
+    cur = get_shared_skill(user_id, shared_id)
+    if cur is None or not cur["mine"]:
+        return None
+    skill = get_personal_skill(user_id, cur.get("source_skill_id") or "")
+    if skill is None:
+        raise SkillValidationError("원본 스킬이 지워져 업데이트할 수 없습니다. 공유를 취소하고 다시 공유하세요.")
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                UPDATE shared_skills SET name = :name, description = :desc, body = :body, updated_at = :ua
+                 WHERE id = :sid AND owner_user_id = :uid
+            """),
+            {"name": skill["name"], "desc": skill["description"], "body": skill["body"],
+             "ua": utc_now(), "sid": shared_id, "uid": user_id},
+        )
+    return get_shared_skill(user_id, shared_id)
+
+
+def unshare_skill(user_id: str, shared_id: str) -> bool:
+    """공유 취소 — 내 공유본만. 이미 가져간 사람의 사본은 그대로 남는다."""
+    with get_conn() as conn:
+        n = conn.execute(
+            text("DELETE FROM shared_skills WHERE id = :sid AND owner_user_id = :uid"),
+            {"sid": shared_id, "uid": user_id},
+        ).rowcount or 0
+        if n:
+            conn.execute(text("DELETE FROM shared_skill_likes WHERE shared_id = :sid"), {"sid": shared_id})
+    return n > 0
+
+
+def import_shared_skill(user_id: str, shared_id: str, *, loginid: str = "") -> dict[str, Any] | None:
+    """공유본을 내 스킬로 **복사**한다. 이름이 겹치면 '(작성자)' 를 붙인다. 없으면 None."""
+    shared = get_shared_skill(user_id, shared_id)
+    if shared is None:
+        return None
+    if shared["mine"]:
+        raise SkillValidationError("내가 공유한 스킬은 이미 내 스킬에 있습니다.")
+    taken = {s["name"] for s in list_personal_skills(user_id)}
+    base = shared["name"]
+    name = base
+    if name in taken:
+        tag = shared.get("author_name") or "가져옴"
+        name = f"{base} ({tag})"[:PERSONAL_SKILL_NAME_MAX]
+        n = 2
+        while name in taken:
+            suffix = f" ({tag} {n})"
+            name = base[:PERSONAL_SKILL_NAME_MAX - len(suffix)] + suffix
+            n += 1
+    skill = create_personal_skill(user_id, name=name, description=shared["description"],
+                                  body=shared["body"], loginid=loginid, source_shared_id=shared_id)
+    with get_conn() as conn:
+        conn.execute(text("UPDATE shared_skills SET import_count = import_count + 1 WHERE id = :sid"),
+                     {"sid": shared_id})
+    return skill
+
+
+def toggle_shared_like(user_id: str, shared_id: str) -> dict[str, Any] | None:
+    """좋아요 누르기/취소 — 계정당 한 번(PK). 내 공유본에는 못 누른다. 없으면 None."""
+    shared = get_shared_skill(user_id, shared_id)
+    if shared is None:
+        return None
+    if shared["mine"]:
+        raise SkillValidationError("내가 공유한 스킬에는 좋아요를 누를 수 없습니다.")
+    with get_conn() as conn:
+        if shared["liked"]:
+            conn.execute(text("DELETE FROM shared_skill_likes WHERE shared_id = :sid AND user_id = :uid"),
+                         {"sid": shared_id, "uid": user_id})
+        else:
+            # 두 번 눌러 동시에 와도 PK 가 한 줄만 허용한다 — 중복이면 이미 누른 것이다.
+            try:
+                conn.execute(
+                    text("INSERT INTO shared_skill_likes (shared_id, user_id, created_at) VALUES (:sid, :uid, :ca)"),
+                    {"sid": shared_id, "uid": user_id, "ca": utc_now()},
+                )
+            except Exception as e:                                # noqa: BLE001
+                if "uplicate" not in str(e) and "UNIQUE" not in str(e):
+                    raise
+    after = get_shared_skill(user_id, shared_id)
+    return {"liked": after["liked"], "likes": after["likes"]}
+
+
+def shared_skill_markdown(shared: dict[str, Any]) -> str:
+    """관리자가 공용 스킬로 넣을 수 있게 SKILL.md 모양으로 — 머리말 + 본문."""
+    def q(v: str) -> str:
+        return '"' + str(v or "").replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return (
+        "---\n"
+        f"name: {q(shared['name'])}\n"
+        f"description: {q(shared['description'])}\n"
+        f"# 스킬북 공유본 {shared['id']} · 작성 {shared.get('author_name') or '-'}"
+        f"({shared.get('author_dept') or '-'}) · 좋아요 {shared.get('likes', 0)} · "
+        f"가져감 {shared.get('import_count', 0)} · 수정 {shared.get('updated_at', '')}\n"
+        "---\n\n"
+        f"{shared['body'].rstrip()}\n"
+    )
