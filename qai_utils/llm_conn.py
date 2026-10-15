@@ -28,6 +28,7 @@ UI 에서 골라도 한쪽만 바뀐다. tests/test_model_list.py 가 둘이 어
 
 from __future__ import annotations
 
+import copy
 import os
 import uuid
 
@@ -41,6 +42,23 @@ MODEL_ENV: dict[str, dict] = _registry.llm_env()
 # 아무것도 안 골랐을 때 쓰는 모델(models.yaml 의 default). 웹(app_server)·화면도 같은 값을 쓴다.
 DEFAULT_MODEL_NAME = _registry.default_model()
 
+
+# CodeLLM 게이트웨이는 요청 본문의 extraData 로 클라이언트를 확인한다. 없으면 403 —
+#   "Client identifies as 'opencode' but is missing required client_version/session_id".
+# Hermes(웹 대화)는 .hermes/config.yaml 의 custom_providers[].extra_body 로 이걸 보내는데,
+# 직접 호출(SQL 생성·스킬북 AI 수정)은 그 파일을 안 읽어서 빠져 있었다.
+# 값은 운영 config.yaml 과 같게 둔다. 바뀌면 models.yaml 의 모델 항목에 extra_body 를
+# 적어 덮어쓴다(그쪽이 우선).
+CODELLM_EXTRA_BODY: dict = {
+    "extraData": {
+        "clientName": "opencode",
+        "clientVersion": "1.18.33",
+        "sessionId": "hermes-agent",
+        "chatId": "hermes-agent",
+        "executor": "cli",
+        "mode": "build",
+    },
+}
 
 _WARNED: set = set()
 
@@ -223,6 +241,9 @@ def build_llm_kwargs(model_name: str) -> dict:
         # api_key 로 넘긴다(직접 Authorization 헤더를 넣지 않는다). 헤더로 넣으면
         # SDK 가 만드는 Authorization 과 둘이 겹쳐 어느 쪽이 이길지가 버전에 달린다.
         kwargs["api_key"] = jwt or "unset"
+        # 매 요청 본문에 실린다(ChatOpenAI 의 extra_body). 호출마다 새로 복사한다 —
+        # 같은 dict 를 여러 클라이언트가 나눠 쥐면 한쪽이 고친 값이 다른 쪽에 샌다.
+        kwargs["extra_body"] = copy.deepcopy(cfg.get("extra_body") or CODELLM_EXTRA_BODY)
         kwargs["default_headers"] = {
             "X-Client-API-Key": xkey,
             "Prompt-Msg-Id": str(uuid.uuid4()),

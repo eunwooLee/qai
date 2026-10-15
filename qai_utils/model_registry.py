@@ -96,6 +96,8 @@ def llm_env() -> dict[str, dict]:
         cfg["model"] = gateway_model_id(m)
         if m.get("structured_output") is False:
             cfg["structured_output"] = False
+        if isinstance(m.get("extra_body"), dict):
+            cfg["extra_body"] = m["extra_body"]     # 직접 호출 요청 본문에 덧붙일 값(codellm)
         out[m["name"]] = cfg
     return out
 

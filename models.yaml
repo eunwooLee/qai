@@ -26,6 +26,10 @@
 #   model_env       SQL 직접 호출의 모델 id 를 .env 에서 읽을 때(있으면 model 보다 우선)
 #   context_length  모델 창 크기(토큰). 대화 압축 기준 — 실제 값으로 넣는다
 #   structured_output  false 면 SQL 파이프라인에서 쓰지 않는다(기본 true)
+#   extra_body      직접 호출 요청 본문에 덧붙일 값. codellm 은 비우면 기본 extraData
+#                   (clientName·clientVersion·sessionId … — qai_utils/llm_conn.CODELLM_EXTRA_BODY,
+#                   config.yaml 의 CodeMate extra_body 와 같은 값)를 쓴다. 게이트웨이가 요구값을
+#                   바꾸면 config.yaml 과 여기(또는 그 상수)를 함께 고친다.
 # ─────────────────────────────────────────────────────────────────────────────
 
 default: GaussO3.7
