@@ -1,8 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import designPreviewPlugin from "./design-preview-plugin.js";
 
-export default defineConfig({
-  plugins: [react()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), ...(mode === "design-preview" ? [designPreviewPlugin()] : [])],
   server: {
     host: "127.0.0.1",
     port: 5173,
@@ -45,4 +46,4 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 4173,
   },
-});
+}));

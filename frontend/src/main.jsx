@@ -5,6 +5,7 @@ import App from "./App";
 import "./styles.css";
 // 다크 모드 — 라이트(네이비) 위에 색만 덧씌운다. html[data-theme="dark"] 로 켠다.
 import "./styles-dark.css";
+import "./skillbook-polish.css";
 
 // ⚠️ 다크를 고른 사용자는 렌더 **전에** 색 층을 얹는다 — App 에서만 하면 라이트로 한 번
 //    그려졌다 바뀌어 깜빡인다. 기본(라이트)은 styles.css 그대로라 할 일이 없다.

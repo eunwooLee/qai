@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "design-preview": "vite --mode design-preview --host 127.0.0.1 --port 5190 --strictPort"
   },
   "dependencies": {
     "echarts": "^6.1.0",

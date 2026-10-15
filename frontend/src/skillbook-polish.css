@@ -1,0 +1,110 @@
+/* WAVE skillbook: presentation only; existing navigation and actions stay intact. */
+.skillbook, .skill-modal {
+  --sb-ink: var(--text);
+  --sb-muted: #64748b;
+  --sb-line: var(--outline);
+  --sb-tint: #f6f8fc;
+  --sb-blue: #2563eb;
+  --sb-selected: #eff5ff;
+  --sb-green: #047857;
+}
+[data-theme="dark"] .skillbook, [data-theme="dark"] .skill-modal {
+  --sb-muted: #a3b2c7;
+  --sb-tint: #182234;
+  --sb-blue: #8cacff;
+  --sb-selected: #1f3150;
+  --sb-green: #6ee7b7;
+}
+.skillbook { max-width: 1200px; padding-bottom: 32px; }
+.skillbook-hero { align-items: flex-start; gap: 16px; margin-bottom: 28px; }
+.skillbook-hero-mark { width: 44px; height: 44px; margin-top: 4px; border-radius: 12px; background: var(--sb-selected); color: var(--sb-blue); box-shadow: none; border: 1px solid var(--sb-line); }
+.skillbook-hero-mark .material-symbols-outlined { font-size: 25px; }
+.skillbook-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: none; color: var(--sb-muted); margin-bottom: 6px; }
+.skillbook-hero h2 { font-size: 28px; line-height: 1.25; letter-spacing: -.045em; font-weight: 700; margin-bottom: 12px; }
+.skillbook-hero p { font-size: 13px; line-height: 1.85; max-width: 690px; word-break: keep-all; }
+.skillbook-back.secondary-button { min-height: 38px; padding: 8px 12px; background: var(--surface); color: var(--text-soft); border: 1px solid var(--sb-line); border-radius: 8px; box-shadow: none; }
+.skillbook-tabs { gap: 16px; margin-bottom: 24px; }
+.skillbook-tab { min-height: 48px; padding: 10px 6px 14px; gap: 8px; font-size: 14px; color: var(--sb-muted); }
+.skillbook-tab.active { color: var(--sb-blue); border-bottom-color: var(--sb-blue); }
+.skillbook-count { font-size: 11px; font-weight: 600; background: var(--sb-tint); color: var(--sb-muted); padding: 2px 6px; }
+.skillbook-tab.active .skillbook-count { background: var(--sb-selected); color: var(--sb-blue); }
+.skillbook .skill-search { min-height: 42px; border-radius: 9px; background: var(--surface); border: 1px solid var(--sb-line); box-shadow: 0 1px 2px #0f172a05; }
+.skillbook .skill-search:focus-within { border-color: var(--sb-blue); box-shadow: 0 0 0 3px var(--sb-selected); }
+.skillbook .skill-search input { font-size: 13px; }
+.skillbook input::placeholder { color: var(--sb-muted); opacity: 1; }
+.skill-shared { gap: 22px; }
+.skill-shared-bar { gap: 12px; }
+.skill-shared-bar .skill-search { min-width: 220px; }
+.skill-sort { min-height: 40px; align-items: center; padding: 3px; background: var(--sb-tint); border: 1px solid var(--sb-line); border-radius: 9px; }
+.skill-shared-bar .skill-sort button { min-height: 32px; padding: 6px 10px; color: var(--sb-muted); border-radius: 6px; }
+.skill-sort button.active { color: var(--sb-ink); box-shadow: 0 1px 3px #0f172a12; }
+.skill-share-open { min-height: 40px; border: 1px solid #2563eb; border-radius: 8px; background: #2563eb; color: #fff; font-size: 12.5px; font-weight: 600; box-shadow: 0 2px 3px #1d4ed814; }
+.skill-share-open:hover { background: #1d4ed8; filter: none; }
+.skill-card-grid { gap: 16px; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); }
+.skill-share-card { min-height: 180px; padding: 22px 20px 16px; gap: 12px; border-radius: 12px; box-shadow: 0 1px 3px #0f172a05; border: 1px solid var(--sb-line); transition: border-color 160ms ease, box-shadow 160ms ease; }
+.skill-share-card:hover { transform: none; border-color: var(--sb-blue); box-shadow: 0 4px 14px #0f172a0a; }
+.skill-share-card-name { font-size: 16px; font-weight: 650; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.skill-share-card-desc { font-size: 13px; line-height: 1.75; }
+.skill-share-card-foot { padding-top: 14px; margin-top: 8px; gap: 10px; color: var(--sb-muted); border-color: var(--sb-line); font-size: 11.5px; }
+.skill-share-card.is-mine { border-top: 2px solid var(--sb-green); padding-top: 21px; }
+.skill-share-card.is-mine .skill-mine-badge { color: var(--sb-green); background: color-mix(in srgb, var(--sb-green) 9%, var(--surface)); border-radius: 5px; font-size: 10px; padding: 3px 6px; }
+.skill-nick-badge { background: var(--sb-tint); color: var(--sb-muted); border-radius: 4px; }
+.skillbook-grid { grid-template-columns: minmax(220px, 29%) minmax(0, 1fr); gap: 24px; }
+.skill-list { gap: 10px; }
+.skill-list-bar { padding: 4px 2px; }
+.skill-list-note, .skill-list-hint, .skill-item-date, .skill-hint, .sd-meta { color: var(--sb-muted); }
+.skill-list-hint { font-size: 11.5px; line-height: 1.6; }
+.skillbook .skill-folder-head { min-height: 42px; border-radius: 7px; }
+.skillbook .skill-folder-body { padding-left: 10px; border-left: 1px solid var(--sb-line); margin-left: 10px; }
+.skill-item { padding: 13px 12px; border-radius: 8px; border-color: transparent; gap: 6px; background: transparent; }
+.skill-item:hover { background: var(--sb-tint); }
+.skill-item.active { background: var(--sb-selected); border-color: color-mix(in srgb, var(--sb-blue) 24%, var(--surface)); box-shadow: inset 3px 0 var(--sb-blue); }
+.skill-item-name { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.skill-item-desc { font-size: 12px; line-height: 1.65; }
+.skill-detail { border-radius: 12px; padding: 26px; box-shadow: 0 2px 6px #0f172a04; }
+.skill-detail-empty { min-height: 320px; justify-content: center; gap: 16px; color: var(--sb-muted); background: var(--sb-tint); border-radius: 8px; }
+.skill-detail-empty .material-symbols-outlined { font-size: 36px; color: var(--sb-blue); }
+.skillbook .sd-page-head { flex-wrap: wrap; gap: 14px; padding-bottom: 20px; border-bottom: 1px solid var(--sb-line); }
+.skillbook .sd-title, .skill-modal .sd-title { font-size: 22px; font-weight: 650; line-height: 1.4; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.skillbook .sd-desc, .skill-modal .sd-desc { font-size: 13px; line-height: 1.8; margin-top: 8px; }
+.skill-chips { justify-content: flex-start; margin-left: 0; }
+.skill-chip { border-radius: 5px; font-size: 11px; padding: 4px 8px; background: var(--sb-tint); color: var(--sb-muted); }
+.skill-chip--folder, .skill-chip--shared { color: var(--sb-blue); background: var(--sb-selected); }
+.skillbook .sd-actions { gap: 8px; padding: 0 0 18px; margin-bottom: 20px; }
+.skillbook .sb-btn, .skill-modal .sb-btn { height: 38px; padding: 0 12px; border-radius: 7px; font-size: 12px; }
+.skillbook .sb-btn--primary, .skill-modal .sb-btn--primary { background: #2563eb; color: #fff; }
+.skillbook .sb-btn--ghost, .skill-modal .sb-btn--ghost { background: var(--surface); border-color: var(--sb-line); }
+.skillbook .sb-btn--danger, .skill-modal .sb-btn--danger { background: var(--surface); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 25%, var(--surface)); }
+.skillbook .sb-btn--success, .skill-modal .sb-btn--success { background: #047857; color: #fff; }
+.skillbook .skill-body, .skill-modal .skill-body { line-height: 1.8; border-radius: 8px; }
+.skillbook .skill-ai-box { padding: 16px; border: 1px solid var(--sb-line); background: var(--sb-tint); border-radius: 10px; }
+.skill-form { gap: 20px; }
+.skill-form label { gap: 8px; font-size: 13px; }
+.skill-form input { min-height: 42px; border-radius: 7px; }
+.skill-form .skill-textarea { padding: 16px; background: var(--sb-tint); line-height: 1.85; border-radius: 8px; }
+.skill-modal { border-radius: 16px; box-shadow: 0 24px 80px #02061730; }
+.skill-modal .sd-head { padding: 26px 28px 22px; }
+.skill-modal .sd-scroll { padding: 24px 28px; }
+.skill-modal .sd-foot { padding: 16px 28px; background: var(--sb-tint); }
+.skill-modal .sd-close { width: 40px; height: 40px; background: var(--sb-tint); }
+.skillbook button:focus-visible, .skill-modal button:focus-visible { outline: 2px solid var(--sb-blue); outline-offset: 3px; }
+@media (max-width: 1100px) {
+  .skillbook-grid { grid-template-columns: minmax(195px, 34%) minmax(0, 1fr); gap: 16px; }
+  .skill-detail { padding: 20px; }
+  .skillbook .sd-actions-group { flex-wrap: wrap; }
+}
+@media (max-width: 760px) {
+  .skillbook-grid { grid-template-columns: 1fr; }
+  .skillbook-hero { gap: 12px; }
+  .skillbook-hero-mark { width: 36px; height: 36px; }
+  .skillbook-hero h2 { font-size: 24px; }
+  .skillbook-back { margin-left: auto; }
+  .skill-shared-bar .skill-search { flex-basis: 100%; }
+  .skillbook-tabs { gap: 10px; }
+  .skillbook-tab { font-size: 13px; }
+  .skill-modal .sd-head, .skill-modal .sd-scroll, .skill-modal .sd-foot { padding: 18px; }
+  .skill-modal .sd-head { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skillbook *, .skill-modal * { transition: none !important; animation: none !important; }
+}
