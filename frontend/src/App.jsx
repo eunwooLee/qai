@@ -5608,7 +5608,9 @@ const deleteThread = async (threadId) => {
             <div className="sidebar-label">최근 대화</div>
             <ThreadList
               threads={session.threads}
-              activeThreadId={session.activeThread?.id}
+              // 스킬북을 보는 동안에는 대화 목록에 선택 표시를 하지 않는다 — 두 곳이 동시에
+              // 선택된 것처럼 보였다. 대화로 돌아오면 원래 대화가 다시 선택돼 보인다.
+              activeThreadId={view === "skills" ? null : session.activeThread?.id}
               streamingThreadIds={new Set(Object.keys(streamingByThread))}
               onSelect={selectThread}
               onFavorite={favoriteThread}

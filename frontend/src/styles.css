@@ -5073,7 +5073,8 @@ tbody tr:last-child td {
   border: none;
   border-radius: var(--radius-md);
   background: transparent;
-  color: var(--text-soft);
+  /* 새 대화(흰 글씨)와 같은 밝기 — --text-soft 로 두면 바로 위 버튼보다 한 톤 흐려 보였다. */
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -5087,7 +5088,7 @@ tbody tr:last-child td {
 
 .side-nav.active {
   background: var(--primary-soft);
-  color: var(--primary);
+  color: var(--text);
 }
 
 .side-nav .material-symbols-outlined {
@@ -5106,8 +5107,10 @@ tbody tr:last-child td {
   padding-bottom: 60px;
 }
 
+/* 대화 칼럼(1120px)에 맞추지 않는다 — 목록·본문 두 칸이라 좁아 보였다.
+   다만 아주 넓은 화면에서 한 줄이 끝없이 길어지지 않게 상한은 둔다. */
 .skillbook {
-  max-width: 1120px;
+  max-width: 1680px;
   margin: 0 auto;
 }
 
@@ -5191,7 +5194,7 @@ tbody tr:last-child td {
 
 .skillbook-grid {
   display: grid;
-  grid-template-columns: minmax(240px, 320px) 1fr;
+  grid-template-columns: minmax(260px, 360px) 1fr;
   gap: 20px;
   align-items: start;
 }
