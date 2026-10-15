@@ -113,31 +113,6 @@ def _session_id(kwargs: dict) -> str:
     return str(kwargs.get("session_id") or "").strip()
 
 
-async def _post_card(thread_id: str, artifact: dict, artifact_id: str) -> None:
-    """확인 카드를 화면으로 보낸다 — app_server 의 /internal/hermes/progress(QAI_PROGRESS_URL).
-
-    게이트웨이 프로세스에서 화면으로 가는 유일한 통로다(clarify_bridge 와 같은 길).
-    실패해도 툴은 실패시키지 않는다 — 초안은 이미 DB 에 있고 스킬북에는 안 보이지만,
-    **조용하면 안 된다**: "카드가 안 떠요" 의 유일한 단서라 로그를 남긴다.
-    """
-    progress_url = os.getenv("QAI_PROGRESS_URL", "").strip()
-    if not progress_url:
-        print("[personal_skills] ⚠️ QAI_PROGRESS_URL 이 없어 초안 카드를 못 띄운다", flush=True)
-        return
-    try:
-        import httpx
-        headers = {}
-        tok = os.getenv("QAI_PROGRESS_TOKEN", "")
-        if tok:
-            headers["X-Progress-Token"] = tok
-        async with httpx.AsyncClient(timeout=5) as client:
-            r = await client.post(progress_url, headers=headers, json={
-                "thread_id": thread_id, "artifact": artifact, "artifact_id": artifact_id})
-            r.raise_for_status()
-    except Exception as e:                                        # noqa: BLE001
-        print(f"[personal_skills] 초안 카드 전송 실패 thread={thread_id!r}: {e!r}", flush=True)
-
-
 async def list_handler(args: Any = None, **kwargs: Any) -> str:
     owner, _, why = await asyncio.to_thread(_owner, _session_id(kwargs))
     if owner is None:
@@ -196,7 +171,8 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
         if cur:
             prev = {"name": cur["name"], "description": cur["description"], "body": cur["body"]}
 
-    await _post_card(root, {
+    from .tools import _post_artifact
+    await _post_artifact(root, {
         "skill_draft": {
             "draft_id": draft["id"],
             "status": "pending",
@@ -208,7 +184,7 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
             "prev": prev,
         },
         "summary": f"개인 스킬 초안: {draft['name']}",
-    }, f"skill::{draft['id']}")
+    }, artifact_id=f"skill::{draft['id']}")
     print(f"[personal_skills] 초안 {draft['id']} user={owner.get('loginid')} "
           f"mode={'update' if skill_id else 'create'} name={draft['name']!r}", flush=True)
 
