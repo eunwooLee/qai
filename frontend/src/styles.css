@@ -5642,9 +5642,12 @@ tbody tr:last-child td {
   color: var(--text-soft);
 }
 
-.skillbook-hero p em {
+/* 내 스킬을 만드는 말 — 그대로 따라 쓰면 되는 문장이라 강조색으로 눈에 띄게. */
+.skillbook-hero p em,
+.skill-empty em {
   font-style: normal;
-  color: var(--text);
+  font-weight: 600;
+  color: var(--primary);
 }
 
 .skillbook-back {
