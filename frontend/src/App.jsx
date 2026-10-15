@@ -3990,6 +3990,24 @@ function ThreadList({ threads, activeThreadId, streamingThreadIds, onSelect, onF
  *  작성자는 실명(이름·부서) 또는 닉네임. 닉네임이어도 서버 DB 에는 실제 계정이 남는다
  *  (화면·API 에는 안 나온다) — 부담 없이 올리되 책임은 추적된다.
  */
+// 스킬 본문 — 파일 보기처럼 이름 띠(SKILL.md · N줄) 아래에 렌더한다.
+// 제목·설명(머리)과 절차(파일 내용)가 한눈에 갈린다.
+function SkillFile({ body }) {
+  const lines = (body || "").split("\n").length;
+  return (
+    <section className="sd-file">
+      <div className="sd-file-bar">
+        <span className="material-symbols-outlined">description</span>
+        <span className="sd-file-name">SKILL.md</span>
+        <span className="sd-file-lines">{lines}줄</span>
+      </div>
+      <div className="skill-body sd-file-body">
+        <MarkdownContent content={body} style={NO_TOP_MARGIN} />
+      </div>
+    </section>
+  );
+}
+
 function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, onSharedChange }) {
   const [list, setList] = useState(null);
   const [myShares, setMyShares] = useState({});
@@ -4219,6 +4237,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             ) : (
               <>
                 <header className="sd-head">
+                  <span className="sd-icon material-symbols-outlined" aria-hidden="true">menu_book</span>
                   <div className="sd-head-main">
                     <h2 id="sd-title" className="sd-title">{detail.name}</h2>
                     <p className="sd-desc">{detail.description}</p>
@@ -4244,37 +4263,34 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                 <div className="sd-scroll">
                   {errorBar}
                   {noticeBar}
-                  {!detail.mine ? (
-                    <p className="sd-warn">
-                      <span className="material-symbols-outlined">info</span>
-                      가져오면 이 절차가 내 에이전트의 지시가 됩니다. 내용을 확인하고 가져오세요.
-                    </p>
-                  ) : null}
-                  <h3 className="sd-section">내용</h3>
-                  <div className="skill-body skill-modal-body">
-                    <MarkdownContent content={detail.body} style={NO_TOP_MARGIN} />
-                  </div>
+                  <SkillFile body={detail.body} />
                 </div>
 
+                {/* 왼쪽 = 이 스킬에 하는 동작(초록·빨강), 오른쪽 = 파일로 받기(파랑) */}
                 <footer className="sd-foot">
-                  <button type="button" className="sb-btn sb-btn--ghost" disabled={busy} onClick={doDownload}>
-                    <span className="material-symbols-outlined">description</span>SKILL.md 내려받기
-                  </button>
                   {detail.mine ? (
-                    <button type="button" className="sb-btn sb-btn--danger" onClick={() => setConfirmUnshare(true)}>
-                      <span className="material-symbols-outlined">link_off</span>공유 취소
-                    </button>
-                  ) : null}
-                  <span className="sd-foot-spacer" />
-                  {detail.mine ? (
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={busy} onClick={doRefresh}>
-                      <span className="material-symbols-outlined">sync</span>공유본 업데이트
-                    </button>
+                    <>
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={doRefresh}>
+                        <span className="material-symbols-outlined">sync</span>공유본 업데이트
+                      </button>
+                      <button type="button" className="sb-btn sb-btn--danger-soft" onClick={() => setConfirmUnshare(true)}>
+                        <span className="material-symbols-outlined">link_off</span>공유 취소
+                      </button>
+                    </>
                   ) : (
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={busy} onClick={doImport}>
-                      <span className="material-symbols-outlined">download</span>내 스킬로 가져오기
-                    </button>
+                    <>
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={doImport}>
+                        <span className="material-symbols-outlined">add_circle</span>내 스킬로 가져오기
+                      </button>
+                      <span className="sd-foot-hint">
+                        <span className="material-symbols-outlined">info</span>가져오면 내 에이전트가 이 절차대로 움직입니다
+                      </span>
+                    </>
                   )}
+                  <span className="sd-foot-spacer" />
+                  <button type="button" className="sb-btn sb-btn--primary" disabled={busy} onClick={doDownload}>
+                    <span className="material-symbols-outlined">download</span>SKILL.md 내려받기
+                  </button>
                 </footer>
               </>
             )}
@@ -4922,7 +4938,8 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : (
             <>
               <div className="skill-detail-head sd-page-head">
-                <div>
+                <span className="sd-icon material-symbols-outlined" aria-hidden="true">menu_book</span>
+                <div className="sd-head-main">
                   <h2 className="sd-title">{detail.name}</h2>
                   <p className="sd-desc">{detail.description}</p>
                   {detail.updated_at ? <p className="sd-meta"><span>마지막 수정 {formatDate(detail.updated_at)}</span></p> : null}
@@ -4998,10 +5015,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               {actionError ? (
                 <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
               ) : null}
-              <h3 className="sd-section">내용</h3>
-              <div className="skill-body skill-body--page">
-                <MarkdownContent content={detail.body} style={NO_TOP_MARGIN} />
-              </div>
+              <SkillFile body={detail.body} />
             </>
           )}
         </div>

@@ -368,3 +368,7 @@
   box-shadow: none;
   color: var(--primary);
 }
+
+/* 스킬 상세 — 어두운 바탕에서 초록 동작 버튼은 한 단계 밝게, 글자는 어둡게 */
+[data-theme="dark"] .sb-btn--success { background: #2fb57a; color: #08130d; }
+[data-theme="dark"] .sb-btn--success:hover:not(:disabled) { background: #3dd68c; }
