@@ -46,18 +46,6 @@ def test_토큰이_없으면_자리표시와_입력():
     assert "$Token = ''" in ps and "Read-Host \"MCP 토큰을" in ps
 
 
-def test_키는_기본값_있고_env_로_덮는다():
-    old = os.environ.pop(m.ENV_TOKEN, None)
-    try:
-        assert m.guide_token() == m.DEFAULT_TOKEN, "부서 공용 키가 기본으로 들어가야 한다"
-        os.environ[m.ENV_TOKEN] = "  other  "
-        assert m.guide_token() == "other"
-    finally:
-        os.environ.pop(m.ENV_TOKEN, None)
-        if old is not None:
-            os.environ[m.ENV_TOKEN] = old
-
-
 def test_ps1_인코딩과_따옴표():
     raw = m.setup_script("https://a'b.net", "x'y")
     assert raw.startswith(b"\xef\xbb\xbf"), "BOM 이 없으면 5.1 이 한글을 깨뜨려 읽는다"

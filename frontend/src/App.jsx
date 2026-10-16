@@ -2434,6 +2434,25 @@ function McpGuideModal({ token, onClose }) {
   const [error, setError] = useState("");
   const [tab, setTab] = useState("opencode");
   const [downloading, setDownloading] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [askReissue, setAskReissue] = useState(false);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const mine = info?.my_token || null;
+
+  // 내 토큰 발급·재발급 — 응답에 새 토큰이 든 가이드 전체가 온다(설정 JSON 도 새 토큰으로).
+  const issue = async () => {
+    if (issuing) return;
+    setIssuing(true);
+    setError("");
+    try {
+      setInfo(await api(token, "/api/mcp-guide/token", { method: "POST" }));
+    } catch (e) {
+      setError(e.message || "토큰을 발급하지 못했습니다.");
+    } finally {
+      setIssuing(false);
+      setAskReissue(false);
+    }
+  };
 
   useEffect(() => {
     api(token, "/api/mcp-guide").then(setInfo)
@@ -2452,7 +2471,10 @@ function McpGuideModal({ token, onClose }) {
     setError("");
     try {
       const res = await fetch("/api/mcp-guide/setup.ps1", { headers: { "X-Session-Token": token } });
-      if (!res.ok) throw new Error("스크립트를 내려받지 못했습니다.");
+      if (!res.ok) {
+        const p = await res.json().catch(() => ({}));
+        throw new Error(p.detail || "스크립트를 내려받지 못했습니다.");
+      }
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
       a.href = url;
@@ -2487,12 +2509,46 @@ function McpGuideModal({ token, onClose }) {
           {!info && !error ? <div className="skill-detail-empty">불러오는 중…</div> : null}
           {info ? (
             <>
-              {!info.has_token ? (
-                <p className="sd-warn">
-                  <span className="material-symbols-outlined">info</span>
-                  공용 토큰이 아직 설정되지 않았습니다. 스크립트가 실행할 때 토큰을 묻습니다 — 관리자에게 받아 주세요.
-                </p>
-              ) : null}
+              {/* 내 토큰 — 사람마다 따로 발급한다. 이 토큰으로 들어온 호출은 내 ID 로 남는다. */}
+              <section className="mg-token">
+                <div className="mg-token-head">
+                  <span className="material-symbols-outlined">key</span>
+                  <b>내 토큰</b>
+                  {mine ? (
+                    <span className="mg-token-meta">
+                      발급 {formatDate(mine.created_at)}
+                      {mine.last_used_at ? ` · 마지막 사용 ${formatDate(mine.last_used_at)}` : " · 아직 사용 안 함"}
+                    </span>
+                  ) : null}
+                </div>
+                {mine ? (
+                  <div className="mg-row">
+                    <code>{`${mine.token.slice(0, 9)}${"•".repeat(12)}${mine.token.slice(-4)}`}</code>
+                    <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+                            onClick={async () => {
+                              await copyToClipboard(mine.token);
+                              setTokenCopied(true);
+                              setTimeout(() => setTokenCopied(false), 1500);
+                            }}>
+                      <span className="material-symbols-outlined">{tokenCopied ? "check" : "content_copy"}</span>
+                      {tokenCopied ? "복사됨" : "복사"}
+                    </button>
+                    <button type="button" className="sb-btn sb-btn--ghost mg-copy" disabled={issuing}
+                            onClick={() => setAskReissue(true)}>
+                      <span className="material-symbols-outlined">autorenew</span>재발급
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mg-token-empty">
+                    <span>아직 발급한 토큰이 없습니다. 먼저 내 토큰을 발급해 주세요.</span>
+                    <button type="button" className="sb-btn sb-btn--primary" disabled={issuing} onClick={issue}>
+                      <span className="material-symbols-outlined">key</span>
+                      {issuing ? "발급 중…" : "내 토큰 발급"}
+                    </button>
+                  </div>
+                )}
+                <span className="mg-help">나만 쓰는 토큰입니다. 남에게 주지 마세요 — 이 토큰으로 한 조회는 내 ID 로 기록됩니다.</span>
+              </section>
 
               <h3 className="mg-h">
                 <span className="mg-num">1</span>한 번에 설정 <em>권장</em>
@@ -2501,7 +2557,8 @@ function McpGuideModal({ token, onClose }) {
                 <li>
                   설정 스크립트를 내려받습니다.
                   <div>
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading} onClick={download}>
+                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading || !mine}
+                            onClick={download} title={mine ? "" : "먼저 내 토큰을 발급해 주세요"}>
                       <span className="material-symbols-outlined">download</span>
                       {downloading ? "내려받는 중…" : `${info.script_name} 내려받기`}
                     </button>
@@ -2562,6 +2619,13 @@ function McpGuideModal({ token, onClose }) {
           <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose}>닫기</button>
         </footer>
       </div>
+      {askReissue ? (
+        <SkillAskModal icon="autorenew" tone="info" title="토큰을 재발급할까요?"
+                       cancelLabel="아니요" confirmLabel="재발급" confirmIcon="autorenew" busy={issuing}
+                       onCancel={() => setAskReissue(false)} onConfirm={issue}>
+          이전 토큰으로 설정한 곳은 바로 끊깁니다.<br />재발급 뒤 스크립트를 다시 실행해 주세요.
+        </SkillAskModal>
+      ) : null}
     </div>,
     document.body,
   );

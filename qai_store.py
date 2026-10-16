@@ -178,6 +178,17 @@ def init_db() -> None:
         # 'download.issued' / 'download.redeemed' 를 적는다. 그래야 "조회 → 발급
         # → 수령" 이 한 테이블에서 시간순으로 읽힌다.
         """
+        CREATE TABLE IF NOT EXISTS mcp_tokens (
+            token          VARCHAR(64)  PRIMARY KEY,
+            user_id        VARCHAR(36)  NOT NULL,
+            loginid        VARCHAR(255) NOT NULL DEFAULT '',
+            created_at     VARCHAR(64)  NOT NULL,
+            last_used_at   VARCHAR(64),
+            revoked_at     VARCHAR(64),
+            KEY idx_mcp_tokens_user (user_id)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
         CREATE TABLE IF NOT EXISTS mcp_tool_calls (
             id             VARCHAR(36) PRIMARY KEY,
             tool_name      VARCHAR(128) NOT NULL,
@@ -1257,6 +1268,77 @@ def purge_old_skill_drafts(*, days: float = 7.0) -> int:
 
 
 # ── MCP 툴 호출 이력 ──────────────────────────────────────────────────────────
+
+# ── 개인 MCP 토큰 ────────────────────────────────────────────────────────────
+#
+# 외부 MCP 클라이언트(OpenCode·Roo)용 토큰을 **사람마다** 발급한다(사이드바 [MCP 가이드]).
+# 공용 키 하나로는 누가 불렀는지 알 수 없었다 — 실측: 1,600만 행 조회가 서버를 죽였는데
+# 호출자를 특정하지 못했다. 개인 토큰이면 호출자 이름이 loginid 로 이력·로그에 남는다.
+#
+# 원문을 저장하고 본인에게만 다시 보여 준다 — 해시만 두면 다른 PC 에서 설정할 때마다
+# 재발급해야 하고, 그 순간 기존 PC 설정이 끊긴다(사내 부서용이라 편의를 택했다).
+# 한 사람당 유효한 토큰은 하나다. 재발급하면 이전 것은 revoked_at 이 찍혀 즉시 끊긴다.
+# 관리자가 끊을 때는 revoked_at 만 채우면 된다(최대 1분 — mcp_auth 의 기억 시간).
+
+MCP_TOKEN_PREFIX = "wave_"
+
+
+def get_mcp_token(user_id: str) -> dict[str, Any] | None:
+    """내 유효한 토큰(없으면 None)."""
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT token, loginid, created_at, last_used_at FROM mcp_tokens
+                 WHERE user_id = :uid AND revoked_at IS NULL
+                 ORDER BY created_at DESC LIMIT 1
+            """),
+            {"uid": user_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def issue_mcp_token(user_id: str, loginid: str = "") -> tuple[dict[str, Any], list[str]]:
+    """새 토큰을 발급하고 이전 것을 폐기한다. (새 토큰 정보, 폐기한 토큰 목록)."""
+    now = utc_now()
+    token = MCP_TOKEN_PREFIX + secrets.token_urlsafe(24)
+    with get_conn() as conn:
+        old = [r.token for r in conn.execute(
+            text("SELECT token FROM mcp_tokens WHERE user_id = :uid AND revoked_at IS NULL"),
+            {"uid": user_id},
+        ).fetchall()]
+        if old:
+            conn.execute(
+                text("UPDATE mcp_tokens SET revoked_at = :now WHERE user_id = :uid AND revoked_at IS NULL"),
+                {"now": now, "uid": user_id},
+            )
+        conn.execute(
+            text("""
+                INSERT INTO mcp_tokens (token, user_id, loginid, created_at)
+                VALUES (:t, :uid, :lid, :now)
+            """),
+            {"t": token, "uid": user_id, "lid": (loginid or "")[:255], "now": now},
+        )
+    return {"token": token, "loginid": loginid, "created_at": now, "last_used_at": None}, old
+
+
+def lookup_mcp_token(token: str) -> str | None:
+    """유효한 개인 토큰이면 주인의 loginid(없으면 user_id), 아니면 None. 쓴 시각을 남긴다.
+
+    mcp_auth 가 1분 동안 기억해 두므로 MCP 요청마다 불리지 않는다.
+    """
+    if not token or not token.startswith(MCP_TOKEN_PREFIX) or len(token) > 64:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("SELECT user_id, loginid FROM mcp_tokens WHERE token = :t AND revoked_at IS NULL"),
+            {"t": token},
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(text("UPDATE mcp_tokens SET last_used_at = :now WHERE token = :t"),
+                     {"now": utc_now(), "t": token})
+    return row.loginid or row.user_id
+
 
 # 질문(입력) 최대 글자 수 — 긴 SQL·문서 원문이 통째로 들어오는 툴도 있다.
 TOOL_CALL_QUESTION_MAX = 4000

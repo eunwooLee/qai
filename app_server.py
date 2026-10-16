@@ -324,6 +324,12 @@ if FRONTEND_ASSETS_DIR.exists():
 # (거기 상단에 왜 그냥 인증을 걸면 안 되는지 적어 뒀다 — 게이트웨이가 기동 시
 #  토큰 없이 붙으므로 막으면 툴이 통째로 사라진다).
 from qai_utils import mcp_auth as _mcp_auth
+# 개인 MCP 토큰(사이드바 [MCP 가이드] 에서 발급) — 정적 토큰이 아니면 DB 를 본다(1분 기억).
+try:
+    from qai_store import lookup_mcp_token as _lookup_mcp_token
+    _mcp_auth.set_personal_lookup(_lookup_mcp_token)
+except Exception as _e:                                           # noqa: BLE001
+    print(f"[mcp-auth] ⚠️ 개인 토큰 조회 등록 실패 — 정적 토큰만 받는다: {_e!r}", flush=True)
 from qai_utils import mcp_caller as _mcp_caller
 from qai_utils import s3_export as _s3_export
 
@@ -922,19 +928,45 @@ def get_config() -> dict:
 
 @app.get("/api/mcp-guide")
 def mcp_guide(request: Request, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    current_user(x_session_token)
+    """MCP 가이드 내용 — 설정 JSON 에는 **내 개인 토큰**이 들어간다(없으면 자리표시)."""
+    user = current_user(x_session_token)
+    from qai_store import get_mcp_token
     from qai_utils import mcp_guide as _mg
+    mine = get_mcp_token(user["id"])
     base = _mg.public_base(request.headers, str(request.base_url))
-    return _mg.guide(base, _mg.guide_token())
+    out = _mg.guide(base, (mine or {}).get("token") or "")
+    out["my_token"] = mine
+    return out
+
+
+@app.post("/api/mcp-guide/token")
+def mcp_guide_issue(request: Request, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """내 MCP 토큰 발급·재발급. 재발급하면 이전 토큰은 즉시 끊긴다."""
+    user = current_user(x_session_token)
+    from qai_store import issue_mcp_token
+    from qai_utils import mcp_guide as _mg
+    mine, revoked = issue_mcp_token(user["id"], user.get("loginid") or "")
+    for old in revoked:
+        _mcp_auth.forget_token(old)          # 1분 기억을 기다리지 않고 바로 끊는다
+    print(f"[mcp-auth] 개인 토큰 {'재' if revoked else ''}발급 loginid={user.get('loginid')!r}", flush=True)
+    base = _mg.public_base(request.headers, str(request.base_url))
+    out = _mg.guide(base, mine["token"])
+    out["my_token"] = mine
+    return out
 
 
 @app.get("/api/mcp-guide/setup.ps1")
 def mcp_guide_script(request: Request, x_session_token: Optional[str] = Header(default=None)):
-    current_user(x_session_token)
+    """설정 스크립트 — 내 개인 토큰이 들어간다. 토큰이 없으면 먼저 발급하라고 돌려보낸다."""
+    user = current_user(x_session_token)
+    from qai_store import get_mcp_token
     from qai_utils import mcp_guide as _mg
+    mine = get_mcp_token(user["id"])
+    if not mine:
+        raise HTTPException(status_code=409, detail="먼저 [내 토큰 발급] 을 눌러 주세요.")
     base = _mg.public_base(request.headers, str(request.base_url))
     return Response(
-        content=_mg.setup_script(base, _mg.guide_token()),
+        content=_mg.setup_script(base, mine["token"]),
         media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{_mg.SCRIPT_NAME}"',
                  "Cache-Control": "no-store"},

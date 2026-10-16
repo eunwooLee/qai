@@ -6957,3 +6957,22 @@ p.mg-help { margin: -4px 0 10px; }
 }
 
 .mg-seg { margin: 0 0 14px; }
+
+/* MCP 가이드 — 내 토큰 */
+.mg-token {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 22px;
+  padding: 14px 16px;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.mg-token-head { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
+.mg-token-head .material-symbols-outlined { font-size: 18px; color: var(--sb-blue); }
+.mg-token-meta { margin-left: auto; font-size: 11.5px; color: var(--sb-muted); }
+.mg-token .mg-row code { letter-spacing: 0.02em; }
+.mg-token-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-soft); }
+.mg-token-empty > span { flex: 1; min-width: 200px; }

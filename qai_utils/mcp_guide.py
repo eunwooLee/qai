@@ -8,8 +8,9 @@ PowerShell 스크립트를 준다.
 ───────────────────────────────────────────────────────────────────────────────
 로그인한 사람만 받는 /api/mcp-guide 가 내려 준다(프론트 코드에 박지 않는다).
 
-    QAI_MCP_GUIDE_TOKEN    가이드·스크립트에 넣을 토큰. 비우면 DEFAULT_TOKEN(부서 공용 키).
-                           QAI_MCP_TOKENS 에도 등록돼 있어야 실제로 붙는다(mcp_auth.py).
+    토큰                   **사람마다 발급한 개인 토큰**(qai_store.mcp_tokens). 가이드에서
+                           [내 토큰 발급] 을 누르면 생기고, 설정 JSON·스크립트에 그 토큰이
+                           들어간다. 호출 이력·로그에 호출자가 loginid 로 남는다.
     QAI_MCP_PUBLIC_BASE    MCP 주소의 앞부분. 비우면 DEFAULT_BASE(운영 MCP 주소).
 
 타임아웃 단위가 다르다 (⚠️ 헷갈리기 쉽다)
@@ -36,10 +37,9 @@ import json
 import os
 from typing import Mapping
 
-ENV_TOKEN = "QAI_MCP_GUIDE_TOKEN"
 ENV_BASE = "QAI_MCP_PUBLIC_BASE"
 
-TOKEN_PLACEHOLDER = "<관리자에게 받은 토큰>"
+TOKEN_PLACEHOLDER = "<[내 토큰 발급] 후 받은 토큰>"
 SQL_TIMEOUT_SEC = 900                    # wave-sql 은 오래 도는 조회가 있다 — 15분
 
 # 클라이언트 설정에 쓰는 이름(사용자 PC 쪽 별칭). 서버 쪽 이름과는 상관없다.
@@ -59,15 +59,7 @@ ROO_EXT_ID = "codemate.zoo-code"
 
 SCRIPT_NAME = "wave-mcp-setup.ps1"
 
-# 부서 공용 키 — 가이드를 보는 사람(로그인한 부서원)이 그대로 쓰는 값이라 기본값으로 둔다.
-# 바꿀 때는 .env 의 QAI_MCP_GUIDE_TOKEN 으로 덮는다(코드 수정·재빌드 없이).
-DEFAULT_TOKEN = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV"
-
 _TOKEN_SLOT = "__WAVE_TOKEN__"           # 스크립트가 실행할 때 실제 토큰으로 바꾼다
-
-
-def guide_token() -> str:
-    return (os.getenv(ENV_TOKEN) or "").strip() or DEFAULT_TOKEN
 
 
 # MCP 주소 앞부분 — 운영 MCP 주소로 고정한다. 화면에 접속한 주소(사내 포털·다른 도메인)에서
@@ -177,7 +169,7 @@ $OldNames  = @(__OLD_NAMES__)
 $RooExtId  = __ROO_EXT_ID__
 
 if (-not $Token) { $Token = __TOKEN__ }
-if (-not $Token) { $Token = Read-Host "MCP 토큰을 입력하세요(관리자에게 받은 값)" }
+if (-not $Token) { $Token = Read-Host "MCP 토큰을 입력하세요(WAVE [MCP 가이드] 의 내 토큰)" }
 $Token = $Token.Trim()
 if (-not $Token) {
     Write-Host "토큰이 없어 중단합니다." -ForegroundColor Red
