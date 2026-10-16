@@ -83,7 +83,7 @@ def _fetch(sql_query: str, convert_type: bool):
     mode_flag = os.getenv("stage", "dev")
     if mode_flag == "dev":
         return bdq.getData(sql_query, convert_type=convert_type)
-    return bdq.getData(sql_query, convert_type=convert_type, user_name="f1")
+    return bdq.getData(sql_query, convert_type=convert_type, user_name="fqa1")
 
 
 async def bdq_getData(sql_query, convert_type=False, max_rows=None):
