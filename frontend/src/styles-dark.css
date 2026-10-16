@@ -385,3 +385,4 @@
   --sb-muted: #a3b2c7;
   --sb-tint: #182234;
 }
+[data-theme="dark"] .assistant-detail--warn { color: var(--warning); }

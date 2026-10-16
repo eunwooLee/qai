@@ -3354,7 +3354,7 @@ function AssistantStatus({ status }) {
         <span className="assistant-label">
           <AssistantLabel value={status.label} />
         </span>
-        <div className="assistant-detail">
+        <div className={status.warn ? "assistant-detail assistant-detail--warn" : "assistant-detail"}>
           <span className="status-dot"></span>
           <span>
             {status.detail}
@@ -3950,9 +3950,12 @@ function ResultsDownloadButton({ artifacts, token }) {
 
 function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
-  const effectiveStatus = payload.status ||
-    (message.content ? { label: `${BRAND} · 응답`, detail: message.content } : null);
   const artifacts = normalizeArtifacts(payload);
+  const baseStatus = payload.status ||
+    (message.content ? { label: `${BRAND} · 응답`, detail: message.content } : null);
+  // 조회가 잘린 답변(안내 띠가 있는 답변)은 아이콘 옆에 "결과 주의" 만 — 세부는 노란 띠에 있다.
+  const hasNotice = artifacts.some((a) => a.notice?.text);
+  const effectiveStatus = baseStatus && hasNotice ? { ...baseStatus, detail: "결과 주의", warn: true } : baseStatus;
   // 답변이 너무 커서 저장할 때 insights 사본을 뺀 메시지 — 답변은 content 에 있다
   // (qai_store._fit_payload 4단계).
   const insights = payload.insights?.length ? payload.insights
