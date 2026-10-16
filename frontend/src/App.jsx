@@ -232,6 +232,19 @@ function isUnreachable(error) {
   return Boolean(error?.unreachable);
 }
 
+// 서버가 이유를 안 실어 보낸 실패(500·502·504, 프록시가 돌려준 HTML 등)에 보이는 말.
+// 겁주는 말("Request failed.")을 쓰지 않는다. 원인 확인용 상태 코드는 콘솔(F12)에만 남긴다.
+const SOFT_FAIL_MSG = "연결이 잠시 원활하지 않습니다. 다시 로그인해 주세요.";
+
+// 로그인이 끊긴 응답인가 — 401(우리 서버의 Invalid or expired session), 또는 이유 없는 403
+// (앞단 프록시가 HTML 로 막은 것). 이유가 실린 403("본인 대화만…" 등)은 진짜 권한 오류라 아니다.
+function isAuthLost(status, detail) {
+  return status === 401 || (status === 403 && !detail);
+}
+
+// 로그인이 끊기면 부를 것 — App 이 등록한다(SSO 재로그인). 로그인한 요청(token 있음)에서만 부른다.
+let authLostHandler = null;
+
 function api(token, path, options = {}) {
   // timeoutMs 를 주면 그 안에 답이 없을 때 포기한다. 기본은 없음(기존 동작 그대로) —
   // 오래 걸리는 게 정상인 요청도 있어서 전역으로 걸지 않는다.
@@ -263,8 +276,11 @@ function api(token, path, options = {}) {
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      const err = new Error(payload.detail || "Request failed.");
+      if (!payload.detail) console.warn(`[api] ${path} 실패: HTTP ${response.status}`);
+      const err = new Error(payload.detail || SOFT_FAIL_MSG);
       err.status = response.status;
+      err.authLost = isAuthLost(response.status, payload.detail);
+      if (err.authLost && token && authLostHandler) authLostHandler(err);
       throw err;
     }
     return response.json();
@@ -5518,6 +5534,28 @@ export default function App() {
     setSession((prev) => ({ ...prev, token: token || "" }));
   };
 
+  // 쓰던 중 로그인이 끊기면(api 가 401·이유 없는 403 을 받으면) 새로고침 없이 바로 SSO 로
+  // 다시 보낸다. ⚠️ 한 번만 — qai_relogin_attempted 는 /api/me 가 성공해야 지워지므로,
+  // 재로그인하고도 또 끊기면 다시 보내지 않고 안내를 띄운다(무한 루프 방지).
+  const authLostFiredRef = useRef(false);
+  useEffect(() => {
+    authLostHandler = () => {
+      if (authLostFiredRef.current) return;      // 동시에 여러 요청이 401 이어도 한 번만
+      authLostFiredRef.current = true;
+      localStorage.removeItem("qai_token");
+      const url = ssoLogoutUrlRef.current;
+      if (url && !sessionStorage.getItem("qai_relogin_attempted")) {
+        sessionStorage.setItem("qai_relogin_attempted", "1");
+        window.location.href = `${url}?furl=${encodeURIComponent(window.location.origin)}`;
+        return;
+      }
+      setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+      setLoginError("로그인이 끊겼습니다. 다시 로그인해 주세요.");
+      authLostFiredRef.current = false;
+    };
+    return () => { authLostHandler = null; };
+  }, []);
+
   // SSO config 로드 및 URL 파라미터 감지. 저장된 세션이 없으면 로그인 화면을 보여주지 않고
   // 곧바로 사내 SSO로 리다이렉트(또는 SSO 설정이 없는 로컬 환경에서는 mock 토큰)한다.
   useEffect(() => {
@@ -5546,7 +5584,9 @@ export default function App() {
       if (ssoToken && loginid) {
         // SSO에서 정상 복귀 — 로그인 처리하고 리다이렉트 가드를 해제한다.
         sessionStorage.removeItem("qai_sso_redirecting");
-        sessionStorage.removeItem("qai_relogin_attempted");   // 재로그인 성공 → 가드 리셋
+        // ⚠️ qai_relogin_attempted 는 여기서 지우지 않는다 — SSO 는 됐어도 그다음(/api/me)이
+        //    또 실패할 수 있다. 여기서 지우면 실패 → 재로그인 → 실패 가 끝없이 돈다.
+        //    /api/me 가 성공하면 그때 지운다.
         ssoLogin({
           token: ssoToken,
           username: params.get("username") || "",
@@ -5726,6 +5766,8 @@ if (activeThread) {
         // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
         // 1회 자동 시도한다(새로고침하면 로그인되던 동작을 자동화). 재로그인 후에도 실패하면
         // (진짜 권한없음 등) qai_relogin_attempted 가드로 무한루프 없이 에러를 보여준다.
+        // 로그인 끊김(401·이유 없는 403)은 api() 가 이미 재로그인으로 보냈다(또는 안내를 띄웠다).
+        if (error?.authLost) return;
         const _msg = error?.message || "";
         const _isAuthErr = /expired|invalid|권한/i.test(_msg);
         const _ssoUrl = ssoLogoutUrlRef.current;
@@ -5734,7 +5776,8 @@ if (activeThread) {
           window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
           return;
         }
-        if (_msg && _msg !== "Request failed.") {
+        // 이유 없는 실패(500·502 등)도 안내를 띄운다 — 예전엔 숨겨서 "로그인 중입니다..." 에서 멈췄다.
+        if (_msg) {
           setLoginError(_msg);
         }
         } finally {
@@ -6292,6 +6335,10 @@ const deleteThread = async (threadId) => {
       );
 
       if (!response.ok || !response.body) {
+        if (response.status === 401 || response.status === 403) {
+          const p = await response.json().catch(() => ({}));
+          if (isAuthLost(response.status, p.detail) && authLostHandler) authLostHandler();
+        }
         throw new Error(`HTTP ${response.status}`);
       }
 
