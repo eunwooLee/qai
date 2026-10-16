@@ -10,6 +10,7 @@
     · call_id 가 없거나 그 줄이 없으면 새로 쓴다(다운로드 발급 등)
     · _input_text — question 인자가 우선, 없으면 상관키를 뺀 나머지 인자
     · _guard 를 지난 호출 하나가 시작·종료 한 줄로 남는다
+    · question 은 사람이 대화창에 쓴 질문, tool_input 은 LLM 이 툴에 넘긴 인자
 
 실행:  python3 tests/test_tool_call_audit.py   (SQLAlchemy 가 없으면 건너뛴다)
 """
@@ -37,7 +38,9 @@ _DDL = """CREATE TABLE mcp_tool_calls (
     user_id TEXT, loginid TEXT NOT NULL DEFAULT '', reference_id TEXT, thread_id TEXT,
     result_id TEXT, status TEXT NOT NULL DEFAULT 'ok', duration_ms INT NOT NULL DEFAULT 0,
     result_chars INT NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '', question TEXT,
-    created_at TEXT NOT NULL)"""
+    tool_input TEXT, created_at TEXT NOT NULL)"""
+_DDL_MSG = """CREATE TABLE chat_messages (
+    id TEXT PRIMARY KEY, thread_id TEXT, role TEXT, content TEXT, created_at TEXT)"""
 
 
 def _store():
@@ -45,6 +48,7 @@ def _store():
                            poolclass=sqlalchemy.pool.StaticPool)
     with engine.begin() as conn:
         conn.execute(text(_DDL))
+        conn.execute(text(_DDL_MSG))
     fake = types.ModuleType("db_connect")
     fake.get_engine_eve = lambda: engine
     sys.modules["db_connect"] = fake
@@ -111,10 +115,19 @@ def test_가드를_지난_호출이_한_줄로_남는다():
         assert rows and rows[0]["status"] == "running", "실행 중인데 시작 기록이 없다"
         return json.dumps({"result_id": "r9"})
 
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO chat_messages VALUES "
+                          "('m1','t1','user','지난주 질문','2026-01-01T00:00:00'),"
+                          "('m2','t1','assistant','답','2026-01-01T00:00:01'),"
+                          "('m3','t1','user','KSL19 라인별 불량률 좀 보여줘','2026-01-01T00:01:00'),"
+                          "('m4','t2','user','남의 대화','2026-01-01T00:02:00')"))
+
     guarded = T._guard(my_tool, "my_tool", "qaisql")
     asyncio.run(guarded(question="라인별 불량률", reference_id="t1+REF_1"))
     r = _rows(engine)
-    assert len(r) == 1 and r[0]["status"] == "ok" and r[0]["question"] == "라인별 불량률", r
+    assert len(r) == 1 and r[0]["status"] == "ok", r
+    assert r[0]["question"] == "KSL19 라인별 불량률 좀 보여줘", "사람이 쓴 질문이 아니다"
+    assert r[0]["tool_input"] == "라인별 불량률", "LLM 이 넘긴 입력이 안 남았다"
     assert r[0]["result_id"] == "r9" and r[0]["thread_id"] == "t1"
 
 

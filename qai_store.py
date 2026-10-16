@@ -205,6 +205,7 @@ def init_db() -> None:
             result_chars   INT NOT NULL DEFAULT 0,
             detail         VARCHAR(500) NOT NULL DEFAULT '',
             question       TEXT,
+            tool_input     TEXT,
             created_at     VARCHAR(64)  NOT NULL,
             KEY idx_mcp_tool_calls_created (created_at),
             KEY idx_mcp_tool_calls_login (loginid),
@@ -313,8 +314,10 @@ def init_db() -> None:
         ("app_users", "sabun", "VARCHAR(255)"),
         ("app_users", "deptname", "VARCHAR(255)"),
         ("user_sessions", "sso_token", "TEXT"),
-        # 툴 호출의 입력(질문) — 무엇을 물었는지. 답변은 남기지 않는다.
+        # 툴 호출 — question: 사람이 대화창에 쓴 질문 / tool_input: LLM 이 툴에 넘긴 인자.
+        # 답변은 남기지 않는다.
         ("mcp_tool_calls", "question", "TEXT"),
+        ("mcp_tool_calls", "tool_input", "TEXT"),
         ("chat_threads", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_threads", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_threads", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
@@ -1344,6 +1347,31 @@ def lookup_mcp_token(token: str) -> str | None:
 TOOL_CALL_QUESTION_MAX = 4000
 
 
+def latest_user_question(thread_id: str | None) -> str:
+    """그 대화에서 사람이 마지막으로 쓴 질문. 없거나 실패하면 "". **예외를 올리지 않는다.**
+
+    웹은 사용자 메시지를 **먼저 저장하고** 에이전트를 돌리므로, 툴이 불릴 때 가장 최근
+    user 메시지가 곧 이번 툴 호출을 부른 질문이다. 외부 MCP 클라이언트는 사람의 질문을
+    보내 주지 않으므로(프로토콜에 없다) 여기서 찾을 대화도 없다 — 빈 값이 된다.
+    """
+    if not thread_id:
+        return ""
+    try:
+        with get_conn() as conn:
+            row = conn.execute(
+                text("""
+                    SELECT content FROM chat_messages
+                     WHERE thread_id = :tid AND role = 'user'
+                     ORDER BY created_at DESC LIMIT 1
+                """),
+                {"tid": thread_id},
+            ).fetchone()
+        return str(row.content or "") if row else ""
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 사용자 질문 조회 실패 thread={thread_id!r}: {e!r}", flush=True)
+        return ""
+
+
 def start_tool_call(
     *,
     tool_name: str,
@@ -1355,6 +1383,7 @@ def start_tool_call(
     reference_id: str | None = None,
     thread_id: str | None = None,
     question: str = "",
+    tool_input: str = "",
 ) -> str | None:
     """호출이 **시작될 때** 'running' 으로 한 줄 먼저 남긴다. 끝나면 record_tool_call(call_id=)
     이 그 줄을 갱신한다. **절대 예외를 올리지 않는다**(실패하면 None — 끝날 때 새로 쓴다).
@@ -1370,14 +1399,15 @@ def start_tool_call(
                     INSERT INTO mcp_tool_calls
                         (id, tool_name, server, caller_kind, caller_name, user_id,
                          loginid, reference_id, thread_id, result_id, status,
-                         duration_ms, result_chars, detail, question, created_at)
+                         duration_ms, result_chars, detail, question, tool_input, created_at)
                     VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,NULL,'running',
-                            0,0,'',:q,:ca)
+                            0,0,'',:q,:ti,:ca)
                 """),
                 {"id": call_id, "tn": tool_name[:128], "sv": server[:32],
                  "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
                  "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
-                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None, "ca": utc_now()},
+                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None,
+                 "ti": (tool_input or "")[:TOOL_CALL_QUESTION_MAX] or None, "ca": utc_now()},
             )
         return call_id
     except Exception as e:                                        # noqa: BLE001
@@ -1402,6 +1432,7 @@ def record_tool_call(
     detail: str = "",
     call_id: str | None = None,
     question: str = "",
+    tool_input: str = "",
 ) -> None:
     """호출 한 건을 남긴다. **절대 예외를 올리지 않는다.**
 
@@ -1435,9 +1466,9 @@ def record_tool_call(
                     INSERT INTO mcp_tool_calls
                         (id, tool_name, server, caller_kind, caller_name, user_id,
                          loginid, reference_id, thread_id, result_id, status,
-                         duration_ms, result_chars, detail, question, created_at)
+                         duration_ms, result_chars, detail, question, tool_input, created_at)
                     VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,:rid,:st,
-                            :dur,:rc,:dt,:q,:ca)
+                            :dur,:rc,:dt,:q,:ti,:ca)
                 """),
                 {"id": call_id or str(uuid.uuid4()), "tn": tool_name[:128], "sv": server[:32],
                  "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
@@ -1445,6 +1476,7 @@ def record_tool_call(
                  "rid": result_id, "st": status[:16], "dur": int(duration_ms),
                  "rc": int(result_chars), "dt": (detail or "")[:500],
                  "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None,
+                 "ti": (tool_input or "")[:TOOL_CALL_QUESTION_MAX] or None,
                  "ca": utc_now()},
             )
     except Exception as e:                                        # noqa: BLE001
