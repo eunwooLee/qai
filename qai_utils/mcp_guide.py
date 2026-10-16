@@ -1,6 +1,6 @@
 """MCP 가이드 — 사이드바 [MCP 가이드] 가 보여 주는 설정과 내려받는 설정 스크립트(ps1).
 
-OpenCode·Roo 계열(Roo, Zoo Code 등)에 우리 MCP 두 개(wave, wave-sql)를 붙이는 설정을
+OpenCode·Roo(VS Code 확장)에 우리 MCP 두 개(wave, wave-sql)를 붙이는 설정을
 만든다. 화면에는 복사용 JSON 을, 버튼으로는 그 설정을 사용자 PC 에 넣어 주는
 PowerShell 스크립트를 준다.
 
@@ -10,8 +10,7 @@ PowerShell 스크립트를 준다.
 
     QAI_MCP_GUIDE_TOKEN    가이드·스크립트에 넣을 토큰. 비우면 DEFAULT_TOKEN(부서 공용 키).
                            QAI_MCP_TOKENS 에도 등록돼 있어야 실제로 붙는다(mcp_auth.py).
-    QAI_MCP_PUBLIC_BASE    MCP 주소의 앞부분(예 https://qai-...samsungds.net). 비우면 접속한
-                           주소(프록시의 X-Forwarded-* 포함)에서 만든다.
+    QAI_MCP_PUBLIC_BASE    MCP 주소의 앞부분. 비우면 DEFAULT_BASE(운영 MCP 주소).
 
 타임아웃 단위가 다르다 (⚠️ 헷갈리기 쉽다)
 ───────────────────────────────────────────────────────────────────────────────
@@ -52,14 +51,11 @@ OLD_NAMES = ("qai", "qai-sql")
 OPENCODE_DIR = r"%USERPROFILE%\.config\opencode"
 # OpenCode 는 opencode.jsonc 를 기본으로 만든다(opencode.json 도 읽는다). 새로 만들 때는 jsonc.
 OPENCODE_FILE = OPENCODE_DIR + r"\opencode.jsonc"
-# 탐색기 주소창에 그대로 붙일 수 있는 경로 — 사내 Zoo Code 가 먼저, 원본 Roo 가 다음.
-ROO_FILES = (
-    ("Zoo Code", r"%APPDATA%\Code\User\globalStorage\codemate.zoo-code\settings\mcp_settings.json"),
-    ("Roo", r"%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json"),
-)
-# Roo 계열 확장 — 사내 배포판(Zoo Code)은 ID 가 다르다. 이 밖에도 globalStorage 아래
-# settings\mcp_settings.json 이 이미 있는 확장은 스크립트가 같이 찾는다.
-ROO_EXT_IDS = ("rooveterinaryinc.roo-cline", "codemate.zoo-code")
+# Roo 설정 파일 — 탐색기 주소창에 그대로 붙일 수 있는 경로.
+# ⚠️ 우리가 쓰는 Roo 는 사내 배포판이라 확장 ID 가 codemate.zoo-code 다(원본 Roo 와 다르다).
+#    화면·안내에서는 그냥 "Roo" 로 부른다.
+ROO_FILE = r"%APPDATA%\Code\User\globalStorage\codemate.zoo-code\settings\mcp_settings.json"
+ROO_EXT_ID = "codemate.zoo-code"
 
 SCRIPT_NAME = "wave-mcp-setup.ps1"
 
@@ -74,16 +70,17 @@ def guide_token() -> str:
     return (os.getenv(ENV_TOKEN) or "").strip() or DEFAULT_TOKEN
 
 
-def public_base(headers: Mapping[str, str], base_url: str) -> str:
-    """MCP 주소 앞부분. .env 가 우선, 없으면 프록시가 알려 준 원래 주소, 그다음 요청 주소."""
-    fixed = (os.getenv(ENV_BASE) or "").strip().rstrip("/")
-    if fixed:
-        return fixed
-    host = (headers.get("x-forwarded-host") or "").split(",")[0].strip()
-    proto = (headers.get("x-forwarded-proto") or "").split(",")[0].strip()
-    if host:
-        return f"{proto or 'https'}://{host}"
-    return base_url.rstrip("/")
+# MCP 주소 앞부분 — 운영 MCP 주소로 고정한다. 화면에 접속한 주소(사내 포털·다른 도메인)에서
+# 만들면 MCP 가 받지 않는 주소가 나왔다. 바꿀 때는 .env 의 QAI_MCP_PUBLIC_BASE 로 덮는다.
+DEFAULT_BASE = "https://qai-pdep--qai-fqnr-prod.khprdpb01.apps.dks.samsungds.net"
+
+
+def public_base(headers: Mapping[str, str] | None = None, base_url: str = "") -> str:
+    """MCP 주소 앞부분. .env(QAI_MCP_PUBLIC_BASE)가 있으면 그것, 없으면 DEFAULT_BASE.
+
+    headers·base_url 은 받기만 한다(예전 호출부 호환) — 접속 주소로 만들지 않는다.
+    """
+    return (os.getenv(ENV_BASE) or "").strip().rstrip("/") or DEFAULT_BASE
 
 
 def urls(base: str) -> dict[str, str]:
@@ -117,7 +114,7 @@ def opencode_config(base: str, token: str) -> dict:
 
 
 def roo_config(base: str, token: str) -> dict:
-    """Roo 계열의 mcp_settings.json 전체."""
+    """Roo 의 mcp_settings.json 전체."""
     return {"mcpServers": roo_servers(base, token or TOKEN_PLACEHOLDER)}
 
 
@@ -129,7 +126,7 @@ def guide(base: str, token: str) -> dict:
         "has_token": bool(token),
         "opencode": {"dir": OPENCODE_DIR, "file": OPENCODE_FILE,
                      "json": json.dumps(opencode_config(base, token), ensure_ascii=False, indent=2)},
-        "roo": {"files": [{"label": k, "path": v} for k, v in ROO_FILES],
+        "roo": {"file": ROO_FILE,
                 "json": json.dumps(roo_config(base, token), ensure_ascii=False, indent=2)},
         "script_name": SCRIPT_NAME,
         "run_command": (f'powershell -ExecutionPolicy Bypass -File '
@@ -161,13 +158,13 @@ def _block_text(key: str, servers: dict) -> str:
 # ⚠️ 설정 파일은 BOM 없는 UTF-8 로 쓴다. 5.1 의 Set-Content -Encoding UTF8 은 BOM 을
 #    붙이는데, OpenCode(JSON.parse)는 BOM 이 있으면 설정을 못 읽는다.
 # ⚠️ @' … '@ 안은 글자 그대로다(변수·이스케이프 없음). 닫는 '@ 는 줄 맨 앞이어야 한다.
-_PS1 = r"""# WAVE MCP 설정 — OpenCode · Roo 계열(Roo, Zoo Code …) 에 wave / wave-sql 을 추가합니다.
+_PS1 = r"""# WAVE MCP 설정 — OpenCode · Roo(VS Code) 에 wave / wave-sql 을 추가합니다.
 #
 # 실행:  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\wave-mcp-setup.ps1"
 #
 # 하는 일
 #   · OpenCode : %USERPROFILE%\.config\opencode\opencode.jsonc (opencode.json 을 쓰고 있으면 그 파일도)
-#   · Roo 계열 : %APPDATA%\<VS Code>\User\globalStorage\<확장>\settings\mcp_settings.json
+#   · Roo      : %APPDATA%\<VS Code>\User\globalStorage\codemate.zoo-code\settings\mcp_settings.json
 #   기존 파일은 먼저 .bak-날짜 로 백업하고, 다른 MCP 뒤에 wave · wave-sql 만 덧붙입니다.
 #   다른 설정·주석·들여쓰기는 그대로 둡니다. 이미 같은 값이면 손대지 않습니다.
 param([string]$Token = "")
@@ -177,7 +174,7 @@ $McpUrl    = __MCP_URL__
 $McpSqlUrl = __MCP_SQL_URL__
 $Names     = @(__NAMES__)
 $OldNames  = @(__OLD_NAMES__)
-$RooExtIds = @(__ROO_EXT_IDS__)
+$RooExtId  = __ROO_EXT_ID__
 
 if (-not $Token) { $Token = __TOKEN__ }
 if (-not $Token) { $Token = Read-Host "MCP 토큰을 입력하세요(관리자에게 받은 값)" }
@@ -443,33 +440,25 @@ foreach ($ocFile in $ocFiles) {
 }
 if ($ocOk) { $done += "OpenCode" }
 
-# ── Roo 계열(Roo, Zoo Code …) ─────────────────────────────────────────────
-# %APPDATA% 아래 VS Code 폴더(Code, Code - Insiders …)마다 globalStorage 를 본다.
-# 알려진 확장 ID 이거나, settings\mcp_settings.json 이 이미 있는 확장이면 넣는다.
-$rooTargets = @()
+# ── Roo(VS Code) ─────────────────────────────────────────────────────────
+# %APPDATA% 아래 VS Code 폴더(Code, Code - Insiders …)마다 Roo 저장 폴더가 있는지 본다.
+$rooFiles = @()
 if ($env:APPDATA -and (Test-Path -LiteralPath $env:APPDATA)) {
     foreach ($d in (Get-ChildItem -LiteralPath $env:APPDATA -Directory -ErrorAction SilentlyContinue)) {
-        $gs = Join-Path $d.FullName "User\globalStorage"
-        if (-not (Test-Path -LiteralPath $gs)) { continue }
-        foreach ($ext in (Get-ChildItem -LiteralPath $gs -Directory -ErrorAction SilentlyContinue)) {
-            $file = Join-Path $ext.FullName "settings\mcp_settings.json"
-            if (($RooExtIds -contains $ext.Name.ToLower()) -or (Test-Path -LiteralPath $file)) {
-                $rooTargets += , @($ext.Name, $file)
-            }
-        }
+        $ext = Join-Path $d.FullName ("User\globalStorage\" + $RooExtId)
+        if (Test-Path -LiteralPath $ext) { $rooFiles += (Join-Path $ext "settings\mcp_settings.json") }
     }
 }
-if ($rooTargets.Count -gt 0) {
+if ($rooFiles.Count -gt 0) {
     $rooOk = $false
-    foreach ($t in $rooTargets) {
-        if (Install-Mcp ("Roo · " + $t[0]) $t[1] "mcpServers" (Fill $RooEntries) (Fill $RooBlock) (Fill $RooNew)) { $rooOk = $true }
+    foreach ($rf in $rooFiles) {
+        if (Install-Mcp "Roo" $rf "mcpServers" (Fill $RooEntries) (Fill $RooBlock) (Fill $RooNew)) { $rooOk = $true }
     }
     if ($rooOk) { $done += "Roo" }
 } else {
     Write-Host ""
-    Write-Host "[Roo] Roo 계열 확장을 찾지 못해 건너뜁니다." -ForegroundColor Yellow
-    Write-Host "  찾아본 곳: $env:APPDATA\<VS Code>\User\globalStorage\<확장>\settings\mcp_settings.json"
-    Write-Host "  Roo 패널 > MCP 서버 > [전역 MCP 편집] 으로 연 파일에 직접 붙여넣어 주세요."
+    Write-Host "[Roo] VS Code 에 Roo 가 설치돼 있지 않아 건너뜁니다." -ForegroundColor Yellow
+    Write-Host "  찾아본 곳: $env:APPDATA\<VS Code>\User\globalStorage\$RooExtId"
 }
 
 Write-Host ""
@@ -495,7 +484,7 @@ def setup_script(base: str, token: str) -> bytes:
             .replace("__MCP_SQL_URL__", _ps_str(u[NAME_SQL]))
             .replace("__NAMES__", ", ".join(_ps_str(n) for n in (NAME, NAME_SQL)))
             .replace("__OLD_NAMES__", ", ".join(_ps_str(n) for n in OLD_NAMES))
-            .replace("__ROO_EXT_IDS__", ", ".join(_ps_str(n) for n in ROO_EXT_IDS))
+            .replace("__ROO_EXT_ID__", _ps_str(ROO_EXT_ID))
             .replace("__TOKEN__", _ps_str(token))
             .replace("__OC_ENTRIES__", _entries_text(oc, 4))
             .replace("__OC_BLOCK__", _block_text("mcp", oc))

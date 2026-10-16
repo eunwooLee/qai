@@ -2403,22 +2403,26 @@ function McpCopyRow({ text }) {
   );
 }
 
-// 여러 줄 복사 칸 — 설정 JSON 전체.
-function McpCopyBlock({ text }) {
+// 여러 줄 복사 칸 — 설정 JSON 전체. [복사] 는 위 띠에 둔다(글 위에 떠 있으면 스크롤할 때 겹친다).
+function McpCopyBlock({ text, label }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="mg-block">
-      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
-        {copied ? "복사됨" : "복사"}
-      </button>
+      <div className="mg-block-bar">
+        <span className="material-symbols-outlined">description</span>
+        <span className="mg-block-name">{label}</span>
+        <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+                onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+          {copied ? "복사됨" : "복사"}
+        </button>
+      </div>
       <pre>{text}</pre>
     </div>
   );
 }
 
-/** MCP 가이드 — 사이드바 [MCP 가이드]. OpenCode·Roo 계열에 우리 MCP(wave, wave-sql)를 붙이는 법.
+/** MCP 가이드 — 사이드바 [MCP 가이드]. OpenCode·Roo 에 우리 MCP(wave, wave-sql)를 붙이는 법.
  *
  *  내용(주소·토큰·설정 JSON)은 서버 /api/mcp-guide 가 준다 — 토큰을 프론트 코드에 넣지
  *  않으려는 것이다(qai_utils/mcp_guide.py). 설정 스크립트(ps1)도 서버가 만들어 준다.
@@ -2471,7 +2475,7 @@ function McpGuideModal({ token, onClose }) {
         <header className="sd-head">
           <div className="sd-head-main">
             <h2 id="mg-title" className="sd-title">MCP 가이드</h2>
-            <p className="sd-desc">OpenCode · Roo(Zoo Code) 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
+            <p className="sd-desc">OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
           </div>
           <button type="button" className="sd-close" aria-label="닫기" onClick={onClose}>
             <span className="material-symbols-outlined">close</span>
@@ -2508,7 +2512,7 @@ function McpGuideModal({ token, onClose }) {
                   <McpCopyRow text={info.run_command} />
                   <span className="mg-help">내 PC 사용자 폴더(KnoxID)를 알아서 찾습니다. 기존 설정은 .bak 로 백업하고
                     다른 MCP 뒤에 wave · wave-sql 만 덧붙입니다(나머지 내용·주석은 그대로). 예전 이름(qai ·
-                    qai-sql)으로 넣어 둔 항목은 지웁니다. Roo · Zoo Code 가 없으면 OpenCode 만 설정합니다.</span>
+                    qai-sql)으로 넣어 둔 항목은 지웁니다. Roo 가 없으면 OpenCode 만 설정합니다.</span>
                 </li>
                 <li>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</li>
               </ol>
@@ -2519,7 +2523,7 @@ function McpGuideModal({ token, onClose }) {
                 <button type="button" role="tab" aria-selected={tab === "opencode"}
                         className={tab === "opencode" ? "active" : ""} onClick={() => setTab("opencode")}>OpenCode</button>
                 <button type="button" role="tab" aria-selected={tab === "roo"}
-                        className={tab === "roo" ? "active" : ""} onClick={() => setTab("roo")}>Roo · Zoo Code</button>
+                        className={tab === "roo" ? "active" : ""} onClick={() => setTab("roo")}>Roo</button>
               </div>
               {tab === "opencode" ? (
                 <ol className="mg-steps">
@@ -2532,25 +2536,20 @@ function McpGuideModal({ token, onClose }) {
                     opencode.json 을 쓰고 있다면 그 파일에 넣습니다. 이미 내용이 있으면
                     <code className="mg-inline">mcp</code> 안에 <code className="mg-inline">wave</code> ·
                     <code className="mg-inline">wave-sql</code> 두 항목만 옮겨 넣습니다.
-                    <McpCopyBlock text={info.opencode.json} />
+                    <McpCopyBlock text={info.opencode.json} label="opencode.jsonc" />
                   </li>
                 </ol>
               ) : (
                 <ol className="mg-steps">
                   <li>
-                    VS Code 의 Roo(Zoo Code) 패널 → MCP 서버 → <b>전역 MCP 편집</b> 으로 설정 파일을 엽니다.
+                    VS Code 의 Roo 패널 → MCP 서버 → <b>전역 MCP 편집</b> 으로 설정 파일을 엽니다.
                     (파일 위치 — 탐색기 주소창에 붙여넣기)
-                    {(info.roo.files || []).map((f) => (
-                      <div key={f.path} className="mg-labeled">
-                        <span className="mg-label">{f.label}</span>
-                        <McpCopyRow text={f.path} />
-                      </div>
-                    ))}
+                    <McpCopyRow text={info.roo.file} />
                   </li>
                   <li>
                     아래 내용을 붙여넣습니다. 이미 다른 서버가 있으면 <code className="mg-inline">mcpServers</code> 안에
                     두 항목만 옮겨 넣습니다.
-                    <McpCopyBlock text={info.roo.json} />
+                    <McpCopyBlock text={info.roo.json} label="mcp_settings.json" />
                   </li>
                 </ol>
               )}

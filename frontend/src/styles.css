@@ -6921,7 +6921,21 @@ p.mg-help { margin: -4px 0 10px; }
   background: var(--sb-tint);
 }
 
-.mg-block .mg-copy { position: absolute; top: 8px; right: 8px; }
+.mg-block { overflow: hidden; }
+
+.mg-block-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--outline);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--sb-muted);
+}
+
+.mg-block-bar > .material-symbols-outlined { font-size: 16px; }
+.mg-block-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-weight: 600; color: var(--text-soft); }
 
 .mg-block pre {
   margin: 0;
@@ -6943,6 +6957,3 @@ p.mg-help { margin: -4px 0 10px; }
 }
 
 .mg-seg { margin: 0 0 14px; }
-.mg-labeled { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.mg-labeled .mg-row { flex: 1; min-width: 0; }
-.mg-label { flex-shrink: 0; width: 64px; font-size: 12px; font-weight: 700; color: var(--sb-muted); }

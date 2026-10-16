@@ -64,18 +64,18 @@ def test_ps1_인코딩과_따옴표():
     text = raw.decode("utf-8-sig")
     assert "\r\n" in text and "\n" not in text.replace("\r\n", ""), "줄바꿈은 CRLF 로 통일"
     assert "'x''y'" in text and "'https://a''b.net/mcp'" in text, "작은따옴표는 '' 로"
-    for bad in ("??", "?.", "__MCP_URL__", "__TOKEN__", "__OC_ENTRIES__", "__ROO_NEW__"):
+    for bad in ("??", "?.", "__MCP_URL__", "__TOKEN__", "__OC_ENTRIES__", "__ROO_NEW__", "Zoo"):
         assert bad not in text, f"{bad!r} — 5.1 에 없는 문법이거나 안 바뀐 자리표시"
 
 
-def test_주소는_env_가_우선_다음_프록시_헤더():
+def test_주소는_운영_MCP_로_고정_env_로_덮는다():
+    """접속한 화면 주소로 만들지 않는다 — 다른 도메인으로 들어오면 MCP 가 받지 않는 주소가 나왔다."""
     old = os.environ.pop(m.ENV_BASE, None)
     try:
-        assert m.public_base({"x-forwarded-host": "w.net", "x-forwarded-proto": "https"},
-                             "http://10.0.0.1:8000/") == "https://w.net"
-        assert m.public_base({}, "http://10.0.0.1:8000/") == "http://10.0.0.1:8000"
+        assert m.public_base({"x-forwarded-host": "w.net"}, "http://10.0.0.1:8000/") == m.DEFAULT_BASE
+        assert m.urls(m.public_base())["wave"] == m.DEFAULT_BASE + "/mcp"
         os.environ[m.ENV_BASE] = "https://fixed.net/"
-        assert m.public_base({"x-forwarded-host": "w.net"}, "http://x/") == "https://fixed.net"
+        assert m.public_base({}, "http://x/") == "https://fixed.net"
     finally:
         os.environ.pop(m.ENV_BASE, None)
         if old is not None:
@@ -189,8 +189,8 @@ def test_스크립트_예전_이름은_지우고_토큰이_바뀌면_고친다()
         assert mcp["wave"]["headers"]["Authorization"] == "Bearer new-tok" and "keep" in mcp
 
 
-def test_스크립트_Roo_계열을_찾는다():
-    """원본 Roo · 사내 Zoo Code(codemate.zoo-code) · Insiders, 그리고 mcp_settings.json 이 있는 확장."""
+def test_스크립트_사내_Roo_를_찾는다():
+    """사내 Roo(확장 ID codemate.zoo-code) — Code·Code - Insiders 모두. 원본 Roo(roo-cline)는 안 쓰므로 건드리지 않는다."""
     pw = _need_pwsh()
     if not pw:
         return
@@ -203,15 +203,17 @@ def test_스크립트_Roo_계열을_찾는다():
         zoo.mkdir(parents=True)
         (zoo / "mcp_settings.json").write_text(json.dumps(
             {"mcpServers": {"mine": {"type": "sse", "url": "https://x"}}}, indent=2), encoding="utf-8")
-        (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline").mkdir(parents=True)
-        (gs / "some.other-ext").mkdir(parents=True)                      # 상관없는 확장은 건드리지 않는다
+        (appdata / "Code - Insiders" / "User" / "globalStorage" / "codemate.zoo-code").mkdir(parents=True)
+        roo = gs / "rooveterinaryinc.roo-cline" / "settings"
+        roo.mkdir(parents=True)
+        (roo / "mcp_settings.json").write_text('{"mcpServers": {}}', encoding="utf-8")
         out = _run_ps1(pw, td, home, appdata)
         z = json.loads((zoo / "mcp_settings.json").read_text(encoding="utf-8"))["mcpServers"]
         assert list(z) == ["mine", "wave", "wave-sql"] and z["wave-sql"]["timeout"] == 900, z
-        ins = (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+        ins = (appdata / "Code - Insiders" / "User" / "globalStorage" / "codemate.zoo-code"
                / "settings" / "mcp_settings.json")
         assert json.loads(ins.read_text(encoding="utf-8"))["mcpServers"]["wave"]["type"] == "streamable-http"
-        assert not (gs / "some.other-ext" / "settings").exists()
+        assert (roo / "mcp_settings.json").read_text(encoding="utf-8") == '{"mcpServers": {}}', "원본 Roo 를 건드렸다"
         assert "완료: OpenCode, Roo" in out, out
 
 
