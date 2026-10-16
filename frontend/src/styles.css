@@ -6943,3 +6943,6 @@ p.mg-help { margin: -4px 0 10px; }
 }
 
 .mg-seg { margin: 0 0 14px; }
+.mg-labeled { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.mg-labeled .mg-row { flex: 1; min-width: 0; }
+.mg-label { flex-shrink: 0; width: 64px; font-size: 12px; font-weight: 700; color: var(--sb-muted); }

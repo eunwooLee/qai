@@ -31,11 +31,12 @@ BASE = "https://qai.example.net"
 def test_타임아웃_단위가_프로그램마다_다르다():
     oc = m.opencode_config(BASE, "t")
     roo = m.roo_config(BASE, "t")
-    assert oc["mcp"]["qai-sql"]["timeout"] == 900000, "OpenCode 는 밀리초 — 900 이면 0.9초에 끊긴다"
-    assert roo["mcpServers"]["qai-sql"]["timeout"] == 900, "Roo 는 초"
-    assert oc["mcp"]["qai"]["url"] == f"{BASE}/mcp" and oc["mcp"]["qai-sql"]["url"] == f"{BASE}/mcp-sql"
-    assert roo["mcpServers"]["qai"]["type"] == "streamable-http"
-    assert oc["mcp"]["qai"]["headers"]["Authorization"] == "Bearer t"
+    assert list(oc["mcp"]) == ["wave", "wave-sql"] and list(roo["mcpServers"]) == ["wave", "wave-sql"]
+    assert oc["mcp"]["wave-sql"]["timeout"] == 900000, "OpenCode 는 밀리초 — 900 이면 0.9초에 끊긴다"
+    assert roo["mcpServers"]["wave-sql"]["timeout"] == 900, "Roo 는 초"
+    assert oc["mcp"]["wave"]["url"] == f"{BASE}/mcp" and oc["mcp"]["wave-sql"]["url"] == f"{BASE}/mcp-sql"
+    assert roo["mcpServers"]["wave"]["type"] == "streamable-http"
+    assert oc["mcp"]["wave"]["headers"]["Authorization"] == "Bearer t"
 
 
 def test_토큰이_없으면_자리표시와_입력():
@@ -63,7 +64,7 @@ def test_ps1_인코딩과_따옴표():
     text = raw.decode("utf-8-sig")
     assert "\r\n" in text and "\n" not in text.replace("\r\n", ""), "줄바꿈은 CRLF 로 통일"
     assert "'x''y'" in text and "'https://a''b.net/mcp'" in text, "작은따옴표는 '' 로"
-    for bad in ("??", "?.", "__MCP_URL__", "__TOKEN__"):
+    for bad in ("??", "?.", "__MCP_URL__", "__TOKEN__", "__OC_ENTRIES__", "__ROO_NEW__"):
         assert bad not in text, f"{bad!r} — 5.1 에 없는 문법이거나 안 바뀐 자리표시"
 
 
@@ -92,75 +93,126 @@ def _pwsh() -> str | None:
     return os.environ.get("PWSH") or shutil.which("pwsh")
 
 
-def _run_ps1(pw, td: Path, home: Path, appdata: Path) -> None:
+def _run_ps1(pw, td: Path, home: Path, appdata: Path, token: str = "tok") -> str:
     script = td / "setup.ps1"
-    script.write_bytes(m.setup_script(BASE, "tok"))
+    script.write_bytes(m.setup_script(BASE, token))
     env = {**os.environ, "USERPROFILE": str(home), "APPDATA": str(appdata)}
-    subprocess.run([pw, "-NoProfile", "-File", str(script)], input="\n", text=True,
-                   env=env, check=True, capture_output=True, timeout=120)
+    r = subprocess.run([pw, "-NoProfile", "-File", str(script)], input="\n", text=True,
+                       env=env, check=True, capture_output=True, timeout=120)
+    return r.stdout
 
 
-def test_스크립트가_기존_설정을_지키며_넣는다():
+def _need_pwsh():
     pw = _pwsh()
     if not pw:
         print("  skip  pwsh 없음(PWSH=경로 로 지정 가능)")
+    return pw
+
+
+def test_스크립트_끝에_끼워_넣고_나머지는_한_글자도_안_바꾼다():
+    pw = _need_pwsh()
+    if not pw:
         return
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
         home, appdata = td / "home", td / "appdata"
         oc_dir = home / ".config" / "opencode"
         oc_dir.mkdir(parents=True)
-        roo_ext = appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
-        roo_ext.mkdir(parents=True)
-        (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline").mkdir(parents=True)
-        (oc_dir / "opencode.json").write_text(json.dumps({
-            "model": "codellm/CodeLLMPro",
-            "mcp": {"other": {"type": "local"}, "qai": {"url": "OLD"}},
-        }), encoding="utf-8")
+        orig = ('{\n  // 내 모델\n  "model": "codellm/CodeLLMPro",\n'
+                '  "provider": { "p": { "options": { "baseURL": "http://a//b" } } },\n'
+                '  "mcp": {\n    "other": { "type": "local", "command": ["x"] }, // 다른 MCP\n  },\n}\n')
+        (oc_dir / "opencode.jsonc").write_text(orig, encoding="utf-8")
+        _run_ps1(pw, td, home, appdata)
+        after = (oc_dir / "opencode.jsonc").read_text(encoding="utf-8")
+        # 원래 글자는 전부 그대로 남고(순서도), 사이에 wave 만 끼어든다
+        it = iter(after)
+        assert all(ch in it for ch in orig), "원래 내용(주석·들여쓰기)이 바뀌었다:\n" + after
+        assert "// 내 모델" in after and "// 다른 MCP" in after
+        assert after.index('"other"') < after.index('"wave"') < after.index('"wave-sql"'), "맨 끝이 아니다"
+        assert list(oc_dir.glob("opencode.jsonc.bak-*")), "백업을 안 남겼다"
+        assert not (oc_dir / "opencode.json").exists(), "jsonc 를 쓰는 사람에게 json 을 또 만들었다"
+
+        # 두 번째 실행 — 이미 같은 값이면 손대지 않는다(백업도 안 늘어난다)
+        n_bak = len(list(oc_dir.glob("*.bak-*")))
+        out = _run_ps1(pw, td, home, appdata)
+        assert "이미 설정돼 있습니다" in out and (oc_dir / "opencode.jsonc").read_text(encoding="utf-8") == after
+        assert len(list(oc_dir.glob("*.bak-*"))) == n_bak
+
+
+def test_스크립트_mcp_블록이_없으면_블록째_넣고_없으면_새로_만든다():
+    pw = _need_pwsh()
+    if not pw:
+        return
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        home, appdata = td / "home", td / "appdata"
+        oc_dir = home / ".config" / "opencode"
+        oc_dir.mkdir(parents=True)
+        (oc_dir / "opencode.json").write_text('{\r\n  "model": "x"\r\n}\r\n', encoding="utf-8")
         _run_ps1(pw, td, home, appdata)
         raw = (oc_dir / "opencode.json").read_bytes()
         assert not raw.startswith(b"\xef\xbb\xbf"), "설정 파일에 BOM — OpenCode 가 못 읽는다"
         oc = json.loads(raw)
-        assert oc["model"] == "codellm/CodeLLMPro" and "other" in oc["mcp"], "기존 설정을 지웠다"
-        assert oc["mcp"]["qai"]["url"] == f"{BASE}/mcp" and oc["mcp"]["qai-sql"]["timeout"] == 900000
-        assert list(oc_dir.glob("opencode.json.bak-*")), "백업을 안 남겼다"
-        assert not (oc_dir / "opencode.jsonc").exists(), "json 을 쓰는 사람에게 jsonc 를 또 만들었다"
-        ins = appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
-        assert (ins / "settings" / "mcp_settings.json").exists(), "Insiders 의 Roo 를 못 찾았다"
-        roo = json.loads((roo_ext / "settings" / "mcp_settings.json").read_text(encoding="utf-8"))
-        assert roo["mcpServers"]["qai-sql"]["timeout"] == 900
+        assert oc["model"] == "x" and oc["mcp"]["wave-sql"]["timeout"] == 900000
+        assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b""), "줄바꿈을 섞어 썼다"
+        assert not (oc_dir / "opencode.jsonc").exists()
 
-
-def test_스크립트가_jsonc_주석을_읽고_넣는다():
-    """OpenCode 기본은 opencode.jsonc — 주석·끝 쉼표가 있어도 읽고, 문자열 안 // 는 지키며 넣는다."""
-    pw = _pwsh()
-    if not pw:
-        print("  skip  pwsh 없음")
-        return
     with tempfile.TemporaryDirectory() as td:
-        td = Path(td)
-        home, appdata = td / "home", td / "appdata"
-        oc_dir = home / ".config" / "opencode"
-        oc_dir.mkdir(parents=True)
-        (oc_dir / "opencode.jsonc").write_text(
-            '{\n  // 내 모델\n  "model": "x",\n  /* 여러 줄\n     주석 */\n'
-            '  "provider": { "p": { "options": { "baseURL": "http://a//b" } } },\n'
-            '  "note": "끝에 // 가 든 \\"문자열\\"",\n}\n', encoding="utf-8")
-        _run_ps1(pw, td, home, appdata)
-        oc = json.loads((oc_dir / "opencode.jsonc").read_text(encoding="utf-8"))
-        assert oc["model"] == "x" and oc["provider"]["p"]["options"]["baseURL"] == "http://a//b", oc
-        assert oc["note"] == '끝에 // 가 든 "문자열"', oc["note"]
-        assert oc["mcp"]["qai-sql"]["timeout"] == 900000
-        assert list(oc_dir.glob("opencode.jsonc.bak-*")), "주석이 든 원본을 백업 안 했다"
-        assert not (oc_dir / "opencode.json").exists()
-
-    with tempfile.TemporaryDirectory() as td:          # 아무 파일도 없으면 jsonc 를 새로
         td = Path(td)
         home, appdata = td / "home", td / "appdata"
         home.mkdir()
         _run_ps1(pw, td, home, appdata)
         made = home / ".config" / "opencode" / "opencode.jsonc"
-        assert made.exists() and json.loads(made.read_text(encoding="utf-8"))["mcp"]["qai"]
+        assert json.loads(made.read_text(encoding="utf-8"))["mcp"]["wave"]["headers"]["Authorization"] == "Bearer tok"
+
+
+def test_스크립트_예전_이름은_지우고_토큰이_바뀌면_고친다():
+    pw = _need_pwsh()
+    if not pw:
+        return
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        home, appdata = td / "home", td / "appdata"
+        oc_dir = home / ".config" / "opencode"
+        oc_dir.mkdir(parents=True)
+        (oc_dir / "opencode.jsonc").write_text(json.dumps({"mcp": {
+            "qai": {"type": "remote", "url": f"{BASE}/mcp"},
+            "qai-sql": {"type": "remote", "url": f"{BASE}/mcp-sql"},
+            "keep": {"type": "remote", "url": "https://other/mcp"},
+        }}), encoding="utf-8")
+        _run_ps1(pw, td, home, appdata)
+        mcp = json.loads((oc_dir / "opencode.jsonc").read_text(encoding="utf-8"))["mcp"]
+        assert "qai" not in mcp and "qai-sql" not in mcp, "예전 이름이 남아 도구가 두 벌이 된다"
+        assert "keep" in mcp and "wave" in mcp
+        _run_ps1(pw, td, home, appdata, token="new-tok")
+        mcp = json.loads((oc_dir / "opencode.jsonc").read_text(encoding="utf-8"))["mcp"]
+        assert mcp["wave"]["headers"]["Authorization"] == "Bearer new-tok" and "keep" in mcp
+
+
+def test_스크립트_Roo_계열을_찾는다():
+    """원본 Roo · 사내 Zoo Code(codemate.zoo-code) · Insiders, 그리고 mcp_settings.json 이 있는 확장."""
+    pw = _need_pwsh()
+    if not pw:
+        return
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        home, appdata = td / "home", td / "appdata"
+        home.mkdir()
+        gs = appdata / "Code" / "User" / "globalStorage"
+        zoo = gs / "codemate.zoo-code" / "settings"
+        zoo.mkdir(parents=True)
+        (zoo / "mcp_settings.json").write_text(json.dumps(
+            {"mcpServers": {"mine": {"type": "sse", "url": "https://x"}}}, indent=2), encoding="utf-8")
+        (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline").mkdir(parents=True)
+        (gs / "some.other-ext").mkdir(parents=True)                      # 상관없는 확장은 건드리지 않는다
+        out = _run_ps1(pw, td, home, appdata)
+        z = json.loads((zoo / "mcp_settings.json").read_text(encoding="utf-8"))["mcpServers"]
+        assert list(z) == ["mine", "wave", "wave-sql"] and z["wave-sql"]["timeout"] == 900, z
+        ins = (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+               / "settings" / "mcp_settings.json")
+        assert json.loads(ins.read_text(encoding="utf-8"))["mcpServers"]["wave"]["type"] == "streamable-http"
+        assert not (gs / "some.other-ext" / "settings").exists()
+        assert "완료: OpenCode, Roo" in out, out
 
 
 def main() -> int:
