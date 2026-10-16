@@ -2388,6 +2388,179 @@ function DocumentModal({ onClose }) {
 }
 
 
+// 한 줄 복사 칸 — 경로·명령처럼 짧은 것. [복사] 를 누르면 잠깐 "복사됨".
+function McpCopyRow({ text }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mg-row">
+      <code>{text}</code>
+      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+        {copied ? "복사됨" : "복사"}
+      </button>
+    </div>
+  );
+}
+
+// 여러 줄 복사 칸 — 설정 JSON 전체.
+function McpCopyBlock({ text }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mg-block">
+      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+        {copied ? "복사됨" : "복사"}
+      </button>
+      <pre>{text}</pre>
+    </div>
+  );
+}
+
+/** MCP 가이드 — 사이드바 [MCP 가이드]. OpenCode·Roo 에 우리 MCP(qai, qai-sql)를 붙이는 법.
+ *
+ *  내용(주소·토큰·설정 JSON)은 서버 /api/mcp-guide 가 준다 — 토큰을 프론트 코드에 넣지
+ *  않으려는 것이다(qai_utils/mcp_guide.py). 설정 스크립트(ps1)도 서버가 만들어 준다.
+ *  사용 가이드(DocumentModal)처럼 iframe 에 띄우지 않는 이유: [복사] 가 sandbox 안에서
+ *  클립보드에 닿지 못한다.
+ */
+function McpGuideModal({ token, onClose }) {
+  const [info, setInfo] = useState(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("opencode");
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    api(token, "/api/mcp-guide").then(setInfo)
+      .catch((e) => setError(e.message || "가이드를 불러오지 못했습니다."));
+  }, [token]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // 내려받기는 세션 토큰 헤더가 필요해 <a href> 로 못 받는다 — fetch 로 받아 저장한다.
+  const download = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/mcp-guide/setup.ps1", { headers: { "X-Session-Token": token } });
+      if (!res.ok) throw new Error("스크립트를 내려받지 못했습니다.");
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = info?.script_name || "wave-mcp-setup.ps1";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setError(e.message || "스크립트를 내려받지 못했습니다.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="skill-modal mg-modal" role="dialog" aria-modal="true" aria-labelledby="mg-title"
+           onClick={(e) => e.stopPropagation()}>
+        <header className="sd-head">
+          <div className="sd-head-main">
+            <h2 id="mg-title" className="sd-title">MCP 가이드</h2>
+            <p className="sd-desc">OpenCode · Roo 에서 WAVE 품질 툴(qai, qai-sql)을 쓰도록 연결합니다.</p>
+          </div>
+          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </header>
+
+        <div className="sd-scroll">
+          {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
+          {!info && !error ? <div className="skill-detail-empty">불러오는 중…</div> : null}
+          {info ? (
+            <>
+              {!info.has_token ? (
+                <p className="sd-warn">
+                  <span className="material-symbols-outlined">info</span>
+                  공용 토큰이 아직 설정되지 않았습니다. 스크립트가 실행할 때 토큰을 묻습니다 — 관리자에게 받아 주세요.
+                </p>
+              ) : null}
+
+              <h3 className="mg-h">
+                <span className="mg-num">1</span>한 번에 설정 <em>권장</em>
+              </h3>
+              <ol className="mg-steps">
+                <li>
+                  설정 스크립트를 내려받습니다.
+                  <div>
+                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading} onClick={download}>
+                      <span className="material-symbols-outlined">download</span>
+                      {downloading ? "내려받는 중…" : `${info.script_name} 내려받기`}
+                    </button>
+                  </div>
+                </li>
+                <li>
+                  PowerShell 을 열고 아래 명령을 붙여넣어 실행합니다.
+                  <McpCopyRow text={info.run_command} />
+                  <span className="mg-help">내 PC 사용자 폴더(KnoxID)를 알아서 찾습니다. 기존 설정은 .bak 로 백업하고
+                    qai · qai-sql 항목만 추가합니다. Roo 가 없으면 OpenCode 만 설정합니다.</span>
+                </li>
+                <li>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</li>
+              </ol>
+
+              <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
+              <p className="mg-help">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
+              <div className="se-seg mg-seg" role="tablist">
+                <button type="button" role="tab" aria-selected={tab === "opencode"}
+                        className={tab === "opencode" ? "active" : ""} onClick={() => setTab("opencode")}>OpenCode</button>
+                <button type="button" role="tab" aria-selected={tab === "roo"}
+                        className={tab === "roo" ? "active" : ""} onClick={() => setTab("roo")}>Roo</button>
+              </div>
+              {tab === "opencode" ? (
+                <ol className="mg-steps">
+                  <li>
+                    탐색기 주소창에 붙여넣으면 내 설정 폴더가 열립니다.
+                    <McpCopyRow text={info.opencode.dir} />
+                  </li>
+                  <li>
+                    <b>opencode.json</b> 을 만들고 아래 내용을 붙여넣습니다. 이미 파일이 있으면
+                    <code className="mg-inline">mcp</code> 안에 <code className="mg-inline">qai</code> ·
+                    <code className="mg-inline">qai-sql</code> 두 항목만 옮겨 넣습니다.
+                    <McpCopyBlock text={info.opencode.json} />
+                  </li>
+                </ol>
+              ) : (
+                <ol className="mg-steps">
+                  <li>
+                    VS Code 의 Roo 패널 → MCP 서버 → <b>전역 MCP 편집</b> 으로 설정 파일을 엽니다.
+                    (파일 위치: 탐색기 주소창에 붙여넣기)
+                    <McpCopyRow text={info.roo.file} />
+                  </li>
+                  <li>
+                    아래 내용을 붙여넣습니다. 이미 다른 서버가 있으면 <code className="mg-inline">mcpServers</code> 안에
+                    두 항목만 옮겨 넣습니다.
+                    <McpCopyBlock text={info.roo.json} />
+                  </li>
+                </ol>
+              )}
+            </>
+          ) : null}
+        </div>
+
+        <footer className="sd-foot">
+          <span className="sd-foot-spacer" />
+          <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose}>닫기</button>
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
   const [loading, setLoading] = useState(false);
@@ -5328,6 +5501,7 @@ export default function App() {
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
   const [docOpen, setDocOpen] = useState(false);
+  const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   // 본문 자리에 무엇을 그리나 — 대화(chat) 또는 스킬북(skills). 대화를 고르거나 새로
   // 시작하면 대화로 돌아온다. skillFocus 는 초안 카드의 "스킬북에서 보기" 가 넘긴 스킬 id.
   const [view, setView] = useState("chat");
@@ -6516,10 +6690,17 @@ const deleteThread = async (threadId) => {
 
           <div className="sidebar-footer">
             <UiVariantToggle />
-            <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
-              <span className="material-symbols-outlined">menu_book</span>
-              <span>사용 가이드</span>
-            </button>
+            {/* 사용 가이드 · MCP 가이드 — 한 줄에 나란히(접으면 아이콘만 위아래로) */}
+            <div className="meta-links">
+              <button className="meta-link" type="button" onClick={() => setDocOpen(true)} title="사용 가이드">
+                <span className="material-symbols-outlined">menu_book</span>
+                <span>사용 가이드</span>
+              </button>
+              <button className="meta-link" type="button" onClick={() => setMcpGuideOpen(true)} title="MCP 가이드">
+                <span className="material-symbols-outlined">hub</span>
+                <span>MCP 가이드</span>
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -6723,6 +6904,7 @@ const deleteThread = async (threadId) => {
       </div>
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
+      {mcpGuideOpen ? <McpGuideModal token={session.token} onClose={() => setMcpGuideOpen(false)} /> : null}
     </SkillbookNav.Provider>
   );
 }

@@ -6829,3 +6829,117 @@ tbody tr:last-child td {
 .skill-item-name { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
 .skill-item-desc { font-size: 12px; line-height: 1.65; }
 .skill-item.active:hover { background: var(--sb-selected); }
+
+/* ── 사이드바 아래 [사용 가이드] [MCP 가이드] 나란히 ─────────────────────────── */
+.meta-links { display: flex; gap: 6px; }
+.meta-links .meta-link { flex: 1; min-width: 0; gap: 8px; padding: 10px 10px; justify-content: center; white-space: nowrap; }
+.meta-links .meta-link span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.sidebar.collapsed .meta-links { flex-direction: column; align-items: center; }
+.sidebar.collapsed .meta-links .meta-link { flex: none; }
+
+/* ── MCP 가이드 팝업 ───────────────────────────────────────────────────────── */
+.mg-modal { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+
+.mg-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.sd-scroll > .mg-h ~ .mg-h { margin-top: 26px; }
+
+.mg-h em {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--sb-selected);
+  color: var(--sb-blue);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.mg-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--sb-blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.mg-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.mg-steps li > div, .mg-steps li > .mg-row, .mg-steps li > .mg-block { margin-top: 8px; }
+.mg-steps li::marker { color: var(--sb-muted); font-weight: 700; }
+
+.mg-help { display: block; margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--sb-muted); }
+p.mg-help { margin: -4px 0 10px; }
+
+.mg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--sb-tint);
+}
+
+.mg-row code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.mg-copy.sb-btn { height: 30px; padding: 0 10px; font-size: 12px; flex-shrink: 0; }
+.mg-copy .material-symbols-outlined { font-size: 16px; }
+
+.mg-block {
+  position: relative;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--sb-tint);
+}
+
+.mg-block .mg-copy { position: absolute; top: 8px; right: 8px; }
+
+.mg-block pre {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.mg-inline {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--sb-tint);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.mg-seg { margin: 0 0 14px; }

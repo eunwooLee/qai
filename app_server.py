@@ -916,6 +916,31 @@ def get_config() -> dict:
             "default_model": model_registry.default_model()}
 
 
+# ── MCP 가이드 (사이드바 [MCP 가이드]) ──────────────────────────────────────────
+# 토큰은 프론트 코드가 아니라 서버 .env(QAI_MCP_GUIDE_TOKEN)에서 — 로그인한 사람에게만 준다.
+# 자세한 이유·타임아웃 단위는 qai_utils/mcp_guide.py.
+
+@app.get("/api/mcp-guide")
+def mcp_guide(request: Request, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    current_user(x_session_token)
+    from qai_utils import mcp_guide as _mg
+    base = _mg.public_base(request.headers, str(request.base_url))
+    return _mg.guide(base, _mg.guide_token())
+
+
+@app.get("/api/mcp-guide/setup.ps1")
+def mcp_guide_script(request: Request, x_session_token: Optional[str] = Header(default=None)):
+    current_user(x_session_token)
+    from qai_utils import mcp_guide as _mg
+    base = _mg.public_base(request.headers, str(request.base_url))
+    return Response(
+        content=_mg.setup_script(base, _mg.guide_token()),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{_mg.SCRIPT_NAME}"',
+                 "Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/sso/callback")
 def sso_callback(payload: SSOCallbackRequest) -> dict:
     try:
