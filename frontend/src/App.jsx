@@ -5001,8 +5001,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           <span className="skillbook-eyebrow">Skill Book</span>
           <h2>스킬북</h2>
           <p>에이전트가 따라 하는 업무 절차입니다. 질문이 스킬 설명과 맞으면 에이전트가 그 절차대로 진행합니다.
-            {/* ⚠️ 보고용으로 잠시 숨김 — 내 스킬 탭과 함께 주석을 푼다
-            <br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다. */}</p>
+            <br />내 스킬은 대화에서 <em>"이 절차를 내 스킬로 저장해줘"</em> 라고 하면 만들 수 있습니다.</p>
         </div>
         <button type="button" className="secondary-button skillbook-back" onClick={onClose}>
           <span className="material-symbols-outlined">arrow_back</span>
@@ -5011,11 +5010,8 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       </div>
 
       <div className="skillbook-tabs" role="tablist">
-        {[["public", "공용 스킬", publicSkills.length],
-          // ⚠️ 보고용으로 잠시 숨김 — 다시 보이려면 아래 두 줄 주석만 푼다
-          // ["personal", "내 스킬", personal.length],
-          // ["shared", "스킬 공유", null],
-        ].map(([k, label, n]) => (
+        {[["public", "공용 스킬", publicSkills.length], ["personal", "내 스킬", personal.length],
+          ["shared", "스킬 공유", null]].map(([k, label, n]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k}
                   className={tab === k ? "skillbook-tab active" : "skillbook-tab"}
                   onClick={() => { setTab(k); setSel(null); setShareIntent(null); setSharedFocus(null); }}>
