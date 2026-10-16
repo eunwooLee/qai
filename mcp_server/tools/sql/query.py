@@ -59,6 +59,7 @@ from ..._shared import make_ref, post_artifact, relay_progress, to_ref
 from .._common import args_summary
 from ..artifact.reference_store import append_tool_execution
 from qai_utils.common import _tabs_sample, load_result_head
+from qai_utils.row_cap import warning_text as row_cap_warning
 from ..artifact.service_result_adapter import load_service_tabs
 from ._helpers import _discard, _is_failed
 
@@ -208,6 +209,10 @@ async def query_quality_data(
             "rows": rows,
         })
         print(f"[MCP][sql] 카드 등록 ref={ref} rows={rows} title={title[:30]!r}", flush=True)
+        if capped:
+            # 잘렸으면 답변 위에 안내 띠 — LLM 이 답변에 쓰든 말든 화면에는 항상 보인다.
+            from ..._shared import post_row_cap_notice
+            await post_row_cap_notice(thread_id, int(capped), TOOL_NAME)
 
         # 크로스턴 재사용 등록 — 이 결과를 이후 질문에서 qai_find_sources 로 찾을 수
         # 있게 한다. run_sql_agent_graph 는 tabs 를 돌려주지 않으므로 방금 저장한
@@ -239,7 +244,8 @@ async def query_quality_data(
 
     out = {
         "reference_id": reference_id,
-        **({"warning": profile.get("row_cap_note")} if capped else {}),
+        # 다른 툴과 같은 키·같은 문구(공통 래퍼가 붙이는 것과 동일) — 맨 앞에 둔다.
+        **({"row_cap_warning": row_cap_warning(int(capped))} if capped else {}),
         "answer": result.get("final_answer"),
         "final_sql": result.get("final_sql"),
         "termination_reason": result.get("termination_reason"),

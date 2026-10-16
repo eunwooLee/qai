@@ -147,3 +147,47 @@ def apply_row_cap(sql: str, limit: int) -> str:
     else:
         return f"{body}\nLIMIT {limit}"
     return f"SELECT * FROM (\n{body}\n) _qai_capped\nLIMIT {limit}"
+
+
+# ── 잘림 기록 — 툴 코드를 고치지 않고 "이번 호출에서 잘렸다" 를 알리는 길 ─────────────
+#
+# 로컬 툴들은 bdq_getData(query) 를 상한 없이 부르고, 잘렸는지 따질 코드가 없다. 그래서
+# bdq_getData 가 **기본 상한**으로 잘랐을 때 여기에 적어 두고, 모든 MCP 툴이 지나는
+# 공통 래퍼(mcp_server/tools/__init__.py 의 _guard)가 툴이 끝날 때 읽어
+#   · 툴 응답 맨 앞에 row_cap_warning 을 붙이고(외부 클라이언트·LLM 이 읽는다)
+#   · 웹 대화면 답변 위에 안내 띠(notice 카드)를 띄운다(LLM 과 무관하게 항상 보인다).
+# contextvar 라 호출(요청)마다 따로 쌓인다. 목록 객체를 공유하므로 툴 안에서 띄운
+# 태스크·스레드에서 적어도 같은 호출의 목록에 들어간다.
+import contextvars
+
+_CAPTURE: contextvars.ContextVar[list | None] = contextvars.ContextVar(
+    "qai_row_cap_events", default=None)
+
+
+def begin_capture():
+    """툴 호출 시작 — 이 호출의 잘림 목록을 연다. 돌려준 토큰을 end_capture 에 넘긴다."""
+    return _CAPTURE.set([])
+
+
+def end_capture(token) -> list[int]:
+    """툴 호출 끝 — 이 호출에서 잘린 상한 값들(없으면 빈 목록)."""
+    events = list(_CAPTURE.get() or [])
+    try:
+        _CAPTURE.reset(token)
+    except Exception:                                             # noqa: BLE001
+        pass
+    return events
+
+
+def note_capped(cap: int) -> None:
+    """bdq_getData 가 기본 상한으로 잘랐을 때 부른다. 툴 호출 밖이면 아무것도 안 한다."""
+    events = _CAPTURE.get()
+    if events is not None:
+        events.append(int(cap))
+
+
+def warning_text(cap: int) -> str:
+    """잘렸을 때 응답·화면·답변에 그대로 쓰는 문구 — 한 곳에서만 만든다."""
+    return (f"조회 데이터가 {cap:,}행을 넘어 앞 {cap:,}행만 사용했습니다. "
+            "결과(건수·합계·통계)가 전체 데이터와 다를 수 있습니다. 전체가 필요하면 "
+            "기간·조건을 좁히거나 집계해서 다시 조회하세요.")

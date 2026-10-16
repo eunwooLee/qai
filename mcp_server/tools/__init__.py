@@ -356,6 +356,28 @@ def _input_text(kwargs: dict) -> str:
         return str(rest)
 
 
+def _attach_row_cap(out, cap: int):
+    """툴 응답 **맨 앞**에 row_cap_warning 을 붙인다. 선언된 반환형(dict/str)은 그대로 둔다.
+
+    bdq_getData 가 기본 상한으로 잘랐을 때만 온다(qai_utils/row_cap.py) — 툴 코드는
+    잘렸는지 모르므로 여기서 대신 알린다. 맨 앞에 두는 이유: LLM 이 응답을 읽을 때
+    가장 먼저 보게 하려고. JSON 이 아닌 문자열 응답이면 첫 줄에 붙인다.
+    """
+    from qai_utils.row_cap import warning_text
+    msg = warning_text(cap)
+    if isinstance(out, dict):
+        return {"row_cap_warning": msg, **out}
+    if isinstance(out, str):
+        try:
+            data = json.loads(out)
+        except Exception:                                         # noqa: BLE001
+            data = None
+        if isinstance(data, dict):
+            return json.dumps({"row_cap_warning": msg, **data}, ensure_ascii=False, default=str)
+        return f"[row_cap_warning] {msg}\n{out}"
+    return out
+
+
 def _start(name: str, server: str, kwargs: dict) -> str | None:
     """호출 시작 — 로그 한 줄 + 이력에 'running' 으로 먼저 기록. **절대 안 터진다.**
 
@@ -572,6 +594,9 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 call_id = await asyncio.to_thread(_start, name, server, kwargs)
             except Exception:                                     # noqa: BLE001
                 call_id = None
+            # 이 호출에서 bigdataquery 가 기본 상한으로 잘랐는지 모은다(qai_utils/row_cap.py).
+            from qai_utils import row_cap as _row_cap
+            cap_token = _row_cap.begin_capture()
             try:
                 # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
                 # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
@@ -580,6 +605,21 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 # ⚠️ 오류 결과도 선언된 형에 맞춰 내보낸다. str 로만 돌려주면
                 #    `-> dict` 툴에서 가드 자신이 같은 반환형 불일치를 일으킨다.
                 out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
+            finally:
+                capped = _row_cap.end_capture(cap_token)
+            # 잘렸으면 **꼭** 알린다 — 응답 맨 앞 경고(LLM·외부 클라이언트) + 화면 안내 띠.
+            if capped:
+                cap = max(capped)
+                try:
+                    out = _attach_row_cap(out, cap)
+                    print(f"[MCP][행수상한] tool={name} 상한 {cap:,}행 초과 — 응답·화면에 잘림 표시",
+                          flush=True)
+                    from .._shared import post_row_cap_notice
+                    ref_id = str(kwargs.get("reference_id") or "")
+                    await post_row_cap_notice(str(kwargs.get("thread_id") or "") or _thread_of(ref_id),
+                                              cap, name)
+                except Exception as e:                            # noqa: BLE001
+                    print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
             # ⚠️ to_thread 로 돌린다. _observe 는 동기 DB INSERT 를 하는데, async 툴은
             #    MCP 서버·에이전트 턴과 **같은 이벤트루프**에서 돈다 — 여기서 블로킹하면
             #    그동안 다른 툴 호출이 전부 멈춘다.
@@ -597,10 +637,19 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         started, status = time.monotonic(), "ok"
         _fill(kwargs)
         call_id = _start(name, server, kwargs)
+        from qai_utils import row_cap as _row_cap
+        cap_token = _row_cap.begin_capture()
         try:
             out = _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:
             out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
+        finally:
+            capped = _row_cap.end_capture(cap_token)
+        if capped:          # 동기 툴은 화면 띠를 못 띄운다(이벤트루프 밖) — 응답 경고만
+            try:
+                out = _attach_row_cap(out, max(capped))
+            except Exception as e:                                # noqa: BLE001
+                print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
         return _observe(name, server, kwargs, out, started, status, call_id)
     return sync_wrapper
 

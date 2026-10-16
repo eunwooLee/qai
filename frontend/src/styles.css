@@ -6976,3 +6976,20 @@ p.mg-help { margin: -4px 0 10px; }
 .mg-token .mg-row code { letter-spacing: 0.02em; }
 .mg-token-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-soft); }
 .mg-token-empty > span { flex: 1; min-width: 200px; }
+
+/* 답변 위 안내 띠 — 조회가 행 수 상한에 걸려 잘렸을 때(항상 보이게) */
+.answer-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.answer-notice .material-symbols-outlined { flex-shrink: 0; margin-top: 1px; font-size: 18px; color: var(--warning); }

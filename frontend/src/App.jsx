@@ -3525,7 +3525,8 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft
+    || a.notice?.text));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -3786,8 +3787,24 @@ function SkillDraftCard({ draft, token }) {
   );
 }
 
+// 안내 띠 — 조회가 행 수 상한에 걸려 잘렸을 때(서버 qai_utils/row_cap.py). LLM 이 답변에
+// 쓰든 말든 **항상** 보이게 코드로 띄운다. 같은 문구가 여러 번 오면 한 번만 보인다.
+function NoticeBanner({ notices }) {
+  const seen = new Set();
+  const list = (notices || []).filter((n) => n?.text && !seen.has(n.text) && seen.add(n.text));
+  if (!list.length) return null;
+  return list.map((n) => (
+    <p key={n.text} className="answer-notice" role="note">
+      <span className="material-symbols-outlined">warning</span>
+      <span>{n.text}</span>
+    </p>
+  ));
+}
+
 function ArtifactCards({ artifacts, token, onClarify }) {
-  const list = artifacts || [];
+  const all = artifacts || [];
+  const notices = all.map((a) => a?.notice).filter(Boolean);
+  const list = all.filter((a) => !a?.notice);
 
   // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
   // 카드를 또 띄우면 사용자가 같은 HTML 을 두 번 본다. body_id 로 짝지어 접는다.
@@ -3799,7 +3816,9 @@ function ArtifactCards({ artifacts, token, onClarify }) {
     list.map((a) => a?.mail?.body_id).filter(Boolean)
   );
 
-  return list.map((a, i) => (
+  return (<>
+    <NoticeBanner notices={notices} />
+    {list.map((a, i) => (
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
@@ -3808,7 +3827,8 @@ function ArtifactCards({ artifacts, token, onClarify }) {
       <ClarifyCard clarify={a.clarify} onAnswer={onClarify} />
       <SkillDraftCard draft={a.skill_draft} token={token} />
     </Fragment>
-  ));
+    ))}
+  </>);
 }
 
 /** 다운로드 응답이 xlsx 인지 zip 인지. 서버는 5만 행(QAI_XLSX_MAX_ROWS) 넘는 탭이 있으면
@@ -3937,16 +3957,20 @@ function AssistantMessageImpl({ message, token }) {
   // (qai_store._fit_payload 4단계).
   const insights = payload.insights?.length ? payload.insights
     : (payload.insights_in_content && message.content ? [message.content] : null);
-  const hasGroupContent = artifacts.length || insights?.length;
+  // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
+  const notices = artifacts.map((a) => a.notice).filter(Boolean);
+  const cards = artifacts.filter((a) => !a.notice);
+  const hasGroupContent = cards.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
-  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
+  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length;
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
       {hasAnswerGroup ? (
         <div className="answer-group">
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
+          <NoticeBanner notices={notices} />
           {showRawContent ? (
             <section className="insight-card card">
               <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
@@ -3954,7 +3978,7 @@ function AssistantMessageImpl({ message, token }) {
           ) : null}
           {hasGroupContent ? (
             <>
-              <ArtifactCards artifacts={artifacts} token={token} />
+              <ArtifactCards artifacts={cards} token={token} />
               <InsightCard insights={insights} />
             </>
           ) : null}

@@ -89,9 +89,15 @@ def _fetch(sql_query: str, convert_type: bool):
 async def bdq_getData(sql_query, convert_type=False, max_rows=None):
     """조회. 인증 만료로 실패하면 한 번만 다시 로그인하고 재시도한다.
 
-    max_rows 를 주면 SQL 에 LIMIT(max_rows+1) 을 걸어 보낸다(qai_utils/row_cap.py).
-    max_rows 보다 많이 오면 앞 max_rows 행만 돌려주고 `df.attrs["row_capped"] = max_rows`
-    를 남긴다 — 잘렸는지는 호출부가 이 표시로 판단한다(자를지·오류로 돌릴지).
+    행 수 상한(qai_utils/row_cap.py) — SQL 에 LIMIT(상한+1) 을 걸어 보낸다.
+        max_rows 생략(None)  기본 상한(QAI_SQL_MAX_ROWS). 넘으면 앞부분만 쓰고
+                             **이번 툴 호출에 잘림을 기록**한다 — 공통 래퍼가 툴 응답에
+                             row_cap_warning 을 붙이고 화면에 안내 띠를 띄운다.
+                             (툴 코드를 고치지 않아도 잘림이 사용자에게 보인다)
+        max_rows=N           호출부가 직접 정한 상한. 넘으면 앞 N행 + df.attrs["row_capped"]
+                             만 남기고 기록하지 않는다 — 알리는 건 호출부 몫(SQL 툴·CPK).
+        max_rows=0           상한 없음(꼭 필요할 때만).
+    ⚠️ 상한이 없던 시절, 질문 하나가 1,600만 행(4GB)을 받아 서버가 OOM 으로 죽었다.
 
     ⚠️ 재시도는 **1회뿐**이다. 자격증명 자체가 틀린 경우 무한히 돌지 않게.
     ⚠️ 라이브러리가 오류를 예외로 던지는지 출력만 하고 None 을 주는지가 확실하지
@@ -99,14 +105,19 @@ async def bdq_getData(sql_query, convert_type=False, max_rows=None):
        재시도 한 번이 헛돌 뿐이라 손해가 재시도 1회로 묶인다.
     """
     print("Bigdataquery mode : ", os.getenv("stage", "dev"))
-    if max_rows:
-        from qai_utils.row_cap import apply_row_cap
-        sql_query = apply_row_cap(sql_query, int(max_rows) + 1)
+    from qai_utils import row_cap
+    implicit = max_rows is None
+    cap = row_cap.SQL_MAX_ROWS if implicit else int(max_rows or 0)
+    if cap > 0:
+        sql_query = row_cap.apply_row_cap(sql_query, cap + 1)
     df = await _get_with_relogin(sql_query, convert_type)
-    if max_rows and df is not None and len(df) > int(max_rows):
-        df = df.iloc[: int(max_rows)].copy()
-        df.attrs["row_capped"] = int(max_rows)
-        print(f"[bdq] 행 수 상한 {int(max_rows):,} 초과 — 앞부분만 사용", flush=True)
+    if cap > 0 and df is not None and len(df) > cap:
+        df = df.iloc[:cap].copy()
+        df.attrs["row_capped"] = cap
+        print(f"[bdq] 행 수 상한 {cap:,} 초과 — 앞부분만 사용"
+              f"{'(기본 상한 — 툴 응답·화면에 잘림 표시)' if implicit else ''}", flush=True)
+        if implicit:
+            row_cap.note_capped(cap)
     return df
 
 
