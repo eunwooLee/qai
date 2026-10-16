@@ -112,7 +112,16 @@ def load_result_head(result_id: str) -> list[dict] | None:
 # 스테이징·크로스턴 재사용·S3 내보내기)은 이 판정을 먼저 거친다. 행마다 dict 로 풀리는
 # JSON 은 파일 크기의 수 배를 먹는다 — 실측: 1,600만 행 결과를 다시 읽다 48GB 를 다 먹고
 # 서버가 죽었다. 조회 쪽 상한(row_cap.SQL_MAX_ROWS)이 있어도 예전 결과·다른 경로를 막는다.
-RESULT_MAX_LOAD_ROWS = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_ROWS", "500000") or "500000"))
+# 기본은 조회 상한(QAI_SQL_MAX_ROWS)과 같다 — 더 작으면 조회는 되는데 그 결과를 못 연다.
+def _default_load_rows() -> str:
+    try:
+        from qai_utils.row_cap import SQL_MAX_ROWS
+        return str(SQL_MAX_ROWS)
+    except Exception:                                             # noqa: BLE001
+        return "1000000"
+
+
+RESULT_MAX_LOAD_ROWS = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_ROWS") or _default_load_rows()))
 RESULT_MAX_LOAD_MB = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_MB", "1024") or "1024"))
 
 

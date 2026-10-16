@@ -23,10 +23,12 @@ from __future__ import annotations
 import os
 import re
 
-# 화면·분석용 조회(query_quality_data) 상한. 6열 기준 수십 MB — 화면·엑셀·분석 모두 무리 없다.
-SQL_MAX_ROWS = max(1, int(os.environ.get("QAI_SQL_MAX_ROWS", "200000") or "200000"))
-# CPK 계산 상한. 통계라 **자르지 않고** 넘으면 오류로 돌린다(잘린 데이터의 CPK 는 틀린 값이다).
-CPK_MAX_ROWS = max(1, int(os.environ.get("QAI_CPK_MAX_ROWS", "2000000") or "2000000"))
+# 화면·분석용 조회(query_quality_data) 상한. 6열 기준 100만 행이 수백 MB — 저장 때 메모리는
+# 몇 GB 까지 오른다. 더 올리려면 결과 저장 방식(행마다 dict 인 JSON)부터 바꿔야 한다.
+SQL_MAX_ROWS = max(1, int(os.environ.get("QAI_SQL_MAX_ROWS", "1000000") or "1000000"))
+# 이력 데이터를 그대로 받아 계산하는 조회(지금은 CPK·PPK) 상한. 통계라 **자르지 않고** 넘으면
+# 오류로 돌린다(잘린 데이터로 계산하면 그럴듯한 틀린 값이 나온다).
+HISTORY_SQL_MAX_ROWS = max(1, int(os.environ.get("QAI_HISTORY_SQL_MAX_ROWS", "2000000") or "2000000"))
 
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _NUM = re.compile(r"\d+")
