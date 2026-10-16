@@ -2527,7 +2527,8 @@ function McpGuideModal({ token, onClose }) {
                     <McpCopyRow text={info.opencode.dir} />
                   </li>
                   <li>
-                    <b>opencode.json</b> 을 만들고 아래 내용을 붙여넣습니다. 이미 파일이 있으면
+                    <b>opencode.jsonc</b> 를 열어(없으면 만들고) 아래 내용을 붙여넣습니다.
+                    opencode.json 을 쓰고 있다면 그 파일에 넣습니다. 이미 내용이 있으면
                     <code className="mg-inline">mcp</code> 안에 <code className="mg-inline">qai</code> ·
                     <code className="mg-inline">qai-sql</code> 두 항목만 옮겨 넣습니다.
                     <McpCopyBlock text={info.opencode.json} />

@@ -45,6 +45,18 @@ def test_토큰이_없으면_자리표시와_입력():
     assert "$Token = ''" in ps and "Read-Host \"MCP 토큰을" in ps
 
 
+def test_키는_기본값_있고_env_로_덮는다():
+    old = os.environ.pop(m.ENV_TOKEN, None)
+    try:
+        assert m.guide_token() == m.DEFAULT_TOKEN, "부서 공용 키가 기본으로 들어가야 한다"
+        os.environ[m.ENV_TOKEN] = "  other  "
+        assert m.guide_token() == "other"
+    finally:
+        os.environ.pop(m.ENV_TOKEN, None)
+        if old is not None:
+            os.environ[m.ENV_TOKEN] = old
+
+
 def test_ps1_인코딩과_따옴표():
     raw = m.setup_script("https://a'b.net", "x'y")
     assert raw.startswith(b"\xef\xbb\xbf"), "BOM 이 없으면 5.1 이 한글을 깨뜨려 읽는다"
@@ -80,6 +92,14 @@ def _pwsh() -> str | None:
     return os.environ.get("PWSH") or shutil.which("pwsh")
 
 
+def _run_ps1(pw, td: Path, home: Path, appdata: Path) -> None:
+    script = td / "setup.ps1"
+    script.write_bytes(m.setup_script(BASE, "tok"))
+    env = {**os.environ, "USERPROFILE": str(home), "APPDATA": str(appdata)}
+    subprocess.run([pw, "-NoProfile", "-File", str(script)], input="\n", text=True,
+                   env=env, check=True, capture_output=True, timeout=120)
+
+
 def test_스크립트가_기존_설정을_지키며_넣는다():
     pw = _pwsh()
     if not pw:
@@ -90,25 +110,57 @@ def test_스크립트가_기존_설정을_지키며_넣는다():
         home, appdata = td / "home", td / "appdata"
         oc_dir = home / ".config" / "opencode"
         oc_dir.mkdir(parents=True)
-        (appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline").mkdir(parents=True)
+        roo_ext = appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+        roo_ext.mkdir(parents=True)
+        (appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline").mkdir(parents=True)
         (oc_dir / "opencode.json").write_text(json.dumps({
             "model": "codellm/CodeLLMPro",
             "mcp": {"other": {"type": "local"}, "qai": {"url": "OLD"}},
         }), encoding="utf-8")
-        script = td / "setup.ps1"
-        script.write_bytes(m.setup_script(BASE, "tok"))
-        env = {**os.environ, "USERPROFILE": str(home), "APPDATA": str(appdata)}
-        subprocess.run([pw, "-NoProfile", "-File", str(script)], input="\n", text=True,
-                       env=env, check=True, capture_output=True, timeout=120)
+        _run_ps1(pw, td, home, appdata)
         raw = (oc_dir / "opencode.json").read_bytes()
         assert not raw.startswith(b"\xef\xbb\xbf"), "설정 파일에 BOM — OpenCode 가 못 읽는다"
         oc = json.loads(raw)
         assert oc["model"] == "codellm/CodeLLMPro" and "other" in oc["mcp"], "기존 설정을 지웠다"
         assert oc["mcp"]["qai"]["url"] == f"{BASE}/mcp" and oc["mcp"]["qai-sql"]["timeout"] == 900000
         assert list(oc_dir.glob("opencode.json.bak-*")), "백업을 안 남겼다"
-        roo = json.loads((appdata / "Code" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
-                          / "settings" / "mcp_settings.json").read_text(encoding="utf-8"))
+        assert not (oc_dir / "opencode.jsonc").exists(), "json 을 쓰는 사람에게 jsonc 를 또 만들었다"
+        ins = appdata / "Code - Insiders" / "User" / "globalStorage" / "rooveterinaryinc.roo-cline"
+        assert (ins / "settings" / "mcp_settings.json").exists(), "Insiders 의 Roo 를 못 찾았다"
+        roo = json.loads((roo_ext / "settings" / "mcp_settings.json").read_text(encoding="utf-8"))
         assert roo["mcpServers"]["qai-sql"]["timeout"] == 900
+
+
+def test_스크립트가_jsonc_주석을_읽고_넣는다():
+    """OpenCode 기본은 opencode.jsonc — 주석·끝 쉼표가 있어도 읽고, 문자열 안 // 는 지키며 넣는다."""
+    pw = _pwsh()
+    if not pw:
+        print("  skip  pwsh 없음")
+        return
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        home, appdata = td / "home", td / "appdata"
+        oc_dir = home / ".config" / "opencode"
+        oc_dir.mkdir(parents=True)
+        (oc_dir / "opencode.jsonc").write_text(
+            '{\n  // 내 모델\n  "model": "x",\n  /* 여러 줄\n     주석 */\n'
+            '  "provider": { "p": { "options": { "baseURL": "http://a//b" } } },\n'
+            '  "note": "끝에 // 가 든 \\"문자열\\"",\n}\n', encoding="utf-8")
+        _run_ps1(pw, td, home, appdata)
+        oc = json.loads((oc_dir / "opencode.jsonc").read_text(encoding="utf-8"))
+        assert oc["model"] == "x" and oc["provider"]["p"]["options"]["baseURL"] == "http://a//b", oc
+        assert oc["note"] == '끝에 // 가 든 "문자열"', oc["note"]
+        assert oc["mcp"]["qai-sql"]["timeout"] == 900000
+        assert list(oc_dir.glob("opencode.jsonc.bak-*")), "주석이 든 원본을 백업 안 했다"
+        assert not (oc_dir / "opencode.json").exists()
+
+    with tempfile.TemporaryDirectory() as td:          # 아무 파일도 없으면 jsonc 를 새로
+        td = Path(td)
+        home, appdata = td / "home", td / "appdata"
+        home.mkdir()
+        _run_ps1(pw, td, home, appdata)
+        made = home / ".config" / "opencode" / "opencode.jsonc"
+        assert made.exists() and json.loads(made.read_text(encoding="utf-8"))["mcp"]["qai"]
 
 
 def main() -> int:

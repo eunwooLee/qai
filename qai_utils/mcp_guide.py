@@ -8,9 +8,8 @@ JSON 을, 버튼으로는 그 설정을 사용자 PC 에 넣어 주는 PowerShel
 프론트에 박으면 토큰이 git 과 공개 JS 번들에 그대로 남는다. 그래서 로그인한 사람만
 받는 /api/mcp-guide 가 서버 .env 에서 읽어 준다.
 
-    QAI_MCP_GUIDE_TOKEN    가이드·스크립트에 넣을 토큰. QAI_MCP_TOKENS 에도 등록돼 있어야
-                           실제로 붙는다(mcp_auth.py). 비우면 가이드에는 자리표시만 나오고,
-                           스크립트는 실행할 때 토큰을 묻는다.
+    QAI_MCP_GUIDE_TOKEN    가이드·스크립트에 넣을 토큰. 비우면 DEFAULT_TOKEN(부서 공용 키).
+                           QAI_MCP_TOKENS 에도 등록돼 있어야 실제로 붙는다(mcp_auth.py).
     QAI_MCP_PUBLIC_BASE    MCP 주소의 앞부분(예 https://qai-...samsungds.net). 비우면 접속한
                            주소(프록시의 X-Forwarded-* 포함)에서 만든다.
 
@@ -34,15 +33,21 @@ TOKEN_PLACEHOLDER = "<관리자에게 받은 토큰>"
 SQL_TIMEOUT_SEC = 900                    # qai-sql 은 오래 도는 조회가 있다 — 15분
 
 OPENCODE_DIR = r"%USERPROFILE%\.config\opencode"
-OPENCODE_FILE = OPENCODE_DIR + r"\opencode.json"
+# OpenCode 는 opencode.jsonc 를 기본으로 만든다(opencode.json 도 읽는다). 새로 만들 때는 jsonc.
+OPENCODE_FILE = OPENCODE_DIR + r"\opencode.jsonc"
 ROO_FILE = (r"%APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline"
             r"\settings\mcp_settings.json")
 
 SCRIPT_NAME = "wave-mcp-setup.ps1"
 
 
+# 부서 공용 키 — 가이드를 보는 사람(로그인한 부서원)이 그대로 쓰는 값이라 기본값으로 둔다.
+# 바꿀 때는 .env 의 QAI_MCP_GUIDE_TOKEN 으로 덮는다(코드 수정·재빌드 없이).
+DEFAULT_TOKEN = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV"
+
+
 def guide_token() -> str:
-    return (os.getenv(ENV_TOKEN) or "").strip()
+    return (os.getenv(ENV_TOKEN) or "").strip() or DEFAULT_TOKEN
 
 
 def public_base(headers: Mapping[str, str], base_url: str) -> str:
@@ -62,7 +67,7 @@ def urls(base: str) -> dict[str, str]:
 
 
 def opencode_config(base: str, token: str) -> dict:
-    """OpenCode 의 opencode.json 전체(복사해서 그대로 쓰는 모양)."""
+    """OpenCode 의 opencode.jsonc(또는 .json) 전체(복사해서 그대로 쓰는 모양)."""
     u = urls(base)
     auth = {"Authorization": f"Bearer {token or TOKEN_PLACEHOLDER}"}
     return {
@@ -116,10 +121,11 @@ _PS1 = r"""# WAVE MCP 설정 — OpenCode · Roo(VS Code) 에 qai / qai-sql 을 
 # 실행:  powershell -ExecutionPolicy Bypass -File "$env:USERPROFILE\Downloads\wave-mcp-setup.ps1"
 #
 # 하는 일
-#   · OpenCode : %USERPROFILE%\.config\opencode\opencode.json
+#   · OpenCode : %USERPROFILE%\.config\opencode\opencode.jsonc (opencode.json 을 쓰고 있으면 그 파일도)
 #   · Roo      : %APPDATA%\Code\User\globalStorage\rooveterinaryinc.roo-cline\settings\mcp_settings.json
 #   기존 파일은 먼저 .bak-날짜 로 백업하고, qai · qai-sql 항목만 추가하거나 바꿉니다.
-#   다른 설정은 그대로 둡니다. Roo 가 설치돼 있지 않으면 건너뜁니다.
+#   다른 설정은 그대로 둡니다(파일 안의 // 주석은 빠집니다 — 원본은 백업에 남습니다).
+#   Roo 가 설치돼 있지 않으면 건너뜁니다.
 param([string]$Token = "")
 
 $ErrorActionPreference = "Stop"
@@ -135,6 +141,43 @@ if (-not $Token) {
     exit 1
 }
 $Headers = [ordered]@{ Authorization = "Bearer $Token" }
+
+# JSONC(주석·끝 쉼표 허용) → JSON. 5.1 의 ConvertFrom-Json 은 주석을 못 읽는다.
+# ⚠️ 문자열 안의 // 는 남긴다 — "https://..." 주소가 주석으로 잘리면 안 된다.
+function ConvertFrom-Jsonc([string]$Text) {
+    $out = New-Object System.Text.StringBuilder
+    $i = 0; $n = $Text.Length; $inStr = $false
+    while ($i -lt $n) {
+        $c = $Text[$i]
+        if ($inStr) {
+            [void]$out.Append($c)
+            if ($c -eq [char]'\') {
+                if ($i + 1 -lt $n) { [void]$out.Append($Text[$i + 1]) }
+                $i += 2; continue
+            }
+            if ($c -eq [char]'"') { $inStr = $false }
+            $i++; continue
+        }
+        if ($c -eq [char]'"') { $inStr = $true; [void]$out.Append($c); $i++; continue }
+        if ($c -eq [char]'/' -and $i + 1 -lt $n -and $Text[$i + 1] -eq [char]'/') {
+            while ($i -lt $n -and $Text[$i] -ne [char]"`n") { $i++ }
+            continue
+        }
+        if ($c -eq [char]'/' -and $i + 1 -lt $n -and $Text[$i + 1] -eq [char]'*') {
+            $end = $Text.IndexOf('*/', $i + 2)
+            if ($end -lt 0) { $i = $n } else { $i = $end + 2 }
+            continue
+        }
+        if ($c -eq [char]',') {
+            # 끝 쉼표 — 다음 글자(공백 건너뛰고)가 } 나 ] 면 버린다
+            $j = $i + 1
+            while ($j -lt $n -and [char]::IsWhiteSpace($Text[$j])) { $j++ }
+            if ($j -lt $n -and ($Text[$j] -eq [char]'}' -or $Text[$j] -eq [char]']')) { $i++; continue }
+        }
+        [void]$out.Append($c); $i++
+    }
+    return ($out.ToString() | ConvertFrom-Json)
+}
 
 function Write-JsonNoBom([string]$Path, $Obj) {
     $json = $Obj | ConvertTo-Json -Depth 32
@@ -157,9 +200,9 @@ function Update-McpConfig([string]$Label, [string]$Path, [string]$RootKey, $Serv
         $raw = [System.IO.File]::ReadAllText($Path)
         if ($raw.Trim()) {
             try {
-                $cfg = $raw | ConvertFrom-Json
+                $cfg = ConvertFrom-Jsonc $raw
             } catch {
-                Write-Host "  기존 파일을 읽지 못했습니다(주석이 들어간 JSON 등). 파일은 건드리지 않았습니다." -ForegroundColor Yellow
+                Write-Host "  기존 파일을 읽지 못했습니다(JSON 형식 오류). 파일은 건드리지 않았습니다." -ForegroundColor Yellow
                 Write-Host "  WAVE 의 [MCP 가이드] > 직접 붙여넣기 로 추가해 주세요." -ForegroundColor Yellow
                 return $false
             }
@@ -184,35 +227,54 @@ function Update-McpConfig([string]$Label, [string]$Path, [string]$RootKey, $Serv
 $done = @()
 
 # ── OpenCode ─────────────────────────────────────────────────────────────
-$ocDir  = Join-Path $env:USERPROFILE ".config\opencode"
-$ocFile = Join-Path $ocDir "opencode.json"
-if (Test-Path -LiteralPath (Join-Path $ocDir "opencode.jsonc")) {
-    Write-Host ""
-    Write-Host "[OpenCode] opencode.jsonc 가 있어 건너뜁니다(두 파일이 겹치지 않게)." -ForegroundColor Yellow
-    Write-Host "  WAVE 의 [MCP 가이드] > 직접 붙여넣기 로 opencode.jsonc 에 추가해 주세요." -ForegroundColor Yellow
-} else {
-    $ocServers = [ordered]@{
-        "qai"     = [ordered]@{ enabled = $true; type = "remote"; url = $McpUrl;    headers = $Headers }
-        "qai-sql" = [ordered]@{ enabled = $true; type = "remote"; url = $McpSqlUrl; headers = $Headers;
-                                timeout = $SqlTimeoutSec * 1000 }   # OpenCode 는 밀리초
-    }
-    $ocBase = [ordered]@{ '$schema' = "https://opencode.ai/config.json" }
-    if (Update-McpConfig "OpenCode" $ocFile "mcp" $ocServers $ocBase) { $done += "OpenCode" }
+# opencode.jsonc(기본)와 opencode.json 중 **있는 것 모두**에 넣는다 — 둘 다 있을 때 OpenCode 가
+# 어느 쪽을 쓰든 빠지지 않게. 둘 다 없으면 opencode.jsonc 를 새로 만든다.
+$ocDir   = Join-Path $env:USERPROFILE ".config\opencode"
+$ocFiles = @()
+foreach ($f in @("opencode.jsonc", "opencode.json")) {
+    $p = Join-Path $ocDir $f
+    if (Test-Path -LiteralPath $p) { $ocFiles += $p }
 }
+if ($ocFiles.Count -eq 0) { $ocFiles = @(Join-Path $ocDir "opencode.jsonc") }
+$ocServers = [ordered]@{
+    "qai"     = [ordered]@{ enabled = $true; type = "remote"; url = $McpUrl;    headers = $Headers }
+    "qai-sql" = [ordered]@{ enabled = $true; type = "remote"; url = $McpSqlUrl; headers = $Headers;
+                            timeout = $SqlTimeoutSec * 1000 }   # OpenCode 는 밀리초
+}
+$ocBase = [ordered]@{ '$schema' = "https://opencode.ai/config.json" }
+$ocOk = $false
+foreach ($ocFile in $ocFiles) {
+    if (Update-McpConfig "OpenCode" $ocFile "mcp" $ocServers $ocBase) { $ocOk = $true }
+}
+if ($ocOk) { $done += "OpenCode" }
 
 # ── Roo (VS Code) ────────────────────────────────────────────────────────
-$rooExt  = Join-Path $env:APPDATA "Code\User\globalStorage\rooveterinaryinc.roo-cline"
-$rooFile = Join-Path $rooExt "settings\mcp_settings.json"
-if (Test-Path -LiteralPath $rooExt) {
-    $rooServers = [ordered]@{
-        "qai"     = [ordered]@{ type = "streamable-http"; url = $McpUrl;    headers = $Headers }
-        "qai-sql" = [ordered]@{ type = "streamable-http"; url = $McpSqlUrl; headers = $Headers;
-                                timeout = $SqlTimeoutSec }          # Roo 는 초
+# VS Code 종류마다 데이터 폴더 이름이 다르다(Code, Code - Insiders, VSCodium …).
+# %APPDATA% 아래를 다 훑어 Roo 의 저장 폴더가 있는 곳마다 넣는다.
+$rooServers = [ordered]@{
+    "qai"     = [ordered]@{ type = "streamable-http"; url = $McpUrl;    headers = $Headers }
+    "qai-sql" = [ordered]@{ type = "streamable-http"; url = $McpSqlUrl; headers = $Headers;
+                            timeout = $SqlTimeoutSec }          # Roo 는 초
+}
+$rooExts = @()
+if ($env:APPDATA -and (Test-Path -LiteralPath $env:APPDATA)) {
+    foreach ($d in (Get-ChildItem -LiteralPath $env:APPDATA -Directory -ErrorAction SilentlyContinue)) {
+        $p = Join-Path $d.FullName "User\globalStorage\rooveterinaryinc.roo-cline"
+        if (Test-Path -LiteralPath $p) { $rooExts += $p }
     }
-    if (Update-McpConfig "Roo" $rooFile "mcpServers" $rooServers ([ordered]@{})) { $done += "Roo" }
+}
+if ($rooExts.Count -gt 0) {
+    $rooOk = $false
+    foreach ($rooExt in $rooExts) {
+        $rooFile = Join-Path $rooExt "settings\mcp_settings.json"
+        if (Update-McpConfig "Roo" $rooFile "mcpServers" $rooServers ([ordered]@{})) { $rooOk = $true }
+    }
+    if ($rooOk) { $done += "Roo" }
 } else {
     Write-Host ""
-    Write-Host "[Roo] VS Code 에 Roo 가 설치돼 있지 않아 건너뜁니다."
+    Write-Host "[Roo] Roo 저장 폴더를 찾지 못해 건너뜁니다." -ForegroundColor Yellow
+    Write-Host "  찾아본 곳: $env:APPDATA\<VS Code>\User\globalStorage\rooveterinaryinc.roo-cline"
+    Write-Host "  Roo 패널 > MCP 서버 > [전역 MCP 편집] 으로 연 파일에 직접 붙여넣어 주세요."
 }
 
 Write-Host ""
