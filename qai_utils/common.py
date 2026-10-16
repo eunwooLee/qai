@@ -107,6 +107,71 @@ def load_result_head(result_id: str) -> list[dict] | None:
     return tabs if isinstance(tabs, list) else None
 
 
+# ── 결과 통째 읽기 상한 ─────────────────────────────────────────────────────────
+# 결과 파일 **전체**를 메모리에 올리는 곳(표 탐색기·엑셀·analyze_result·execute_code
+# 스테이징·크로스턴 재사용·S3 내보내기)은 이 판정을 먼저 거친다. 행마다 dict 로 풀리는
+# JSON 은 파일 크기의 수 배를 먹는다 — 실측: 1,600만 행 결과를 다시 읽다 48GB 를 다 먹고
+# 서버가 죽었다. 조회 쪽 상한(row_cap.SQL_MAX_ROWS)이 있어도 예전 결과·다른 경로를 막는다.
+RESULT_MAX_LOAD_ROWS = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_ROWS", "500000") or "500000"))
+RESULT_MAX_LOAD_MB = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_MB", "1024") or "1024"))
+
+
+class ResultTooLarge(Exception):
+    """통째로 읽기엔 큰 결과. 메시지는 사람·LLM 이 읽을 안내문이다."""
+
+
+def result_load_block(result_id: str) -> str | None:
+    """통째로 읽으면 안 되는 결과면 안내문, 괜찮으면 None. **읽기 전에** 부른다(가볍다).
+
+    앞부분 파일의 total_rows 로 행 수를 보고, 없으면(예전 결과) 파일 크기로 본다.
+    """
+    head = load_result_head(result_id)
+    if head:
+        total = 0
+        for t in head:
+            n = t.get("total_rows")
+            total += n if isinstance(n, int) else len(t.get("rows") or [])
+        if total > RESULT_MAX_LOAD_ROWS:
+            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {RESULT_MAX_LOAD_ROWS:,}행). "
+                    "집계(GROUP BY)나 조건을 좁혀 다시 조회해 주세요.")
+    try:
+        size = (RESULT_DIR / f"{result_id}.json").stat().st_size
+    except (OSError, ValueError):
+        return None
+    if size > RESULT_MAX_LOAD_MB * 1024 * 1024:
+        return (f"결과 파일이 {size / 1024 / 1024:,.0f}MB 로 커서 전체를 열 수 없습니다"
+                f"(상한 {RESULT_MAX_LOAD_MB:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
+    return None
+
+
+def ensure_loadable(result_id: str) -> None:
+    """통째로 읽기엔 크면 ResultTooLarge."""
+    msg = result_load_block(result_id)
+    if msg:
+        print(f"[result] 통째 읽기 거절 result_id={result_id}: {msg}", flush=True)
+        raise ResultTooLarge(msg)
+
+
+def release_memory() -> None:
+    """큰 작업 뒤 파이썬이 쥐고 있는 메모리를 운영체제에 돌려준다. **절대 안 터진다.**
+
+    파이썬은 해제한 메모리를 바로 돌려주지 않고 쥐고 있는 경우가 많다 — 특히 작은 객체
+    (행마다 dict)를 수천만 개 만들었다 버리면. 실측: 1,600만 행 결과를 저장한 뒤에도
+    11.7GB 가 남아 있었고, 그 위에 다음 작업이 또 올라와 OOM 이 났다.
+    glibc 의 malloc_trim(0) 이 빈 영역을 실제로 반납한다(리눅스 서버 전용, 없으면 건너뜀).
+    """
+    try:
+        import gc
+        gc.collect()
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
 def save_result(tabs: list[dict], node: str = "tool") -> str:
     """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
     rid = str(uuid.uuid4())

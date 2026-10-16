@@ -547,6 +547,7 @@ def _load_data_refs_sync(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
+    skipped: dict[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """
     모든 QAI Tool의 공통 선행 데이터 loader.
@@ -609,8 +610,22 @@ def _load_data_refs_sync(
     for data_ref in ordered_refs:
         result_id, tab_index, _origin_reference_id = locator[data_ref]
         if result_id not in result_cache:
-            result_cache[result_id] = load_service_tabs_sync(result_id)
+            try:
+                result_cache[result_id] = load_service_tabs_sync(result_id)
+            except Exception as e:                                # noqa: BLE001
+                # 통째로 읽기엔 큰 결과(ResultTooLarge) — skipped 를 받은 호출부(스테이징)는
+                # 그 표만 빼고 나머지를 넣는다. 받지 않은 호출부엔 그대로 올린다.
+                from qai_utils.common import ResultTooLarge
+                if skipped is None or not isinstance(e, ResultTooLarge):
+                    raise
+                result_cache[result_id] = None
+                skipped_reason = str(e)
+                for r in ordered_refs:
+                    if locator.get(r, (None,))[0] == result_id:
+                        skipped[r] = skipped_reason
         tabs = result_cache[result_id]
+        if tabs is None:
+            continue
         if tab_index >= len(tabs):
             raise IndexError(f"result_id={result_id}에 tab_index={tab_index}가 없습니다.")
         source_data[data_ref] = _restore_numeric(
@@ -623,13 +638,16 @@ def load_data_refs_sync(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
+    skipped: dict[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """sync 경로용 loader — Hermes 플러그인 훅(on_pre_tool_call)이 sync 라서 필요하다.
 
     find_source_refs_sync 와 같은 규약이다. async 훅이었다면 load_data_refs 를
     그대로 쓰면 된다.
+
+    skipped 를 주면 통째로 읽기엔 큰 결과는 예외 대신 {data_ref: 사유} 로 남기고 건너뛴다.
     """
-    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs)
+    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs, skipped=skipped)
 
 
 async def load_data_refs(

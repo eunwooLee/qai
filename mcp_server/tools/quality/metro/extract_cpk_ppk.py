@@ -547,7 +547,14 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs,
                 query += f" AND process_group_name = '{process_group_name}'"
 
         # Read data from database
-        df = await bdq_getData(query, convert_type=True)
+        # 행 수 상한 — CPK 는 전체로 계산하는 통계라 **자르지 않는다.** 상한을 넘으면
+        # 계산하지 않고 조건을 좁히라고 돌려준다(잘린 데이터의 CPK 는 그럴듯한 틀린 값이다).
+        from qai_utils.row_cap import CPK_MAX_ROWS
+        df = await bdq_getData(query, convert_type=True, max_rows=CPK_MAX_ROWS)
+        if df is not None and (getattr(df, "attrs", None) or {}).get("row_capped"):
+            del df
+            return {'content': (f'측정 데이터가 {CPK_MAX_ROWS:,}행을 넘어 CPK 를 계산하지 않았습니다. '
+                                '기간·공정·항목 조건을 좁혀 다시 요청해 주세요.'), **_EMPTY}
 
         # ⚠️ 컬럼 접근 **전에** 비었는지 본다. 원래는 to_numeric 이 먼저라, 0행이면
         #    df['spec_high'] 가 KeyError 를 내고 그게 아래 except 로 떨어져

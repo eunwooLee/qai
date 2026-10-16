@@ -86,8 +86,12 @@ def _fetch(sql_query: str, convert_type: bool):
     return bdq.getData(sql_query, convert_type=convert_type, user_name="f1")
 
 
-async def bdq_getData(sql_query, convert_type=False):
+async def bdq_getData(sql_query, convert_type=False, max_rows=None):
     """조회. 인증 만료로 실패하면 한 번만 다시 로그인하고 재시도한다.
+
+    max_rows 를 주면 SQL 에 LIMIT(max_rows+1) 을 걸어 보낸다(qai_utils/row_cap.py).
+    max_rows 보다 많이 오면 앞 max_rows 행만 돌려주고 `df.attrs["row_capped"] = max_rows`
+    를 남긴다 — 잘렸는지는 호출부가 이 표시로 판단한다(자를지·오류로 돌릴지).
 
     ⚠️ 재시도는 **1회뿐**이다. 자격증명 자체가 틀린 경우 무한히 돌지 않게.
     ⚠️ 라이브러리가 오류를 예외로 던지는지 출력만 하고 None 을 주는지가 확실하지
@@ -95,6 +99,18 @@ async def bdq_getData(sql_query, convert_type=False):
        재시도 한 번이 헛돌 뿐이라 손해가 재시도 1회로 묶인다.
     """
     print("Bigdataquery mode : ", os.getenv("stage", "dev"))
+    if max_rows:
+        from qai_utils.row_cap import apply_row_cap
+        sql_query = apply_row_cap(sql_query, int(max_rows) + 1)
+    df = await _get_with_relogin(sql_query, convert_type)
+    if max_rows and df is not None and len(df) > int(max_rows):
+        df = df.iloc[: int(max_rows)].copy()
+        df.attrs["row_capped"] = int(max_rows)
+        print(f"[bdq] 행 수 상한 {int(max_rows):,} 초과 — 앞부분만 사용", flush=True)
+    return df
+
+
+async def _get_with_relogin(sql_query, convert_type):
     seen_seq = _login_seq
     stale_reason = ""
 

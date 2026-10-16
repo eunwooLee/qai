@@ -182,6 +182,10 @@ async def query_quality_data(
     profile = result.get("data_profile") or {}
     rows = profile.get("row_count")
     failed = _is_failed(result)
+    # 행 수 상한에 걸려 앞부분만 받은 결과(qai_utils/row_cap.py) — 카드 제목과 응답에 드러낸다.
+    capped = profile.get("row_capped")
+    if capped and not failed:
+        title = f"{title} (상위 {int(capped):,}행)"
 
     # 다시 조회한 것이면 잘못된 시도의 카드를 먼저 걷어낸다.
     # (이번 조회의 성공 여부와 무관하게 — 앞의 결과는 어차피 버려진 것이다.)
@@ -235,6 +239,7 @@ async def query_quality_data(
 
     out = {
         "reference_id": reference_id,
+        **({"warning": profile.get("row_cap_note")} if capped else {}),
         "answer": result.get("final_answer"),
         "final_sql": result.get("final_sql"),
         "termination_reason": result.get("termination_reason"),

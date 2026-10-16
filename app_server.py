@@ -1536,6 +1536,11 @@ from qai_utils.common import load_result_head as _load_result_head
 
 
 def _read_tabs(path: Path) -> list:
+    # 통째로 읽기엔 큰 결과는 읽기 **전에** 거절한다(qai_utils.common.result_load_block).
+    from qai_utils.common import result_load_block
+    msg = result_load_block(path.stem)
+    if msg:
+        raise HTTPException(status_code=413, detail=msg)
     return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
 
@@ -2254,6 +2259,14 @@ def _xlsx_response(results: list, basename: str, label: str, fmt: str = "auto"):
     import time as _t
     from fastapi.responses import Response
     from qai_utils.excel import NoTablesError, build_xlsx_file
+
+    # 통째로 읽기엔 큰 결과는 만들기 전에 거절한다 — 변환은 별도 프로세스지만 같은 컨테이너의
+    # 메모리를 쓴다(qai_utils.common.result_load_block).
+    from qai_utils.common import result_load_block
+    for _rid, _p in results:
+        _msg = result_load_block(_rid) if _p else None
+        if _msg:
+            raise HTTPException(status_code=413, detail=_msg)
 
     t0 = _t.monotonic()
     src_mb = sum(p.stat().st_size for _, p in results if p and p.exists()) / 1048576

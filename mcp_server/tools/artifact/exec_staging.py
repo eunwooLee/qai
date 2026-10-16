@@ -214,7 +214,13 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
             manifest["truncated_reason"] = f"데이터셋이 {len(refs)}개라 {MAX_DATASETS}개만 넣었습니다."
             refs = refs[:MAX_DATASETS]
 
-        frames = load_data_refs_sync(reference_id=reference_id, data_refs=refs)
+        # 통째로 읽기엔 큰 결과는 그 표만 빼고 넣는다 — 사유를 manifest 에 남겨 LLM 이 안다.
+        skipped: dict[str, str] = {}
+        frames = load_data_refs_sync(reference_id=reference_id, data_refs=refs, skipped=skipped)
+        if skipped:
+            manifest["truncated"] = True
+            manifest["skipped"] = [{"data_ref": r, "reason": why, **(labels.get(r) or {})}
+                                   for r, why in skipped.items()]
 
         files: dict[str, str] = {}
         total_bytes = 0

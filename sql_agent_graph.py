@@ -43,7 +43,7 @@ from sql_agent import (
     extract_json,
 )
 
-from qai_utils.common import _to_tabs, save_result
+from qai_utils.common import _to_tabs, release_memory, save_result
 from qai_utils.csv_history import CSVHistoryManager
 csv_manager = CSVHistoryManager()
 
@@ -2155,8 +2155,21 @@ async def executor_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         #     df = await asyncio.to_thread(bdq.getData, sql_query, convert_type=True)
         # else:
         #     df = await asyncio.to_thread(bdq.getData, sql_query, convert_type=True, user_name='fqa1')
-        df = await bdq_getData(sql_query, convert_type=True)
+        # 행 수 상한 — 상한을 넘는 결과는 앞부분만 받는다(qai_utils/row_cap.py).
+        # ⚠️ 실측: 1,600만 행(4GB)을 두 번 받아 저장 단계에서 48GB 를 다 먹고 서버가 죽었다.
+        from qai_utils.row_cap import SQL_MAX_ROWS
+        df = await bdq_getData(sql_query, convert_type=True, max_rows=SQL_MAX_ROWS)
         data_profile = await asyncio.to_thread(profile_dataframe, df)
+        capped = (getattr(df, "attrs", None) or {}).get("row_capped")
+        if capped:
+            # 평가·결론 LLM 이 읽는 자리(data_profile)에 남긴다 — 전체인 줄 알고 건수·합계를
+            # 말하지 않게, 필요하면 집계 SQL 로 다시 짜게.
+            data_profile["row_capped"] = capped
+            data_profile["row_cap_note"] = (
+                f"결과가 행 수 상한({capped:,}행)을 넘어 앞 {capped:,}행만 받았다. 실제 결과는 더 많다. "
+                "전체 건수·합계·최대/최소를 이 표로 말하지 말 것. 전체가 필요하면 GROUP BY 집계나 "
+                "조건(기간·라인·항목)을 좁힌 SQL 로 다시 조회한다."
+            )
 
         # NEW: Save DataFrame to file
         if logger and df is not None and not df.empty:
@@ -2474,7 +2487,7 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
         trial_history = state.get("trial_history", [])
         trial_history.append(trial_entry)
 
-        return {
+        out = {
             **state,
             "result_eval": result_eval,
             "result_evaluator_count": result_evaluator_count + 1,
@@ -2483,6 +2496,12 @@ async def result_evaluator_node(state: SQLAgentGraphState) -> Dict[str, Any]:
             "previous_validation_errors": current_validation_errors,
             "current_trial": current_trial,
         }
+        # 다시 조회하러 가면 이전 결과를 지금 버린다 — 안 버리면 새 조회를 받는 동안
+        # 이전 결과와 새 결과 두 벌이 동시에 메모리에 있다(실측: 1,600만 행 × 2).
+        # 결론(concluder)·종료로 가면 그 결과가 답이므로 그대로 둔다.
+        if result_eval.get("route") not in ("concluder", "stop", None):
+            out["dataframe"] = None
+        return out
     except Exception as e:
         if logger:
             logger.log("result_evaluator", "error", {"error": str(e), "traceback": traceback.format_exc()})
@@ -3933,6 +3952,9 @@ async def _run_sql_agent_graph_inner(
             save_sql_result_data_with_result_id,
             final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
         print('resulttest2')
+        # 저장했으면 표는 더 쓸 데가 없다 — 놓고 메모리를 운영체제에 돌려준다.
+        final_state["dataframe"] = None
+        await asyncio.to_thread(release_memory)
 
         # 이전 버전에서 column_selector 오류가 state에 남은 채 DB 실행이
         # 성공한 결과가 저장될 수 있었다. executor가 정상적으로 지우지만,
@@ -3988,6 +4010,9 @@ async def _run_sql_agent_graph_inner(
             save_sql_result_data_with_result_id,
             final_state.get("title", "SQL Agent Timeout") or "SQL Agent Timeout", saved_df)
         print('resulttest2')
+        _saved_profile = profile_dataframe(saved_df) if saved_df is not None else {"exists": False}
+        saved_df = None
+        await asyncio.to_thread(release_memory)
 
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
@@ -4000,7 +4025,7 @@ async def _run_sql_agent_graph_inner(
             "final_sql": saved_sql or initial_state.get("sql_query", ""),
             "final_answer": None,
             "result_id": result_id,  # NEW: Include DataFrame
-            "data_profile": profile_dataframe(saved_df) if saved_df is not None else {"exists": False},
+            "data_profile": _saved_profile,
             "log_file_path": logger.log_file,
             "conclude_reason": "timeout",
             "keywords": valid_keywords,
@@ -4020,6 +4045,9 @@ async def _run_sql_agent_graph_inner(
         result_id = await asyncio.to_thread(
             save_sql_result_data_with_result_id, "SQL Agent Error", saved_df)
         print('resulttest2')
+        _saved_profile = profile_dataframe(saved_df) if saved_df is not None else {"exists": False}
+        saved_df = None
+        await asyncio.to_thread(release_memory)
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
         valid_keywords = {k: v for k, v in raw_keywords.items() if v and (isinstance(v, list) and len(v) > 0)}
@@ -4031,7 +4059,7 @@ async def _run_sql_agent_graph_inner(
             "final_sql": saved_sql or "",  # NEW: Include saved SQL
             #"dataframe": saved_df,  # NEW: Include DataFrame
             "result_id": result_id,
-            "data_profile": profile_dataframe(saved_df) if saved_df is not None else {"exists": False},
+            "data_profile": _saved_profile,
             "log_file_path": logger.log_file,
             "termination_reason": "error brokes. see result.get(`error`)",
             "conclude_reason": "timeout",

@@ -49,6 +49,9 @@ def load_service_tabs_sync(result_id: str) -> list[dict[str, Any]]:
     path = get_service_result_path(result_id)
     if not path.exists():
         raise FileNotFoundError(f"service result 파일을 찾을 수 없습니다: {path}")
+    # 통째로 읽기엔 큰 결과는 읽기 전에 거절한다(ResultTooLarge — 메시지가 안내문이다).
+    from qai_utils.common import ensure_loadable
+    ensure_loadable(path.stem)
     with path.open("r", encoding="utf-8") as file:
         payload = json.load(file)
     tabs = payload.get("tabs", [])
