@@ -515,12 +515,17 @@ class PromptFactory:
 # 4. Helper Functions
 # =========================================================
 
+# 결과 요약(profile_dataframe) 표본·예시값의 셀 최대 글자 수. 툴 응답 표본(500자)보다 넉넉히 —
+# concluder 가 긴 텍스트 컬럼(사고 내용 등)을 읽고 답을 쓰는 자리라서.
+PROFILE_CELL_MAX_CHARS = int(os.environ.get("QAI_PROFILE_CELL_CHARS", "1000") or "1000")
+
+
 def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
     """Profile a DataFrame and return summary statistics.
 
     이 결과는 result_evaluator·concluder 프롬프트에 JSON 으로 통째로 들어간다.
-      · 표본(sample_rows)·예시값(categorical_examples)의 긴 셀은 자른다 — 셀에 문서 원문이
-        든 표는 20행만으로도 수십 MB 라 프롬프트가 터진다(툴 응답 표본과 같은 규칙).
+      · 표본(sample_rows)·예시값(categorical_examples)의 긴 셀은 PROFILE_CELL_MAX_CHARS 에서
+        자른다 — 셀에 문서 원문이 든 표는 20행만으로도 수십 MB 라 프롬프트가 터진다.
       · 같은 전체 계산을 두 번 하지 않는다 — 예전엔 duplicated() 3번·isna() 2번을 돌았다
         (100만 행이면 각각 수 초).
     """
@@ -529,7 +534,7 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
 
     n = len(df)
     nulls = df.isna().sum()
-    sample_rows, _ = _clip_rows(df.head(20).to_dict(orient="records"))
+    sample_rows, _ = _clip_rows(df.head(20).to_dict(orient="records"), PROFILE_CELL_MAX_CHARS)
     profile: Dict[str, Any] = {
         "exists": True,
         "row_count": int(n),
@@ -562,7 +567,7 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
                 values = values.unique()[: 20]
             except TypeError:
                 values = values.astype(str).unique()[: 20]
-            unique_summary[col] = [_clip_cell(str(v))[0] for v in values]
+            unique_summary[col] = [_clip_cell(str(v), PROFILE_CELL_MAX_CHARS)[0] for v in values]
     profile["categorical_examples"] = unique_summary
 
     # Duplicate detection (한 번만 센다)
