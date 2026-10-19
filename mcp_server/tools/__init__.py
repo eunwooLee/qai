@@ -343,8 +343,7 @@ _INPUT_SKIP = ("reference_id", "thread_id", "supersedes")
 
 
 def _input_text(kwargs: dict) -> str:
-    """LLM 이 툴에 넘긴 입력(tool_input) — question 인자가 있으면 그것, 없으면 나머지 인자를
-    짧은 JSON 으로. 사람이 쓴 질문은 따로 남긴다(qai_store.latest_user_question)."""
+    """무엇을 물었나 — question 인자가 있으면 그것, 없으면 나머지 인자를 짧은 JSON 으로."""
     q = kwargs.get("question")
     if isinstance(q, str) and q.strip():
         return q.strip()
@@ -387,22 +386,21 @@ def _start(name: str, server: str, kwargs: dict) -> str | None:
     """
     try:
         from qai_utils import mcp_caller
-        from qai_store import latest_user_question, start_tool_call
+        from qai_store import start_tool_call
 
         reference_id = str(kwargs.get("reference_id") or "")
         thread_id = str(kwargs.get("thread_id") or "") or _thread_of(reference_id)
         caller = mcp_caller.get_caller()
-        tool_input = _input_text(kwargs)
-        question = latest_user_question(thread_id)     # 사람이 쓴 질문(웹 대화만 있다)
+        question = _input_text(kwargs)
         print(f"[MCP][시작] tool={name} server={server} caller={caller.label} "
-              f"q={question[:80]!r} input={tool_input[:120]!r}", flush=True)
+              f"input={question[:120]!r}", flush=True)
         user_id, loginid = _identity(caller, thread_id)
         return start_tool_call(
             tool_name=name, server=server,
             caller_kind=caller.kind, caller_name=caller.name,
             user_id=user_id, loginid=loginid,
             reference_id=reference_id or None, thread_id=thread_id or None,
-            question=question, tool_input=tool_input,
+            question=question,
         )
     except Exception as e:                                        # noqa: BLE001
         print(f"[audit] ⚠️ 시작 기록 실패 tool={name!r}: {e!r}", flush=True)
@@ -423,7 +421,7 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
     """
     try:
         from qai_utils import mcp_caller
-        from qai_store import create_download_token, latest_user_question, record_tool_call
+        from qai_store import create_download_token, record_tool_call
 
         reference_id = str(kwargs.get("reference_id") or "")
         thread_id = str(kwargs.get("thread_id") or "") or _thread_of(reference_id)
@@ -544,9 +542,7 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
             result_id=result_id or None, status=status,
             duration_ms=int((time.monotonic() - started) * 1000),
             result_chars=len(result) if isinstance(result, str) else 0,
-            call_id=call_id, tool_input=_input_text(kwargs),
-            # 시작 줄이 있으면 질문은 이미 남았다 — 없을 때(시작 기록 실패)만 다시 찾는다.
-            question="" if call_id else latest_user_question(thread_id),
+            call_id=call_id, question=_input_text(kwargs),
         )
     except Exception as e:                                        # noqa: BLE001
         # 감사가 툴을 죽이면 안 된다. 다만 **조용히** 죽어도 안 된다 — 이력이
