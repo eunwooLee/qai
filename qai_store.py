@@ -178,6 +178,17 @@ def init_db() -> None:
         # 'download.issued' / 'download.redeemed' 를 적는다. 그래야 "조회 → 발급
         # → 수령" 이 한 테이블에서 시간순으로 읽힌다.
         """
+        CREATE TABLE IF NOT EXISTS mcp_tokens (
+            token          VARCHAR(64)  PRIMARY KEY,
+            user_id        VARCHAR(36)  NOT NULL,
+            loginid        VARCHAR(255) NOT NULL DEFAULT '',
+            created_at     VARCHAR(64)  NOT NULL,
+            last_used_at   VARCHAR(64),
+            revoked_at     VARCHAR(64),
+            KEY idx_mcp_tokens_user (user_id)
+        ) CHARACTER SET utf8mb4
+        """,
+        """
         CREATE TABLE IF NOT EXISTS mcp_tool_calls (
             id             VARCHAR(36) PRIMARY KEY,
             tool_name      VARCHAR(128) NOT NULL,
@@ -193,6 +204,7 @@ def init_db() -> None:
             duration_ms    INT NOT NULL DEFAULT 0,
             result_chars   INT NOT NULL DEFAULT 0,
             detail         VARCHAR(500) NOT NULL DEFAULT '',
+            question       TEXT,
             created_at     VARCHAR(64)  NOT NULL,
             KEY idx_mcp_tool_calls_created (created_at),
             KEY idx_mcp_tool_calls_login (loginid),
@@ -301,6 +313,8 @@ def init_db() -> None:
         ("app_users", "sabun", "VARCHAR(255)"),
         ("app_users", "deptname", "VARCHAR(255)"),
         ("user_sessions", "sso_token", "TEXT"),
+        # 툴 호출의 입력(질문) — 무엇을 물었는지. 답변은 남기지 않는다.
+        ("mcp_tool_calls", "question", "TEXT"),
         ("chat_threads", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_threads", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_threads", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
@@ -843,7 +857,7 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
 
 # 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
 _ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "skill_draft",
-                            "title", "removed"})
+                            "notice", "title", "removed"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
@@ -1255,6 +1269,122 @@ def purge_old_skill_drafts(*, days: float = 7.0) -> int:
 
 # ── MCP 툴 호출 이력 ──────────────────────────────────────────────────────────
 
+# ── 개인 MCP 토큰 ────────────────────────────────────────────────────────────
+#
+# 외부 MCP 클라이언트(OpenCode·Roo)용 토큰을 **사람마다** 발급한다(사이드바 [MCP 가이드]).
+# 공용 키 하나로는 누가 불렀는지 알 수 없었다 — 실측: 1,600만 행 조회가 서버를 죽였는데
+# 호출자를 특정하지 못했다. 개인 토큰이면 호출자 이름이 loginid 로 이력·로그에 남는다.
+#
+# 원문을 저장하고 본인에게만 다시 보여 준다 — 해시만 두면 다른 PC 에서 설정할 때마다
+# 재발급해야 하고, 그 순간 기존 PC 설정이 끊긴다(사내 부서용이라 편의를 택했다).
+# 한 사람당 유효한 토큰은 하나다. 재발급하면 이전 것은 revoked_at 이 찍혀 즉시 끊긴다.
+# 관리자가 끊을 때는 revoked_at 만 채우면 된다(최대 1분 — mcp_auth 의 기억 시간).
+
+MCP_TOKEN_PREFIX = "wave_"
+
+
+def get_mcp_token(user_id: str) -> dict[str, Any] | None:
+    """내 유효한 토큰(없으면 None)."""
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT token, loginid, created_at, last_used_at FROM mcp_tokens
+                 WHERE user_id = :uid AND revoked_at IS NULL
+                 ORDER BY created_at DESC LIMIT 1
+            """),
+            {"uid": user_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def issue_mcp_token(user_id: str, loginid: str = "") -> tuple[dict[str, Any], list[str]]:
+    """새 토큰을 발급하고 이전 것을 폐기한다. (새 토큰 정보, 폐기한 토큰 목록)."""
+    now = utc_now()
+    token = MCP_TOKEN_PREFIX + secrets.token_urlsafe(24)
+    with get_conn() as conn:
+        old = [r.token for r in conn.execute(
+            text("SELECT token FROM mcp_tokens WHERE user_id = :uid AND revoked_at IS NULL"),
+            {"uid": user_id},
+        ).fetchall()]
+        if old:
+            conn.execute(
+                text("UPDATE mcp_tokens SET revoked_at = :now WHERE user_id = :uid AND revoked_at IS NULL"),
+                {"now": now, "uid": user_id},
+            )
+        conn.execute(
+            text("""
+                INSERT INTO mcp_tokens (token, user_id, loginid, created_at)
+                VALUES (:t, :uid, :lid, :now)
+            """),
+            {"t": token, "uid": user_id, "lid": (loginid or "")[:255], "now": now},
+        )
+    return {"token": token, "loginid": loginid, "created_at": now, "last_used_at": None}, old
+
+
+def lookup_mcp_token(token: str) -> str | None:
+    """유효한 개인 토큰이면 주인의 loginid(없으면 user_id), 아니면 None. 쓴 시각을 남긴다.
+
+    mcp_auth 가 1분 동안 기억해 두므로 MCP 요청마다 불리지 않는다.
+    """
+    if not token or not token.startswith(MCP_TOKEN_PREFIX) or len(token) > 64:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("SELECT user_id, loginid FROM mcp_tokens WHERE token = :t AND revoked_at IS NULL"),
+            {"t": token},
+        ).fetchone()
+        if not row:
+            return None
+        conn.execute(text("UPDATE mcp_tokens SET last_used_at = :now WHERE token = :t"),
+                     {"now": utc_now(), "t": token})
+    return row.loginid or row.user_id
+
+
+# 질문(입력) 최대 글자 수 — 긴 SQL·문서 원문이 통째로 들어오는 툴도 있다.
+TOOL_CALL_QUESTION_MAX = 4000
+
+
+def start_tool_call(
+    *,
+    tool_name: str,
+    server: str = "",
+    caller_kind: str = "",
+    caller_name: str = "",
+    user_id: str | None = None,
+    loginid: str = "",
+    reference_id: str | None = None,
+    thread_id: str | None = None,
+    question: str = "",
+) -> str | None:
+    """호출이 **시작될 때** 'running' 으로 한 줄 먼저 남긴다. 끝나면 record_tool_call(call_id=)
+    이 그 줄을 갱신한다. **절대 예외를 올리지 않는다**(실패하면 None — 끝날 때 새로 쓴다).
+
+    왜 시작에 쓰나 — 예전엔 끝날 때만 썼다. 실측: 1,600만 행 조회가 서버를 죽였는데
+    호출이 끝나지 못해 **누가 무엇을 물었는지 아무 기록이 없었다.**
+    """
+    call_id = str(uuid.uuid4())
+    try:
+        with get_conn() as conn:
+            conn.execute(
+                text("""
+                    INSERT INTO mcp_tool_calls
+                        (id, tool_name, server, caller_kind, caller_name, user_id,
+                         loginid, reference_id, thread_id, result_id, status,
+                         duration_ms, result_chars, detail, question, created_at)
+                    VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,NULL,'running',
+                            0,0,'',:q,:ca)
+                """),
+                {"id": call_id, "tn": tool_name[:128], "sv": server[:32],
+                 "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
+                 "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
+                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None, "ca": utc_now()},
+            )
+        return call_id
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 툴 시작 기록 실패 tool={tool_name!r}: {e!r}", flush=True)
+        return None
+
+
 def record_tool_call(
     *,
     tool_name: str,
@@ -1270,8 +1400,13 @@ def record_tool_call(
     duration_ms: int = 0,
     result_chars: int = 0,
     detail: str = "",
+    call_id: str | None = None,
+    question: str = "",
 ) -> None:
     """호출 한 건을 남긴다. **절대 예외를 올리지 않는다.**
+
+    call_id 가 있으면(start_tool_call 이 시작 때 남긴 줄) 그 줄을 결과로 갱신한다.
+    없으면(또는 그 줄이 없으면) 새로 쓴다.
 
     이력이 툴을 죽이면 안 된다 — _guard 의 원칙("하나가 죽어도 나머지는 산다")이
     여기에도 적용된다. 다만 **조용히 죽는 것도 문제**라 실패는 로그로 남긴다.
@@ -1279,20 +1414,37 @@ def record_tool_call(
     """
     try:
         with get_conn() as conn:
+            if call_id:
+                n = conn.execute(
+                    text("""
+                        UPDATE mcp_tool_calls
+                           SET result_id = :rid, status = :st, duration_ms = :dur,
+                               result_chars = :rc, detail = :dt,
+                               user_id = COALESCE(user_id, :uid),
+                               loginid = CASE WHEN loginid = '' THEN :lid ELSE loginid END
+                         WHERE id = :id
+                    """),
+                    {"id": call_id, "rid": result_id, "st": status[:16], "dur": int(duration_ms),
+                     "rc": int(result_chars), "dt": (detail or "")[:500], "uid": user_id,
+                     "lid": loginid[:255]},
+                ).rowcount or 0
+                if n:
+                    return
             conn.execute(
                 text("""
                     INSERT INTO mcp_tool_calls
                         (id, tool_name, server, caller_kind, caller_name, user_id,
                          loginid, reference_id, thread_id, result_id, status,
-                         duration_ms, result_chars, detail, created_at)
+                         duration_ms, result_chars, detail, question, created_at)
                     VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,:rid,:st,
-                            :dur,:rc,:dt,:ca)
+                            :dur,:rc,:dt,:q,:ca)
                 """),
-                {"id": str(uuid.uuid4()), "tn": tool_name[:128], "sv": server[:32],
+                {"id": call_id or str(uuid.uuid4()), "tn": tool_name[:128], "sv": server[:32],
                  "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
                  "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
                  "rid": result_id, "st": status[:16], "dur": int(duration_ms),
                  "rc": int(result_chars), "dt": (detail or "")[:500],
+                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None,
                  "ca": utc_now()},
             )
     except Exception as e:                                        # noqa: BLE001

@@ -166,6 +166,19 @@ async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> Non
               flush=True)
 
 
+async def post_row_cap_notice(thread_id: str, cap: int, tool_name: str = "") -> None:
+    """조회가 행 수 상한에 걸려 잘렸다는 안내 띠를 답변 위에 띄운다(notice 카드).
+
+    LLM 이 답변에 쓰든 말든 **화면에는 항상** 보이게 하려는 것이다. 문구는
+    row_cap.warning_text 한 곳에서 만든다. 외부 호출이면 post_artifact 가 알아서 건너뛴다.
+    """
+    if not thread_id:
+        return
+    from qai_utils.row_cap import warning_text
+    await post_artifact(thread_id, f"rowcap-{uuid.uuid4().hex[:8]}",
+                        {"notice": {"kind": "row_cap", "tool": tool_name, "text": warning_text(cap)}})
+
+
 async def post_stage(thread_id: str, node: str) -> None:
     """진행 단계 하나를 화면에 띄운다 — 단계를 아는 쪽이 직접 부르는 경우.
 

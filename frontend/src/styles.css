@@ -5919,7 +5919,7 @@ tbody tr:last-child td {
   justify-content: center;
   gap: 7px;
   padding: 10px 14px;
-  border: 1px dashed var(--primary);
+  border: none;
   border-radius: 10px;
   background: var(--primary-soft);
   color: var(--primary);
@@ -6209,15 +6209,16 @@ tbody tr:last-child td {
 
 .skill-share-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
-/* 왼쪽 띠 — 모든 카드는 파랑, 내가 공유 중인 카드는 초록(면은 칠하지 않는다) */
-.skill-share-card { --card-stripe: var(--primary); box-shadow: inset 4px 0 0 var(--card-stripe); }
-.skill-share-card:hover { box-shadow: inset 4px 0 0 var(--card-stripe), var(--shadow-md); }
-
-.skill-share-card.is-mine { --card-stripe: var(--success); }
+/* 위쪽 띠 — 다른 사람 카드는 파랑, 내가 공유 중인 카드는 초록(UI2 에서 가져온 위치) */
+.skill-share-card { border-top: 2px solid var(--sb-blue); padding-top: 21px; }
+.skill-share-card.is-mine { border-top-color: var(--sb-green); }
 
 .skill-share-card.is-mine .skill-mine-badge {
-  background: color-mix(in srgb, var(--success) 20%, transparent);
-  color: color-mix(in srgb, var(--success) 70%, #000);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sb-green) 9%, var(--surface));
+  color: var(--sb-green);
+  font-size: 10px;
 }
 
 .skill-share-card-top {
@@ -6570,3 +6571,428 @@ tbody tr:last-child td {
   box-shadow: 0 6px 20px rgba(37, 99, 235, 0.35);
   filter: brightness(1.08);
 }
+
+/* ── 내 스킬 수정 화면 ─────────────────────────────────────────────────────────
+   머리(무엇을 고치는지 · 저장 안 됨 · 취소/저장)는 위에 붙어 있어 긴 본문을 내려도 버튼이
+   보인다. 본문은 보기 화면과 같은 SKILL.md 틀 안에서 편집/미리보기를 오간다. */
+.se { gap: 16px; }
+
+.se-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: -4px 0 2px;
+  padding: 4px 0 14px;
+  border-bottom: 1px solid var(--outline);
+  background: var(--surface);
+}
+
+.se-head-main { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+
+.se-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.se-eyebrow .material-symbols-outlined { font-size: 19px; color: var(--primary); }
+
+.se-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: color-mix(in srgb, var(--warning) 75%, #000);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.se-dirty::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--warning); }
+
+.se-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+.skill-form.se .se-field { gap: 6px; }
+
+.se-label {
+  display: flex;
+  align-items: baseline;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.se-count { margin-left: auto; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.skill-form.se input {
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+.skill-form.se input.se-name { height: 46px; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+
+.se-help { font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
+
+.se-file .sd-file-bar { padding: 6px 8px 6px 14px; }
+
+.se-file:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+
+.se-seg {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 12px;
+  padding: 2px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.se-seg button {
+  padding: 4px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.se-seg button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+.se-textarea {
+  display: block;
+  width: 100%;
+  min-height: 380px;
+  padding: 16px 20px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.75;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.se-textarea:focus { outline: none; }
+
+/* ── 스킬북 — UI2 브랜치에서 가져온 것 ─────────────────────────────────────────
+   공유 카드 간격·크기, [내 스킬 공유하기] 채운 파랑, 목록에서 고른 스킬의 왼쪽 띠. */
+:root {
+  --sb-blue: #2563eb;
+  --sb-selected: #eff5ff;
+  --sb-green: #047857;
+}
+
+.skill-card-grid {
+  gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+}
+
+.skill-share-card {
+  min-height: 180px;
+  padding: 21px 20px 16px;   /* 위 22px 에서 띠 2px 중 1px(테두리 몫)을 뺐다 */
+  gap: 12px;
+  border-radius: 12px;
+  box-shadow: 0 1px 3px #0f172a05;
+}
+
+.skill-share-card:hover {
+  transform: none;
+  border-color: var(--sb-blue);
+  border-top-color: var(--sb-blue);
+  box-shadow: 0 4px 14px #0f172a0a;
+}
+
+.skill-share-card-name { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; overflow-wrap: anywhere; }
+.skill-share-card-desc { font-size: 13px; line-height: 1.75; }
+.skill-share-card-foot { gap: 10px; margin-top: 8px; padding-top: 14px; font-size: 11.5px; }
+
+.skill-share-open {
+  min-height: 40px;
+  border: 1px solid #2563eb;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 2px 3px #1d4ed814;
+}
+
+.skill-share-open:hover { background: #1d4ed8; filter: none; }
+
+/* 내 스킬·공용 스킬 목록 — 고른 스킬은 연한 파랑 면 + 왼쪽 파란 띠 */
+.skill-item.active {
+  background: var(--sb-selected);
+  border-color: color-mix(in srgb, var(--sb-blue) 24%, var(--surface));
+  box-shadow: inset 3px 0 var(--sb-blue);
+}
+
+.skill-share-card.is-mine:hover { border-top-color: var(--sb-green); }
+
+/* 스킬북 소개(머리)와 [대화로] — UI2 그대로 */
+:root {
+  --sb-muted: #64748b;
+  --sb-line: var(--outline);
+}
+
+.skillbook-hero { align-items: flex-start; gap: 16px; margin-bottom: 28px; }
+
+.skillbook-hero-mark {
+  width: 44px;
+  height: 44px;
+  margin-top: 4px;
+  border: 1px solid var(--sb-line);
+  border-radius: 12px;
+  background: var(--sb-selected);
+  color: var(--sb-blue);
+  box-shadow: none;
+}
+
+.skillbook-hero-mark .material-symbols-outlined { font-size: 25px; }
+
+.skillbook-eyebrow {
+  margin-bottom: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--sb-muted);
+}
+
+.skillbook-hero h2 { margin-bottom: 12px; font-size: 28px; line-height: 1.25; letter-spacing: -0.045em; font-weight: 700; }
+.skillbook-hero p { max-width: 690px; font-size: 13px; line-height: 1.85; word-break: keep-all; }
+
+.skillbook-back.secondary-button {
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--sb-line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-soft);
+  box-shadow: none;
+}
+
+@media (max-width: 760px) {
+  .skillbook-hero { gap: 12px; }
+  .skillbook-hero-mark { width: 36px; height: 36px; }
+  .skillbook-hero h2 { font-size: 24px; }
+  .skillbook-back { margin-left: auto; }
+}
+
+/* 공유 카드 글 — 이름·설명 모두 두 줄까지, 넘치면 … 으로 끝낸다. 한글이 낱자로 끊겨
+   "절 / 차" 처럼 잘려 보이지 않게 단어 단위로 줄을 바꾼다(keep-all). */
+.skill-share-card-name,
+.skill-share-card-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.skill-share-card-desc { flex: 0 1 auto; max-height: calc(2 * 1.75em); margin-bottom: auto; }
+
+/* 공용·내 스킬 목록(폴더 포함) — UI2 그대로: 항목 테두리 없음, hover 는 연한 면,
+   폴더 안은 왼쪽 안내선으로 들여 보인다. 고른 항목은 위 .skill-item.active(왼쪽 띠). */
+:root { --sb-tint: #f6f8fc; }
+
+.skill-list { gap: 10px; }
+.skill-list-bar { padding: 4px 2px; }
+.skill-list-note, .skill-list-hint, .skill-item-date, .skill-hint, .sd-meta { color: var(--sb-muted); }
+.skill-list-hint { font-size: 11.5px; line-height: 1.6; }
+
+.skillbook .skill-folder-head { min-height: 42px; border-radius: 7px; }
+.skillbook .skill-folder-body { margin-left: 10px; padding-left: 10px; border-left: 1px solid var(--sb-line); }
+
+.skill-item {
+  gap: 6px;
+  padding: 13px 12px;
+  border-color: transparent;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.skill-item:hover { background: var(--sb-tint); }
+.skill-item-name { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.skill-item-desc { font-size: 12px; line-height: 1.65; }
+.skill-item.active:hover { background: var(--sb-selected); }
+
+/* ── 사이드바 아래 [사용 가이드] [MCP 가이드] 나란히 ─────────────────────────── */
+.meta-links { display: flex; gap: 6px; }
+.meta-links .meta-link { flex: 1; min-width: 0; gap: 8px; padding: 10px 10px; justify-content: center; white-space: nowrap; }
+.meta-links .meta-link span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.sidebar.collapsed .meta-links { flex-direction: column; align-items: center; }
+.sidebar.collapsed .meta-links .meta-link { flex: none; }
+
+/* ── MCP 가이드 팝업 ───────────────────────────────────────────────────────── */
+.mg-modal { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+
+.mg-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.sd-scroll > .mg-h ~ .mg-h { margin-top: 26px; }
+
+.mg-h em {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--sb-selected);
+  color: var(--sb-blue);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+}
+
+.mg-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--sb-blue);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.mg-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding-left: 20px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.mg-steps li > div, .mg-steps li > .mg-row, .mg-steps li > .mg-block { margin-top: 8px; }
+.mg-steps li::marker { color: var(--sb-muted); font-weight: 700; }
+
+.mg-help { display: block; margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--sb-muted); }
+p.mg-help { margin: -4px 0 10px; }
+
+.mg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--sb-tint);
+}
+
+.mg-row code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.mg-copy.sb-btn { height: 30px; padding: 0 10px; font-size: 12px; flex-shrink: 0; }
+.mg-copy .material-symbols-outlined { font-size: 16px; }
+
+.mg-block {
+  position: relative;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--sb-tint);
+}
+
+.mg-block { overflow: hidden; }
+
+.mg-block-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border-bottom: 1px solid var(--outline);
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--sb-muted);
+}
+
+.mg-block-bar > .material-symbols-outlined { font-size: 16px; }
+.mg-block-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-weight: 600; color: var(--text-soft); }
+
+.mg-block pre {
+  margin: 0;
+  max-height: 340px;
+  overflow: auto;
+  padding: 14px 16px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.mg-inline {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--sb-tint);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.mg-seg { margin: 0 0 14px; }
+
+/* MCP 가이드 — 내 토큰 */
+.mg-token {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 22px;
+  padding: 14px 16px;
+  border: 1px solid var(--outline);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.mg-token-head { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
+.mg-token-head .material-symbols-outlined { font-size: 18px; color: var(--sb-blue); }
+.mg-token-meta { margin-left: auto; font-size: 11.5px; color: var(--sb-muted); }
+.mg-token .mg-row code { letter-spacing: 0.02em; }
+.mg-token-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-soft); }
+.mg-token-empty > span { flex: 1; min-width: 200px; }
+
+/* 답변 위 안내 띠 — 조회가 행 수 상한에 걸려 잘렸을 때(항상 보이게) */
+.answer-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 12%, var(--surface));
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.answer-notice .material-symbols-outlined { flex-shrink: 0; margin-top: 1px; font-size: 18px; color: var(--warning); }
+.answer-notice > span:last-child { white-space: pre-line; }
+.assistant-detail--warn { color: #b45309; font-weight: 700; }
+.assistant-detail--warn .status-dot { background: var(--warning); }

@@ -338,7 +338,77 @@ def _thread_of(reference_id: str) -> str:
     return str(reference_id or "").split("+", 1)[0].strip()
 
 
-def _observe(name: str, server: str, kwargs: dict, result, started: float, status: str):
+# 호출 입력을 이력·로그에 남길 때 빼는 인자 — 상관키라 "무엇을 물었나" 와 무관하다.
+_INPUT_SKIP = ("reference_id", "thread_id", "supersedes")
+
+
+def _input_text(kwargs: dict) -> str:
+    """무엇을 물었나 — question 인자가 있으면 그것, 없으면 나머지 인자를 짧은 JSON 으로."""
+    q = kwargs.get("question")
+    if isinstance(q, str) and q.strip():
+        return q.strip()
+    rest = {k: v for k, v in kwargs.items() if k not in _INPUT_SKIP and v not in (None, "", [], {})}
+    if not rest:
+        return ""
+    try:
+        return json.dumps(rest, ensure_ascii=False, default=str)
+    except Exception:                                             # noqa: BLE001
+        return str(rest)
+
+
+def _attach_row_cap(out, cap: int):
+    """툴 응답 **맨 앞**에 row_cap_warning 을 붙인다. 선언된 반환형(dict/str)은 그대로 둔다.
+
+    bdq_getData 가 기본 상한으로 잘랐을 때만 온다(qai_utils/row_cap.py) — 툴 코드는
+    잘렸는지 모르므로 여기서 대신 알린다. 맨 앞에 두는 이유: LLM 이 응답을 읽을 때
+    가장 먼저 보게 하려고. JSON 이 아닌 문자열 응답이면 첫 줄에 붙인다.
+    """
+    from qai_utils.row_cap import warning_text
+    msg = warning_text(cap)
+    if isinstance(out, dict):
+        return {"row_cap_warning": msg, **out}
+    if isinstance(out, str):
+        try:
+            data = json.loads(out)
+        except Exception:                                         # noqa: BLE001
+            data = None
+        if isinstance(data, dict):
+            return json.dumps({"row_cap_warning": msg, **data}, ensure_ascii=False, default=str)
+        return f"[row_cap_warning] {msg}\n{out}"
+    return out
+
+
+def _start(name: str, server: str, kwargs: dict) -> str | None:
+    """호출 시작 — 로그 한 줄 + 이력에 'running' 으로 먼저 기록. **절대 안 터진다.**
+
+    끝날 때만 남기면, 호출이 서버를 죽였을 때 누가 무엇을 물었는지 아무것도 안 남는다
+    (실측: 1,600만 행 조회로 OOM — 로그에도 DB 에도 호출자가 없었다).
+    """
+    try:
+        from qai_utils import mcp_caller
+        from qai_store import start_tool_call
+
+        reference_id = str(kwargs.get("reference_id") or "")
+        thread_id = str(kwargs.get("thread_id") or "") or _thread_of(reference_id)
+        caller = mcp_caller.get_caller()
+        question = _input_text(kwargs)
+        print(f"[MCP][시작] tool={name} server={server} caller={caller.label} "
+              f"input={question[:120]!r}", flush=True)
+        user_id, loginid = _identity(caller, thread_id)
+        return start_tool_call(
+            tool_name=name, server=server,
+            caller_kind=caller.kind, caller_name=caller.name,
+            user_id=user_id, loginid=loginid,
+            reference_id=reference_id or None, thread_id=thread_id or None,
+            question=question,
+        )
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 시작 기록 실패 tool={name!r}: {e!r}", flush=True)
+        return None
+
+
+def _observe(name: str, server: str, kwargs: dict, result, started: float, status: str,
+             call_id: str | None = None):
     """감사 이력 한 줄 + (외부 호출이면) 다운로드 링크 주입. **절대 안 터진다.**
 
     왜 여기인가 — `_GuardedServer` 가 모든 툴을 여기로 통과시킨다. 툴마다 손으로
@@ -472,6 +542,7 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
             result_id=result_id or None, status=status,
             duration_ms=int((time.monotonic() - started) * 1000),
             result_chars=len(result) if isinstance(result, str) else 0,
+            call_id=call_id, question=_input_text(kwargs),
         )
     except Exception as e:                                        # noqa: BLE001
         # 감사가 툴을 죽이면 안 된다. 다만 **조용히** 죽어도 안 된다 — 이력이
@@ -518,6 +589,14 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         async def async_wrapper(*args, **kwargs):
             started, status = time.monotonic(), "ok"
             _fill(kwargs)
+            # 시작 기록 — 동기 DB INSERT 라 스레드로(이벤트루프를 막지 않게).
+            try:
+                call_id = await asyncio.to_thread(_start, name, server, kwargs)
+            except Exception:                                     # noqa: BLE001
+                call_id = None
+            # 이 호출에서 bigdataquery 가 기본 상한으로 잘랐는지 모은다(qai_utils/row_cap.py).
+            from qai_utils import row_cap as _row_cap
+            cap_token = _row_cap.begin_capture()
             try:
                 # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
                 # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
@@ -526,12 +605,28 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 # ⚠️ 오류 결과도 선언된 형에 맞춰 내보낸다. str 로만 돌려주면
                 #    `-> dict` 툴에서 가드 자신이 같은 반환형 불일치를 일으킨다.
                 out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
+            finally:
+                capped = _row_cap.end_capture(cap_token)
+            # 잘렸으면 **꼭** 알린다 — 응답 맨 앞 경고(LLM·외부 클라이언트) + 화면 안내 띠.
+            if capped:
+                cap = max(capped)
+                try:
+                    out = _attach_row_cap(out, cap)
+                    print(f"[MCP][행수상한] tool={name} 상한 {cap:,}행 초과 — 응답·화면에 잘림 표시",
+                          flush=True)
+                    from .._shared import post_row_cap_notice
+                    ref_id = str(kwargs.get("reference_id") or "")
+                    await post_row_cap_notice(str(kwargs.get("thread_id") or "") or _thread_of(ref_id),
+                                              cap, name)
+                except Exception as e:                            # noqa: BLE001
+                    print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
             # ⚠️ to_thread 로 돌린다. _observe 는 동기 DB INSERT 를 하는데, async 툴은
             #    MCP 서버·에이전트 턴과 **같은 이벤트루프**에서 돈다 — 여기서 블로킹하면
             #    그동안 다른 툴 호출이 전부 멈춘다.
             #    contextvar(호출자 신원)는 to_thread 가 컨텍스트를 복사하므로 따라간다.
             try:
-                return await asyncio.to_thread(_observe, name, server, kwargs, out, started, status)
+                return await asyncio.to_thread(_observe, name, server, kwargs, out, started, status,
+                                               call_id)
             except Exception as e:                                # noqa: BLE001
                 print(f"[audit] ⚠️ 관측 스레드 실패 tool={name!r}: {e!r}", flush=True)
                 return out
@@ -541,11 +636,21 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
     def sync_wrapper(*args, **kwargs):
         started, status = time.monotonic(), "ok"
         _fill(kwargs)
+        call_id = _start(name, server, kwargs)
+        from qai_utils import row_cap as _row_cap
+        cap_token = _row_cap.begin_capture()
         try:
             out = _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:
             out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
-        return _observe(name, server, kwargs, out, started, status)
+        finally:
+            capped = _row_cap.end_capture(cap_token)
+        if capped:          # 동기 툴은 화면 띠를 못 띄운다(이벤트루프 밖) — 응답 경고만
+            try:
+                out = _attach_row_cap(out, max(capped))
+            except Exception as e:                                # noqa: BLE001
+                print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
+        return _observe(name, server, kwargs, out, started, status, call_id)
     return sync_wrapper
 
 

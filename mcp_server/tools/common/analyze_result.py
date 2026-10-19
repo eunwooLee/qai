@@ -83,6 +83,10 @@ def _profile_tabs(result_id: str, tab: int, max_rows: int) -> dict:
     import pandas as pd
     from qai_utils.common import RESULT_DIR
 
+    from qai_utils.common import result_load_block
+    too_big = result_load_block(result_id)
+    if too_big:
+        return {"error": too_big, "result_id": result_id}
     raw = json.loads((RESULT_DIR / f"{result_id}.json").read_text(encoding="utf-8"))
     tabs = raw.get("tabs") or []
     if not tabs:

@@ -38,8 +38,14 @@ Hermes 게이트웨이는 **기동할 때** config.yaml 의 URL 로 /mcp 에 붙
 주면 유출 시 그 줄만 지우면 된다.
 
 ⚠️ 토큰이 공유되는 것은 막지 못한다. 값만 알면 누구든 쓸 수 있는 bearer 토큰의
-   성질이다. 그걸 넘어서려면 QAI 로그인 후 개인 토큰을 발급하는 저장소가
-   필요하다 — 지금은 사내망 전제라 여기까지로 둔다.
+   성질이다.
+
+개인 토큰 (사이드바 [MCP 가이드] 에서 발급)
+───────────────────────────────────────────────────────────────────────────────
+QAI 로그인 후 사람마다 발급한 토큰(qai_store.mcp_tokens, `wave_` 로 시작)도 받는다.
+정적 토큰과 맞지 않으면 등록된 조회 함수(set_personal_lookup)로 DB 를 본다 —
+맞으면 이름이 **loginid** 가 되어 이력·로그에 그대로 남는다. MCP 요청은 자주
+오므로 결과를 1분 기억한다(PERSONAL_CACHE_SEC). 재발급하면 forget_token 으로 바로 지운다.
 
 환경변수
 ───────────────────────────────────────────────────────────────────────────────
@@ -131,6 +137,47 @@ def match_service_token(token: str) -> str | None:
     return None
 
 
+PERSONAL_CACHE_SEC = 60.0
+_personal_lookup = None                      # callable(token) -> 이름 | None (app_server 가 등록)
+_personal_cache: dict[str, tuple[float, str | None]] = {}
+_PERSONAL_CACHE_MAX = 2000
+
+
+def set_personal_lookup(fn) -> None:
+    """개인 토큰 조회 함수를 등록한다(qai_store.lookup_mcp_token). None 이면 끈다."""
+    global _personal_lookup
+    _personal_lookup = fn
+    _personal_cache.clear()
+
+
+def forget_token(token: str) -> None:
+    """기억해 둔 판정을 지운다 — 재발급·폐기를 1분 기다리지 않고 바로 반영한다."""
+    _personal_cache.pop(token, None)
+
+
+def match_personal_token(token: str) -> str | None:
+    """개인 토큰이면 주인 이름(loginid), 아니면 None. **예외를 올리지 않는다.**
+
+    DB 가 잠깐 안 되면 None(거부) 이지만 그 판정은 기억하지 않는다 — 다음 요청에서 다시 본다.
+    """
+    if not token or _personal_lookup is None:
+        return None
+    import time as _time
+    now = _time.monotonic()
+    hit = _personal_cache.get(token)
+    if hit and now - hit[0] < PERSONAL_CACHE_SEC:
+        return hit[1]
+    try:
+        name = _personal_lookup(token)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[mcp-auth] 개인 토큰 조회 실패(이번만 거부): {e!r}", flush=True)
+        return None
+    if len(_personal_cache) >= _PERSONAL_CACHE_MAX:
+        _personal_cache.clear()
+    _personal_cache[token] = (now, name or None)
+    return name or None
+
+
 _PROXY_HEADERS = ("x-forwarded-for", "x-real-ip", "forwarded", "x-forwarded-host")
 
 
@@ -198,7 +245,11 @@ def decide(
         name = match_service_token(token)
         if name is not None:
             return True, f"service-token:{name}"
-        return False, "등록되지 않은 토큰 (QAI_MCP_TOKENS 확인)"
+        # 개인 토큰(MCP 가이드에서 발급) — 이름이 loginid 다.
+        name = match_personal_token(token)
+        if name:
+            return True, f"service-token:{name}"
+        return False, "등록되지 않은 토큰이거나 폐기된 개인 토큰 (QAI_MCP_TOKENS · MCP 가이드 확인)"
 
     # ⚠️ 루프백 통과에는 조건이 하나 더 있다.
     #    앞에 프록시(vite dev, nginx)가 있으면 그 프록시가 127.0.0.1 로 붙으므로

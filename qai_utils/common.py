@@ -107,6 +107,80 @@ def load_result_head(result_id: str) -> list[dict] | None:
     return tabs if isinstance(tabs, list) else None
 
 
+# ── 결과 통째 읽기 상한 ─────────────────────────────────────────────────────────
+# 결과 파일 **전체**를 메모리에 올리는 곳(표 탐색기·엑셀·analyze_result·execute_code
+# 스테이징·크로스턴 재사용·S3 내보내기)은 이 판정을 먼저 거친다. 행마다 dict 로 풀리는
+# JSON 은 파일 크기의 수 배를 먹는다 — 실측: 1,600만 행 결과를 다시 읽다 48GB 를 다 먹고
+# 서버가 죽었다. 조회 쪽 상한(row_cap.SQL_MAX_ROWS)이 있어도 예전 결과·다른 경로를 막는다.
+# 기본은 조회 상한(QAI_SQL_MAX_ROWS)과 같다 — 더 작으면 조회는 되는데 그 결과를 못 연다.
+def _default_load_rows() -> str:
+    try:
+        from qai_utils.row_cap import SQL_MAX_ROWS
+        return str(SQL_MAX_ROWS)
+    except Exception:                                             # noqa: BLE001
+        return "1000000"
+
+
+RESULT_MAX_LOAD_ROWS = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_ROWS") or _default_load_rows()))
+RESULT_MAX_LOAD_MB = max(1, int(os.environ.get("QAI_RESULT_MAX_LOAD_MB", "1024") or "1024"))
+
+
+class ResultTooLarge(Exception):
+    """통째로 읽기엔 큰 결과. 메시지는 사람·LLM 이 읽을 안내문이다."""
+
+
+def result_load_block(result_id: str) -> str | None:
+    """통째로 읽으면 안 되는 결과면 안내문, 괜찮으면 None. **읽기 전에** 부른다(가볍다).
+
+    앞부분 파일의 total_rows 로 행 수를 보고, 없으면(예전 결과) 파일 크기로 본다.
+    """
+    head = load_result_head(result_id)
+    if head:
+        total = 0
+        for t in head:
+            n = t.get("total_rows")
+            total += n if isinstance(n, int) else len(t.get("rows") or [])
+        if total > RESULT_MAX_LOAD_ROWS:
+            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {RESULT_MAX_LOAD_ROWS:,}행). "
+                    "집계(GROUP BY)나 조건을 좁혀 다시 조회해 주세요.")
+    try:
+        size = (RESULT_DIR / f"{result_id}.json").stat().st_size
+    except (OSError, ValueError):
+        return None
+    if size > RESULT_MAX_LOAD_MB * 1024 * 1024:
+        return (f"결과 파일이 {size / 1024 / 1024:,.0f}MB 로 커서 전체를 열 수 없습니다"
+                f"(상한 {RESULT_MAX_LOAD_MB:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
+    return None
+
+
+def ensure_loadable(result_id: str) -> None:
+    """통째로 읽기엔 크면 ResultTooLarge."""
+    msg = result_load_block(result_id)
+    if msg:
+        print(f"[result] 통째 읽기 거절 result_id={result_id}: {msg}", flush=True)
+        raise ResultTooLarge(msg)
+
+
+def release_memory() -> None:
+    """큰 작업 뒤 파이썬이 쥐고 있는 메모리를 운영체제에 돌려준다. **절대 안 터진다.**
+
+    파이썬은 해제한 메모리를 바로 돌려주지 않고 쥐고 있는 경우가 많다 — 특히 작은 객체
+    (행마다 dict)를 수천만 개 만들었다 버리면. 실측: 1,600만 행 결과를 저장한 뒤에도
+    11.7GB 가 남아 있었고, 그 위에 다음 작업이 또 올라와 OOM 이 났다.
+    glibc 의 malloc_trim(0) 이 빈 영역을 실제로 반납한다(리눅스 서버 전용, 없으면 건너뜀).
+    """
+    try:
+        import gc
+        gc.collect()
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
 def save_result(tabs: list[dict], node: str = "tool") -> str:
     """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
     rid = str(uuid.uuid4())
@@ -161,21 +235,74 @@ def fmt_float(x):
         return x
 
 
+def _clean_records(df: pd.DataFrame) -> list[dict]:
+    """DataFrame → 저장용 행 목록(inf·NaN → None, 측정값 컬럼은 6자리 반올림)."""
+    clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
+    for c in clean.columns:
+        if is_spec_column(c):
+            clean[c] = clean[c].apply(fmt_float)
+    return clean.to_dict(orient="records")
+
+
 def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
     tabs = []
     for title, df in summary.items():
         if df is None or df.empty:
             continue
-        clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
-        for c in clean.columns:
-            if is_spec_column(c):
-                clean[c] = clean[c].apply(fmt_float)
         tabs.append({
             "title":   title,
-            "columns": [{"field": str(c), "label": str(c)} for c in clean.columns],
-            "rows":    clean.to_dict(orient="records"),
+            "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
+            "rows":    _clean_records(df),
         })
     return tabs
+
+
+def save_df_result(summary: dict[str, pd.DataFrame], node: str = "tool") -> str:
+    """DataFrame 들을 **행 dict 목록을 통째로 만들지 않고** 저장한다. 파일은
+    save_result(_to_tabs_sync(summary)) 와 같다(tests/test_result_head.py 가 비교한다).
+
+    왜 — _to_tabs_sync 는 표 전체를 사본 두 벌(replace·where) + 행마다 dict 인 목록으로
+    한꺼번에 만든다. 실측(50만 행×20열): df 356MB 위에 400MB 가 더 올라갔다. 여기서는
+    RESULT_WRITE_BATCH 행씩 잘라 변환하고 바로 써서, 늘어나는 양이 한 묶음 크기로 묶인다.
+    """
+    frames = [(t, df) for t, df in summary.items() if df is not None and not df.empty]
+    rid = str(uuid.uuid4())
+    KST = timezone(timedelta(hours=9))
+    ts = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
+    filename = f"{node}_{ts}_{rid}"
+    path = RESULT_DIR / f"{filename}.json"
+    tmp = path.with_name(path.name + ".tmp")
+    heads = []
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write('{"tabs": [')
+        for i, (title, df) in enumerate(frames):
+            if i:
+                f.write(", ")
+            columns = [{"field": str(c), "label": str(c)} for c in df.columns]
+            f.write(_dumps({"title": title, "columns": columns})[:-1])
+            f.write(', "rows": [')
+            head_rows: list = []
+            for start in range(0, len(df), RESULT_WRITE_BATCH):
+                rows = _clean_records(df.iloc[start:start + RESULT_WRITE_BATCH])
+                if len(head_rows) < RESULT_HEAD_ROWS:
+                    head_rows.extend(rows[:RESULT_HEAD_ROWS - len(head_rows)])
+                if start:
+                    f.write(", ")
+                f.write(_dumps(rows)[1:-1])
+            f.write("]}")
+            heads.append({"title": title, "columns": columns,
+                          "rows": head_rows, "total_rows": int(len(df))})
+        f.write("]}")
+    tmp.replace(path)
+    try:
+        RESULT_HEAD_DIR.mkdir(exist_ok=True)
+        hp = RESULT_HEAD_DIR / f"{filename}.json"
+        htmp = hp.with_name(hp.name + ".tmp")
+        htmp.write_text(_dumps({"tabs": heads}), encoding="utf-8")
+        htmp.replace(hp)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[result] 앞부분 파일 저장 실패(무시) {filename}: {e!r}", flush=True)
+    return filename
 
 
 async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:

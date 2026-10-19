@@ -232,6 +232,19 @@ function isUnreachable(error) {
   return Boolean(error?.unreachable);
 }
 
+// 서버가 이유를 안 실어 보낸 실패(500·502·504, 프록시가 돌려준 HTML 등)에 보이는 말.
+// 겁주는 말("Request failed.")을 쓰지 않는다. 원인 확인용 상태 코드는 콘솔(F12)에만 남긴다.
+const SOFT_FAIL_MSG = "연결이 잠시 원활하지 않습니다. 다시 로그인해 주세요.";
+
+// 로그인이 끊긴 응답인가 — 401(우리 서버의 Invalid or expired session), 또는 이유 없는 403
+// (앞단 프록시가 HTML 로 막은 것). 이유가 실린 403("본인 대화만…" 등)은 진짜 권한 오류라 아니다.
+function isAuthLost(status, detail) {
+  return status === 401 || (status === 403 && !detail);
+}
+
+// 로그인이 끊기면 부를 것 — App 이 등록한다(SSO 재로그인). 로그인한 요청(token 있음)에서만 부른다.
+let authLostHandler = null;
+
 function api(token, path, options = {}) {
   // timeoutMs 를 주면 그 안에 답이 없을 때 포기한다. 기본은 없음(기존 동작 그대로) —
   // 오래 걸리는 게 정상인 요청도 있어서 전역으로 걸지 않는다.
@@ -263,8 +276,11 @@ function api(token, path, options = {}) {
   }).then(async (response) => {
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
-      const err = new Error(payload.detail || "Request failed.");
+      if (!payload.detail) console.warn(`[api] ${path} 실패: HTTP ${response.status}`);
+      const err = new Error(payload.detail || SOFT_FAIL_MSG);
       err.status = response.status;
+      err.authLost = isAuthLost(response.status, payload.detail);
+      if (err.authLost && token && authLostHandler) authLostHandler(err);
       throw err;
     }
     return response.json();
@@ -2372,6 +2388,249 @@ function DocumentModal({ onClose }) {
 }
 
 
+// 한 줄 복사 칸 — 경로·명령처럼 짧은 것. [복사] 를 누르면 잠깐 "복사됨".
+function McpCopyRow({ text }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mg-row">
+      <code>{text}</code>
+      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+        {copied ? "복사됨" : "복사"}
+      </button>
+    </div>
+  );
+}
+
+// 여러 줄 복사 칸 — 설정 JSON 전체. [복사] 는 위 띠에 둔다(글 위에 떠 있으면 스크롤할 때 겹친다).
+function McpCopyBlock({ text, label }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="mg-block">
+      <div className="mg-block-bar">
+        <span className="material-symbols-outlined">description</span>
+        <span className="mg-block-name">{label}</span>
+        <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+                onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+          {copied ? "복사됨" : "복사"}
+        </button>
+      </div>
+      <pre>{text}</pre>
+    </div>
+  );
+}
+
+/** MCP 가이드 — 사이드바 [MCP 가이드]. OpenCode·Roo 에 우리 MCP(wave, wave-sql)를 붙이는 법.
+ *
+ *  내용(주소·토큰·설정 JSON)은 서버 /api/mcp-guide 가 준다 — 토큰을 프론트 코드에 넣지
+ *  않으려는 것이다(qai_utils/mcp_guide.py). 설정 스크립트(ps1)도 서버가 만들어 준다.
+ *  사용 가이드(DocumentModal)처럼 iframe 에 띄우지 않는 이유: [복사] 가 sandbox 안에서
+ *  클립보드에 닿지 못한다.
+ */
+function McpGuideModal({ token, onClose }) {
+  const [info, setInfo] = useState(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState("opencode");
+  const [downloading, setDownloading] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const [askReissue, setAskReissue] = useState(false);
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const mine = info?.my_token || null;
+
+  // 내 토큰 발급·재발급 — 응답에 새 토큰이 든 가이드 전체가 온다(설정 JSON 도 새 토큰으로).
+  const issue = async () => {
+    if (issuing) return;
+    setIssuing(true);
+    setError("");
+    try {
+      setInfo(await api(token, "/api/mcp-guide/token", { method: "POST" }));
+    } catch (e) {
+      setError(e.message || "토큰을 발급하지 못했습니다.");
+    } finally {
+      setIssuing(false);
+      setAskReissue(false);
+    }
+  };
+
+  useEffect(() => {
+    api(token, "/api/mcp-guide").then(setInfo)
+      .catch((e) => setError(e.message || "가이드를 불러오지 못했습니다."));
+  }, [token]);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // 내려받기는 세션 토큰 헤더가 필요해 <a href> 로 못 받는다 — fetch 로 받아 저장한다.
+  const download = async () => {
+    if (downloading) return;
+    setDownloading(true);
+    setError("");
+    try {
+      const res = await fetch("/api/mcp-guide/setup.ps1", { headers: { "X-Session-Token": token } });
+      if (!res.ok) {
+        const p = await res.json().catch(() => ({}));
+        throw new Error(p.detail || "스크립트를 내려받지 못했습니다.");
+      }
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = info?.script_name || "wave-mcp-setup.ps1";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setError(e.message || "스크립트를 내려받지 못했습니다.");
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="skill-modal mg-modal" role="dialog" aria-modal="true" aria-labelledby="mg-title"
+           onClick={(e) => e.stopPropagation()}>
+        <header className="sd-head">
+          <div className="sd-head-main">
+            <h2 id="mg-title" className="sd-title">MCP 가이드</h2>
+            <p className="sd-desc">OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
+          </div>
+          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose}>
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </header>
+
+        <div className="sd-scroll">
+          {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
+          {!info && !error ? <div className="skill-detail-empty">불러오는 중…</div> : null}
+          {info ? (
+            <>
+              {/* 내 토큰 — 사람마다 따로 발급한다. 이 토큰으로 들어온 호출은 내 ID 로 남는다. */}
+              <section className="mg-token">
+                <div className="mg-token-head">
+                  <span className="material-symbols-outlined">key</span>
+                  <b>내 토큰</b>
+                  {mine ? (
+                    <span className="mg-token-meta">
+                      발급 {formatDate(mine.created_at)}
+                      {mine.last_used_at ? ` · 마지막 사용 ${formatDate(mine.last_used_at)}` : " · 아직 사용 안 함"}
+                    </span>
+                  ) : null}
+                </div>
+                {mine ? (
+                  <div className="mg-row">
+                    <code>{`${mine.token.slice(0, 9)}${"•".repeat(12)}${mine.token.slice(-4)}`}</code>
+                    <button type="button" className="sb-btn sb-btn--ghost mg-copy"
+                            onClick={async () => {
+                              await copyToClipboard(mine.token);
+                              setTokenCopied(true);
+                              setTimeout(() => setTokenCopied(false), 1500);
+                            }}>
+                      <span className="material-symbols-outlined">{tokenCopied ? "check" : "content_copy"}</span>
+                      {tokenCopied ? "복사됨" : "복사"}
+                    </button>
+                    <button type="button" className="sb-btn sb-btn--ghost mg-copy" disabled={issuing}
+                            onClick={() => setAskReissue(true)}>
+                      <span className="material-symbols-outlined">autorenew</span>재발급
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mg-token-empty">
+                    <span>아직 발급한 토큰이 없습니다. 먼저 내 토큰을 발급해 주세요.</span>
+                    <button type="button" className="sb-btn sb-btn--primary" disabled={issuing} onClick={issue}>
+                      <span className="material-symbols-outlined">key</span>
+                      {issuing ? "발급 중…" : "내 토큰 발급"}
+                    </button>
+                  </div>
+                )}
+                <span className="mg-help">나만 쓰는 토큰입니다. 남에게 주지 마세요 — 이 토큰으로 한 조회는 내 ID 로 기록됩니다.</span>
+              </section>
+
+              <h3 className="mg-h">
+                <span className="mg-num">1</span>한 번에 설정 <em>권장</em>
+              </h3>
+              <ol className="mg-steps">
+                <li>
+                  설정 스크립트를 내려받습니다.
+                  <div>
+                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading || !mine}
+                            onClick={download} title={mine ? "" : "먼저 내 토큰을 발급해 주세요"}>
+                      <span className="material-symbols-outlined">download</span>
+                      {downloading ? "내려받는 중…" : `${info.script_name} 내려받기`}
+                    </button>
+                  </div>
+                </li>
+                <li>
+                  PowerShell 을 열고 아래 명령을 붙여넣어 실행합니다.
+                  <McpCopyRow text={info.run_command} />
+                  <span className="mg-help">내 PC 사용자 폴더(KnoxID)를 알아서 찾습니다. 기존 설정은 .bak 로 백업하고
+                    다른 MCP 뒤에 wave · wave-sql 만 덧붙입니다(나머지 내용·주석은 그대로). 예전 이름(qai ·
+                    qai-sql)으로 넣어 둔 항목은 지웁니다. Roo 가 없으면 OpenCode 만 설정합니다.</span>
+                </li>
+                <li>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</li>
+              </ol>
+
+              <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
+              <p className="mg-help">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
+              <div className="se-seg mg-seg" role="tablist">
+                <button type="button" role="tab" aria-selected={tab === "opencode"}
+                        className={tab === "opencode" ? "active" : ""} onClick={() => setTab("opencode")}>OpenCode</button>
+                <button type="button" role="tab" aria-selected={tab === "roo"}
+                        className={tab === "roo" ? "active" : ""} onClick={() => setTab("roo")}>Roo</button>
+              </div>
+              {tab === "opencode" ? (
+                <ol className="mg-steps">
+                  <li>
+                    탐색기 주소창에 붙여넣으면 내 설정 폴더가 열립니다.
+                    <McpCopyRow text={info.opencode.dir} />
+                  </li>
+                  <li>
+                    <b>opencode.jsonc</b> 를 열어(없으면 만들고) 아래 내용을 붙여넣습니다.
+                    opencode.json 을 쓰고 있다면 그 파일에 넣습니다. 이미 내용이 있으면
+                    <code className="mg-inline">mcp</code> 안에 <code className="mg-inline">wave</code> ·
+                    <code className="mg-inline">wave-sql</code> 두 항목만 옮겨 넣습니다.
+                    <McpCopyBlock text={info.opencode.json} label="opencode.jsonc" />
+                  </li>
+                </ol>
+              ) : (
+                <ol className="mg-steps">
+                  <li>
+                    VS Code 의 Roo 패널 → MCP 서버 → <b>전역 MCP 편집</b> 으로 설정 파일을 엽니다.
+                    (파일 위치 — 탐색기 주소창에 붙여넣기)
+                    <McpCopyRow text={info.roo.file} />
+                  </li>
+                  <li>
+                    아래 내용을 붙여넣습니다. 이미 다른 서버가 있으면 <code className="mg-inline">mcpServers</code> 안에
+                    두 항목만 옮겨 넣습니다.
+                    <McpCopyBlock text={info.roo.json} label="mcp_settings.json" />
+                  </li>
+                </ol>
+              )}
+            </>
+          ) : null}
+        </div>
+
+        <footer className="sd-foot">
+          <span className="sd-foot-spacer" />
+          <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose}>닫기</button>
+        </footer>
+      </div>
+      {askReissue ? (
+        <SkillAskModal icon="autorenew" tone="info" title="토큰을 재발급할까요?"
+                       cancelLabel="아니요" confirmLabel="재발급" confirmIcon="autorenew" busy={issuing}
+                       onCancel={() => setAskReissue(false)} onConfirm={issue}>
+          이전 토큰으로 설정한 곳은 바로 끊깁니다.<br />재발급 뒤 스크립트를 다시 실행해 주세요.
+        </SkillAskModal>
+      ) : null}
+    </div>,
+    document.body,
+  );
+}
+
 function TablesCard({ tabs: initialTabs, resultId, token }) {
   const [tabs, setTabs] = useState(initialTabs ?? null);
   const [loading, setLoading] = useState(false);
@@ -3095,7 +3354,7 @@ function AssistantStatus({ status }) {
         <span className="assistant-label">
           <AssistantLabel value={status.label} />
         </span>
-        <div className="assistant-detail">
+        <div className={status.warn ? "assistant-detail assistant-detail--warn" : "assistant-detail"}>
           <span className="status-dot"></span>
           <span>
             {status.detail}
@@ -3266,7 +3525,8 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 // (id = 8자리 핸들. 슬롯 키이자 에이전트가 analyze_result 에 넘기는 값.)
 
 function hasArtifactContent(a) {
-  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft));
+  return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft
+    || a.notice?.text));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -3527,8 +3787,24 @@ function SkillDraftCard({ draft, token }) {
   );
 }
 
+// 안내 띠 — 조회가 행 수 상한에 걸려 잘렸을 때(서버 qai_utils/row_cap.py). LLM 이 답변에
+// 쓰든 말든 **항상** 보이게 코드로 띄운다. 같은 문구가 여러 번 오면 한 번만 보인다.
+function NoticeBanner({ notices }) {
+  const seen = new Set();
+  const list = (notices || []).filter((n) => n?.text && !seen.has(n.text) && seen.add(n.text));
+  if (!list.length) return null;
+  return list.map((n) => (
+    <p key={n.text} className="answer-notice" role="note">
+      <span className="material-symbols-outlined">warning</span>
+      <span>{n.text}</span>
+    </p>
+  ));
+}
+
 function ArtifactCards({ artifacts, token, onClarify }) {
-  const list = artifacts || [];
+  const all = artifacts || [];
+  const notices = all.map((a) => a?.notice).filter(Boolean);
+  const list = all.filter((a) => !a?.notice);
 
   // 메일 확인 카드가 본문을 이미 보여준다 — 같은 본문의 "메일 본문 미리보기"
   // 카드를 또 띄우면 사용자가 같은 HTML 을 두 번 본다. body_id 로 짝지어 접는다.
@@ -3540,7 +3816,9 @@ function ArtifactCards({ artifacts, token, onClarify }) {
     list.map((a) => a?.mail?.body_id).filter(Boolean)
   );
 
-  return list.map((a, i) => (
+  return (<>
+    <NoticeBanner notices={notices} />
+    {list.map((a, i) => (
     <Fragment key={a.id || a.result_id || i}>
       <SqlCard sql={a.sql} />
       <TablesCard tabs={a.tabs} resultId={a.result_id} token={token} />
@@ -3549,7 +3827,8 @@ function ArtifactCards({ artifacts, token, onClarify }) {
       <ClarifyCard clarify={a.clarify} onAnswer={onClarify} />
       <SkillDraftCard draft={a.skill_draft} token={token} />
     </Fragment>
-  ));
+    ))}
+  </>);
 }
 
 /** 다운로드 응답이 xlsx 인지 zip 인지. 서버는 5만 행(QAI_XLSX_MAX_ROWS) 넘는 탭이 있으면
@@ -3671,23 +3950,30 @@ function ResultsDownloadButton({ artifacts, token }) {
 
 function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
-  const effectiveStatus = payload.status ||
-    (message.content ? { label: `${BRAND} · 응답`, detail: message.content } : null);
   const artifacts = normalizeArtifacts(payload);
+  const baseStatus = payload.status ||
+    (message.content ? { label: `${BRAND} · 응답`, detail: message.content } : null);
+  // 조회가 잘린 답변(안내 띠가 있는 답변)은 아이콘 옆에 "결과 주의" 만 — 세부는 노란 띠에 있다.
+  const hasNotice = artifacts.some((a) => a.notice?.text);
+  const effectiveStatus = baseStatus && hasNotice ? { ...baseStatus, detail: "결과 주의", warn: true } : baseStatus;
   // 답변이 너무 커서 저장할 때 insights 사본을 뺀 메시지 — 답변은 content 에 있다
   // (qai_store._fit_payload 4단계).
   const insights = payload.insights?.length ? payload.insights
     : (payload.insights_in_content && message.content ? [message.content] : null);
-  const hasGroupContent = artifacts.length || insights?.length;
+  // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
+  const notices = artifacts.map((a) => a.notice).filter(Boolean);
+  const cards = artifacts.filter((a) => !a.notice);
+  const hasGroupContent = cards.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
-  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent;
+  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length;
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
       {hasAnswerGroup ? (
         <div className="answer-group">
           {hasReasoning ? <ReasoningPanel parts={payload.reasoning} /> : null}
+          <NoticeBanner notices={notices} />
           {showRawContent ? (
             <section className="insight-card card">
               <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
@@ -3695,7 +3981,7 @@ function AssistantMessageImpl({ message, token }) {
           ) : null}
           {hasGroupContent ? (
             <>
-              <ArtifactCards artifacts={artifacts} token={token} />
+              <ArtifactCards artifacts={cards} token={token} />
               <InsightCard insights={insights} />
             </>
           ) : null}
@@ -4347,7 +4633,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             </div>
             <h3 className="delete-modal-title">공유 취소</h3>
             <p className="delete-modal-desc">
-              <strong>'{detail.name}'</strong> 공유를 취소할까요?<br />
+              <strong>'{detail.name}'</strong><br />공유를 취소할까요?<br />
               이미 가져간 사람의 사본은 그대로 남습니다.
             </p>
             <div className="delete-modal-actions">
@@ -4430,7 +4716,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                        cancelLabel="닫기" confirmLabel="보러 가기" confirmIcon="arrow_forward"
                        onCancel={closeModal}
                        onConfirm={() => { const id = shareDone.id; setShareDone(null); onGoShared?.(id); }}>
-          <strong>'{shareDone.name}'</strong> 을(를) 공유했습니다.<br />스킬 공유 탭에서 보시겠어요?
+          <strong>'{shareDone.name}'</strong><br />스킬 공유 탭에서 보시겠어요?
         </SkillAskModal>
       ) : null}
     </div>
@@ -4451,7 +4737,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
 function SkillbookPage({ token, focusId, onClose, model }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTab] = useState("personal");
+  const [tab, setTab] = useState("public");   // 처음 열면 공용 스킬(첫 탭)
   const [sel, setSel] = useState(null);           // {kind: "personal"|"public", key}
   const [detail, setDetail] = useState(null);
   const [detailError, setDetailError] = useState("");
@@ -4462,6 +4748,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [aiElapsed, setAiElapsed] = useState(0);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+  const [editPreview, setEditPreview] = useState(false);   // 수정 화면 본문 — 편집 | 미리보기
   // 삭제 확인 창 — {kind: "skill"} 또는 {kind: "folder", path}
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [query, setQuery] = useState("");
@@ -4712,12 +4999,17 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 
   const startEdit = (initial) => {
     setForm(initial || { name: detail.name, description: detail.description, body: detail.body });
+    setEditPreview(false);
     setActionError("");
     setMode("edit");
   };
 
+  // AI 수정안은 처음부터 바뀐 상태다(저장해야 반영) — 원본과 비교한다.
+  const editDirty = !!detail && (form.name !== detail.name || form.description !== detail.description
+    || form.body !== detail.body);
+
   const saveEdit = async () => {
-    if (busy) return;
+    if (busy || !editDirty) return;
     setBusy(true);
     setActionError("");
     try {
@@ -4815,7 +5107,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       </div>
 
       <div className="skillbook-tabs" role="tablist">
-        {[["personal", "내 스킬", personal.length], ["public", "공용 스킬", publicSkills.length],
+        {[["public", "공용 스킬", publicSkills.length], ["personal", "내 스킬", personal.length],
           ["shared", "스킬 공유", null]].map(([k, label, n]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k}
                   className={tab === k ? "skillbook-tab active" : "skillbook-tab"}
@@ -4989,31 +5281,68 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : !detail ? (
             <div className="skill-detail-empty">불러오는 중…</div>
           ) : mode === "edit" ? (
-            <div className="skill-form">
+            // 수정 — 위에 고정된 머리(무엇을 고치는지 · 저장 안 됨 · 취소/저장), 이름·설명,
+            // 그리고 본문은 보기 화면과 같은 SKILL.md 틀 안에서 [편집 | 미리보기] 로 고친다.
+            <div className="skill-form se"
+                 onKeyDown={(e) => {
+                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveEdit(); }
+                 }}>
+              <div className="se-head">
+                <div className="se-head-main">
+                  <span className="se-eyebrow">
+                    <span className="material-symbols-outlined">{aiNote ? "auto_awesome" : "edit"}</span>
+                    {aiNote ? "AI 수정안 검토" : "스킬 수정"}
+                  </span>
+                  {editDirty ? <span className="se-dirty">저장 안 됨</span> : null}
+                </div>
+                <div className="se-actions">
+                  <button type="button" className="sb-btn sb-btn--ghost"
+                          onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                  <button type="button" className="sb-btn sb-btn--primary" onClick={saveEdit}
+                          disabled={busy || !editDirty} title="Ctrl+S">
+                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
+                  </button>
+                </div>
+              </div>
               {aiNote ? (
                 <p className="skill-ai-note">
                   <span className="material-symbols-outlined">auto_awesome</span>
                   <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
                 </p>
               ) : null}
-              <label>이름<input value={form.name} maxLength={64}
-                               onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-              <label>설명 <em>— 언제 쓰는 스킬인지 한 줄. 에이전트는 이 문장을 보고 스킬을 엽니다.</em>
-                <input value={form.description} maxLength={300}
-                       onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
-              <label>절차
-                <textarea className="skill-textarea" value={form.body} rows={18}
-                          onChange={(e) => setForm({ ...form, body: e.target.value })} /></label>
               {actionError ? (
                 <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
               ) : null}
-              <div className="mail-actions">
-                <button type="button" className="secondary-button"
-                        onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
-                <button type="button" className="mail-send" onClick={saveEdit} disabled={busy}>
-                  {busy ? "저장 중…" : "저장"}
-                </button>
-              </div>
+              <label className="se-field">
+                <span className="se-label">이름</span>
+                <input className="se-name" value={form.name} maxLength={64}
+                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="se-field">
+                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
+                <input value={form.description} maxLength={300}
+                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
+              </label>
+              <section className="sd-file se-file">
+                <div className="sd-file-bar">
+                  <span className="material-symbols-outlined">description</span>
+                  <span className="sd-file-name">SKILL.md</span>
+                  <span className="se-seg" role="tablist">
+                    <button type="button" role="tab" aria-selected={!editPreview}
+                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
+                    <button type="button" role="tab" aria-selected={editPreview}
+                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
+                  </span>
+                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
+                </div>
+                {editPreview ? (
+                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
+                ) : (
+                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
+                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
+                )}
+              </section>
             </div>
           ) : (
             <>
@@ -5111,7 +5440,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
         <SkillAskModal icon="sync" tone="info" title="공유본도 업데이트할까요?"
                        cancelLabel="나중에" confirmLabel="업데이트" confirmIcon="sync" busy={busy}
                        onCancel={() => setAskRefresh(null)} onConfirm={refreshShared}>
-          <strong>'{askRefresh.name}'</strong> 은(는) 공유 중입니다.<br />
+          <strong>'{askRefresh.name}'</strong><br />공유 중인 스킬입니다.<br />
           공유본은 저절로 바뀌지 않습니다.
         </SkillAskModal>
       ) : null}
@@ -5126,7 +5455,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               <>
                 <h3 className="delete-modal-title">폴더 삭제</h3>
                 <p className="delete-modal-desc">
-                  <strong>'{confirmDelete.path}'</strong> 폴더를 삭제할까요?<br />
+                  <strong>'{confirmDelete.path}'</strong><br />폴더를 삭제할까요?<br />
                   안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.
                 </p>
               </>
@@ -5134,7 +5463,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               <>
                 <h3 className="delete-modal-title">스킬 삭제</h3>
                 <p className="delete-modal-desc">
-                  <strong>'{detail.name}'</strong> 스킬을 삭제할까요?<br />
+                  <strong>'{detail.name}'</strong><br />스킬을 삭제할까요?<br />
                   삭제한 스킬은 복구할 수 없습니다.
                 </p>
               </>
@@ -5172,7 +5501,7 @@ function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
         </div>
         <h3 className="delete-modal-title">대화 삭제</h3>
         <p className="delete-modal-desc">
-          <strong>'{threadTitle}'</strong> 대화를 삭제할까요?<br />
+          <strong>'{threadTitle}'</strong><br />대화를 삭제할까요?<br />
           삭제된 대화는 복구할 수 없습니다.
         </p>
         <div className="delete-modal-actions">
@@ -5265,6 +5594,7 @@ export default function App() {
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
   const [docOpen, setDocOpen] = useState(false);
+  const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   // 본문 자리에 무엇을 그리나 — 대화(chat) 또는 스킬북(skills). 대화를 고르거나 새로
   // 시작하면 대화로 돌아온다. skillFocus 는 초안 카드의 "스킬북에서 보기" 가 넘긴 스킬 id.
   const [view, setView] = useState("chat");
@@ -5471,6 +5801,28 @@ export default function App() {
     setSession((prev) => ({ ...prev, token: token || "" }));
   };
 
+  // 쓰던 중 로그인이 끊기면(api 가 401·이유 없는 403 을 받으면) 새로고침 없이 바로 SSO 로
+  // 다시 보낸다. ⚠️ 한 번만 — qai_relogin_attempted 는 /api/me 가 성공해야 지워지므로,
+  // 재로그인하고도 또 끊기면 다시 보내지 않고 안내를 띄운다(무한 루프 방지).
+  const authLostFiredRef = useRef(false);
+  useEffect(() => {
+    authLostHandler = () => {
+      if (authLostFiredRef.current) return;      // 동시에 여러 요청이 401 이어도 한 번만
+      authLostFiredRef.current = true;
+      localStorage.removeItem("qai_token");
+      const url = ssoLogoutUrlRef.current;
+      if (url && !sessionStorage.getItem("qai_relogin_attempted")) {
+        sessionStorage.setItem("qai_relogin_attempted", "1");
+        window.location.href = `${url}?furl=${encodeURIComponent(window.location.origin)}`;
+        return;
+      }
+      setSession((prev) => ({ ...prev, token: "", user: null, threads: [], activeThread: null }));
+      setLoginError("로그인이 끊겼습니다. 다시 로그인해 주세요.");
+      authLostFiredRef.current = false;
+    };
+    return () => { authLostHandler = null; };
+  }, []);
+
   // SSO config 로드 및 URL 파라미터 감지. 저장된 세션이 없으면 로그인 화면을 보여주지 않고
   // 곧바로 사내 SSO로 리다이렉트(또는 SSO 설정이 없는 로컬 환경에서는 mock 토큰)한다.
   useEffect(() => {
@@ -5499,7 +5851,9 @@ export default function App() {
       if (ssoToken && loginid) {
         // SSO에서 정상 복귀 — 로그인 처리하고 리다이렉트 가드를 해제한다.
         sessionStorage.removeItem("qai_sso_redirecting");
-        sessionStorage.removeItem("qai_relogin_attempted");   // 재로그인 성공 → 가드 리셋
+        // ⚠️ qai_relogin_attempted 는 여기서 지우지 않는다 — SSO 는 됐어도 그다음(/api/me)이
+        //    또 실패할 수 있다. 여기서 지우면 실패 → 재로그인 → 실패 가 끝없이 돈다.
+        //    /api/me 가 성공하면 그때 지운다.
         ssoLogin({
           token: ssoToken,
           username: params.get("username") || "",
@@ -5679,6 +6033,8 @@ if (activeThread) {
         // 오랜만에 접속해 저장된 토큰이 만료/무효면, 에러를 바로 띄우지 말고 SSO 재로그인을
         // 1회 자동 시도한다(새로고침하면 로그인되던 동작을 자동화). 재로그인 후에도 실패하면
         // (진짜 권한없음 등) qai_relogin_attempted 가드로 무한루프 없이 에러를 보여준다.
+        // 로그인 끊김(401·이유 없는 403)은 api() 가 이미 재로그인으로 보냈다(또는 안내를 띄웠다).
+        if (error?.authLost) return;
         const _msg = error?.message || "";
         const _isAuthErr = /expired|invalid|권한/i.test(_msg);
         const _ssoUrl = ssoLogoutUrlRef.current;
@@ -5687,7 +6043,8 @@ if (activeThread) {
           window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
           return;
         }
-        if (_msg && _msg !== "Request failed.") {
+        // 이유 없는 실패(500·502 등)도 안내를 띄운다 — 예전엔 숨겨서 "로그인 중입니다..." 에서 멈췄다.
+        if (_msg) {
           setLoginError(_msg);
         }
         } finally {
@@ -6245,6 +6602,10 @@ const deleteThread = async (threadId) => {
       );
 
       if (!response.ok || !response.body) {
+        if (response.status === 401 || response.status === 403) {
+          const p = await response.json().catch(() => ({}));
+          if (isAuthLost(response.status, p.detail) && authLostHandler) authLostHandler();
+        }
         throw new Error(`HTTP ${response.status}`);
       }
 
@@ -6422,10 +6783,17 @@ const deleteThread = async (threadId) => {
 
           <div className="sidebar-footer">
             <UiVariantToggle />
-            <button className="meta-link" type="button" onClick={() => setDocOpen(true)}>
-              <span className="material-symbols-outlined">menu_book</span>
-              <span>사용 가이드</span>
-            </button>
+            {/* 사용 가이드 · MCP 가이드 — 한 줄에 나란히(접으면 아이콘만 위아래로) */}
+            <div className="meta-links">
+              <button className="meta-link" type="button" onClick={() => setDocOpen(true)} title="사용 가이드">
+                <span className="material-symbols-outlined">menu_book</span>
+                <span>사용 가이드</span>
+              </button>
+              <button className="meta-link" type="button" onClick={() => setMcpGuideOpen(true)} title="MCP 가이드">
+                <span className="material-symbols-outlined">hub</span>
+                <span>MCP 가이드</span>
+              </button>
+            </div>
           </div>
         </aside>
 
@@ -6629,6 +6997,7 @@ const deleteThread = async (threadId) => {
       </div>
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
+      {mcpGuideOpen ? <McpGuideModal token={session.token} onClose={() => setMcpGuideOpen(false)} /> : null}
     </SkillbookNav.Provider>
   );
 }

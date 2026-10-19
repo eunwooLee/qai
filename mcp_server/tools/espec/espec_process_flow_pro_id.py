@@ -13,6 +13,7 @@ reference_id 선검사 → 진행표시 중계 → 결과 저장(result_id) → 
 from __future__ import annotations
 import asyncio
 import json
+import time
 import traceback
 from typing import Annotated
 
@@ -22,6 +23,7 @@ from ... import _cancel
 from ..._shared import post_stage
 from .._common import finish_tool_execution
 from ._espec_utils import (
+    full_prp_check,
     get_token,
     get_process_flow_data,
     convert_line_code_to_nm,
@@ -55,6 +57,60 @@ TOOL_DESCRIPTION = (
     "라인은 제품으로 자동 결정되므로 지정하지 않는다. "
     "수율·불량률 같은 측정 데이터는 여기 없다 — 그건 query_quality_data 를 쓴다."
 )
+
+
+# ── 조회 권한(PRP) ─────────────────────────────────────────────────────────────
+#
+# 공정흐름도는 PRP_ALL 권한자(team_common.espec_prp_role)만 본다. 판정은 _espec_utils 의
+# full_prp_check(sabun). 사번은 **LLM 이 넣은 값으로 정하지 않는다** — 호출자에서 찾는다:
+#   웹(내부)     reference_id → thread_id → 대화 소유자의 사번(SSO 때 저장된 app_users.sabun)
+#   외부(개인토큰) 토큰 → loginid → app_users.sabun
+# 사번을 못 찾으면(공용 토큰 등) 권한 없음으로 막는다.
+NO_PRP_MESSAGE = "공정흐름도 조회 권한(PRP 권한)이 없습니다."
+_PRP_CACHE_SEC = 600          # 권한자 목록 쿼리를 호출마다 치지 않게 사번별로 10분 기억
+_prp_cache: dict[str, tuple[float, bool]] = {}
+
+
+def _caller_sabun(thread_id: str) -> str:
+    """이 호출을 한 사람의 사번. 못 찾으면 "". DB 오류는 그대로 올린다."""
+    from qai_store import get_thread_owner, get_user_by_loginid
+    from qai_utils import mcp_caller
+    caller = mcp_caller.get_caller()
+    if caller.kind == "external":
+        row = get_user_by_loginid(caller.name) if caller.name else None
+    else:
+        row = get_thread_owner(thread_id) if thread_id else None
+    return str((row or {}).get("sabun") or "").strip()
+
+
+def _has_prp(sabun: str) -> bool:
+    now = time.monotonic()
+    hit = _prp_cache.get(sabun)
+    if hit and now - hit[0] < _PRP_CACHE_SEC:
+        return hit[1]
+    ok = bool(full_prp_check(sabun))
+    _prp_cache[sabun] = (now, ok)
+    return ok
+
+
+async def _prp_denied(thread_id: str) -> dict | None:
+    """권한이 없으면 응답 dict, 있으면 None. 확인 자체가 실패하면 그 오류를 그대로 알린다
+    (권한 없음으로 뭉개면 권한자가 "권한이 없다" 는 틀린 안내를 받는다)."""
+    try:
+        sabun = await asyncio.to_thread(_caller_sabun, thread_id)
+        ok = bool(sabun) and await asyncio.to_thread(_has_prp, sabun)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[espec] ⚠️ PRP 권한 확인 실패 thread={thread_id!r}: {e!r}", flush=True)
+        return {"error": f"공정흐름도 조회 권한을 확인하지 못했습니다({type(e).__name__}: {e})",
+                "retry": "권한 확인 중 서버 오류입니다. 인자를 바꿔 다시 부르지 말고 사용자에게 "
+                         "오류를 그대로 알리세요."}
+    if ok:
+        return None
+    print(f"[espec] PRP 권한 없음 — 막음 sabun={sabun or '(못 찾음)'} thread={thread_id!r}",
+          flush=True)
+    return {"error": NO_PRP_MESSAGE,
+            "retry": "권한 문제라 인자를 바꿔도 결과는 같습니다. 다시 부르지 말고 이 문구를 "
+                     "사용자에게 그대로 전하세요."}
 
 
 def _shape(process_data, prcgroup, line_id: str):
@@ -457,6 +513,12 @@ async def espec_process_flow_pro_id_mcp(
                      "이 도구를 다시 호출하세요. 조회는 아직 실행되지 않았습니다.",
         }, ensure_ascii=False)
     thread_id = reference_id.split("+")[0]
+
+    # E-SPEC 을 부르기 **전에** 막는다 — 권한 없는 사람의 조회가 로그인·조회까지 가지 않게.
+    denied = await _prp_denied(thread_id)
+    if denied:
+        return json.dumps({"reference_id": reference_id, "result_id": None,
+                           "content": denied["error"], **denied}, ensure_ascii=False)
 
     result = await espec_process_flow_pro_id_service(args, thread_id)
     result_id = result.get("result_id")

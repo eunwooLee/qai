@@ -116,6 +116,8 @@ def _read_tabs(result_id: str) -> list[dict]:
     path = RESULT_DIR / f"{result_id}.json"
     if not path.exists():
         raise FileNotFoundError(f"결과 파일이 없습니다: {result_id}")
+    from qai_utils.common import ensure_loadable
+    ensure_loadable(result_id)              # 통째로 읽기엔 크면 ResultTooLarge
     return json.loads(path.read_text(encoding="utf-8")).get("tabs", [])
 
 
