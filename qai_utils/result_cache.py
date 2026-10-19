@@ -20,7 +20,7 @@
 
 어떻게 묶나
 ───────────────────────────────────────────────────────────────────────────────
-    크기 상한   메모리 한도의 25%           넘으면 가장 오래 안 쓴 것부터 버린다
+    크기 상한   메모리 한도의 25% (최대 2GB)  넘으면 가장 오래 안 쓴 것부터 버린다
     유휴 만료   QAI_RESULT_CACHE_IDLE_SEC  (기본 1800)  그동안 아무도 안 본 것은 버린다
 
 버려진 결과는 다시 열 때 디스크에서 읽을 뿐이다 — **기능은 같고 첫 로딩만 느리다.**
@@ -80,6 +80,11 @@ ENV_MB = "QAI_RESULT_CACHE_MB"
 ENV_IDLE = "QAI_RESULT_CACHE_IDLE_SEC"
 DEFAULT_PCT = 25.0          # 메모리 한도 대비 캐시 크기
 DEFAULT_MB = 1024.0         # 한도를 알아내지 못했을 때
+# 비율 상한의 천장. 48GB 컨테이너면 25% 가 12GB 라, 30분 유휴 만료 전까지 그만큼을 쥐고 있었다 —
+# 메모리 바닥이 계단식으로 올라 보이는 원인 하나. 캐시는 최근에 보던 결과 몇 개면 충분하다.
+DEFAULT_MAX_MB = 2048.0
+# 이만큼 넘게 비웠으면 해제한 메모리를 운영체제에 돌려준다(qai_utils.common.trim_memory).
+TRIM_AFTER_MB = 64.0
 DEFAULT_IDLE_SEC = 1800.0
 
 _MB = 1024 * 1024
@@ -233,7 +238,11 @@ class ResultCache:
         total, source = detect_memory_limit()
         if total <= 0:
             return int(DEFAULT_MB * _MB), "default (memory limit unknown)"
-        return int(total * DEFAULT_PCT / 100), f"{DEFAULT_PCT:.0f}% of {source} {total / _MB:.0f}MB"
+        pct = int(total * DEFAULT_PCT / 100)
+        if pct > DEFAULT_MAX_MB * _MB:
+            return (int(DEFAULT_MAX_MB * _MB),
+                    f"{DEFAULT_PCT:.0f}% of {source} {total / _MB:.0f}MB, capped at {DEFAULT_MAX_MB:.0f}MB")
+        return pct, f"{DEFAULT_PCT:.0f}% of {source} {total / _MB:.0f}MB"
 
     def describe_limit(self) -> str:
         """기동 로그 한 줄. 운영에서 실제로 몇 MB 가 잡혔는지 여기서 확인한다."""
@@ -345,3 +354,10 @@ class ResultCache:
             f"/{s['limit_bytes'] / _MB:.0f}MB"
         )
         dropped.clear()                       # 여기서 마지막 참조를 놓는다(락 밖)
+        if freed >= TRIM_AFTER_MB * _MB:
+            # 놓기만 하면 메모리 사용량(RSS)은 그대로다 — glibc 가 빈 영역을 쥐고 있다.
+            try:
+                from qai_utils.common import trim_memory
+                trim_memory()
+            except Exception:                                     # noqa: BLE001
+                pass

@@ -47,6 +47,18 @@ def _reset(thread_id: str):
     fp.drop_fine_queue(thread_id)
     for k in [k for k, v in fp._clarify.items() if v["thread_id"] == thread_id]:
         fp._clarify.pop(k, None)
+    fp.get_fine_queue(thread_id)        # 화면 스트림이 열린 상태(턴 진행 중)를 흉내낸다
+
+
+def test_no_live_stream_drops_card_and_stage():
+    """턴이 끝난 뒤(또는 화면 없는 호출) 온 카드·진행은 버린다 — 받아 두면 아무도 안 치우고,
+    다음 턴 답변에 지난 카드가 붙는다."""
+    _reset("t-z")
+    fp.drop_fine_queue("t-z")
+    r = client.post("/internal/hermes/progress", json={
+        "thread_id": "t-z", "node": "executor", "artifact": {"sql": "S"}, "artifact_id": "a1"})
+    assert r.status_code == 200 and r.json().get("dropped"), r.text
+    assert "t-z" not in fp._fine_queues and fp.list_artifacts("t-z") == []
 
 
 def test_card_opens_slot_and_answer_is_returned():

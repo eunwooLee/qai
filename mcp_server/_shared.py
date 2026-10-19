@@ -155,6 +155,12 @@ async def post_artifact(thread_id: str, artifact_id: str, artifact: dict) -> Non
         pass                              # 판정이 안 되면 예전대로 — 카드가 우선이다
     try:
         fp = _sink()
+        if not fp.has_live_stream(thread_id):
+            # 화면 스트림이 없다(턴이 이미 끝났거나 화면 없는 호출). 받아 두면 슬롯이 안
+            # 치워진 채 남고, **다음 턴 답변에 지난 카드가 붙는다.**
+            print(f"[MCP] 화면 스트림 없음 — 카드 생략 thread={thread_id!r} ref={artifact_id!r}",
+                  flush=True)
+            return
         merged = fp.upsert_artifact(thread_id, artifact_id, artifact)
         if len(merged) <= 1:      # id 만 있고 실제 내용이 없으면 보내지 않는다
             return
@@ -194,6 +200,10 @@ async def post_stage(thread_id: str, node: str) -> None:
         return
     try:
         fp = _sink()
+        # 화면 스트림이 없으면 버린다. 예전엔 get_fine_queue 가 큐를 새로 만들어 넣었고,
+        # 외부 MCP 호출(ext-…)·턴이 끝난 뒤의 진행 단계가 아무도 안 꺼내는 큐에 영원히 쌓였다.
+        if not fp.has_live_stream(thread_id):
+            return
         icon, label = fp.SQL_NODE_LABELS.get(node, fp._DEFAULT_STAGE)
         fp.get_fine_queue(thread_id).put_nowait({
             "event": "stage", "node": node, "icon": icon, "label": label, "fine": True,

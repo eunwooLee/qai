@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+# glibc 메모리 설정 — 스레드·큰 할당이 생기기 **전에** 한다(qai_utils.common.tune_malloc).
+try:
+    from qai_utils.common import tune_malloc as _tune_malloc
+    print(f"[MEM] {_tune_malloc()}", flush=True)
+except Exception as _e:                                          # noqa: BLE001
+    print(f"[MEM] malloc tune 생략: {_e!r}", flush=True)
+
 import asyncio
 import contextlib as _contextlib
 import math

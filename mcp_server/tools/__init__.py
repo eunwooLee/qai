@@ -551,6 +551,14 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
     return result
 
 
+def _trim_memory_soon() -> None:
+    try:
+        from qai_utils.common import trim_memory_soon
+        trim_memory_soon()
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
 def _guard(fn, tool_name: str | None = None, server: str = ""):
     """툴 하나에 예외 장벽을 두른다. 동기·비동기 둘 다 받는다.
 
@@ -607,6 +615,9 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
             finally:
                 capped = _row_cap.end_capture(cap_token)
+                # 툴이 쓰고 버린 메모리를 돌려준다(스레드, 10초에 한 번까지) — 반납이 SQL 저장
+                # 뒤에만 있어서 다른 툴이 찍은 피크가 그대로 남았다(계단식 상승).
+                _trim_memory_soon()
             # 잘렸으면 **꼭** 알린다 — 응답 맨 앞 경고(LLM·외부 클라이언트) + 화면 안내 띠.
             if capped:
                 cap = max(capped)
@@ -645,6 +656,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
             out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
         finally:
             capped = _row_cap.end_capture(cap_token)
+            _trim_memory_soon()
         if capped:          # 동기 툴은 화면 띠를 못 띄운다(이벤트루프 밖) — 응답 경고만
             try:
                 out = _attach_row_cap(out, max(capped))

@@ -95,6 +95,12 @@ def get_fine_queue(thread_id: str) -> "asyncio.Queue":
     return q
 
 
+def has_live_stream(thread_id: str) -> bool:
+    """그 대화의 화면 스트림이 지금 열려 있나 — 스트림(hermes_session_agent._fine)이 턴 시작에
+    큐를 만들고 턴 끝에 drop_fine_queue 로 치운다. 큐가 없으면 받을 화면이 없다."""
+    return bool(thread_id) and thread_id in _fine_queues
+
+
 def drop_fine_queue(thread_id: str) -> None:
     _fine_queues.pop(thread_id, None)
     _artifacts.pop(thread_id, None)   # 비정상 종료 시 잔여물 누수 방지
@@ -152,6 +158,10 @@ async def fine_progress(
     """
     if _PROGRESS_TOKEN and x_progress_token != _PROGRESS_TOKEN:
         raise HTTPException(status_code=401, detail="bad progress token")
+    if not has_live_stream(body.thread_id):
+        # 턴이 끝난 뒤(또는 화면 없는 호출) 온 것 — 받을 곳이 없다. 받아 두면 큐·슬롯이
+        # 아무도 안 치운 채 남고, 다음 턴 답변에 지난 카드가 붙는다.
+        return {"ok": True, "dropped": "no live stream"}
     if body.artifact:
         from mcp_server._shared import make_ref
         aid = body.artifact_id or make_ref(body.artifact.get("result_id"))

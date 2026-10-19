@@ -185,10 +185,18 @@ class _Env:
 
 
 def test_auto_limit_is_25_percent_of_memory():
-    with _Env(memory=(16 * 1024 * MB, "container limit")):
+    with _Env(memory=(4 * 1024 * MB, "container limit")):
         c = rc.ResultCache(log=lambda line: None)
-        assert c.limit_bytes() == 4 * 1024 * MB, f"16GB 의 25% 가 아니다: {c.limit_bytes() / MB}MB"
+        assert c.limit_bytes() == 1024 * MB, f"4GB 의 25% 가 아니다: {c.limit_bytes() / MB}MB"
         assert "25% of container limit" in c.describe_limit(), c.describe_limit()
+
+
+def test_auto_limit_has_a_ceiling():
+    """큰 서버에서 25% 를 그대로 쓰면 수 GB 를 30분씩 쥔다(48GB → 12GB). 천장이 있어야 한다."""
+    with _Env(memory=(48 * 1024 * MB, "container limit")):
+        c = rc.ResultCache(log=lambda line: None)
+        assert c.limit_bytes() == int(rc.DEFAULT_MAX_MB * MB), c.limit_bytes() / MB
+        assert "capped" in c.describe_limit(), c.describe_limit()
 
 
 def test_env_overrides_auto_and_bad_values_fall_back_to_auto():
