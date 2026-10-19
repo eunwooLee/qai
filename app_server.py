@@ -195,7 +195,8 @@ def _read_mem_ratio() -> str:
 
 
 def _proc_rss_mb() -> int:
-    """이 프로세스(app_server)가 실제로 잡은 메모리(RSS, MB). 실패하면 -1."""
+    """이 프로세스(app_server)가 실제로 잡은 메모리(RSS, MB). 실패하면 -1.
+    리눅스는 /proc, 윈도우(로컬 PC)는 GetProcessMemoryInfo 의 WorkingSetSize."""
     try:
         with open("/proc/self/status") as f:
             for line in f:
@@ -203,6 +204,28 @@ def _proc_rss_mb() -> int:
                     return int(line.split()[1]) // 1024
     except Exception:                                             # noqa: BLE001
         pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            proc = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(proc, ctypes.byref(pmc), pmc.cb):
+                return int(pmc.WorkingSetSize) // 1048576
+        except Exception:                                         # noqa: BLE001
+            pass
     return -1
 
 

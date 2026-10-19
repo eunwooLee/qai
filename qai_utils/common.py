@@ -237,7 +237,7 @@ def tune_malloc() -> str:
         import ctypes
         libc = ctypes.CDLL("libc.so.6")
     except Exception:                                             # noqa: BLE001
-        return "malloc tune: skip(glibc 아님)"
+        return "malloc tune: skip(glibc 아님 — 리눅스 운영 서버에서만 적용된다)"
     done = []
     M_MMAP_THRESHOLD, M_ARENA_MAX = -3, -8
     if "MALLOC_ARENA_MAX" not in os.environ and libc.mallopt(M_ARENA_MAX, 2):
