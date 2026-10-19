@@ -235,21 +235,74 @@ def fmt_float(x):
         return x
 
 
+def _clean_records(df: pd.DataFrame) -> list[dict]:
+    """DataFrame → 저장용 행 목록(inf·NaN → None, 측정값 컬럼은 6자리 반올림)."""
+    clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
+    for c in clean.columns:
+        if is_spec_column(c):
+            clean[c] = clean[c].apply(fmt_float)
+    return clean.to_dict(orient="records")
+
+
 def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
     tabs = []
     for title, df in summary.items():
         if df is None or df.empty:
             continue
-        clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
-        for c in clean.columns:
-            if is_spec_column(c):
-                clean[c] = clean[c].apply(fmt_float)
         tabs.append({
             "title":   title,
-            "columns": [{"field": str(c), "label": str(c)} for c in clean.columns],
-            "rows":    clean.to_dict(orient="records"),
+            "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
+            "rows":    _clean_records(df),
         })
     return tabs
+
+
+def save_df_result(summary: dict[str, pd.DataFrame], node: str = "tool") -> str:
+    """DataFrame 들을 **행 dict 목록을 통째로 만들지 않고** 저장한다. 파일은
+    save_result(_to_tabs_sync(summary)) 와 같다(tests/test_result_head.py 가 비교한다).
+
+    왜 — _to_tabs_sync 는 표 전체를 사본 두 벌(replace·where) + 행마다 dict 인 목록으로
+    한꺼번에 만든다. 실측(50만 행×20열): df 356MB 위에 400MB 가 더 올라갔다. 여기서는
+    RESULT_WRITE_BATCH 행씩 잘라 변환하고 바로 써서, 늘어나는 양이 한 묶음 크기로 묶인다.
+    """
+    frames = [(t, df) for t, df in summary.items() if df is not None and not df.empty]
+    rid = str(uuid.uuid4())
+    KST = timezone(timedelta(hours=9))
+    ts = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
+    filename = f"{node}_{ts}_{rid}"
+    path = RESULT_DIR / f"{filename}.json"
+    tmp = path.with_name(path.name + ".tmp")
+    heads = []
+    with tmp.open("w", encoding="utf-8") as f:
+        f.write('{"tabs": [')
+        for i, (title, df) in enumerate(frames):
+            if i:
+                f.write(", ")
+            columns = [{"field": str(c), "label": str(c)} for c in df.columns]
+            f.write(_dumps({"title": title, "columns": columns})[:-1])
+            f.write(', "rows": [')
+            head_rows: list = []
+            for start in range(0, len(df), RESULT_WRITE_BATCH):
+                rows = _clean_records(df.iloc[start:start + RESULT_WRITE_BATCH])
+                if len(head_rows) < RESULT_HEAD_ROWS:
+                    head_rows.extend(rows[:RESULT_HEAD_ROWS - len(head_rows)])
+                if start:
+                    f.write(", ")
+                f.write(_dumps(rows)[1:-1])
+            f.write("]}")
+            heads.append({"title": title, "columns": columns,
+                          "rows": head_rows, "total_rows": int(len(df))})
+        f.write("]}")
+    tmp.replace(path)
+    try:
+        RESULT_HEAD_DIR.mkdir(exist_ok=True)
+        hp = RESULT_HEAD_DIR / f"{filename}.json"
+        htmp = hp.with_name(hp.name + ".tmp")
+        htmp.write_text(_dumps({"tabs": heads}), encoding="utf-8")
+        htmp.replace(hp)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[result] 앞부분 파일 저장 실패(무시) {filename}: {e!r}", flush=True)
+    return filename
 
 
 async def _to_tabs(summary: dict[str, pd.DataFrame]) -> list[dict]:

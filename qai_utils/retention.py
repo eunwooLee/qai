@@ -14,6 +14,7 @@ qai_staging 과 qai_exec_output 은 각자 6시간 TTL 이 있다(중간 산출�
 ───────────────────────────────────────────────────────────────────────────────
     qai_result/     표 본체.        디스크를 먹는 실체
     qai_reference/  메타·세션 색인.  result_id 를 **가리킨다**
+    .graph_agent_logs/  SQL 그래프 실행 로그(디버깅용)
 
 한쪽만 지우면 안 된다. 결과만 지우고 메타를 남기면 qai_find_sources 가 후보를
 찾아 놓고 load_data_refs_sync 가 파일을 못 읽는다 — 사용자에게는 "있다더니 없다"
@@ -94,8 +95,10 @@ def targets() -> list[Path]:
     root = _repo_root()
     # 메타 → 데이터 순. qai_mailpending 은 body_id 와 result_id 를 **가리키는** 쪽이라
     # 가리켜지는 qai_mailbody·qai_result 보다 먼저 지운다(qai_reference 와 같은 이유).
+    # .graph_agent_logs — SQL 그래프의 실행 로그(.log/.json/.sql/앞부분 .csv). 아무것도
+    # 가리키지 않고 가리켜지지도 않아 순서와 무관하다. 예전엔 지우는 곳이 없었다.
     return [root / "qai_reference", root / "qai_mailpending",
-            root / "qai_result", root / "qai_mailbody"]
+            root / "qai_result", root / "qai_mailbody", root / ".graph_agent_logs"]
 
 
 def _expired_files(root: Path, cutoff: float) -> list[Path]:

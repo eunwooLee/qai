@@ -353,6 +353,30 @@ def test_메일_첨부_행수는_앞부분이_아니라_전체_행수다():
         _cleanup()
 
 
+def test_DataFrame_에서_바로_쓴_파일이_예전과_바이트까지_같다():
+    """save_df_result — 행 dict 목록을 통째로 만들지 않고 묶음마다 변환해 쓴다(SQL 저장).
+    결과 파일·앞부분 파일이 save_result(_to_tabs_sync(...)) 와 **바이트까지** 같아야 한다
+    (inf·NaN → null, 측정값 6자리, 날짜, dict 셀, 빈 표·None 표 건너뛰기)."""
+    import numpy as np
+    import pandas as pd
+    n = common.RESULT_WRITE_BATCH * 2 + 345
+    df = pd.DataFrame({
+        "LOT": [f"L{i}" for i in range(n)],
+        "VALUE": np.arange(n) / 7.0,
+        "ucl": np.where(np.arange(n) % 7 == 0, np.nan, 1.23456789),
+        "f": np.where(np.arange(n) % 5 == 0, np.inf, 0.5),
+        "d": pd.date_range("2026-01-01", periods=n, freq="h"),
+        "o": [None if i % 3 == 0 else ({"a": i} if i % 11 == 0 else "x") for i in range(n)],
+    })
+    for summary in ({"t1": df, "t2": pd.DataFrame({"a": [1, 2]})}, {"": df},
+                    {"x": pd.DataFrame()}, {"x": None}):
+        a = _save(common._to_tabs_sync(summary))
+        b = common.save_df_result(summary, node="test_head")
+        _CREATED.append(b)
+        for d in (common.RESULT_DIR, common.RESULT_HEAD_DIR):
+            assert (d / f"{a}.json").read_bytes() == (d / f"{b}.json").read_bytes(), (d, list(summary))
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

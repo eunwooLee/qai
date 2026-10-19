@@ -112,7 +112,12 @@ async def bdq_getData(sql_query, convert_type=False, max_rows=None):
         sql_query = row_cap.apply_row_cap(sql_query, cap + 1)
     df = await _get_with_relogin(sql_query, convert_type)
     if cap > 0 and df is not None and len(df) > cap:
-        df = df.iloc[:cap].copy()
+        # 넘친 건 마지막 1행뿐이다 — .copy() 로 통째 복사하지 않는다(100만 행이면 잠깐 두 벌).
+        # 행 범위 슬라이스는 같은 메모리를 가리키는 뷰다. 뒤에서 열을 고쳐도 경고가 안 나게
+        # "사본의 일부" 표시를 지운다(pandas 2. pandas 3 은 Copy-on-Write 라 원래 없다).
+        df = df.iloc[:cap]
+        if hasattr(df, "_is_copy"):
+            df._is_copy = None
         df.attrs["row_capped"] = cap
         print(f"[bdq] 행 수 상한 {cap:,} 초과 — 앞부분만 사용"
               f"{'(기본 상한 — 툴 응답·화면에 잘림 표시)' if implicit else ''}", flush=True)

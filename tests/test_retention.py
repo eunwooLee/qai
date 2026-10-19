@@ -328,7 +328,7 @@ def test_targets_point_at_the_real_directories():
     # 생긴다. qai_mailpending 은 body_id·result_id 를 들고 있으므로 메타 쪽이다.
     names = [t.name for t in retention.targets()]
     assert names == ["qai_reference", "qai_mailpending",
-                     "qai_result", "qai_mailbody"], names
+                     "qai_result", "qai_mailbody", ".graph_agent_logs"], names
     for path in retention.targets():
         assert path.parent == REPO_ROOT, path
 

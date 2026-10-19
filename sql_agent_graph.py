@@ -43,7 +43,7 @@ from sql_agent import (
     extract_json,
 )
 
-from qai_utils.common import _to_tabs, release_memory, save_result
+from qai_utils.common import _clip_cell, _clip_rows, release_memory, save_df_result
 from qai_utils.csv_history import CSVHistoryManager
 csv_manager = CSVHistoryManager()
 
@@ -81,6 +81,7 @@ from bigdataquery_func import bdq_getData
 
 LOG_DIR = Path('.graph_agent_logs')
 LOG_DIR.mkdir(exist_ok=True)
+LOG_CSV_ROWS = 200      # 로그 CSV 에 남기는 행 수(앞부분) — GraphAgentLogger.save_dataframe
 WORKING_GUIDE_FILE_PATH = '.prompts/working_guide.md'
 
 MAX_TRIAL = 4
@@ -201,24 +202,29 @@ class GraphAgentLogger:
     def read_sql(self) -> str:
         """Read SQL query from SQL file."""
         if self.executed_sql_file.exists():
-            with open(self.sql_file, 'r', encoding='utf-8') as f:
+            with open(self.executed_sql_file, 'r', encoding='utf-8') as f:
                 return f.read()
         if self.sql_file.exists():
             with open(self.sql_file, 'r', encoding='utf-8') as f:
                 return f.read()
         return ""
     def save_dataframe(self, df: pd.DataFrame, node: str):
-        """Save DataFrame to CSV file."""
+        """조회 결과의 **앞부분만** CSV 로 남긴다(디버깅용 — 어떤 모양이 왔나 보는 데 충분하다).
+
+        예전엔 표 전체를 썼다 — 조회·재시도마다 100만 행이면 수백 MB 가 이 폴더에 쌓였고
+        지우는 곳도 없었다(지금은 retention 이 함께 쓸어낸다). 결과 본체는 qai_result 에 있다.
+        """
         if df is None or df.empty:
             return
 
         csv_file = self.log_dir / f"graph_agent_{self.session_id}.csv"
-        df.to_csv(csv_file, index=False, encoding='utf-8')
+        df.head(LOG_CSV_ROWS).to_csv(csv_file, index=False, encoding='utf-8')
 
         # Log the save operation
         self.log(node, "dataframe_saved", {
             "file": str(csv_file),
             "rows": len(df),
+            "saved_rows": min(len(df), LOG_CSV_ROWS),
             "columns": list(df.columns)
         })
 
@@ -510,19 +516,29 @@ class PromptFactory:
 # =========================================================
 
 def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
-    """Profile a DataFrame and return summary statistics."""
+    """Profile a DataFrame and return summary statistics.
+
+    이 결과는 result_evaluator·concluder 프롬프트에 JSON 으로 통째로 들어간다.
+      · 표본(sample_rows)·예시값(categorical_examples)의 긴 셀은 자른다 — 셀에 문서 원문이
+        든 표는 20행만으로도 수십 MB 라 프롬프트가 터진다(툴 응답 표본과 같은 규칙).
+      · 같은 전체 계산을 두 번 하지 않는다 — 예전엔 duplicated() 3번·isna() 2번을 돌았다
+        (100만 행이면 각각 수 초).
+    """
     if df is None:
         return {"exists": False}
 
+    n = len(df)
+    nulls = df.isna().sum()
+    sample_rows, _ = _clip_rows(df.head(20).to_dict(orient="records"))
     profile: Dict[str, Any] = {
         "exists": True,
-        "row_count": int(len(df)),
+        "row_count": int(n),
         "column_count": int(len(df.columns)),
         "columns": list(df.columns),
         "dtypes": {col: str(dtype) for col, dtype in df.dtypes.items()},
-        "null_counts": df.isna().sum().astype(int).to_dict(),
-        "null_percentages": (df.isna().sum() / len(df) * 100).round(2).to_dict(),
-        "sample_rows": df.head(20).to_dict(orient="records"),
+        "null_counts": nulls.astype(int).to_dict(),
+        "null_percentages": (nulls / n * 100).round(2).to_dict(),
+        "sample_rows": sample_rows,
     }
 
     # Numeric summary
@@ -534,24 +550,31 @@ def profile_dataframe(df: Optional[pd.DataFrame]) -> Dict[str, Any]:
     else:
         profile["numeric_summary"] = {}
 
-    # Categorical examples
+    # Categorical examples — 고유값을 먼저 뽑고 문자열로 바꾼다(컬럼 전체를 문자열로
+    # 바꾸면 행 수만큼 새 문자열이 생긴다). dict·list 처럼 해시가 안 되는 값이면 예전처럼.
     unique_summary = {}
     for col in df.columns:
-        if df[col].dtype == "object" or str(df[col].dtype).startswith("category"):
-            values = df[col].dropna().astype(str).unique()[: 20]
-            unique_summary[col] = list(values)
+        dtype = df[col].dtype
+        if (dtype == "object" or str(dtype).startswith("category")
+                or pd.api.types.is_string_dtype(dtype)):      # pandas 3 은 문자열이 str dtype
+            values = df[col].dropna()
+            try:
+                values = values.unique()[: 20]
+            except TypeError:
+                values = values.astype(str).unique()[: 20]
+            unique_summary[col] = [_clip_cell(str(v))[0] for v in values]
     profile["categorical_examples"] = unique_summary
 
-    # Duplicate detection
-    profile["duplicate_count"] = int(df.duplicated().sum())
-    profile["duplicate_percentage"] = round(df.duplicated().sum() / len(df) * 100, 2)
+    # Duplicate detection (한 번만 센다)
+    try:
+        duplicate_count = int(df.duplicated().sum())
+    except TypeError:            # 해시가 안 되는 값(dict·list)이 든 컬럼
+        duplicate_count = 0
+    profile["duplicate_count"] = duplicate_count
+    profile["duplicate_percentage"] = round(duplicate_count / n * 100, 2) if n else 0.0
 
     # 중복 비율 추가 (gotchas 업데이트용)
-    if not df.empty:
-        duplicate_count = df.duplicated().sum()
-        profile["duplicate_ratio"] = duplicate_count / len(df)
-    else:
-        profile["duplicate_ratio"] = 0.0
+    profile["duplicate_ratio"] = duplicate_count / n if n else 0.0
 
     return profile
 
@@ -3342,7 +3365,10 @@ def route_after_evaluator_with_send(state: SQLAgentGraphState) -> List[Send]:
             "retry_instruction": result_eval.get("retry_instruction", ""),
             "sql_query": state.get("sql_query", ""),
             "selected_tables": state.get("selected_tables", []),
-            "data_profile": data_profile,
+            # 표본·예시값은 뺀다 — gotchas_info_list 에 시도마다 쌓이고 updater 는 안 읽는다.
+            "data_profile": {k: data_profile.get(k) for k in
+                             ("row_count", "column_count", "columns", "duplicate_ratio",
+                              "row_capped") if k in data_profile},
             "timestamp": datetime.now().isoformat(),
         }
 
@@ -3901,6 +3927,16 @@ async def run_sql_agent_graph(question: str, model: str = DEFAULT_MODEL_NAME,
         return await _run_sql_agent_graph_inner(
             question, model, thread_id, initial_state, logger, progress_queue
         )
+    except asyncio.CancelledError:
+        # 정지하면 정상 경로의 메모리 반납을 못 탄다 — 큰 조회를 멈춘 뒤에도 메모리가
+        # 그대로 남았다. 취소 중이라 await 할 수 없으니 잠시 뒤 스레드에서 반납한다
+        # (그래프 스트림이 정리돼 표 참조가 다 풀린 뒤에 돌게 1초 늦춘다).
+        try:
+            loop = asyncio.get_running_loop()
+            loop.call_later(1.0, lambda: loop.run_in_executor(None, release_memory))
+        except Exception:                                         # noqa: BLE001
+            pass
+        raise
     finally:
         _close_progress_queue(progress_thread_id)
 
@@ -3950,8 +3986,7 @@ async def _run_sql_agent_graph_inner(
 
         result_id = await asyncio.to_thread(
             save_sql_result_data_with_result_id,
-            final_state.get("title", ""), final_state.get("dataframe",pd.DataFrame()))
-        print('resulttest2')
+            final_state.get("title", ""), final_state.get("dataframe"))
         # 저장했으면 표는 더 쓸 데가 없다 — 놓고 메모리를 운영체제에 돌려준다.
         final_state["dataframe"] = None
         await asyncio.to_thread(release_memory)
@@ -3998,20 +4033,25 @@ async def _run_sql_agent_graph_inner(
 
         return result
 
+    except asyncio.CancelledError:
+        # 정지(취소) — 표를 놓고 나간다. 예외의 traceback 이 이 프레임을 붙잡고 있어서
+        # 여기서 비우지 않으면 취소가 끝날 때까지 표가 남는다. 반납은 바깥(finally)이 한다.
+        final_state["dataframe"] = None
+        initial_state["dataframe"] = None
+        raise
     except TimeoutError as e:
         logger.log("graph", "timeout", {"error": str(e)})
         logger.save_json()
 
         # Read SQL from file if available
         saved_sql = logger.read_sql()
-        saved_df = logger.read_dataframe()
+        # 표는 상태에 있는 것을 쓴다(예전엔 로그 CSV 를 통째로 다시 읽어 한 벌 더 올렸다).
+        saved_df, _saved_profile = _state_result(final_state)
 
         result_id = await asyncio.to_thread(
             save_sql_result_data_with_result_id,
             final_state.get("title", "SQL Agent Timeout") or "SQL Agent Timeout", saved_df)
-        print('resulttest2')
-        _saved_profile = profile_dataframe(saved_df) if saved_df is not None else {"exists": False}
-        saved_df = None
+        saved_df = final_state["dataframe"] = None
         await asyncio.to_thread(release_memory)
 
         # Filter keywords to only include valid ones (with non-empty values)
@@ -4040,13 +4080,11 @@ async def _run_sql_agent_graph_inner(
         logger.save_json()
         # Read saved SQL and DataFrame
         saved_sql = logger.read_sql()
-        saved_df = logger.read_dataframe()
+        saved_df, _saved_profile = _state_result(final_state)
 
         result_id = await asyncio.to_thread(
             save_sql_result_data_with_result_id, "SQL Agent Error", saved_df)
-        print('resulttest2')
-        _saved_profile = profile_dataframe(saved_df) if saved_df is not None else {"exists": False}
-        saved_df = None
+        saved_df = final_state["dataframe"] = None
         await asyncio.to_thread(release_memory)
         # Filter keywords to only include valid ones (with non-empty values)
         raw_keywords = (initial_state.get("keyword_collector_output") or {}).get("keyword", {})
@@ -4068,13 +4106,18 @@ async def _run_sql_agent_graph_inner(
         }
 
 
+def _state_result(final_state: Dict[str, Any]) -> tuple:
+    """(표, 프로파일) — 오류·타임아웃 때 저장할 것. 표가 없으면 (None, {"exists": False})."""
+    df = final_state.get("dataframe")
+    if df is None:
+        return None, {"exists": False}
+    return df, final_state.get("data_profile") or profile_dataframe(df)
+
+
 def save_sql_result_data_with_result_id(title, result):
-    all_data = {
-        title : result
-        }
-    tabs = asyncio.run(_to_tabs(all_data))
-    result_id = save_result(tabs, node="sql")
-    return result_id
+    """표를 저장하고 result_id 를 돌려준다. 행 dict 목록을 통째로 만들지 않고 나눠 쓴다
+    (qai_utils.common.save_df_result — 파일은 예전과 같다)."""
+    return save_df_result({title: result}, node="sql")
 # =========================================================
 # 9. LangGraph Node Function (for integration with existing graph.py)
 # =========================================================
