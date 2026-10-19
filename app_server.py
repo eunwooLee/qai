@@ -3,9 +3,11 @@ from __future__ import annotations
 # glibc 메모리 설정(아레나 2개) — 스레드가 생기기 **전에** 한다(qai_utils.common.tune_malloc).
 try:
     from qai_utils.common import tune_malloc as _tune_malloc
-    print(f"[MEM] {_tune_malloc()}", flush=True)
+    _MALLOC_TUNE = _tune_malloc()
+    print(f"[MEM] {_MALLOC_TUNE}", flush=True)
 except Exception as _e:                                          # noqa: BLE001
-    print(f"[MEM] malloc tune 생략: {_e!r}", flush=True)
+    _MALLOC_TUNE = f"malloc tune 생략: {_e!r}"
+    print(f"[MEM] {_MALLOC_TUNE}", flush=True)
 
 import asyncio
 import contextlib as _contextlib
@@ -192,6 +194,55 @@ def _read_mem_ratio() -> str:
     return "n/a"
 
 
+def _proc_rss_mb() -> int:
+    """이 프로세스(app_server)가 실제로 잡은 메모리(RSS, MB). 실패하면 -1."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except Exception:                                             # noqa: BLE001
+        pass
+    return -1
+
+
+def _mem_snapshot() -> dict:
+    """메모리 상태 한 벌 — 5분마다 로그 한 줄([MEM])과 GET /api/diag/memory 가 같은 값을 쓴다.
+
+    cgroup 은 컨테이너 전체(게이트웨이 등 다른 프로세스 포함), rss 는 app_server 만이다.
+    둘의 차이가 크게 벌어지면 다른 프로세스(Hermes 게이트웨이 등)가 먹고 있는 것이다.
+    fine_queues·artifact_threads 는 열린 화면 스트림 수(active_streams) 근처여야 정상이다 —
+    계속 늘면 진행표시·카드가 새는 것이다.
+    """
+    snap: dict = {"cgroup": _read_mem_ratio(), "rss_mb": _proc_rss_mb(),
+                  "active_streams": len(_active_sessions)}
+    try:
+        c = _RESULT_CACHE.stats()
+        snap["result_cache"] = {"entries": c["entries"], "mb": round(c["bytes"] / 1048576),
+                                "limit_mb": round(c["limit_bytes"] / 1048576)}
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        from hermes_bridge import fine_progress as _fp
+        snap["fine_queues"] = len(_fp._fine_queues)
+        snap["artifact_threads"] = len(_fp._artifacts)
+    except Exception:                                             # noqa: BLE001
+        pass
+    return snap
+
+
+def _mem_log_line() -> str:
+    s = _mem_snapshot()
+    c = s.get("result_cache") or {}
+    return (f"[MEM] cgroup={s['cgroup']} rss={s['rss_mb']}MB "
+            f"cache={c.get('entries', '?')}개/{c.get('mb', '?')}MB/{c.get('limit_mb', '?')}MB "
+            f"streams={s['active_streams']} fine_queues={s.get('fine_queues', '?')} "
+            f"artifact_threads={s.get('artifact_threads', '?')}")
+
+
+MEM_LOG_SEC = 300          # [MEM] 한 줄 주기(5분)
+
+
 async def _diag_monitor() -> None:
     """0.5초마다 루프 지연을 샘플링하고, ~10초마다 요약을 로그로 남긴다.
     단발성 지연이 크면 즉시 경고를 찍는다."""
@@ -199,6 +250,7 @@ async def _diag_monitor() -> None:
     tick = 0.5
     max_lag = 0.0
     count = 0
+    mem_ticks = 0
     while True:
         t0 = _time.monotonic()
         await asyncio.sleep(tick)
@@ -206,6 +258,14 @@ async def _diag_monitor() -> None:
         if lag > max_lag:
             max_lag = lag
         count += 1
+        mem_ticks += 1
+        # 5분마다 메모리 한 줄 — 운영 파드에 셸이 없어 이 로그가 메모리 추이를 보는 길이다.
+        if mem_ticks * tick >= MEM_LOG_SEC:
+            mem_ticks = 0
+            try:
+                print(_mem_log_line(), flush=True)
+            except Exception as _e:                                  # noqa: BLE001
+                print(f"[MEM] 기록 실패: {_e!r}", flush=True)
         # 단발 지연이 크면(루프가 그만큼 멈췄다는 뜻) 즉시 경고
         if lag > 0.5:
             print(f"[DIAG][WARN] event loop stalled ~{lag:.2f}s "
@@ -653,6 +713,17 @@ _DIAG_ENABLED = _diag_enabled()
 def _diag_guard() -> None:
     if not _DIAG_ENABLED:
         raise HTTPException(status_code=404, detail="Not Found")
+
+
+@app.get("/api/diag/memory")
+def diag_memory() -> dict:
+    """지금 메모리 상태 — 브라우저로 연다. 셸 없는 운영 파드에서 메모리를 보는 길.
+
+    다른 진단 경로와 달리 QAI_DIAG 없이 열린다 — 수치뿐이라(경로·설정·커널 정보 없음)
+    노출돼도 위험이 없고, 메모리가 오를 때 **바로** 봐야 해서 재배포를 기다릴 수 없다.
+    5분마다 찍히는 [MEM] 로그와 같은 값이다(_mem_snapshot 참고).
+    """
+    return _diag_safe("memory", lambda: {**_mem_snapshot(), "malloc_tune": _MALLOC_TUNE})
 
 
 @app.get("/api/diag/sandbox")
