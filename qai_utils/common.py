@@ -219,14 +219,17 @@ def trim_memory_soon() -> None:
 def tune_malloc() -> str:
     """glibc 메모리 할당 설정 — 서버가 뜰 때 **한 번**, 되도록 일찍 부른다. 결과 한 줄을 돌려준다.
 
-    왜 — 해제한 메모리가 운영체제로 안 돌아가 계단식으로 오르는 전형적인 원인 둘을 막는다.
-      · 아레나: 스레드(asyncio.to_thread·스레드풀)마다 따로 생겨(최대 코어×8) 각자 빈 영역을
-        쥔다 → M_ARENA_MAX=2
-      · mmap 임계값: 큰 할당(DataFrame 컬럼)은 원래 mmap 이라 해제 즉시 돌아가는데, glibc 가
-        사용 중 이 임계값을 자동으로 32MB 까지 올린다 → 그 아래 크기는 힙에 올라가 해제해도
-        안 돌아간다 → M_MMAP_THRESHOLD=1MB 로 고정(고정하면 자동 조정이 꺼진다)
-    환경변수 MALLOC_ARENA_MAX / MALLOC_MMAP_THRESHOLD_ 와 같은 효과다(시작 스크립트를 안 고쳐도
-    된다). 이미 그 환경변수를 줬거나 QAI_MALLOC_TUNE=0 이면 건드리지 않는다. 리눅스(glibc) 전용.
+    왜 — 스레드(asyncio.to_thread·스레드풀)마다 glibc 아레나가 따로 생겨(최대 코어×8) 각자
+    빈 영역을 쥔다. 해제한 메모리가 운영체제로 안 돌아가 계단식으로 오르는 전형적인 원인이다
+    → M_ARENA_MAX=2 (환경변수 MALLOC_ARENA_MAX=2 와 같다 — 시작 스크립트를 안 고쳐도 된다).
+
+    실측(4코어, 스레드 6개로 큰 표를 만들고 버리기 3바퀴): 남는 메모리 +336MB → +83~128MB,
+    malloc_trim 까지 하면 +67~89MB. pandas 계산 속도는 그대로였다.
+
+    mmap 임계값 고정(M_MMAP_THRESHOLD)은 **기본으로 켜지 않는다.** 1MB 로 고정하면 남는 메모리는
+    조금 더 줄지만(+67MB) pandas 계산이 35% 느려졌다(큰 임시 배열마다 mmap/munmap·페이지 폴트).
+    필요하면 QAI_MALLOC_MMAP_MB=1 처럼 켠다. QAI_MALLOC_TUNE=0 이면 아무것도 안 한다.
+    이미 MALLOC_ARENA_MAX 환경변수를 줬으면 그 값을 둔다. 리눅스(glibc) 전용.
     """
     if str(os.environ.get("QAI_MALLOC_TUNE", "1")).strip() in ("0", "false", "no"):
         return "malloc tune: off(QAI_MALLOC_TUNE=0)"
@@ -239,8 +242,13 @@ def tune_malloc() -> str:
     M_MMAP_THRESHOLD, M_ARENA_MAX = -3, -8
     if "MALLOC_ARENA_MAX" not in os.environ and libc.mallopt(M_ARENA_MAX, 2):
         done.append("arena_max=2")
-    if "MALLOC_MMAP_THRESHOLD_" not in os.environ and libc.mallopt(M_MMAP_THRESHOLD, 1024 * 1024):
-        done.append("mmap_threshold=1MB")
+    try:
+        mmap_mb = float(os.environ.get("QAI_MALLOC_MMAP_MB", "0") or "0")
+    except ValueError:
+        mmap_mb = 0.0
+    if mmap_mb > 0 and "MALLOC_MMAP_THRESHOLD_" not in os.environ \
+            and libc.mallopt(M_MMAP_THRESHOLD, int(mmap_mb * 1024 * 1024)):
+        done.append(f"mmap_threshold={mmap_mb:g}MB")
     return f"malloc tune: {', '.join(done) or '변경 없음(환경변수로 지정됨)'}"
 
 
