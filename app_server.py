@@ -204,6 +204,11 @@ def _proc_rss_mb() -> int:
                     return int(line.split()[1]) // 1024
     except Exception:                                             # noqa: BLE001
         pass
+    try:                                    # 설치돼 있으면 가장 확실하다(윈도우·맥·리눅스)
+        import psutil
+        return int(psutil.Process().memory_info().rss) // 1048576
+    except Exception:                                             # noqa: BLE001
+        pass
     if os.name == "nt":
         try:
             import ctypes
@@ -219,10 +224,15 @@ def _proc_rss_mb() -> int:
                             ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
                             ("PagefileUsage", ctypes.c_size_t),
                             ("PeakPagefileUsage", ctypes.c_size_t)]
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            # ⚠️ 타입을 꼭 지정한다 — 안 하면 핸들(64비트)이 int(32비트)로 잘려 넘어가 실패한다.
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            get_info = k32.K32GetProcessMemoryInfo
+            get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PMC), wintypes.DWORD]
+            get_info.restype = wintypes.BOOL
             pmc = _PMC()
             pmc.cb = ctypes.sizeof(_PMC)
-            proc = ctypes.windll.kernel32.GetCurrentProcess()
-            if ctypes.windll.psapi.GetProcessMemoryInfo(proc, ctypes.byref(pmc), pmc.cb):
+            if get_info(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
                 return int(pmc.WorkingSetSize) // 1048576
         except Exception:                                         # noqa: BLE001
             pass
