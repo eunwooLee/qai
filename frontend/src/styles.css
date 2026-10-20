@@ -7031,13 +7031,17 @@ p.mg-help { margin: -4px 0 10px; }
   padding: 0;
   border: none;
   border-radius: 50%;
-  background: var(--surface-soft);
-  color: var(--text-soft);
+  /* 연한 회색 면 + 진한 물음표 — 예전엔 면·글자가 둘 다 옅어 잘 안 보였다 */
+  background: color-mix(in srgb, var(--text-soft) 16%, var(--surface));
+  color: var(--text);
   cursor: pointer;
   flex: none;
 }
-.voc-btn .material-symbols-outlined { font-size: 20px; font-weight: 600; }
-.voc-btn:hover { background: color-mix(in srgb, var(--text-soft) 18%, var(--surface-soft)); color: var(--text); }
+.voc-btn .material-symbols-outlined {
+  font-size: 21px;
+  font-variation-settings: "wght" 700;
+}
+.voc-btn:hover { background: color-mix(in srgb, var(--text-soft) 26%, var(--surface)); }
 
 .voc-row { display: flex; gap: 10px; align-items: flex-end; }
 .voc-field--type { flex: 0 0 150px; }
@@ -7112,3 +7116,11 @@ p.mg-help { margin: -4px 0 10px; }
   .voc-row { flex-direction: column; align-items: stretch; }
   .voc-field--type { flex: none; }
 }
+
+/* VOC 창 — 넉넉하게. 머리는 아이콘 + VOC 만 */
+.voc-modal { width: min(820px, calc(100vw - 32px)); max-height: calc(100vh - 48px); }
+.voc-title { display: flex; align-items: center; gap: 8px; }
+.voc-title .material-symbols-outlined { font-size: 24px; color: var(--primary); }
+.voc-text textarea { min-height: 240px; font-size: 14px; }
+.voc-select, .voc-input { height: 42px; font-size: 14px; }
+.voc-field--type { flex-basis: 170px; }

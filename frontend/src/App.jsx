@@ -2511,12 +2511,13 @@ function VocModal({ token, onClose }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={() => { if (!sending) onClose(); }}>
-      <div className="skill-modal skill-modal--narrow voc-modal" role="dialog" aria-modal="true" aria-labelledby="voc-title"
+      <div className="skill-modal voc-modal" role="dialog" aria-modal="true" aria-labelledby="voc-title"
            onClick={(e) => e.stopPropagation()}>
         <header className="sd-head">
           <div className="sd-head-main">
-            <h2 id="voc-title" className="sd-title">VOC 보내기</h2>
-            <p className="sd-desc">불편한 점이나 필요한 것을 관리자에게 메일로 보냅니다.</p>
+            <h2 id="voc-title" className="sd-title voc-title">
+              <span className="material-symbols-outlined">feedback</span>VOC
+            </h2>
           </div>
           <button type="button" className="sd-close" aria-label="닫기" onClick={onClose} disabled={sending}>
             <span className="material-symbols-outlined">close</span>
@@ -2552,7 +2553,7 @@ function VocModal({ token, onClose }) {
               <div className="voc-text"
                    onDragOver={(e) => e.preventDefault()}
                    onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
-                <textarea value={text} maxLength={5000} rows={7} onPaste={onPaste}
+                <textarea value={text} maxLength={5000} rows={10} onPaste={onPaste}
                           placeholder={"무엇이 어떻게 불편한지, 어떤 데이터가 필요한지 적어 주세요.\n화면을 캡처해 여기에 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
                           onChange={(e) => setText(e.target.value)} />
                 {images.length ? (
