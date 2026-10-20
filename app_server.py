@@ -1898,6 +1898,89 @@ def skillbook_personal(skill_id: str, x_session_token: Optional[str] = Header(de
     return {"skill": skill}
 
 
+class VocImage(BaseModel):
+    name: str = ""
+    data_url: str
+
+
+class VocRequest(BaseModel):
+    type: str
+    text: str
+    anonymous: bool = False
+    images: list[VocImage] = []
+    client: str = ""            # 브라우저·화면 크기(UI 오류 확인용, 개인정보 없음)
+
+
+@app.post("/api/voc")
+def send_voc(payload: VocRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """VOC 를 관리자에게 메일로 바로 보낸다 — qai_utils/voc.py.
+
+    ⚠️ 아무것도 저장하지 않는다(익명 약속). 익명이면 발신자도 본인 계정이 아니라 첫 번째
+       관리자 계정이다 — 본인 계정으로 보내면 메일 발신자에 이름이 찍힌다.
+    """
+    user = current_user(x_session_token)
+    import tempfile
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from pathlib import Path as _Path
+
+    from qai_utils import voc as _voc
+    from qai_utils.knox_mail_api import _build_recipients, send_mail
+
+    voc_type = str(payload.type or "").strip()
+    text = str(payload.text or "").strip()
+    try:
+        if voc_type not in _voc.VOC_TYPES:
+            raise _voc.VocError("유형을 골라 주세요.")
+        if not text:
+            raise _voc.VocError("내용을 적어 주세요.")
+        if len(text) > _voc.MAX_TEXT:
+            raise _voc.VocError(f"내용은 {_voc.MAX_TEXT:,}자까지 쓸 수 있습니다.")
+        images = _voc.decode_images([i.model_dump() if hasattr(i, "model_dump") else i.dict()
+                                     for i in payload.images])
+        _voc.check_interval(str(user["id"]))
+    except _voc.VocError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    to = _voc.admins()
+    if payload.anonymous:
+        sender_email = to[0]
+        sender_id = sender_email.split("@", 1)[0]
+        sender_label = None
+    else:
+        sender_id = str(user.get("loginid") or "").strip()
+        if not sender_id:
+            raise HTTPException(status_code=400,
+                                detail="로그인 계정에 Knox 아이디가 없어 내 이름으로 보낼 수 없습니다. 익명으로 보내 주세요.")
+        sender_email = f"{sender_id}@samsung.com"
+        dept = str(user.get("deptname") or "").strip()
+        sender_label = f"{user.get('username') or sender_id} ({sender_id}{' · ' + dept if dept else ''})"
+
+    sent_at = _dt.now(_tz(_td(hours=9))).strftime("%Y-%m-%d %H:%M")
+    subject, body = _voc.build_mail(voc_type=voc_type, text=text, sender=sender_label, sent_at=sent_at,
+                                    image_names=[n for n, _ in images], client=payload.client)
+    try:
+        with tempfile.TemporaryDirectory(prefix="qai_voc_") as tmp:
+            paths = []
+            for name, data in images:
+                f = _Path(tmp) / name
+                f.write_bytes(data)
+                paths.append(str(f))
+            result = send_mail(subject=subject, contents=body, recipients=_build_recipients(to),
+                               user_id=sender_id, sender_email=sender_email, content_type="HTML",
+                               attachments=paths or None)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[voc] 발송 실패 {type(e).__name__}: {e}", flush=True)
+        raise HTTPException(status_code=502, detail=f"VOC 를 보내지 못했습니다. 잠시 후 다시 시도해 주세요. ({e})")
+    if str(result.get("result", "")).lower() != "success":
+        print(f"[voc] 발송 거절 {result}", flush=True)
+        raise HTTPException(status_code=502,
+                            detail=f"VOC 를 보내지 못했습니다: {result.get('error_message') or result.get('result')}")
+    _voc.mark_sent(str(user["id"]))
+    # 누가 보냈는지는 로그에도 남기지 않는다(익명 약속) — 유형·첨부 수만.
+    print(f"[voc] 발송 완료 type={voc_type} 이미지={len(images)}장 익명={payload.anonymous}", flush=True)
+    return {"ok": True}
+
+
 @app.post("/api/skills/personal")
 def skillbook_create(payload: SkillBody, x_session_token: Optional[str] = Header(default=None)) -> dict:
     """스킬북에서 직접 쓴 새 스킬. 이름 중복·개수 한도는 create_personal_skill 이 막는다."""
@@ -2091,19 +2174,19 @@ def shared_delete(shared_id: str, x_session_token: Optional[str] = Header(defaul
 
 
 class SharedImportRequest(BaseModel):
-    copy: bool = False          # 이미 가져온 사본이 있어도 하나 더 받는다
+    as_copy: bool = False       # 이미 가져온 사본이 있어도 하나 더 받는다
 
 
 @app.post("/api/skills/shared/{shared_id}/import")
 def shared_import(shared_id: str, req: Optional[SharedImportRequest] = None,
                   x_session_token: Optional[str] = Header(default=None)) -> dict:
     """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다).
-    이미 가져왔으면 막는다 — copy=true 일 때만 사본을 하나 더 만든다."""
+    이미 가져왔으면 막는다 — as_copy=true 일 때만 사본을 하나 더 만든다."""
     user = current_user(x_session_token)
     from qai_store import import_shared_skill
     try:
         got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "",
-                                  as_copy=bool(req and req.copy))
+                                  as_copy=bool(req and req.as_copy))
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if got is None:

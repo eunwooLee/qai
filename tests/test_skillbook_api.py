@@ -279,7 +279,7 @@ def test_공유_API():
     got = c.post(f"/api/skills/shared/{sid}/import", headers=_h("tok2")).json()["skill"]
     assert got["body"] == "v1" and s.get_personal_skill("u2", got["id"]) is not None
     assert c.post(f"/api/skills/shared/{sid}/import", headers=_h("tok2")).status_code == 400, "또 가져왔다"
-    more = c.post(f"/api/skills/shared/{sid}/import", json={"copy": True}, headers=_h("tok2"))
+    more = c.post(f"/api/skills/shared/{sid}/import", json={"as_copy": True}, headers=_h("tok2"))
     assert more.status_code == 200 and more.json()["skill"]["id"] != got["id"], more.text
     assert c.get(f"/api/skills/shared/{sid}", headers=_h("tok2")).json()["skill"]["my_copy"]
     assert c.post(f"/api/skills/shared/{sid}/sync", headers=_h("tok2")).status_code == 200

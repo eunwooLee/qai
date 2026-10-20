@@ -2429,6 +2429,182 @@ function McpCopyBlock({ text, label }) {
  *  사용 가이드(DocumentModal)처럼 iframe 에 띄우지 않는 이유: [복사] 가 sandbox 안에서
  *  클립보드에 닿지 못한다.
  */
+// ── VOC — 관리자에게 의견 보내기 ────────────────────────────────────────────────
+// 서버는 아무것도 저장하지 않고 메일로만 보낸다(qai_utils/voc.py). 익명이면 발신자도 관리자 계정이다.
+const VOC_TYPES = [
+  ["데이터 추가", "dataset", "필요한 데이터·테이블"],
+  ["UI 오류", "bug_report", "화면이 이상하거나 안 될 때"],
+  ["기타 개선", "lightbulb", "그 밖의 제안"],
+];
+const VOC_MAX_IMAGES = 5;
+const VOC_MAX_IMAGE_MB = 5;
+
+function VocModal({ token, onClose }) {
+  const [type, setType] = useState("");
+  const [text, setText] = useState("");
+  const [anonymous, setAnonymous] = useState(false);
+  const [images, setImages] = useState([]);       // [{name, data_url}]
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const fileRef = useRef(null);
+
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape" && !sending) onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose, sending]);
+
+  // 캡처를 붙여넣거나(Ctrl+V) 끌어다 놓거나 골라서 붙인다. 이미지만, 장수·크기 제한.
+  const addFiles = (files) => {
+    const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!list.length) return false;
+    setError("");
+    list.forEach((f) => {
+      if (f.size > VOC_MAX_IMAGE_MB * 1024 * 1024) {
+        setError(`이미지 한 장은 ${VOC_MAX_IMAGE_MB}MB 까지입니다.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => setImages((cur) => {
+        if (cur.length >= VOC_MAX_IMAGES) { setError(`이미지는 ${VOC_MAX_IMAGES}장까지 붙일 수 있습니다.`); return cur; }
+        return [...cur, { name: f.name || "capture.png", data_url: String(reader.result) }];
+      });
+      reader.readAsDataURL(f);
+    });
+    return true;
+  };
+  const onPaste = (e) => {
+    const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+    if (files.length && addFiles(files)) e.preventDefault();
+  };
+
+  const ready = !!type && !!text.trim() && !sending;
+  const send = async () => {
+    if (!ready) return;
+    setSending(true);
+    setError("");
+    try {
+      await api(token, "/api/voc", {
+        method: "POST",
+        body: JSON.stringify({
+          type, text, anonymous, images,
+          client: `${navigator.userAgent} · 화면 ${window.innerWidth}×${window.innerHeight}`,
+        }),
+      });
+      setSent(true);
+      setTimeout(onClose, 1600);
+    } catch (e) {
+      setError(e.message || "보내지 못했습니다.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return createPortal(
+    <div className="modal-backdrop" onClick={() => { if (!sending) onClose(); }}>
+      <div className="skill-modal skill-modal--narrow voc-modal" role="dialog" aria-modal="true" aria-labelledby="voc-title"
+           onClick={(e) => e.stopPropagation()}>
+        <header className="sd-head">
+          <div className="sd-head-main">
+            <h2 id="voc-title" className="sd-title">VOC 보내기</h2>
+            <p className="sd-desc">불편한 점이나 필요한 것을 관리자에게 메일로 보냅니다.</p>
+          </div>
+          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose} disabled={sending}>
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </header>
+
+        {sent ? (
+          <div className="sd-scroll voc-done">
+            <span className="material-symbols-outlined">check_circle</span>
+            <strong>보냈습니다. 감사합니다!</strong>
+          </div>
+        ) : (
+          <div className="sd-scroll voc-body">
+            {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
+            <div className="voc-field">
+              <span className="se-label">유형</span>
+              <div className="voc-types" role="radiogroup">
+                {VOC_TYPES.map(([label, icon, hint]) => (
+                  <button key={label} type="button" role="radio" aria-checked={type === label}
+                          className={type === label ? "voc-type active" : "voc-type"} onClick={() => setType(label)}>
+                    <span className="material-symbols-outlined">{icon}</span>
+                    <b>{label}</b>
+                    <small>{hint}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="voc-field">
+              <span className="se-label">내용<span className="se-count">{text.length}/5000</span></span>
+              <div className="voc-text"
+                   onDragOver={(e) => e.preventDefault()}
+                   onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
+                <textarea value={text} maxLength={5000} rows={7} onPaste={onPaste}
+                          placeholder={"무엇이 어떻게 불편한지, 어떤 데이터가 필요한지 적어 주세요.\n화면을 캡처해 여기에 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
+                          onChange={(e) => setText(e.target.value)} />
+                {images.length ? (
+                  <div className="voc-images">
+                    {images.map((img, i) => (
+                      <figure key={i} className="voc-image">
+                        <img src={img.data_url} alt={`첨부 ${i + 1}`} />
+                        <button type="button" aria-label="이미지 빼기"
+                                onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}>
+                          <span className="material-symbols-outlined">close</span>
+                        </button>
+                      </figure>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <span className="voc-attach">
+                <button type="button" className="skill-link" onClick={() => fileRef.current?.click()}
+                        disabled={images.length >= VOC_MAX_IMAGES}>이미지 추가</button>
+                <span className="se-help">캡처 붙여넣기·끌어다 놓기도 됩니다 · 최대 {VOC_MAX_IMAGES}장</span>
+                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+                       onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+              </span>
+            </label>
+            <div className="voc-field">
+              <span className="se-label">보내는 사람</span>
+              <div className="se-seg voc-who" role="tablist">
+                <button type="button" role="tab" aria-selected={!anonymous} className={anonymous ? "" : "active"}
+                        onClick={() => setAnonymous(false)}>내 이름으로</button>
+                <button type="button" role="tab" aria-selected={anonymous} className={anonymous ? "active" : ""}
+                        onClick={() => setAnonymous(true)}>익명</button>
+              </div>
+              <span className="se-help">
+                {anonymous
+                  ? "보낸 사람이 메일에도 서버에도 남지 않습니다. 대신 관리자가 회신할 수 없습니다."
+                  : "내 계정으로 보내서 관리자가 바로 회신할 수 있습니다."}
+              </span>
+              {anonymous && images.length ? (
+                <span className="voc-warn">
+                  <span className="material-symbols-outlined">warning</span>
+                  캡처에 내 이름이 보이지 않는지 확인해 주세요(오른쪽 위 이름 등).
+                </span>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {sent ? null : (
+          <footer className="sd-foot">
+            <span className="sd-foot-spacer" />
+            <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose} disabled={sending}>취소</button>
+            <button type="button" className="sb-btn sb-btn--primary" onClick={send} disabled={!ready}
+                    title={!type ? "유형을 골라 주세요" : !text.trim() ? "내용을 적어 주세요" : undefined}>
+              <span className="material-symbols-outlined">send</span>{sending ? "보내는 중…" : "보내기"}
+            </button>
+          </footer>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function McpGuideModal({ token, onClose }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState("");
@@ -4435,7 +4611,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
   // copy=true — 이미 가져온 사본이 있어도 하나 더 받는다(고친 버전을 남겨 두고 원본도 갖고 싶을 때).
   const doImport = (copy = false) => run(async () => {
     const res = await api(token, `/api/skills/shared/${detail.id}/import`, {
-      method: "POST", body: JSON.stringify({ copy }),
+      method: "POST", body: JSON.stringify({ as_copy: copy }),
     });
     setNotice({ text: `내 스킬에 '${res.skill.name}' 으로 가져왔습니다.`, skillId: res.skill.id });
     await refetchDetail(detail.id);
@@ -5726,6 +5902,7 @@ export default function App() {
   const composerRef = useRef(null);
   const [docOpen, setDocOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [vocOpen, setVocOpen] = useState(false);
   // 본문 자리에 무엇을 그리나 — 대화(chat) 또는 스킬북(skills). 대화를 고르거나 새로
   // 시작하면 대화로 돌아온다. skillFocus 는 초안 카드의 "스킬북에서 보기" 가 넘긴 스킬 id.
   const [view, setView] = useState("chat");
@@ -6966,6 +7143,9 @@ const deleteThread = async (threadId) => {
             </div>
 
             <div className="topbar-right">
+              <button type="button" className="voc-btn" onClick={() => setVocOpen(true)} title="관리자에게 의견 보내기">
+                <span className="material-symbols-outlined">feedback</span>VOC
+              </button>
               <div
                 className="current-user"
                 ref={userMenuRef}
@@ -7129,6 +7309,7 @@ const deleteThread = async (threadId) => {
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
       {mcpGuideOpen ? <McpGuideModal token={session.token} onClose={() => setMcpGuideOpen(false)} /> : null}
+      {vocOpen ? <VocModal token={session.token} onClose={() => setVocOpen(false)} /> : null}
     </SkillbookNav.Provider>
   );
 }
