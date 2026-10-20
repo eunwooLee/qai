@@ -4831,6 +4831,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
               <>
                 <header className="sd-head">
                   <div className="sd-head-main">
+                    <div className="sb-eyebrow">{detail.mine ? "MY SHARED SKILL" : "SHARED SKILL"}</div>
                     <h2 id="sd-title" className="sd-title">{detail.name}</h2>
                     <p className="sd-desc">{detail.description}</p>
                     <p className="sd-meta">
@@ -5449,15 +5450,6 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                   {creating ? <span className="se-help se-head-hint">직접 쓴 스킬은 원하는대로 동작하지 않을 수 있습니다.</span> : null}
                   {(creating ? newTouched : editDirty) ? <span className="se-dirty">저장 안 됨</span> : null}
                 </div>
-                <div className="se-actions">
-                  <button type="button" className="sb-btn sb-btn--ghost"
-                          onClick={() => { setCreating(null); setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
-                  <button type="button" className="sb-btn sb-btn--primary" onClick={creating ? saveNew : saveEdit}
-                          disabled={busy || !(creating ? newReady : editDirty)}
-                          title={creating && !newReady ? "이름·설명·본문을 모두 채우면 저장할 수 있습니다" : "Ctrl+S"}>
-                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
-                  </button>
-                </div>
               </div>
               {aiNote ? (
                 <p className="skill-ai-note">
@@ -5501,6 +5493,16 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                             onChange={(e) => setForm({ ...form, body: e.target.value })} />
                 )}
               </section>
+              <footer className="se-foot">
+                <span className="se-foot-hint">Ctrl+S 로 저장</span>
+                <button type="button" className="sb-btn sb-btn--ghost"
+                        onClick={() => { setCreating(null); setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                <button type="button" className="sb-btn sb-btn--primary" onClick={creating ? saveNew : saveEdit}
+                        disabled={busy || !(creating ? newReady : editDirty)}
+                        title={creating && !newReady ? "이름·설명·본문을 모두 채우면 저장할 수 있습니다" : "Ctrl+S"}>
+                  <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
+                </button>
+              </footer>
             </div>
   );
 
@@ -5727,13 +5729,13 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                 // 동작 줄 — 편집(직접·AI) | 공유 | (오른쪽 끝) 삭제. 크기는 전부 같다(.sb-btn).
                 <div className="sd-actions">
                   <div className="sd-actions-group">
-                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
-                      <span className="material-symbols-outlined">edit</span>직접 수정
-                    </button>
                     <button type="button" aria-pressed={mode === "ai"}
                             className={mode === "ai" ? "sb-btn sb-btn--primary is-on" : "sb-btn sb-btn--primary"}
                             onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
                       <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
+                    </button>
+                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
+                      <span className="material-symbols-outlined">edit</span>직접 수정
                     </button>
                   </div>
                   {detail.source_shared_id ? null : (
