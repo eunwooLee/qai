@@ -7098,3 +7098,68 @@ tbody tr:last-child td {
 .voc-done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 260px; }
 .voc-done .material-symbols-outlined { font-size: 44px; color: var(--success); }
 .voc-done strong { font-size: 15px; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   스킬북 — 시안(R01–R21) 중 고른 것만: ① 맨 위 소개 ② 상세 카드의 파란 띠·입체감 ③ 버튼 전부.
+   나머지(탭·목록·본문·편집·공유 카드·팝업 틀)는 기존 그대로다. 색은 화면 공통 토큰.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ① 소개 — 작은 SKILL BOOK + 큰 제목 + 설명, 오른쪽 [대화로] */
+.skillbook .skillbook-hero {
+  display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  padding: 12px 0 0; background: none; border: none; box-shadow: none;
+}
+.skillbook .skillbook-hero-mark { display: none; }
+.skillbook .skillbook-hero-text { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 6px; }
+.skillbook .skillbook-eyebrow {
+  margin: 0; font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: var(--primary); text-transform: uppercase;
+}
+.skillbook .skillbook-hero-text h2 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.skillbook .skillbook-hero-text p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.skillbook .skillbook-back {
+  height: 40px; padding: 0 14px; border: 1px solid var(--outline); background: var(--surface);
+  color: var(--text-soft); border-radius: 12px; font-size: 13px; font-weight: 600; box-shadow: none;
+}
+.skillbook .skillbook-back:hover { background: var(--surface-soft); color: var(--text); }
+
+/* ② 상세 카드 — 위 파란 띠 + 그림자로 살짝 떠 보이게(안쪽 배치는 그대로) */
+.skillbook .skill-detail {
+  position: relative; overflow: hidden; padding-top: 24px;
+  border: 1px solid var(--outline); border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
+}
+.skillbook .skill-detail::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 4px;
+  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+}
+
+/* ③ 버튼 — 40px · 둥근 12px. 주(파랑 채움+그림자) / 보조(테두리) / 위험(빨간 글씨만) */
+.skillbook .sb-btn, .skill-modal .sb-btn {
+  height: 40px; padding: 0 16px; border-radius: 12px; font-size: 13px; gap: 8px;
+}
+.skillbook .sb-btn .material-symbols-outlined, .skill-modal .sb-btn .material-symbols-outlined { font-size: 17px; }
+.skillbook .sb-btn--primary, .skill-modal .sb-btn--primary {
+  background: var(--primary-strong); border: none; color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skillbook .sb-btn--primary:hover:not(:disabled), .skill-modal .sb-btn--primary:hover:not(:disabled) { background: #1d4ed8; filter: none; }
+.skillbook .sb-btn--primary:disabled, .skill-modal .sb-btn--primary:disabled { box-shadow: none; }
+.skillbook .sb-btn--ghost, .skill-modal .sb-btn--ghost {
+  background: var(--surface); border: 1px solid var(--outline); color: var(--text-soft); font-weight: 600;
+}
+.skillbook .sb-btn--ghost:hover:not(:disabled), .skill-modal .sb-btn--ghost:hover:not(:disabled) {
+  background: var(--surface-soft); border-color: var(--outline); color: var(--text);
+}
+.skillbook .sb-btn--danger, .skill-modal .sb-btn--danger {
+  background: transparent; border: none; color: #b91c1c; font-weight: 600; box-shadow: none; padding: 0 12px;
+}
+.skillbook .sb-btn--danger:hover:not(:disabled), .skill-modal .sb-btn--danger:hover:not(:disabled) { background: #fee2e2; filter: none; }
+[data-theme="dark"] .skillbook .sb-btn--danger, [data-theme="dark"] .skill-modal .sb-btn--danger { color: #fca5a5; }
+[data-theme="dark"] .skillbook .sb-btn--danger:hover:not(:disabled),
+[data-theme="dark"] .skill-modal .sb-btn--danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.14); }
+.skillbook .skill-share-open {
+  height: 44px; padding: 0 16px; border: none; border-radius: 12px; gap: 8px;
+  background: var(--primary-strong); color: #fff; font-size: 13px; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skillbook .skill-share-open:hover { background: #1d4ed8; filter: none; }
