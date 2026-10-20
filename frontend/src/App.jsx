@@ -2447,11 +2447,7 @@ function VocModal({ token, user, onClose }) {
   const [sent, setSent] = useState(false);
   const fileRef = useRef(null);
 
-  useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !sending) onClose(); };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose, sending]);
+  // 쓰는 데 시간이 걸리는 창이라 바깥 클릭·Esc 로는 닫지 않는다(실수로 날아갔다). ✕·취소로만 닫는다.
 
   // 캡처를 붙여넣거나(Ctrl+V) [이미지 추가]로 골라서 붙인다(사내 PC 는 끌어다 놓기가 막혀 있다).
   const addFiles = (files) => {
@@ -2518,9 +2514,8 @@ function VocModal({ token, user, onClose }) {
   );
 
   return createPortal(
-    <div className="modal-backdrop" onClick={() => { if (!sending) onClose(); }}>
-      <section className="voc-dialog" role="dialog" aria-modal="true" aria-labelledby="voc-title"
-               onClick={(e) => e.stopPropagation()}>
+    <div className="modal-backdrop">
+      <section className="voc-dialog" role="dialog" aria-modal="true" aria-labelledby="voc-title">
         <div className="voc-bar" />
 
         <header className="voc-head">
