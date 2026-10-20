@@ -198,6 +198,24 @@ def test_내_스킬_수정_삭제():
     assert s.get_personal_skill("u1", mine["id"]) is None
 
 
+def test_새_스킬을_직접_쓴다():
+    if _skip():
+        return
+    c, s = _client()
+    r = c.post("/api/skills/personal", headers=_h("tok1"),
+               json={"name": "주간 정리", "description": "주간 부적합 정리", "body": "# 절차", "folder": "계측"})
+    assert r.status_code == 200, r.text
+    got = r.json()["skill"]
+    assert got["folder"] == "계측" and s.get_personal_skill("u1", got["id"])["body"] == "# 절차"
+    assert s.get_personal_skill("u2", got["id"]) is None, "남에게 보인다"
+    dup = c.post("/api/skills/personal", headers=_h("tok1"),
+                 json={"name": "주간 정리", "description": "d", "body": "b"})
+    assert dup.status_code == 400 and "이미" in dup.json()["detail"], dup.text
+    empty = c.post("/api/skills/personal", headers=_h("tok1"), json={"name": "x", "description": "", "body": "b"})
+    assert empty.status_code in (400, 422), "빈 설명이 통과했다"
+    assert c.post("/api/skills/personal", json={"name": "y", "description": "d", "body": "b"}).status_code == 401
+
+
 def test_초안_저장은_본인만_한_번():
     if _skip():
         return

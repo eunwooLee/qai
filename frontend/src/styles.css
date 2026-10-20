@@ -7015,3 +7015,23 @@ p.mg-help { margin: -4px 0 10px; }
   background: color-mix(in srgb, #d97706 12%, var(--surface));
   color: #b45309;
 }
+
+/* 내 스킬 목록 위 — [새 스킬] [새 폴더] */
+.skill-list-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.skill-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 10px 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--outline));
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.skill-new-btn .material-symbols-outlined { font-size: 17px; }
+.skill-new-btn:hover:not(:disabled) { background: var(--primary-soft); }
+.skill-new-btn:disabled { opacity: 0.5; cursor: default; }

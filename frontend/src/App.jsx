@@ -4325,6 +4325,20 @@ function SkillAskModal({ icon, tone = "info", title, children, cancelLabel, conf
 // modalOnly — 내 스킬 화면에서 [공유하기]/[공유 중 · 보기] 를 눌렀을 때. 탭을 옮기지 않고
 // 팝업만 띄우고, 닫으면 onClose 로 알려 원래 보던 화면이 그대로 남는다. 공유를 마치면
 // "보러 갈까요?" 를 묻고, [보러 가기] 일 때만 onGoShared 로 스킬 공유 탭으로 옮긴다.
+// 새 스킬 본문 칸의 흐린 안내(placeholder) — 쓰기 시작하면 사라진다.
+const NEW_SKILL_BODY_HINT = `# 목적
+이 스킬이 무엇을 하는지 한두 줄로.
+
+## 언제 쓰나
+- 사용자가 이런 요청을 할 때
+
+## 절차
+1. 어떤 툴로 무엇을 조회한다
+2. 결과를 어떻게 정리한다
+
+## 주의
+- 지켜야 할 것, 하지 말아야 할 것`;
+
 function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, onSharedChange, modalOnly, onClose, onGoShared }) {
   const [list, setList] = useState(null);
   const [myShares, setMyShares] = useState({});
@@ -4818,6 +4832,8 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [detailError, setDetailError] = useState("");
   const [mode, setMode] = useState("view");       // view | edit | ai
   const [form, setForm] = useState({ name: "", description: "", body: "" });
+  const [creating, setCreating] = useState(null);  // 새 스킬 쓰는 중이면 {folder}, 아니면 null
+  useEffect(() => { setCreating(null); }, [tab]);
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
   const [aiElapsed, setAiElapsed] = useState(0);
@@ -5058,7 +5074,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     const draggable = tab === "personal" && !q;
     return (
       <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
-              onClick={() => setSel({ kind: tab, key })}
+              onClick={() => { setCreating(null); setSel({ kind: tab, key }); }}
               draggable={draggable}
               onDragStart={draggable ? (e) => {
                 e.dataTransfer.setData(SKILL_MIME, sk.id);
@@ -5096,6 +5112,36 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       setAiNote("");
       reload();
       if (myShares[res.skill.id]) setAskRefresh({ sharedId: myShares[res.skill.id], name: res.skill.name });
+    } catch (e) {
+      setActionError(e.message || "저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 새 스킬 — 수정과 같은 편집기를 빈 칸으로 연다. 고른 스킬이 있으면 그 폴더에 만든다.
+  const startNew = () => {
+    setForm({ name: "", description: "", body: "" });
+    setEditPreview(false);
+    setActionError("");
+    setAiNote("");
+    setCreating({ folder: (sel?.kind === "personal" && detail?.folder) || "" });
+  };
+  const newReady = !!(form.name.trim() && form.description.trim() && form.body.trim());
+  const newTouched = !!(form.name || form.description || form.body);
+
+  const saveNew = async () => {
+    if (busy || !newReady || !creating) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await api(token, "/api/skills/personal", {
+        method: "POST", body: JSON.stringify({ ...form, folder: creating.folder }),
+      });
+      setCreating(null);
+      setMode("view");
+      setSel({ kind: "personal", key: res.skill.id });
+      reload();
     } catch (e) {
       setActionError(e.message || "저장하지 못했습니다.");
     } finally {
@@ -5162,6 +5208,74 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       setBusy(false);
     }
   };
+
+  const editorJSX = (
+            <div className="skill-form se"
+                 onKeyDown={(e) => {
+                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); (creating ? saveNew : saveEdit)(); }
+                 }}>
+              <div className="se-head">
+                <div className="se-head-main">
+                  <span className="se-eyebrow">
+                    <span className="material-symbols-outlined">{creating ? "add" : aiNote ? "auto_awesome" : "edit"}</span>
+                    {creating ? `새 스킬${creating.folder ? ` · ${creating.folder}` : ""}` : aiNote ? "AI 수정안 검토" : "스킬 수정"}
+                  </span>
+                  {(creating ? newTouched : editDirty) ? <span className="se-dirty">저장 안 됨</span> : null}
+                </div>
+                <div className="se-actions">
+                  <button type="button" className="sb-btn sb-btn--ghost"
+                          onClick={() => { setCreating(null); setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                  <button type="button" className="sb-btn sb-btn--primary" onClick={creating ? saveNew : saveEdit}
+                          disabled={busy || !(creating ? newReady : editDirty)}
+                          title={creating && !newReady ? "이름·설명·본문을 모두 채우면 저장할 수 있습니다" : "Ctrl+S"}>
+                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
+                  </button>
+                </div>
+              </div>
+              {aiNote ? (
+                <p className="skill-ai-note">
+                  <span className="material-symbols-outlined">auto_awesome</span>
+                  <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
+                </p>
+              ) : null}
+              {actionError ? (
+                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
+              ) : null}
+              <label className="se-field">
+                <span className="se-label">이름</span>
+                <input className="se-name" value={form.name} maxLength={64} autoFocus={!!creating}
+                       placeholder={creating ? "예: 주간 부적합 현황 정리" : undefined}
+                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="se-field">
+                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
+                <input value={form.description} maxLength={300}
+                       placeholder={creating ? "예: 주간 부적합 현황을 라인별로 정리해 메일로 보낼 때" : undefined}
+                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
+              </label>
+              <section className="sd-file se-file">
+                <div className="sd-file-bar">
+                  <span className="material-symbols-outlined">description</span>
+                  <span className="sd-file-name">SKILL.md</span>
+                  <span className="se-seg" role="tablist">
+                    <button type="button" role="tab" aria-selected={!editPreview}
+                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
+                    <button type="button" role="tab" aria-selected={editPreview}
+                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
+                  </span>
+                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
+                </div>
+                {editPreview ? (
+                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
+                ) : (
+                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
+                            placeholder={creating ? NEW_SKILL_BODY_HINT : undefined}
+                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
+                )}
+              </section>
+            </div>
+  );
 
   return (
     <div className="skillbook">
@@ -5237,15 +5351,18 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               </p>
             )}
             {tab === "personal" ? (
-              <button type="button" className="skill-icon-btn" title="새 폴더"
-                      onClick={() => startFolder({ mode: "new", parent: "" })}>
-                <span className="material-symbols-outlined">create_new_folder</span>
-              </button>
+              <span className="skill-list-actions">
+                <button type="button" className="skill-new-btn" onClick={startNew} disabled={!!creating}
+                        title="스킬을 직접 씁니다">
+                  <span className="material-symbols-outlined">add</span>새 스킬
+                </button>
+                <button type="button" className="skill-icon-btn" title="새 폴더"
+                        onClick={() => startFolder({ mode: "new", parent: "" })}>
+                  <span className="material-symbols-outlined">create_new_folder</span>
+                </button>
+              </span>
             ) : null}
           </div>
-          {tab === "personal" && personalFolderList.length && personal.length && !q ? (
-            <p className="skill-list-hint">스킬을 끌어서 폴더에 넣을 수 있습니다.</p>
-          ) : null}
           {listError ? (
             <p className="mail-error"><span className="material-symbols-outlined">error</span>{listError}</p>
           ) : null}
@@ -5346,7 +5463,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
         </div>
 
         <div className="skill-detail">
-          {!sel ? (
+          {creating ? editorJSX : !sel ? (
             <div className="skill-detail-empty">
               <span className="material-symbols-outlined">local_library</span>
               왼쪽에서 스킬을 고르세요.
@@ -5356,69 +5473,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : !detail ? (
             <div className="skill-detail-empty">불러오는 중…</div>
           ) : mode === "edit" ? (
-            // 수정 — 위에 고정된 머리(무엇을 고치는지 · 저장 안 됨 · 취소/저장), 이름·설명,
-            // 그리고 본문은 보기 화면과 같은 SKILL.md 틀 안에서 [편집 | 미리보기] 로 고친다.
-            <div className="skill-form se"
-                 onKeyDown={(e) => {
-                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveEdit(); }
-                 }}>
-              <div className="se-head">
-                <div className="se-head-main">
-                  <span className="se-eyebrow">
-                    <span className="material-symbols-outlined">{aiNote ? "auto_awesome" : "edit"}</span>
-                    {aiNote ? "AI 수정안 검토" : "스킬 수정"}
-                  </span>
-                  {editDirty ? <span className="se-dirty">저장 안 됨</span> : null}
-                </div>
-                <div className="se-actions">
-                  <button type="button" className="sb-btn sb-btn--ghost"
-                          onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
-                  <button type="button" className="sb-btn sb-btn--primary" onClick={saveEdit}
-                          disabled={busy || !editDirty} title="Ctrl+S">
-                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
-                  </button>
-                </div>
-              </div>
-              {aiNote ? (
-                <p className="skill-ai-note">
-                  <span className="material-symbols-outlined">auto_awesome</span>
-                  <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
-                </p>
-              ) : null}
-              {actionError ? (
-                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
-              ) : null}
-              <label className="se-field">
-                <span className="se-label">이름</span>
-                <input className="se-name" value={form.name} maxLength={64}
-                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              </label>
-              <label className="se-field">
-                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
-                <input value={form.description} maxLength={300}
-                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
-                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
-              </label>
-              <section className="sd-file se-file">
-                <div className="sd-file-bar">
-                  <span className="material-symbols-outlined">description</span>
-                  <span className="sd-file-name">SKILL.md</span>
-                  <span className="se-seg" role="tablist">
-                    <button type="button" role="tab" aria-selected={!editPreview}
-                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
-                    <button type="button" role="tab" aria-selected={editPreview}
-                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
-                  </span>
-                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
-                </div>
-                {editPreview ? (
-                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
-                ) : (
-                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
-                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
-                )}
-              </section>
-            </div>
+            editorJSX
           ) : (
             <>
               <div className="skill-detail-head sd-page-head">
