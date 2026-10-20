@@ -4859,7 +4859,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                   <SkillFile body={detail.body} />
                 </div>
 
-                {/* 왼쪽 = 이 스킬에 하는 동작(초록·빨강), 오른쪽 = 파일로 받기(파랑) */}
+                {/* 왼쪽 = 이 스킬에 하는 동작(주 버튼·빨간 글씨), 오른쪽 끝 = 파일로 받기(테두리) */}
                 <footer className="sd-foot">
                   {detail.mine ? (
                     <>
@@ -4905,7 +4905,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                     </>
                   )}
                   <span className="sd-foot-spacer" />
-                  <button type="button" className="sb-btn sb-btn--primary" disabled={busy} onClick={doDownload}>
+                  <button type="button" className="sb-btn sb-btn--ghost" disabled={busy} onClick={doDownload}>
                     <span className="material-symbols-outlined">download</span>SKILL.md 내려받기
                   </button>
                 </footer>
@@ -5727,14 +5727,15 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               {isPersonal ? (
                 // 동작 줄 — 편집(직접·AI) | 공유 | (오른쪽 끝) 삭제. 크기는 전부 같다(.sb-btn).
                 <div className="sd-actions">
+                  {/* 시안 순서 — [AI 로 수정](주) → [직접 수정] → [공유하기] … (오른쪽 끝) [삭제] */}
                   <div className="sd-actions-group">
-                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
-                      <span className="material-symbols-outlined">edit</span>직접 수정
-                    </button>
                     <button type="button" aria-pressed={mode === "ai"}
                             className={mode === "ai" ? "sb-btn sb-btn--primary is-on" : "sb-btn sb-btn--primary"}
                             onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
                       <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
+                    </button>
+                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
+                      <span className="material-symbols-outlined">edit</span>직접 수정
                     </button>
                   </div>
                   {detail.source_shared_id ? null : (
