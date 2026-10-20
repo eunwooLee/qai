@@ -5352,9 +5352,9 @@ function SkillbookPage({ token, focusId, onClose, model }) {
             )}
             {tab === "personal" ? (
               <span className="skill-list-actions">
-                <button type="button" className="skill-new-btn" onClick={startNew} disabled={!!creating}
-                        title="스킬을 직접 씁니다">
-                  <span className="material-symbols-outlined">add</span>새 스킬
+                <button type="button" className="skill-icon-btn" onClick={startNew} disabled={!!creating}
+                        title="새 스킬" aria-label="새 스킬">
+                  <span className="material-symbols-outlined">note_add</span>
                 </button>
                 <button type="button" className="skill-icon-btn" title="새 폴더"
                         onClick={() => startFolder({ mode: "new", parent: "" })}>
