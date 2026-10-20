@@ -611,12 +611,9 @@ def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
         return None, f"검증 서버 응답이 JSON 이 아님: HTTP {resp.status_code} {resp.text[:80]!r}"
     if not isinstance(result, dict):
         return None, f"검증 서버 응답 형식이 다름: {type(result).__name__}"
-    # 토큰·응답 원문은 로그에 남기지 않는다(토큰은 그 자체로 로그인 수단이다). 거절만 사유를 남긴다.
-    permission = result.get("permission", "N")
-    reason = result.get("reason", "알 수 없는 오류")
-    if permission != "Y":
-        print(f"[sso] 토큰 검증 거절 permission={permission!r} reason={str(reason)[:120]!r}", flush=True)
-    return permission, reason
+    # 토큰은 로그에 남기지 않는다(그 자체로 로그인 수단이다). 응답은 사용자 정보뿐이라 남긴다.
+    print(f"[SSO] 재검증 응답: {result}", flush=True)
+    return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
 
 
 class LoginRequest(BaseModel):
@@ -1104,6 +1101,7 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
             verify=False
         )
         result = resp.json()
+        print(f"[SSO] 검증 응답: {result}")      # 사용자 정보만 — 토큰은 들어 있지 않다
         permission = result.get("permission", "N")
 
         print(f"[SSO] permission={permission}")
@@ -1897,6 +1895,20 @@ def skillbook_personal(skill_id: str, x_session_token: Optional[str] = Header(de
     skill = get_personal_skill(user["id"], skill_id)
     if skill is None:
         raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+@app.post("/api/skills/personal")
+def skillbook_create(payload: SkillBody, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """스킬북에서 직접 쓴 새 스킬. 이름 중복·개수 한도는 create_personal_skill 이 막는다."""
+    user = current_user(x_session_token)
+    from qai_store import create_personal_skill
+    try:
+        skill = create_personal_skill(user["id"], name=payload.name, description=payload.description,
+                                      body=payload.body, loginid=user.get("loginid") or "",
+                                      folder=payload.folder or "")
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
     return {"skill": skill}
 
 
