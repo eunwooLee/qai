@@ -589,8 +589,6 @@ def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
        것처럼 보였다. 붙잡힌 요청은 끝나지 않으므로 SSO 가 금방 돌아와도 **재시작 전까지**
        풀리지 않았고, 프로세스는 살아 있어 Docker 재시작 정책에도 안 걸렸다.
     """
-    print('_verify_sso_token🤩')
-    print(sso_token)
     query_dict = {"token": sso_token}
     json_data = json.dumps(query_dict)
     api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
@@ -613,8 +611,12 @@ def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
         return None, f"검증 서버 응답이 JSON 이 아님: HTTP {resp.status_code} {resp.text[:80]!r}"
     if not isinstance(result, dict):
         return None, f"검증 서버 응답 형식이 다름: {type(result).__name__}"
-    print(result)
-    return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
+    # 토큰·응답 원문은 로그에 남기지 않는다(토큰은 그 자체로 로그인 수단이다). 거절만 사유를 남긴다.
+    permission = result.get("permission", "N")
+    reason = result.get("reason", "알 수 없는 오류")
+    if permission != "Y":
+        print(f"[sso] 토큰 검증 거절 permission={permission!r} reason={str(reason)[:120]!r}", flush=True)
+    return permission, reason
 
 
 class LoginRequest(BaseModel):
