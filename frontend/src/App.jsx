@@ -2436,7 +2436,7 @@ const VOC_TITLE_MAX = 100;
 const VOC_MAX_IMAGES = 5;
 const VOC_MAX_IMAGE_MB = 5;
 
-function VocModal({ token, onClose }) {
+function VocModal({ token, user, onClose }) {
   const [type, setType] = useState("");
   const [title, setTitle] = useState("");
   const [text, setText] = useState("");
@@ -2509,88 +2509,113 @@ function VocModal({ token, onClose }) {
     }
   };
 
+  const who = user || {};
+  const whoName = who.username || who.loginid || "";
+  const whoSub = [who.deptname, who.loginid ? `${who.loginid}@samsung.com` : ""].filter(Boolean).join(" · ");
+  const ICON = (d, size = 18) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+  );
+
   return createPortal(
     <div className="modal-backdrop" onClick={() => { if (!sending) onClose(); }}>
-      <div className="skill-modal voc-modal" role="dialog" aria-modal="true" aria-labelledby="voc-title"
-           onClick={(e) => e.stopPropagation()}>
-        <header className="sd-head">
-          <div className="sd-head-main">
-            <h2 id="voc-title" className="sd-title voc-title">
-              <span className="material-symbols-outlined">feedback</span>VOC
-            </h2>
+      <section className="voc-dialog" role="dialog" aria-modal="true" aria-labelledby="voc-title"
+               onClick={(e) => e.stopPropagation()}>
+        <div className="voc-bar" />
+
+        <header className="voc-head">
+          <div className="voc-head-icon">
+            {ICON(<><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M13 8H7" /><path d="M17 12H7" /></>)}
           </div>
-          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose} disabled={sending}>
-            <span className="material-symbols-outlined">close</span>
+          <div className="voc-head-text">
+            <div className="voc-eyebrow">VOC</div>
+            <h2 id="voc-title">의견 보내기</h2>
+            <p>WAVE 사용 중 불편한 점이나 개선 아이디어를 알려주세요.</p>
+          </div>
+          <button type="button" className="voc-x" aria-label="닫기" onClick={onClose} disabled={sending}>
+            {ICON(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>)}
           </button>
         </header>
 
         {sent ? (
-          <div className="sd-scroll voc-done">
+          <div className="voc-done">
             <span className="material-symbols-outlined">check_circle</span>
             <strong>보냈습니다. 감사합니다!</strong>
           </div>
         ) : (
-          <div className="sd-scroll voc-body">
+          <div className="voc-body">
             {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
-            {/* 유형(드롭다운) | 제목 — 한 줄 */}
+
             <div className="voc-row">
-              <label className="voc-field voc-field--type">
-                <span className="se-label">유형</span>
-                <select className={type ? "voc-select" : "voc-select is-empty"} value={type}
-                        onChange={(e) => setType(e.target.value)}>
-                  <option value="" disabled>선택</option>
-                  {VOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </label>
-              <label className="voc-field voc-field--title">
-                <span className="se-label">제목</span>
-                <input className="voc-input" value={title} maxLength={VOC_TITLE_MAX} autoFocus
-                       placeholder="한 줄로 요약해 주세요" onChange={(e) => setTitle(e.target.value)} />
-              </label>
-            </div>
-            <div className="voc-field">
-              <span className="se-label">내용<span className="se-count">{text.length}/5000</span></span>
-              <div className="voc-text"
-                   onDragOver={(e) => e.preventDefault()}
-                   onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}>
-                <textarea value={text} maxLength={5000} rows={10} onPaste={onPaste}
-                          placeholder={"무엇이 어떻게 불편한지, 어떤 데이터가 필요한지 적어 주세요.\n화면을 캡처해 여기에 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
-                          onChange={(e) => setText(e.target.value)} />
-                {images.length ? (
-                  <div className="voc-images">
-                    {images.map((img, i) => (
-                      <figure key={i} className="voc-image">
-                        <img src={img.data_url} alt={`첨부 ${i + 1}`} />
-                        <button type="button" aria-label="이미지 빼기"
-                                onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}>
-                          <span className="material-symbols-outlined">close</span>
-                        </button>
-                      </figure>
-                    ))}
-                  </div>
-                ) : null}
+              <div className="voc-col">
+                <label htmlFor="voc-type" className="voc-label">유형</label>
+                <div className="voc-select-wrap">
+                  <select id="voc-type" className={type ? "voc-input voc-select" : "voc-input voc-select is-empty"}
+                          value={type} onChange={(e) => setType(e.target.value)}>
+                    <option value="" disabled>선택</option>
+                    {VOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  {ICON(<path d="m6 9 6 6 6-6" />, 16)}
+                </div>
               </div>
-              <span className="voc-attach">
+              <div className="voc-col">
+                <label htmlFor="voc-subject" className="voc-label">제목</label>
+                <input id="voc-subject" className="voc-input" value={title} maxLength={VOC_TITLE_MAX} autoFocus
+                       placeholder="한 줄로 요약해 주세요" onChange={(e) => setTitle(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="voc-col">
+              <div className="voc-label-row">
+                <label htmlFor="voc-text" className="voc-label">내용</label>
+                <span className="voc-count">{text.length.toLocaleString()} / 5,000</span>
+              </div>
+              <textarea id="voc-text" className="voc-input voc-textarea" value={text} maxLength={5000}
+                        onPaste={onPaste}
+                        onDragOver={(e) => e.preventDefault()}
+                        onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}
+                        placeholder={"어떤 상황에서 어떤 문제가 있었는지 적어 주세요. 질문 내용이나 LOT ID를 함께 남기면 확인이 빨라집니다.\n화면을 캡처해 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
+                        onChange={(e) => setText(e.target.value)} />
+              {images.length ? (
+                <div className="voc-images">
+                  {images.map((img, i) => (
+                    <figure key={i} className="voc-image">
+                      <img src={img.data_url} alt={`첨부 ${i + 1}`} />
+                      <button type="button" aria-label="이미지 빼기"
+                              onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}>
+                        <span className="material-symbols-outlined">close</span>
+                      </button>
+                    </figure>
+                  ))}
+                </div>
+              ) : null}
+              <div className="voc-attach">
                 <button type="button" className="skill-link" onClick={() => fileRef.current?.click()}
                         disabled={images.length >= VOC_MAX_IMAGES}>이미지 추가</button>
-                <span className="se-help">캡처를 내용 칸에 붙여넣거나(Ctrl+V) 끌어다 놓으면 위에 이미지가 붙습니다 · 최대 {VOC_MAX_IMAGES}장</span>
+                <span>캡처 붙여넣기·끌어다 놓기 · 최대 {VOC_MAX_IMAGES}장</span>
                 <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
                        onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
-              </span>
-            </div>
-            <div className="voc-field">
-              <span className="se-label">보내는 사람</span>
-              <div className="se-seg voc-who" role="tablist">
-                <button type="button" role="tab" aria-selected={!anonymous} className={anonymous ? "" : "active"}
-                        onClick={() => setAnonymous(false)}>내 이름으로</button>
-                <button type="button" role="tab" aria-selected={anonymous} className={anonymous ? "active" : ""}
-                        onClick={() => setAnonymous(true)}>익명</button>
               </div>
-              <span className="se-help">
-                {anonymous
-                  ? "보낸 사람이 메일에도 서버에도 남지 않습니다. 대신 관리자가 회신할 수 없습니다."
-                  : "내 계정으로 보내서 관리자가 바로 회신할 수 있습니다."}
-              </span>
+            </div>
+
+            <div className="voc-col">
+              <span className="voc-label">보내는 사람</span>
+              <div className="voc-sender">
+                <div className={anonymous ? "voc-sender-avatar is-anon" : "voc-sender-avatar"}>
+                  {anonymous ? "?" : (whoName.charAt(0) || "?")}
+                </div>
+                <div className="voc-sender-text">
+                  <span className="voc-sender-name">{anonymous ? "익명" : whoName}</span>
+                  <span className="voc-sender-sub">
+                    {anonymous ? "보낸 사람이 메일·서버 어디에도 남지 않습니다 · 회신 불가" : whoSub}
+                  </span>
+                </div>
+                <label className="voc-switch">
+                  <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} />
+                  <span className="voc-switch-track" aria-hidden="true"><span /></span>
+                  익명
+                </label>
+              </div>
               {anonymous && images.length ? (
                 <span className="voc-warn">
                   <span className="material-symbols-outlined">warning</span>
@@ -2602,17 +2627,17 @@ function VocModal({ token, onClose }) {
         )}
 
         {sent ? null : (
-          <footer className="sd-foot">
-            <span className="sd-foot-spacer" />
-            <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose} disabled={sending}>취소</button>
-            <button type="button" className="sb-btn sb-btn--primary" onClick={send} disabled={!ready}
+          <footer className="voc-foot">
+            <button type="button" className="voc-fbtn voc-ghost" onClick={onClose} disabled={sending}>취소</button>
+            <button type="button" className="voc-fbtn voc-primary" onClick={send} disabled={!ready}
                     title={!type ? "유형을 골라 주세요" : !title.trim() ? "제목을 적어 주세요"
                       : !text.trim() ? "내용을 적어 주세요" : undefined}>
-              <span className="material-symbols-outlined">send</span>{sending ? "보내는 중…" : "보내기"}
+              {ICON(<><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /><path d="m21.854 2.147-10.94 10.939" /></>, 16)}
+              {sending ? "보내는 중…" : "보내기"}
             </button>
           </footer>
         )}
-      </div>
+      </section>
     </div>,
     document.body,
   );
@@ -7323,7 +7348,7 @@ const deleteThread = async (threadId) => {
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
       {mcpGuideOpen ? <McpGuideModal token={session.token} onClose={() => setMcpGuideOpen(false)} /> : null}
-      {vocOpen ? <VocModal token={session.token} onClose={() => setVocOpen(false)} /> : null}
+      {vocOpen ? <VocModal token={session.token} user={session.user} onClose={() => setVocOpen(false)} /> : null}
     </SkillbookNav.Provider>
   );
 }
