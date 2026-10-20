@@ -1091,14 +1091,11 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
     try:
         print(f"[SSO] payload 수신: loginid={payload.loginid}, username={payload.username}")
 
-        print('sso_collback🤩')
-        print(payload)
-
+        # 토큰·검증 응답 원문은 남기지 않는다(토큰은 그 자체로 로그인 수단 — URL 에도 들어 있다).
         query_dict = {"token": payload.token}
 
         json_data = json.dumps(query_dict, ensure_ascii=False, default=str)
         api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
-        print(api_url)
         resp = requests.post(
             api_url,
             headers={'Content-Type': 'application/json'},
@@ -1106,8 +1103,6 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
             timeout=5,
             verify=False
         )
-        print('collback resp:')
-        print(resp.text)
         result = resp.json()
         permission = result.get("permission", "N")
 
