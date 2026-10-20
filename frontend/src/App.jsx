@@ -4925,7 +4925,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             <div className="wv-confirm-icon">
               <span className="material-symbols-outlined">link_off</span>
             </div>
-            <h3 id="unshare-title">'{detail.name}' 공유를 취소할까요?</h3>
+            <h3 id="unshare-title">'{detail.name}'<br />공유를 취소할까요?</h3>
             <p id="unshare-desc">스킬 공유 목록에서 내려갑니다.<br />이미 가져간 사람의 사본은 그대로 남습니다.</p>
             <div className="wv-confirm-actions">
               <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmUnshare(false)}>아니요</button>
@@ -5820,35 +5820,28 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 
       {confirmDelete && (confirmDelete.kind === "folder" || detail) ? createPortal(
         <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
-          <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-icon">
-              <span className="material-symbols-outlined">delete_forever</span>
+          {/* 공유 취소 확인(시안 R18)과 같은 창 */}
+          <section className="wv-confirm" role="alertdialog" aria-modal="true"
+                   aria-labelledby="del-title" aria-describedby="del-desc" onClick={(e) => e.stopPropagation()}>
+            <div className="wv-confirm-icon">
+              <span className="material-symbols-outlined">{confirmDelete.kind === "folder" ? "folder_delete" : "delete_forever"}</span>
             </div>
             {confirmDelete.kind === "folder" ? (
               <>
-                <h3 className="delete-modal-title">폴더 삭제</h3>
-                <p className="delete-modal-desc">
-                  <strong>'{confirmDelete.path}'</strong><br />폴더를 삭제할까요?<br />
-                  안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.
-                </p>
+                <h3 id="del-title">'{confirmDelete.path}'<br />폴더를 삭제할까요?</h3>
+                <p id="del-desc">안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.</p>
               </>
             ) : (
               <>
-                <h3 className="delete-modal-title">스킬 삭제</h3>
-                <p className="delete-modal-desc">
-                  <strong>'{detail.name}'</strong><br />스킬을 삭제할까요?<br />
-                  삭제한 스킬은 복구할 수 없습니다.
-                </p>
+                <h3 id="del-title">'{detail.name}'<br />스킬을 삭제할까요?</h3>
+                <p id="del-desc">삭제한 스킬은 복구할 수 없습니다.</p>
               </>
             )}
-            <div className="delete-modal-actions">
-              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmDelete(null)}>취소</button>
-              <button type="button" className="delete-modal-confirm" onClick={doDelete}>
-                <span className="material-symbols-outlined">delete</span>
-                삭제
-              </button>
+            <div className="wv-confirm-actions">
+              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmDelete(null)}>취소</button>
+              <button type="button" className="wv-confirm-danger" onClick={doDelete}>삭제</button>
             </div>
-          </div>
+          </section>
         </div>,
         document.body,
       ) : null}
