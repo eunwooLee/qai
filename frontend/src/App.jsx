@@ -5217,9 +5217,10 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               <div className="se-head">
                 <div className="se-head-main">
                   <span className="se-eyebrow">
-                    <span className="material-symbols-outlined">{creating ? "add" : aiNote ? "auto_awesome" : "edit"}</span>
+                    <span className="material-symbols-outlined">{creating ? "note_add" : aiNote ? "auto_awesome" : "edit"}</span>
                     {creating ? `새 스킬${creating.folder ? ` · ${creating.folder}` : ""}` : aiNote ? "AI 수정안 검토" : "스킬 수정"}
                   </span>
+                  {creating ? <span className="se-help se-head-hint">직접 쓴 스킬은 원하는대로 동작하지 않을 수 있습니다.</span> : null}
                   {(creating ? newTouched : editDirty) ? <span className="se-dirty">저장 안 됨</span> : null}
                 </div>
                 <div className="se-actions">

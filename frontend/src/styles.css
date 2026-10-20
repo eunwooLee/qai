@@ -7019,3 +7019,4 @@ p.mg-help { margin: -4px 0 10px; }
 /* 내 스킬 목록 위 — [새 스킬] [새 폴더] 아이콘 */
 .skill-list-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .skill-icon-btn:disabled { opacity: 0.45; cursor: default; background: transparent; color: var(--text-soft); }
+.se-head-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
