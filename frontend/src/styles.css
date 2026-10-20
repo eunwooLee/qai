@@ -6851,8 +6851,8 @@ tbody tr:last-child td {
 
 .mg-token {
   display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 16px;
-  background: linear-gradient(180deg, var(--primary-soft) 0%, color-mix(in srgb, var(--surface-soft) 46%, transparent) 100%);
-  border: 1px solid var(--primary-soft);
+  background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary-soft) 80%, var(--outline));
 }
 .mg-token-head { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
 .mg-token-head svg { color: var(--primary); }
