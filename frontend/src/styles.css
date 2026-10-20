@@ -7217,3 +7217,53 @@ tbody tr:last-child td {
 .skillbook .skill-item.active,
 .skillbook .skill-item.active:hover { background: var(--primary-soft); border: none; box-shadow: none; }
 .skillbook .skill-item.active .skill-item-name { color: var(--primary); font-weight: 700; }
+
+/* 스킬북 상세 머리 — 시안 R05: 제목·설명·메타·알약 → 동작 버튼 → 구분선 */
+.skillbook .sd-headblock { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--outline); }
+.skillbook .sd-headblock > .sd-page-head { padding-bottom: 0; margin-bottom: 0; border-bottom: none; }
+.skillbook .sd-headblock > .sd-actions { margin: 16px 0 0; gap: 8px; }
+.skillbook .sd-more { position: relative; margin-left: auto; }
+.skillbook .sd-more-btn { width: 40px; padding: 0; justify-content: center; }
+.skillbook .sd-more-btn .material-symbols-outlined { font-size: 20px; }
+.skillbook .sd-more-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 140px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--outline); border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.skillbook .sd-more-item {
+  width: 100%; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: none; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px;
+  font-weight: 600; cursor: pointer; text-align: left;
+}
+.skillbook .sd-more-item .material-symbols-outlined { font-size: 18px; }
+.skillbook .sd-more-item:hover { background: var(--surface-soft); }
+.skillbook .sd-more-item.is-danger { color: #b91c1c; }
+.skillbook .sd-more-item.is-danger:hover { background: #fee2e2; }
+[data-theme="dark"] .skillbook .sd-more-item.is-danger { color: #fca5a5; }
+[data-theme="dark"] .skillbook .sd-more-item.is-danger:hover { background: rgba(248, 113, 113, 0.14); }
+
+/* 확인 창 — 시안 R18(공유 취소): 400px, 가운데 정렬, 연빨강 아이콘 타일, [아니요][빨강 채움] 두 칸 */
+.wv-confirm {
+  width: min(400px, calc(100vw - 32px)); box-sizing: border-box; padding: 28px;
+  display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+  background: var(--surface); color: var(--text); border-radius: 16px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.wv-confirm-icon {
+  width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center;
+  background: #fee2e2; color: #b91c1c;
+}
+.wv-confirm-icon .material-symbols-outlined { font-size: 22px; }
+.wv-confirm h3 { margin: 4px 0 0; font-size: 17px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.wv-confirm p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.wv-confirm-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.wv-confirm-cancel, .wv-confirm-danger {
+  height: 44px; border-radius: 12px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.wv-confirm-cancel { border: 1px solid var(--outline); background: var(--surface); color: var(--text-soft); font-weight: 600; }
+.wv-confirm-cancel:hover { background: var(--surface-soft); }
+.wv-confirm-danger { border: none; background: #dc2626; color: #fff; font-weight: 700; }
+.wv-confirm-danger:hover:not(:disabled) { background: #b91c1c; }
+.wv-confirm-danger:disabled { opacity: 0.6; cursor: default; }
+.wv-confirm-cancel:focus-visible, .wv-confirm-danger:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+[data-theme="dark"] .wv-confirm-icon { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }

@@ -4919,23 +4919,19 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
       {/* 공유 취소 확인 — 대화 삭제와 같은 확인 창. 상세 팝업 위에 뜬다. */}
       {confirmUnshare && detail ? createPortal(
         <div className="modal-backdrop modal-backdrop--top" onClick={() => setConfirmUnshare(false)}>
-          <div className="delete-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-icon">
+          {/* 시안 R18 — 가운데 정렬 확인 창: 연빨강 아이콘 타일 · 질문 제목 · 설명 · [아니요][공유 취소] */}
+          <section className="wv-confirm" role="alertdialog" aria-modal="true"
+                   aria-labelledby="unshare-title" aria-describedby="unshare-desc" onClick={(e) => e.stopPropagation()}>
+            <div className="wv-confirm-icon">
               <span className="material-symbols-outlined">link_off</span>
             </div>
-            <h3 className="delete-modal-title">공유 취소</h3>
-            <p className="delete-modal-desc">
-              <strong>'{detail.name}'</strong><br />공유를 취소할까요?<br />
-              이미 가져간 사람의 사본은 그대로 남습니다.
-            </p>
-            <div className="delete-modal-actions">
-              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmUnshare(false)}>아니요</button>
-              <button type="button" className="delete-modal-confirm" disabled={busy} onClick={doUnshare}>
-                <span className="material-symbols-outlined">link_off</span>
-                공유 취소
-              </button>
+            <h3 id="unshare-title">'{detail.name}' 공유를 취소할까요?</h3>
+            <p id="unshare-desc">스킬 공유 목록에서 내려갑니다.<br />이미 가져간 사람의 사본은 그대로 남습니다.</p>
+            <div className="wv-confirm-actions">
+              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmUnshare(false)}>아니요</button>
+              <button type="button" className="wv-confirm-danger" disabled={busy} onClick={doUnshare}>공유 취소</button>
             </div>
-          </div>
+          </section>
         </div>,
         document.body,
       ) : null}
@@ -5060,6 +5056,8 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [mode, setMode] = useState("view");       // view | edit | ai
   const [form, setForm] = useState({ name: "", description: "", body: "" });
   const [creating, setCreating] = useState(null);  // 새 스킬 쓰는 중이면 {folder}, 아니면 null
+  const [moreOpen, setMoreOpen] = useState(false); // 상세의 [⋯] 메뉴(삭제)
+  const moreRef = useRef(null);
   useEffect(() => { setCreating(null); }, [tab]);
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
@@ -5395,7 +5393,16 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     const t = setTimeout(() => setPageNotice(""), 4000);
     return () => clearTimeout(t);
   }, [pageNotice]);
-  useEffect(() => { setPageNotice(""); setAskRefresh(null); }, [sel]);
+  useEffect(() => { setPageNotice(""); setAskRefresh(null); setMoreOpen(false); }, [sel]);
+  // [⋯] 메뉴 — 바깥을 누르거나 Esc 면 닫는다
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onDown = (e) => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setMoreOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [moreOpen]);
 
   const askAi = async () => {
     if (busy || !aiText.trim()) return;
@@ -5704,31 +5711,30 @@ function SkillbookPage({ token, focusId, onClose, model }) {
             editorJSX
           ) : (
             <>
-              <div className="skill-detail-head sd-page-head">
-                <div className="sd-head-main">
-                  <h2 className="sd-title">{detail.name}</h2>
-                  <p className="sd-desc">{detail.description}</p>
-                  {detail.updated_at ? <p className="sd-meta"><span>마지막 수정 {formatDate(detail.updated_at)}</span></p> : null}
+              {/* 시안 R05 — 제목·설명·메타·알약 아래에 동작 버튼, 그 아래가 구분선 */}
+              <div className="sd-headblock">
+                <div className="skill-detail-head sd-page-head">
+                  <div className="sd-head-main">
+                    <h2 className="sd-title">{detail.name}</h2>
+                    <p className="sd-desc">{detail.description}</p>
+                    {detail.updated_at ? <p className="sd-meta"><span>마지막 수정 {formatDate(detail.updated_at)}</span></p> : null}
+                  </div>
+                  <div className="skill-chips">
+                    {(isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category) ? (
+                      <span className="skill-chip skill-chip--folder">
+                        <span className="material-symbols-outlined">folder</span>
+                        {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
+                      </span>
+                    ) : null}
+                    {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
+                    {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
+                    {isPersonal && myShares[detail.id]
+                      ? <span className="skill-chip skill-chip--shared">공유 중</span>
+                      : <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>}
+                  </div>
                 </div>
-                <div className="skill-chips">
-                  {(isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category) ? (
-                    <span className="skill-chip skill-chip--folder">
-                      <span className="material-symbols-outlined">folder</span>
-                      {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
-                    </span>
-                  ) : null}
-                  {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
-                  {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
-                  {isPersonal && myShares[detail.id]
-                    ? <span className="skill-chip skill-chip--shared">공유 중</span>
-                    : <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>}
-                </div>
-              </div>
-              {isPersonal ? (
-                // 동작 줄 — 편집(직접·AI) | 공유 | (오른쪽 끝) 삭제. 크기는 전부 같다(.sb-btn).
-                <div className="sd-actions">
-                  {/* 시안 순서 — [AI 로 수정](주) → [직접 수정] → [공유하기] … (오른쪽 끝) [삭제] */}
-                  <div className="sd-actions-group">
+                {isPersonal ? (
+                  <div className="sd-actions">
                     <button type="button" aria-pressed={mode === "ai"}
                             className={mode === "ai" ? "sb-btn sb-btn--primary is-on" : "sb-btn sb-btn--primary"}
                             onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
@@ -5737,28 +5743,36 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                     <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
                       <span className="material-symbols-outlined">edit</span>직접 수정
                     </button>
-                  </div>
-                  {detail.source_shared_id ? null : (
-                    <div className="sd-actions-group">
-                      {myShares[detail.id] ? (
-                        <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => setSharedFocus(myShares[detail.id])}>
-                          <span className="material-symbols-outlined">ios_share</span>공유 중 · 보기
-                        </button>
-                      ) : (
-                        <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => setShareIntent({ skillId: detail.id, at: Date.now() })}>
-                          <span className="material-symbols-outlined">ios_share</span>공유하기
-                        </button>
-                      )}
+                    {detail.source_shared_id ? null : myShares[detail.id] ? (
+                      <button type="button" className="sb-btn sb-btn--ghost"
+                              onClick={() => setSharedFocus(myShares[detail.id])}>
+                        <span className="material-symbols-outlined">ios_share</span>공유 중 · 보기
+                      </button>
+                    ) : (
+                      <button type="button" className="sb-btn sb-btn--ghost"
+                              onClick={() => setShareIntent({ skillId: detail.id, at: Date.now() })}>
+                        <span className="material-symbols-outlined">ios_share</span>공유하기
+                      </button>
+                    )}
+                    {/* 더보기 — 삭제처럼 자주 안 쓰고 되돌릴 수 없는 동작은 한 번 더 열어야 보이게 */}
+                    <div className="sd-more" ref={moreRef}>
+                      <button type="button" className="sb-btn sb-btn--ghost sd-more-btn" aria-label="더보기"
+                              title="더보기" aria-haspopup="menu" aria-expanded={moreOpen}
+                              onClick={() => setMoreOpen((o) => !o)}>
+                        <span className="material-symbols-outlined">more_horiz</span>
+                      </button>
+                      {moreOpen ? (
+                        <div className="sd-more-menu" role="menu">
+                          <button type="button" role="menuitem" className="sd-more-item is-danger"
+                                  onClick={() => { setMoreOpen(false); setConfirmDelete({ kind: "skill" }); }}>
+                            <span className="material-symbols-outlined">delete</span>삭제
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-                  )}
-                  <span className="sd-foot-spacer" />
-                  <button type="button" className="sb-btn sb-btn--danger" onClick={() => setConfirmDelete({ kind: "skill" })}>
-                    <span className="material-symbols-outlined">delete</span>삭제
-                  </button>
-                </div>
-              ) : null}
+                  </div>
+                ) : null}
+              </div>
               {isPersonal && mode === "ai" ? (
                 <div className="skill-ai-box">
                   <textarea className="skill-textarea" rows={3} value={aiText} maxLength={2000} disabled={busy}
