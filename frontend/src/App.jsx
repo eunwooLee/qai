@@ -2389,33 +2389,52 @@ function DocumentModal({ onClose }) {
 
 
 // 한 줄 복사 칸 — 경로·명령처럼 짧은 것. [복사] 를 누르면 잠깐 "복사됨".
-function McpCopyRow({ text }) {
+// 선 아이콘 — VOC·MCP 가이드 창(시안과 같은 모양). 글자색을 따른다.
+const LINE_ICONS = {
+  copy: <><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></>,
+  check: <path d="M20 6 9 17l-5-5" />,
+  refresh: <><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></>,
+  download: <><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></>,
+  key: <><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></>,
+  file: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></>,
+  plug: <><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></>,
+  x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
+};
+function LineIcon({ name, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{LINE_ICONS[name]}</svg>
+  );
+}
+
+// 복사 버튼 — 누르면 1.5초 동안 "복사됨"
+function McpCopyButton({ text }) {
   const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className="mg-sbtn"
+            onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+      <LineIcon name={copied ? "check" : "copy"} />{copied ? "복사됨" : "복사"}
+    </button>
+  );
+}
+
+function McpCopyRow({ text }) {
   return (
     <div className="mg-row">
       <code>{text}</code>
-      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
-        {copied ? "복사됨" : "복사"}
-      </button>
+      <McpCopyButton text={text} />
     </div>
   );
 }
 
 // 여러 줄 복사 칸 — 설정 JSON 전체. [복사] 는 위 띠에 둔다(글 위에 떠 있으면 스크롤할 때 겹친다).
 function McpCopyBlock({ text, label }) {
-  const [copied, setCopied] = useState(false);
   return (
     <div className="mg-block">
       <div className="mg-block-bar">
-        <span className="material-symbols-outlined">description</span>
+        <LineIcon name="file" />
         <span className="mg-block-name">{label}</span>
-        <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-                onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
-          {copied ? "복사됨" : "복사"}
-        </button>
+        <McpCopyButton text={text} />
       </div>
       <pre>{text}</pre>
     </div>
@@ -2699,19 +2718,22 @@ function McpGuideModal({ token, onClose }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="skill-modal mg-modal" role="dialog" aria-modal="true" aria-labelledby="mg-title"
-           onClick={(e) => e.stopPropagation()}>
-        <header className="sd-head">
-          <div className="sd-head-main">
-            <h2 id="mg-title" className="sd-title">MCP 가이드</h2>
-            <p className="sd-desc">OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
+      <section className="voc-dialog mg-dialog" role="dialog" aria-modal="true" aria-labelledby="mg-title"
+               onClick={(e) => e.stopPropagation()}>
+        <div className="voc-bar" />
+        <header className="voc-head mg-head">
+          <div className="voc-head-icon"><LineIcon name="plug" size={18} /></div>
+          <div className="voc-head-text">
+            <div className="voc-eyebrow">MCP · TOOL</div>
+            <h2 id="mg-title">MCP 가이드</h2>
+            <p>OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
           </div>
-          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
+          <button type="button" className="voc-x" aria-label="닫기" onClick={onClose}>
+            <LineIcon name="x" size={18} />
           </button>
         </header>
 
-        <div className="sd-scroll">
+        <div className="mg-body">
           {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
           {!info && !error ? <div className="skill-detail-empty">불러오는 중…</div> : null}
           {info ? (
@@ -2719,7 +2741,7 @@ function McpGuideModal({ token, onClose }) {
               {/* 내 토큰 — 사람마다 따로 발급한다. 이 토큰으로 들어온 호출은 내 ID 로 남는다. */}
               <section className="mg-token">
                 <div className="mg-token-head">
-                  <span className="material-symbols-outlined">key</span>
+                  <LineIcon name="key" size={18} />
                   <b>내 토큰</b>
                   {mine ? (
                     <span className="mg-token-meta">
@@ -2731,25 +2753,16 @@ function McpGuideModal({ token, onClose }) {
                 {mine ? (
                   <div className="mg-row">
                     <code>{`${mine.token.slice(0, 9)}${"•".repeat(12)}${mine.token.slice(-4)}`}</code>
-                    <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-                            onClick={async () => {
-                              await copyToClipboard(mine.token);
-                              setTokenCopied(true);
-                              setTimeout(() => setTokenCopied(false), 1500);
-                            }}>
-                      <span className="material-symbols-outlined">{tokenCopied ? "check" : "content_copy"}</span>
-                      {tokenCopied ? "복사됨" : "복사"}
-                    </button>
-                    <button type="button" className="sb-btn sb-btn--ghost mg-copy" disabled={issuing}
-                            onClick={() => setAskReissue(true)}>
-                      <span className="material-symbols-outlined">autorenew</span>재발급
+                    <McpCopyButton text={mine.token} />
+                    <button type="button" className="mg-sbtn" disabled={issuing} onClick={() => setAskReissue(true)}>
+                      <LineIcon name="refresh" />재발급
                     </button>
                   </div>
                 ) : (
                   <div className="mg-token-empty">
                     <span>아직 발급한 토큰이 없습니다. 먼저 내 토큰을 발급해 주세요.</span>
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={issuing} onClick={issue}>
-                      <span className="material-symbols-outlined">key</span>
+                    <button type="button" className="mg-pbtn" disabled={issuing} onClick={issue}>
+                      <LineIcon name="key" size={16} />
                       {issuing ? "발급 중…" : "내 토큰 발급"}
                     </button>
                   </div>
@@ -2757,6 +2770,7 @@ function McpGuideModal({ token, onClose }) {
                 <span className="mg-help">나만 쓰는 토큰입니다. 남에게 주지 마세요 — 이 토큰으로 한 조회는 내 ID 로 기록됩니다.</span>
               </section>
 
+              <section className="mg-sec">
               <h3 className="mg-h">
                 <span className="mg-num">1</span>한 번에 설정 <em>권장</em>
               </h3>
@@ -2764,9 +2778,9 @@ function McpGuideModal({ token, onClose }) {
                 <li>
                   설정 스크립트를 내려받습니다.
                   <div>
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading || !mine}
+                    <button type="button" className="mg-pbtn" disabled={downloading || !mine}
                             onClick={download} title={mine ? "" : "먼저 내 토큰을 발급해 주세요"}>
-                      <span className="material-symbols-outlined">download</span>
+                      <LineIcon name="download" size={16} />
                       {downloading ? "내려받는 중…" : `${info.script_name} 내려받기`}
                     </button>
                   </div>
@@ -2780,10 +2794,14 @@ function McpGuideModal({ token, onClose }) {
                 </li>
                 <li>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</li>
               </ol>
+              </section>
 
-              <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
-              <p className="mg-help">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
-              <div className="se-seg mg-seg" role="tablist">
+              <section className="mg-sec">
+              <div>
+                <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
+                <p className="mg-help mg-sub">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
+              </div>
+              <div className="mg-seg" role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "opencode"}
                         className={tab === "opencode" ? "active" : ""} onClick={() => setTab("opencode")}>OpenCode</button>
                 <button type="button" role="tab" aria-selected={tab === "roo"}
@@ -2817,15 +2835,15 @@ function McpGuideModal({ token, onClose }) {
                   </li>
                 </ol>
               )}
+              </section>
             </>
           ) : null}
         </div>
 
-        <footer className="sd-foot">
-          <span className="sd-foot-spacer" />
-          <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose}>닫기</button>
+        <footer className="voc-foot">
+          <button type="button" className="voc-fbtn voc-ghost" onClick={onClose}>닫기</button>
         </footer>
-      </div>
+      </section>
       {askReissue ? (
         <SkillAskModal icon="autorenew" tone="info" title="토큰을 재발급할까요?"
                        cancelLabel="아니요" confirmLabel="재발급" confirmIcon="autorenew" busy={issuing}
