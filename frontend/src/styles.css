@@ -6707,11 +6707,16 @@ tbody tr:last-child td {
   box-shadow: 0 1px 3px #0f172a05;
 }
 
+/* hover — 테두리 색은 그대로 두고 그림자와 함께 살짝 떠오른다(위쪽 색 띠는 유지) */
 .skill-share-card:hover {
-  transform: none;
-  border-color: var(--sb-blue);
+  transform: translateY(-3px);
+  border-color: var(--outline);
   border-top-color: var(--sb-blue);
-  box-shadow: 0 4px 14px #0f172a0a;
+  box-shadow: 0 10px 24px #0f172a14, 0 2px 6px #0f172a0a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skill-share-card:hover { transform: none; }
 }
 
 .skill-share-card-name { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; overflow-wrap: anywhere; }
