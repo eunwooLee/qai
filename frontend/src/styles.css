@@ -7209,3 +7209,11 @@ tbody tr:last-child td {
 }
 .skill-modal--detail .sb-btn--success:hover:not(:disabled) { background: #1d4ed8; filter: none; }
 .skill-modal--detail .sb-btn--success:disabled { box-shadow: none; }
+
+/* 스킬북 왼쪽 목록 — 스킬 한 줄의 hover·선택(시안 WPublicTree·WMineTree). 폴더 줄은 기존 그대로.
+   hover: 연회색 면 / 선택: 연파랑 면 + 파란 굵은 이름(왼쪽 띠·테두리 없이) */
+.skillbook .skill-item { border: none; border-radius: 12px; box-shadow: none; transition: background 0.15s; }
+.skillbook .skill-item:hover { background: var(--surface-soft); }
+.skillbook .skill-item.active,
+.skillbook .skill-item.active:hover { background: var(--primary-soft); border: none; box-shadow: none; }
+.skillbook .skill-item.active .skill-item-name { color: var(--primary); font-weight: 700; }
