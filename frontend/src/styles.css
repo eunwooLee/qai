@@ -6966,26 +6966,24 @@ tbody tr:last-child td {
 .se-head-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ── VOC ──────────────────────────────────────────────────────────────────── */
-/* 오른쪽 위 — 회색 동그라미에 물음표 */
+/* 오른쪽 위 — D · 연파랑 틴트(시안 VOC 버튼 v2). 테두리·그림자 없이 연파랑 면 + 파랑 말풍선.
+   이름 옆 동그라미(.avatar, 파랑 채움)보다 한 톤 연해 같은 식구로 보이되 구분된다. 크기는 같다. */
 .voc-btn {
   display: grid;
   place-items: center;
-  width: 34px;                /* 이름 옆 동그라미(.avatar)와 같은 크기 */
+  width: 34px;
   height: 34px;
   padding: 0;
   border: none;
   border-radius: 50%;
-  /* 연한 회색 면 + 진한 물음표 — 예전엔 면·글자가 둘 다 옅어 잘 안 보였다 */
-  background: color-mix(in srgb, var(--text-soft) 16%, var(--surface));
-  color: var(--text);
+  background: var(--primary-soft);
+  color: var(--primary);
   cursor: pointer;
   flex: none;
+  transition: background 0.15s;
 }
-.voc-btn .material-symbols-outlined {
-  font-size: 21px;
-  font-variation-settings: "wght" 700;
-}
-.voc-btn:hover { background: color-mix(in srgb, var(--text-soft) 26%, var(--surface)); }
+.voc-btn:hover { background: color-mix(in srgb, var(--primary-strong) 22%, var(--primary-soft)); }
+.voc-btn:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
 
 /* VOC 창 — 시안(VOC 카드) 그대로. 색은 화면 공통 토큰(같은 값이라 다크 모드도 따라간다) */
 .voc-dialog {
