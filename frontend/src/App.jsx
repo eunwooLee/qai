@@ -5838,7 +5838,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               </>
             )}
             <div className="wv-confirm-actions">
-              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmDelete(null)}>취소</button>
+              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmDelete(null)}>아니요</button>
               <button type="button" className="wv-confirm-danger" onClick={doDelete}>삭제</button>
             </div>
           </section>
