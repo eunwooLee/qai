@@ -7026,8 +7026,8 @@ p.mg-help { margin: -4px 0 10px; }
 .voc-btn {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 34px;                /* 이름 옆 동그라미(.avatar)와 같은 크기 */
+  height: 34px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -7036,7 +7036,7 @@ p.mg-help { margin: -4px 0 10px; }
   cursor: pointer;
   flex: none;
 }
-.voc-btn .material-symbols-outlined { font-size: 19px; font-weight: 600; }
+.voc-btn .material-symbols-outlined { font-size: 20px; font-weight: 600; }
 .voc-btn:hover { background: color-mix(in srgb, var(--text-soft) 18%, var(--surface-soft)); color: var(--text); }
 
 .voc-row { display: flex; gap: 10px; align-items: flex-end; }
