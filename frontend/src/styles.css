@@ -7001,3 +7001,17 @@ p.mg-help { margin: -4px 0 10px; }
 .answer-notice > span:last-child { white-space: pre-line; }
 .assistant-detail--warn { color: #b45309; font-weight: 700; }
 .assistant-detail--warn .status-dot { background: var(--warning); }
+
+/* 스킬 공유 카드 — 이미 가져온 스킬 표시(가져옴: 파랑 / 업데이트 있음: 주황) */
+.skill-share-card .skill-copy-badge {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sb-blue) 9%, var(--surface));
+  color: var(--sb-blue);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.skill-share-card .skill-copy-badge.is-outdated {
+  background: color-mix(in srgb, #d97706 12%, var(--surface));
+  color: #b45309;
+}

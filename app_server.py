@@ -2081,17 +2081,38 @@ def shared_delete(shared_id: str, x_session_token: Optional[str] = Header(defaul
     return {"ok": True}
 
 
+class SharedImportRequest(BaseModel):
+    copy: bool = False          # 이미 가져온 사본이 있어도 하나 더 받는다
+
+
 @app.post("/api/skills/shared/{shared_id}/import")
-def shared_import(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다)."""
+def shared_import(shared_id: str, req: Optional[SharedImportRequest] = None,
+                  x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다).
+    이미 가져왔으면 막는다 — copy=true 일 때만 사본을 하나 더 만든다."""
     user = current_user(x_session_token)
     from qai_store import import_shared_skill
     try:
-        got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "")
+        got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "",
+                                  as_copy=bool(req and req.copy))
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if got is None:
         raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다.")
+    return {"skill": got}
+
+
+@app.post("/api/skills/shared/{shared_id}/sync")
+def shared_sync(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """가져온 내 사본을 공유본 최신 내용으로 — 설명·본문만 바뀌고 내가 바꾼 이름은 그대로."""
+    user = current_user(x_session_token)
+    from qai_store import sync_imported_skill
+    try:
+        got = sync_imported_skill(user["id"], shared_id)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="가져온 사본이나 공유된 스킬을 찾을 수 없습니다.")
     return {"skill": got}
 
 

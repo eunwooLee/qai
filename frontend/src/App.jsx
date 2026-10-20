@@ -4337,6 +4337,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
   const [notice, setNotice] = useState(null);           // {text, skillId?}
   const [busy, setBusy] = useState(false);
   const [confirmUnshare, setConfirmUnshare] = useState(false);
+  const [confirmSync, setConfirmSync] = useState(false);    // 가져온 사본을 최신 공유본으로 덮어쓰기 확인
   const [shareDone, setShareDone] = useState(null);     // modalOnly 에서 공유를 마친 뒤 {id, name}
   // 내 스킬 공유하기 — 고른 스킬, 작성자 표시 방식, 닉네임
   const [picker, setPicker] = useState(null);           // null | {skillId, mode: "name"|"nick", nickname, q}
@@ -4409,10 +4410,30 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     setList((l) => (l || []).map((x) => (x.id === detail.id ? { ...x, ...res } : x)));
   });
 
-  const doImport = () => run(async () => {
-    const res = await api(token, `/api/skills/shared/${detail.id}/import`, { method: "POST" });
+  // 가져오기·업데이트 뒤에는 상세를 다시 읽는다 — 내 사본(my_copy)·가져감 수는 서버가 정한다
+  // (가져감 수는 사람당 한 번만 오른다).
+  const refetchDetail = async (id) => {
+    const res = await api(token, `/api/skills/shared/${id}`);
+    setDetail(res.skill);
+    reload();
+  };
+
+  // copy=true — 이미 가져온 사본이 있어도 하나 더 받는다(고친 버전을 남겨 두고 원본도 갖고 싶을 때).
+  const doImport = (copy = false) => run(async () => {
+    const res = await api(token, `/api/skills/shared/${detail.id}/import`, {
+      method: "POST", body: JSON.stringify({ copy }),
+    });
     setNotice({ text: `내 스킬에 '${res.skill.name}' 으로 가져왔습니다.`, skillId: res.skill.id });
-    setDetail((d) => ({ ...d, import_count: (d.import_count || 0) + 1 }));
+    await refetchDetail(detail.id);
+    onImported?.();
+  });
+
+  // 가져온 내 사본을 공유본 최신 내용으로 — 설명·본문만 바뀌고 내가 바꾼 이름은 그대로.
+  const doSync = () => run(async () => {
+    const res = await api(token, `/api/skills/shared/${detail.id}/sync`, { method: "POST" });
+    setConfirmSync(false);
+    setNotice({ text: `'${res.skill.name}' 을(를) 최신 내용으로 업데이트했습니다.`, skillId: res.skill.id });
+    await refetchDetail(detail.id);
     onImported?.();
   });
 
@@ -4455,7 +4476,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     : <>{x.author_name || "이름 없음"}{x.author_dept ? ` · ${x.author_dept}` : ""}</>);
 
   const closeModal = () => {
-    setSelId(null); setPicker(null); setConfirmUnshare(false); setShareDone(null);
+    setSelId(null); setPicker(null); setConfirmUnshare(false); setConfirmSync(false); setShareDone(null);
     if (modalOnly) onClose?.();
   };
   useEffect(() => {
@@ -4529,6 +4550,12 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             <span className="skill-share-card-top">
               <span className="skill-share-card-name">{x.name}</span>
               {x.mine ? <span className="skill-mine-badge">내 공유</span> : null}
+              {x.my_copy ? (
+                <span className={x.my_copy.outdated ? "skill-mine-badge skill-copy-badge is-outdated" : "skill-mine-badge skill-copy-badge"}
+                      title={x.my_copy.outdated ? "가져간 뒤에 공유자가 업데이트했습니다" : `내 스킬의 '${x.my_copy.name}'`}>
+                  {x.my_copy.outdated ? "업데이트 있음" : "가져옴"}
+                </span>
+              ) : null}
             </span>
             <span className="skill-share-card-desc">{x.description}</span>
             <span className="skill-share-card-foot">
@@ -4602,9 +4629,33 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                         <span className="material-symbols-outlined">link_off</span>공유 취소
                       </button>
                     </>
+                  ) : detail.my_copy ? (
+                    <>
+                      {/* 이미 가져왔다 — 이름을 바꿨거나 고쳤어도 원본 공유로 알아본다 */}
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy}
+                              onClick={() => { const id = detail.my_copy.id; closeModal(); onImported?.(id); }}>
+                        <span className="material-symbols-outlined">open_in_new</span>가져온 스킬 열기
+                      </button>
+                      {detail.my_copy.outdated ? (
+                        <button type="button" className="sb-btn sb-btn--primary" disabled={busy}
+                                onClick={() => setConfirmSync(true)}>
+                          <span className="material-symbols-outlined">sync</span>최신 내용으로 업데이트
+                        </button>
+                      ) : null}
+                      <button type="button" className="sb-btn sb-btn--ghost" disabled={busy} onClick={() => doImport(true)}
+                              title="내가 고친 사본은 그대로 두고 원본을 하나 더 받습니다">
+                        <span className="material-symbols-outlined">content_copy</span>사본으로 하나 더 받기
+                      </button>
+                      <span className="sd-foot-hint">
+                        <span className="material-symbols-outlined">info</span>
+                        {detail.my_copy.outdated
+                          ? `'${detail.my_copy.name}' 으로 가져간 뒤 공유자가 업데이트했습니다`
+                          : `'${detail.my_copy.name}' 으로 가져왔습니다`}
+                      </span>
+                    </>
                   ) : (
                     <>
-                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={doImport}>
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={() => doImport(false)}>
                         <span className="material-symbols-outlined">add_circle</span>내 스킬로 가져오기
                       </button>
                       <span className="sd-foot-hint">
@@ -4641,6 +4692,30 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
               <button type="button" className="delete-modal-confirm" disabled={busy} onClick={doUnshare}>
                 <span className="material-symbols-outlined">link_off</span>
                 공유 취소
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      ) : null}
+
+      {/* 가져온 사본을 최신 공유본으로 덮어쓰기 확인 — 공유 취소 확인과 같은 창 */}
+      {confirmSync && detail?.my_copy ? createPortal(
+        <div className="modal-backdrop modal-backdrop--top" onClick={() => setConfirmSync(false)}>
+          <div className="delete-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="delete-modal-icon delete-modal-icon--info">
+              <span className="material-symbols-outlined">sync</span>
+            </div>
+            <h3 className="delete-modal-title">최신 내용으로 업데이트</h3>
+            <p className="delete-modal-desc">
+              <strong>'{detail.my_copy.name}'</strong><br />공유본의 최신 내용으로 바꿀까요?<br />
+              이름은 그대로이고, 내가 고친 설명·본문은 사라집니다.
+            </p>
+            <div className="delete-modal-actions">
+              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmSync(false)}>아니요</button>
+              <button type="button" className="delete-modal-confirm delete-modal-confirm--primary" disabled={busy} onClick={doSync}>
+                <span className="material-symbols-outlined">sync</span>
+                업데이트
               </button>
             </div>
           </div>
