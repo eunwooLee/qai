@@ -65,13 +65,14 @@ def test_내_이름으로_보내면_본인이_발신자():
     c = _client()
     if c is None:
         return
-    r = c.post("/api/voc", headers=_h(), json={"type": "UI 오류", "text": "버튼이 안 눌려요\n두 번째 줄",
+    r = c.post("/api/voc", headers=_h(), json={"type": "UI 오류", "title": "버튼이 안 눌려요", "text": "첫 줄\n두 번째 줄",
                                                 "images": [{"name": "a.png", "data_url": _PNG}]})
     assert r.status_code == 200, r.text
     m = _sent[-1]
     assert m["user_id"] == "gd.hong" and m["sender_email"] == "gd.hong@samsung.com", m
     assert [x["emailAddress"] for x in m["recipients"]] == ["eunwooo.lee@samsung.com", "jihyunio.ryu@samsung.com"]
     assert m["subject"].startswith("[WAVE VOC][UI 오류] 버튼이 안 눌려요"), m["subject"]
+    assert m["subject"] == "[WAVE VOC][UI 오류] 버튼이 안 눌려요", m["subject"]
     assert "홍길동" in m["contents"] and "gd.hong" in m["contents"] and "두 번째 줄" in m["contents"]
     assert m["files"] and m["files"][0][0] == "capture_1.png" and m["files"][0][1].startswith(b"\x89PNG")
 
@@ -80,7 +81,7 @@ def test_익명이면_보낸_사람이_어디에도_없다():
     c = _client()
     if c is None:
         return
-    r = c.post("/api/voc", headers=_h(), json={"type": "데이터 추가", "text": "설비 데이터", "anonymous": True})
+    r = c.post("/api/voc", headers=_h(), json={"type": "데이터 추가", "title": "설비 데이터", "text": "설비 데이터 주세요", "anonymous": True})
     assert r.status_code == 200, r.text
     m = _sent[-1]
     assert m["user_id"] == "eunwooo.lee" and m["sender_email"] == "eunwooo.lee@samsung.com", m
@@ -94,15 +95,16 @@ def test_검사_그리고_연속_발송_막기():
     c = _client()
     if c is None:
         return
-    bad = [{"type": "없는 유형", "text": "x"}, {"type": "기타 개선", "text": "   "},
-           {"type": "기타 개선", "text": "x", "images": [{"data_url": "data:text/html;base64,PGI+"}]},
-           {"type": "기타 개선", "text": "x", "images": [{"data_url": _PNG}] * 6}]
+    bad = [{"type": "없는 유형", "title": "t", "text": "x"}, {"type": "기타 개선", "title": "t", "text": "   "},
+           {"type": "기타 개선", "title": "  ", "text": "x"},
+           {"type": "기타 개선", "title": "t", "text": "x", "images": [{"data_url": "data:text/html;base64,PGI+"}]},
+           {"type": "기타 개선", "title": "t", "text": "x", "images": [{"data_url": _PNG}] * 6}]
     for body in bad:
         assert c.post("/api/voc", headers=_h(), json=body).status_code == 400, body
     assert not _sent, "잘못된 요청인데 보냈다"
-    assert c.post("/api/voc", json={"type": "기타 개선", "text": "x"}).status_code == 401
-    assert c.post("/api/voc", headers=_h(), json={"type": "기타 개선", "text": "x"}).status_code == 200
-    again = c.post("/api/voc", headers=_h(), json={"type": "기타 개선", "text": "y"})
+    assert c.post("/api/voc", json={"type": "기타 개선", "title": "t", "text": "x"}).status_code == 401
+    assert c.post("/api/voc", headers=_h(), json={"type": "기타 개선", "title": "t", "text": "x"}).status_code == 200
+    again = c.post("/api/voc", headers=_h(), json={"type": "기타 개선", "title": "t", "text": "y"})
     assert again.status_code == 400 and "다시" in again.json()["detail"], again.text
 
 

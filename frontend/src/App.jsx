@@ -2431,16 +2431,14 @@ function McpCopyBlock({ text, label }) {
  */
 // ── VOC — 관리자에게 의견 보내기 ────────────────────────────────────────────────
 // 서버는 아무것도 저장하지 않고 메일로만 보낸다(qai_utils/voc.py). 익명이면 발신자도 관리자 계정이다.
-const VOC_TYPES = [
-  ["데이터 추가", "dataset", "필요한 데이터·테이블"],
-  ["UI 오류", "bug_report", "화면이 이상하거나 안 될 때"],
-  ["기타 개선", "lightbulb", "그 밖의 제안"],
-];
+const VOC_TYPES = ["데이터 추가", "UI 오류", "기타 개선"];
+const VOC_TITLE_MAX = 100;
 const VOC_MAX_IMAGES = 5;
 const VOC_MAX_IMAGE_MB = 5;
 
 function VocModal({ token, onClose }) {
   const [type, setType] = useState("");
+  const [title, setTitle] = useState("");
   const [text, setText] = useState("");
   const [anonymous, setAnonymous] = useState(false);
   const [images, setImages] = useState([]);       // [{name, data_url}]
@@ -2474,12 +2472,22 @@ function VocModal({ token, onClose }) {
     });
     return true;
   };
+  // ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
+  //    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
   const onPaste = (e) => {
-    const files = [...(e.clipboardData?.items || [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter(Boolean);
+    const cd = e.clipboardData;
+    if (!cd) return;
+    let files = Array.from(cd.files || []);
+    if (!files.length && cd.items) {
+      for (let i = 0; i < cd.items.length; i += 1) {
+        const it = cd.items[i];
+        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+      }
+    }
     if (files.length && addFiles(files)) e.preventDefault();
   };
 
-  const ready = !!type && !!text.trim() && !sending;
+  const ready = !!type && !!title.trim() && !!text.trim() && !sending;
   const send = async () => {
     if (!ready) return;
     setSending(true);
@@ -2488,7 +2496,7 @@ function VocModal({ token, onClose }) {
       await api(token, "/api/voc", {
         method: "POST",
         body: JSON.stringify({
-          type, text, anonymous, images,
+          type, title, text, anonymous, images,
           client: `${navigator.userAgent} · 화면 ${window.innerWidth}×${window.innerHeight}`,
         }),
       });
@@ -2523,20 +2531,23 @@ function VocModal({ token, onClose }) {
         ) : (
           <div className="sd-scroll voc-body">
             {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
-            <div className="voc-field">
-              <span className="se-label">유형</span>
-              <div className="voc-types" role="radiogroup">
-                {VOC_TYPES.map(([label, icon, hint]) => (
-                  <button key={label} type="button" role="radio" aria-checked={type === label}
-                          className={type === label ? "voc-type active" : "voc-type"} onClick={() => setType(label)}>
-                    <span className="material-symbols-outlined">{icon}</span>
-                    <b>{label}</b>
-                    <small>{hint}</small>
-                  </button>
-                ))}
-              </div>
+            {/* 유형(드롭다운) | 제목 — 한 줄 */}
+            <div className="voc-row">
+              <label className="voc-field voc-field--type">
+                <span className="se-label">유형</span>
+                <select className={type ? "voc-select" : "voc-select is-empty"} value={type}
+                        onChange={(e) => setType(e.target.value)}>
+                  <option value="" disabled>선택</option>
+                  {VOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </label>
+              <label className="voc-field voc-field--title">
+                <span className="se-label">제목</span>
+                <input className="voc-input" value={title} maxLength={VOC_TITLE_MAX} autoFocus
+                       placeholder="한 줄로 요약해 주세요" onChange={(e) => setTitle(e.target.value)} />
+              </label>
             </div>
-            <label className="voc-field">
+            <div className="voc-field">
               <span className="se-label">내용<span className="se-count">{text.length}/5000</span></span>
               <div className="voc-text"
                    onDragOver={(e) => e.preventDefault()}
@@ -2561,11 +2572,11 @@ function VocModal({ token, onClose }) {
               <span className="voc-attach">
                 <button type="button" className="skill-link" onClick={() => fileRef.current?.click()}
                         disabled={images.length >= VOC_MAX_IMAGES}>이미지 추가</button>
-                <span className="se-help">캡처 붙여넣기·끌어다 놓기도 됩니다 · 최대 {VOC_MAX_IMAGES}장</span>
+                <span className="se-help">캡처를 내용 칸에 붙여넣거나(Ctrl+V) 끌어다 놓으면 위에 이미지가 붙습니다 · 최대 {VOC_MAX_IMAGES}장</span>
                 <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
                        onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
               </span>
-            </label>
+            </div>
             <div className="voc-field">
               <span className="se-label">보내는 사람</span>
               <div className="se-seg voc-who" role="tablist">
@@ -2594,7 +2605,8 @@ function VocModal({ token, onClose }) {
             <span className="sd-foot-spacer" />
             <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose} disabled={sending}>취소</button>
             <button type="button" className="sb-btn sb-btn--primary" onClick={send} disabled={!ready}
-                    title={!type ? "유형을 골라 주세요" : !text.trim() ? "내용을 적어 주세요" : undefined}>
+                    title={!type ? "유형을 골라 주세요" : !title.trim() ? "제목을 적어 주세요"
+                      : !text.trim() ? "내용을 적어 주세요" : undefined}>
               <span className="material-symbols-outlined">send</span>{sending ? "보내는 중…" : "보내기"}
             </button>
           </footer>
@@ -7143,8 +7155,9 @@ const deleteThread = async (threadId) => {
             </div>
 
             <div className="topbar-right">
-              <button type="button" className="voc-btn" onClick={() => setVocOpen(true)} title="관리자에게 의견 보내기">
-                <span className="material-symbols-outlined">feedback</span>VOC
+              <button type="button" className="voc-btn" onClick={() => setVocOpen(true)}
+                      title="VOC 보내기 — 관리자에게 의견 보내기" aria-label="VOC 보내기">
+                <span className="material-symbols-outlined">question_mark</span>
               </button>
               <div
                 className="current-user"

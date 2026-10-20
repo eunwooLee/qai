@@ -27,6 +27,7 @@ import time
 VOC_TYPES = ("데이터 추가", "UI 오류", "기타 개선")
 DEFAULT_ADMINS = ("eunwooo.lee@samsung.com", "jihyunio.ryu@samsung.com")
 
+MAX_TITLE = 100
 MAX_TEXT = 5000                 # 내용 글자 수
 MAX_IMAGES = 5
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -72,15 +73,15 @@ def decode_images(images: list[dict] | None) -> list[tuple[str, bytes]]:
     return out
 
 
-def build_mail(*, voc_type: str, text: str, sender: str | None, sent_at: str,
+def build_mail(*, voc_type: str, title: str, text: str, sender: str | None, sent_at: str,
                image_names: list[str], client: str = "") -> tuple[str, str]:
     """(제목, HTML 본문). sender=None 이면 익명. 메일 HTML 은 인라인 스타일만 쓴다."""
-    first = " ".join(text.split())[:40]
-    subject = f"[WAVE VOC][{voc_type}] {first}{'…' if len(' '.join(text.split())) > 40 else ''}"
+    subject = f"[WAVE VOC][{voc_type}] {title}"
     while len(subject.encode("utf-8")) > 290:          # Knox 제목 300 bytes 제한
         subject = subject[:-2] + "…"
     who = html.escape(sender) if sender else "익명"
-    rows = [("유형", html.escape(voc_type)), ("보낸 사람", who), ("보낸 시각", html.escape(sent_at))]
+    rows = [("유형", html.escape(voc_type)), ("제목", html.escape(title)), ("보낸 사람", who),
+            ("보낸 시각", html.escape(sent_at))]
     if image_names:
         rows.append(("첨부 이미지", html.escape(", ".join(image_names))))
     if client:

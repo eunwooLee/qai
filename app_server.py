@@ -1905,6 +1905,7 @@ class VocImage(BaseModel):
 
 class VocRequest(BaseModel):
     type: str
+    title: str = ""
     text: str
     anonymous: bool = False
     images: list[VocImage] = []
@@ -1927,10 +1928,15 @@ def send_voc(payload: VocRequest, x_session_token: Optional[str] = Header(defaul
     from qai_utils.knox_mail_api import _build_recipients, send_mail
 
     voc_type = str(payload.type or "").strip()
+    title = " ".join(str(payload.title or "").split())
     text = str(payload.text or "").strip()
     try:
         if voc_type not in _voc.VOC_TYPES:
             raise _voc.VocError("유형을 골라 주세요.")
+        if not title:
+            raise _voc.VocError("제목을 적어 주세요.")
+        if len(title) > _voc.MAX_TITLE:
+            raise _voc.VocError(f"제목은 {_voc.MAX_TITLE}자까지 쓸 수 있습니다.")
         if not text:
             raise _voc.VocError("내용을 적어 주세요.")
         if len(text) > _voc.MAX_TEXT:
@@ -1956,7 +1962,7 @@ def send_voc(payload: VocRequest, x_session_token: Optional[str] = Header(defaul
         sender_label = f"{user.get('username') or sender_id} ({sender_id}{' · ' + dept if dept else ''})"
 
     sent_at = _dt.now(_tz(_td(hours=9))).strftime("%Y-%m-%d %H:%M")
-    subject, body = _voc.build_mail(voc_type=voc_type, text=text, sender=sender_label, sent_at=sent_at,
+    subject, body = _voc.build_mail(voc_type=voc_type, title=title, text=text, sender=sender_label, sent_at=sent_at,
                                     image_names=[n for n, _ in images], client=payload.client)
     try:
         with tempfile.TemporaryDirectory(prefix="qai_voc_") as tmp:
