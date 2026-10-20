@@ -7163,3 +7163,49 @@ tbody tr:last-child td {
   box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
 }
 .skillbook .skill-share-open:hover { background: #1d4ed8; filter: none; }
+
+/* 스킬 공유 상세 팝업 — 시안(R15·R17): 위 파란 띠, SHARED SKILL, 이름·설명·메타, 좋아요 알약, 아래 버튼 줄.
+   SKILL.md 본문 카드(.sd-file)는 기존 그대로 둔다. */
+.sb-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: var(--primary); text-transform: uppercase; }
+.skill-modal--detail {
+  padding: 0; border: none; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.skill-modal--detail::before {
+  content: ""; display: block; flex: none; height: 4px;
+  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+}
+.skill-modal--detail > .sd-head { padding: 22px 24px 18px; gap: 12px; border-bottom: 1px solid var(--outline); }
+.skill-modal--detail .sd-head-main { display: flex; flex-direction: column; gap: 6px; }
+.skill-modal--detail .sd-title { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.skill-modal--detail .sd-desc { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.skill-modal--detail .sd-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: var(--text-muted); }
+.skill-modal--detail .sd-author { color: var(--text-soft); font-weight: 600; }
+.skill-modal--detail .sd-head-side { display: flex; align-items: center; gap: 8px; }
+.skill-modal--detail .skill-like-btn {
+  height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--outline); border-radius: 999px; background: var(--surface);
+  color: var(--text-soft); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.skill-modal--detail .skill-like-btn .material-symbols-outlined { font-size: 16px; }
+.skill-modal--detail .skill-like-btn:hover:not(:disabled) { background: var(--surface-soft); }
+.skill-modal--detail .skill-like-btn.liked {
+  border-color: color-mix(in srgb, var(--primary-strong) 40%, var(--outline));
+  background: var(--primary-soft); color: var(--primary);
+}
+.skill-modal--detail .skill-like-btn:disabled { border-color: transparent; background: var(--surface-soft); color: var(--text-muted); cursor: default; }
+.skill-modal--detail .sd-close {
+  width: 36px; height: 36px; display: grid; place-items: center; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-muted);
+}
+.skill-modal--detail .sd-close:hover { background: var(--surface-soft); color: var(--text); }
+.skill-modal--detail .sd-scroll { padding: 20px 24px 24px; }
+.skill-modal--detail .sd-foot { padding: 14px 24px; gap: 8px; flex-wrap: wrap; background: var(--surface); border-top: 1px solid var(--outline); }
+.skill-modal--detail .sd-foot-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.skill-modal--detail .sd-foot-hint .material-symbols-outlined { font-size: 15px; }
+.skill-modal--detail .sb-btn--success {
+  background: var(--primary-strong); border: none; color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skill-modal--detail .sb-btn--success:hover:not(:disabled) { background: #1d4ed8; filter: none; }
+.skill-modal--detail .sb-btn--success:disabled { box-shadow: none; }

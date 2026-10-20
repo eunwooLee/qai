@@ -4815,7 +4815,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
           머리와 바닥은 고정이고 본문만 스크롤한다 — 긴 절차에서도 버튼이 늘 같은 자리에 있다. */}
       {selId ? createPortal(
         <div className="modal-backdrop" onClick={closeModal}>
-          <div className="skill-modal" role="dialog" aria-modal="true" aria-labelledby="sd-title"
+          <div className="skill-modal skill-modal--detail" role="dialog" aria-modal="true" aria-labelledby="sd-title"
                onClick={(e) => e.stopPropagation()}>
             {!detail ? (
               <>
@@ -4831,6 +4831,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
               <>
                 <header className="sd-head">
                   <div className="sd-head-main">
+                    <div className="sb-eyebrow">{detail.mine ? "MY SHARED SKILL" : "SHARED SKILL"}</div>
                     <h2 id="sd-title" className="sd-title">{detail.name}</h2>
                     <p className="sd-desc">{detail.description}</p>
                     <p className="sd-meta">
