@@ -2453,7 +2453,7 @@ function VocModal({ token, user, onClose }) {
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose, sending]);
 
-  // 캡처를 붙여넣거나(Ctrl+V) 끌어다 놓거나 골라서 붙인다. 이미지만, 장수·크기 제한.
+  // 캡처를 붙여넣거나(Ctrl+V) [이미지 추가]로 골라서 붙인다(사내 PC 는 끌어다 놓기가 막혀 있다).
   const addFiles = (files) => {
     const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
     if (!list.length) return false;
@@ -2572,9 +2572,7 @@ function VocModal({ token, user, onClose }) {
               </div>
               <textarea id="voc-text" className="voc-input voc-textarea" value={text} maxLength={5000}
                         onPaste={onPaste}
-                        onDragOver={(e) => e.preventDefault()}
-                        onDrop={(e) => { e.preventDefault(); addFiles(e.dataTransfer.files); }}
-                        placeholder={"어떤 상황에서 어떤 문제가 있었는지 적어 주세요. 질문 내용이나 LOT ID를 함께 남기면 확인이 빨라집니다.\n화면을 캡처해 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
+                        placeholder={"내용을 작성해 주세요.\n화면을 캡처해 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
                         onChange={(e) => setText(e.target.value)} />
               {images.length ? (
                 <div className="voc-images">
@@ -2592,7 +2590,7 @@ function VocModal({ token, user, onClose }) {
               <div className="voc-attach">
                 <button type="button" className="skill-link" onClick={() => fileRef.current?.click()}
                         disabled={images.length >= VOC_MAX_IMAGES}>이미지 추가</button>
-                <span>캡처 붙여넣기·끌어다 놓기 · 최대 {VOC_MAX_IMAGES}장</span>
+                <span>캡처 붙여넣기 · 최대 {VOC_MAX_IMAGES}장</span>
                 <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
                        onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
               </div>

@@ -7045,7 +7045,7 @@ p.mg-help { margin: -4px 0 10px; }
 
 /* VOC 창 — 시안(VOC 카드) 그대로. 색은 화면 공통 토큰(같은 값이라 다크 모드도 따라간다) */
 .voc-dialog {
-  width: min(600px, calc(100vw - 32px));
+  width: min(820px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
@@ -7074,7 +7074,7 @@ p.mg-help { margin: -4px 0 10px; }
 .voc-x:hover { background: var(--surface-soft); }
 
 .voc-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 24px; display: flex; flex-direction: column; gap: 18px; }
-.voc-row { display: grid; grid-template-columns: 148px 1fr; gap: 12px; }
+.voc-row { display: grid; grid-template-columns: 170px 1fr; gap: 12px; }
 .voc-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .voc-label { font-size: 12px; font-weight: 700; color: var(--text-soft); }
 .voc-label-row { display: flex; justify-content: space-between; align-items: baseline; }
@@ -7091,7 +7091,7 @@ p.mg-help { margin: -4px 0 10px; }
 .voc-select { appearance: none; -webkit-appearance: none; padding-right: 36px; cursor: pointer; }
 .voc-select.is-empty { color: var(--text-muted); }
 .voc-select-wrap svg { position: absolute; right: 12px; top: 14px; pointer-events: none; color: var(--text-soft); }
-.voc-textarea { height: 196px; padding: 12px 14px; line-height: 1.6; resize: vertical; }
+.voc-textarea { height: 260px; padding: 12px 14px; line-height: 1.6; resize: vertical; }
 
 .voc-images { display: flex; flex-wrap: wrap; gap: 8px; }
 .voc-attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-soft); }
