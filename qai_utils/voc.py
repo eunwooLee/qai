@@ -25,7 +25,9 @@ import threading
 import time
 
 VOC_TYPES = ("데이터 추가", "UI 오류", "기타 개선")
-DEFAULT_ADMINS = ("eunwooo.lee@samsung.com", "jihyunio.ryu@samsung.com")
+# 시험 기간에는 한 명에게만 보낸다. 정식으로 열 때 아래 줄을 되살린다(또는 QAI_VOC_ADMINS).
+# DEFAULT_ADMINS = ("eunwooo.lee@samsung.com", "jihyunio.ryu@samsung.com")
+DEFAULT_ADMINS = ("eunwooo.lee@samsung.com",)
 
 MAX_TITLE = 100
 MAX_TEXT = 5000                 # 내용 글자 수

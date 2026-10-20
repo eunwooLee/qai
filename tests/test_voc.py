@@ -70,7 +70,7 @@ def test_내_이름으로_보내면_본인이_발신자():
     assert r.status_code == 200, r.text
     m = _sent[-1]
     assert m["user_id"] == "gd.hong" and m["sender_email"] == "gd.hong@samsung.com", m
-    assert [x["emailAddress"] for x in m["recipients"]] == ["eunwooo.lee@samsung.com", "jihyunio.ryu@samsung.com"]
+    assert [x["emailAddress"] for x in m["recipients"]] == list(_state["voc"].DEFAULT_ADMINS)
     assert m["subject"].startswith("[WAVE VOC][UI 오류] 버튼이 안 눌려요"), m["subject"]
     assert m["subject"] == "[WAVE VOC][UI 오류] 버튼이 안 눌려요", m["subject"]
     assert "홍길동" in m["contents"] and "gd.hong" in m["contents"] and "두 번째 줄" in m["contents"]
