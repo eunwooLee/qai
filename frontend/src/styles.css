@@ -7276,6 +7276,9 @@ tbody tr:last-child td {
   background: var(--surface); border: 1px solid var(--outline); border-radius: 14px;
   box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
 }
+/* 첫 화면은 입력창이 화면 가운데라 위로 띄우면 위쪽 흐림 영역까지 올라가 잘린다 — 아래로 띄운다
+   (아래 예시 카드 위에 덮인다). */
+.hero-composer-wrap .slash-menu { top: calc(100% + 10px); bottom: auto; max-height: min(340px, 40vh); }
 .slash-group + .slash-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--outline); }
 .slash-group-label { padding: 6px 10px 4px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--text-muted); }
 .slash-item {
