@@ -3,6 +3,7 @@
     · `/스킬명 질문` → 본문이 붙고, 질문은 [사용자 요청] 으로 남는다(개인 우선, 가장 긴 이름)
     · 띄어쓰기가 든 한글 이름도 맞는다 — 짧은 이름보다 긴 이름이 이긴다
     · `/개인스킬생성` → personal_skill_propose 지시(`/스킬만들기` 는 명령이 아니다)
+    · `/첨부메일발송` → qai-html-report 본문을 붙여 qai_prepare_mail 까지 가라는 지시
     · 없는 이름 → 안내 + 원문 / `/` 로 안 시작하면 그대로 / 풀어 쓴 메시지는 `/` 로 시작하지 않는다
     · 개인 스킬 이름이 공용 스킬·명령과 같거나 '/' 로 시작하면 거절
 
@@ -27,6 +28,7 @@ PUBLIC = {
     "qai-html-report": {"name": "qai-html-report", "description": "공용판", "body": "공용 본문"},
     "qai-capabilities": {"name": "qai-capabilities", "description": "기능 안내", "body": "기능 본문"},
 }
+PUBLIC["qai-html-report"]["body"] = "메일 HTML 규칙 본문"
 
 
 def _install_fakes():
@@ -70,6 +72,9 @@ def test_명령과_없는_이름():
         assert info["kind"] == "command" and "personal_skill_propose" in out, (cmd, out)
     assert "주간 CPK 정리로" in S.expand("/개인스킬생성 주간 CPK 정리로", "u1")[0]
     assert S.expand("/스킬만들기", "u1")[1]["kind"] == "not_found", "없앤 명령이 아직 산다"
+    out, info = S.expand("/첨부메일발송 제목은 8월 부적합", "u1")
+    assert info == {"kind": "command", "name": "첨부메일발송"}, info
+    assert "qai_prepare_mail" in out and "메일 HTML 규칙 본문" in out and "제목은 8월 부적합" in out, out
     out, info = S.expand("/없는스킬 질문", "u1")
     assert info == {"kind": "not_found", "name": "없는스킬"} and "/없는스킬 질문" in out, out
     assert S.expand("평범한 질문 /경로", "u1") == ("평범한 질문 /경로", None)
@@ -86,7 +91,7 @@ def test_이름이_공용이나_명령과_겹치면_거절():
     except Exception as e:                                        # pragma: no cover — 의존성 없음
         print(f"  skip  qai_store import 불가: {e!r}")
         return
-    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "/주간"):
+    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "첨부메일발송", "/주간"):
         try:
             qai_store.check_reserved_name(bad)
         except qai_store.SkillValidationError:

@@ -14,6 +14,7 @@ Hermes 에는 슬래시 없이 풀어 쓴 메시지를 보낸다. 화면·대화
 
     /스킬명 [질문]       스킬 본문 + "이 절차대로" 안내 + 질문      (개인 스킬 우선, 없으면 공용)
     /개인스킬생성 [힌트] personal_skill_propose 를 부르라는 지시
+    /첨부메일발송 [힌트] qai-html-report 본문을 붙여 qai_prepare_mail 까지 가라는 지시
     /그밖의것           "그런 스킬이 없다" 는 안내와 함께 원문       (에이전트가 사용자에게 알린다)
     `/` 로 시작 안 함    그대로
 
@@ -30,6 +31,8 @@ from typing import Any
 COMMANDS: list[dict[str, Any]] = [
     {"name": "개인스킬생성", "aliases": [],
      "description": "지금 대화에서 한 절차로 내 스킬 초안을 만듭니다(카드에서 [저장])."},
+    {"name": "첨부메일발송", "aliases": [],
+     "description": "지금 대화의 결과를 요약 메일로 준비하고 표를 엑셀로 첨부합니다(카드에서 [보내기])."},
 ]
 
 BODY_MAX = 30_000          # 붙여 보낼 본문 상한(개인 스킬은 2만 자까지라 공용 스킬만 걸린다)
@@ -133,7 +136,39 @@ def _command(name: str, hint: str) -> str:
             "대화에 정리할 절차가 아직 없으면 툴을 부르지 말고 어떤 절차를 스킬로 만들지 되묻는다.\n\n"
             f"[사용자가 덧붙인 말]\n{hint or '(없음)'}"
         )
+    if name == "첨부메일발송":
+        return _mail_command(hint)
     return f"{MARK_COMMAND} {name}\n{hint}"
+
+
+def _mail_command(hint: str) -> str:
+    """메일 절차(AGENTS.md '메일 보내기' 0→3)를 지금 하라는 지시. 0번(skill_view) 대신
+    qai-html-report 본문을 바로 붙인다 — 못 읽으면 skill_view 로 열라고 한다."""
+    try:
+        from qai_utils.skillbook import get_public_skill
+        guide = str((get_public_skill("qai-html-report") or {}).get("body") or "")
+    except Exception:                                             # noqa: BLE001
+        guide = ""
+    if len(guide) > BODY_MAX:
+        guide = guide[:BODY_MAX] + f"\n…(본문 {len(guide):,}자 중 앞 {BODY_MAX:,}자)"
+    step0 = (f"--- 공용 스킬: qai-html-report (메일 본문 규칙·템플릿 — skill_view 로 다시 열 필요 없다) ---\n"
+             f"{guide}\n--- 끝 ---\n\n") if guide else \
+        "먼저 skill_view(\"qai-html-report\") 로 메일 본문 규칙과 템플릿을 연다.\n\n"
+    return (
+        f"{MARK_COMMAND} 첨부메일발송\n"
+        "사용자가 이 대화의 결과를 메일로 보내 달라고 했다. '메일 보내기' 절차를 **지금 끝까지** 한다 — "
+        "중간에 멈춰 되묻지 않는다:\n"
+        "1. execute_code 로 이 대화의 결과 요약을 메일용 HTML 파일로 만들어 QAI_OUTPUT_DIR 에 저장한다"
+        "(아래 규칙대로) → body_id 를 받는다.\n"
+        "2. qai_prepare_mail(subject, body_id, attachments) 를 부른다. attachments 에는 이 대화에서 받은 "
+        "표의 result_id(QAI Tool 응답·execute_code 결과 모두)를 넣는다. 표가 없었으면 첨부 없이 진행하고 "
+        "그 사실을 답변 한 줄로 밝힌다.\n"
+        "3. 확인 카드가 뜨면 짧게 안내한다(무엇을 첨부했는지 한 줄 + [보내기] 를 눌러달라고).\n"
+        "받는 사람은 로그인한 본인으로 자동 지정된다 — 묻지 않는다. 대화에 아직 보낼 결과가 없으면 "
+        "툴을 부르지 말고 어떤 결과를 보낼지 되묻는다.\n\n"
+        f"{step0}"
+        f"[사용자가 덧붙인 말]\n{hint or '(없음)'}"
+    )
 
 
 def _not_found(token: str, original: str) -> str:
