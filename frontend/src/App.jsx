@@ -7158,6 +7158,10 @@ const deleteThread = async (threadId) => {
             : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
           onChange={(event) => onComposerChange(event.target.value)}
+          // 입력창 밖을 누르면 `/` 목록을 닫는다(목록 칸은 mousedown 을 막아 포커스가 안 빠진다).
+          // 다시 입력창을 누르면 그대로 다시 뜬다.
+          onBlur={() => { if (slashOpen) setSlashDismissed(true); }}
+          onFocus={(event) => { if (event.target.value.startsWith("/")) setSlashDismissed(false); }}
           onKeyDown={(event) => {
             // `/` 목록이 떠 있으면 ↑↓·Enter·Tab·Esc 는 목록 몫이다(한글 조합 중 Enter 는 조합 확정이라 건너뛴다)
             if (slashOpen && !event.nativeEvent.isComposing) {
