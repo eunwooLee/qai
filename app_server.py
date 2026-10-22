@@ -1344,9 +1344,20 @@ async def post_message_stream(
     # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
     _t0 = _time.monotonic()
 
+    # 입력창 `/` 명령 — `/스킬명` 은 스킬 본문을 붙여, `/스킬만들기` 는 초안 지시로 풀어 Hermes 에
+    # 보낸다(qai_utils/slash_skills.py). 대화 기록에는 위에서 저장한 원문이 남는다.
+    agent_content = content
+    if content.startswith("/"):
+        try:
+            from qai_utils.slash_skills import expand as _expand_slash
+            agent_content, _slash = _expand_slash(content, user_id)
+            print(f"[slash] thread={thread_id} {_slash}", flush=True)
+        except Exception as _e:                                   # noqa: BLE001
+            print(f"[slash] 풀기 생략: {_e!r}", flush=True)
+
     async def producer():
         try:
-            async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
+            async for event in stream_agent(agent_content, model=selected_model, history=history, thread_id=thread_id):
                 # 정지 이후 게이트웨이에서 늦게 도착한 stage/token/done 은 모두 폐기한다.
                 if stream_session.cancelled:
                     break
@@ -1870,8 +1881,10 @@ def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dic
     from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders
     from qai_utils.skillbook import list_public_categories, list_public_skills
     from qai_store import my_shares
+    from qai_utils.slash_skills import COMMANDS as _slash_commands
     return {"public": list_public_skills(),
             "public_categories": list_public_categories(),
+            "commands": _slash_commands,          # 입력창 `/` 목록 맨 위(qai_utils/slash_skills.py)
             "personal": list_personal_skills(user["id"]),
             "my_shares": my_shares(user["id"]),
             "personal_folders": list_skill_folders(user["id"]),

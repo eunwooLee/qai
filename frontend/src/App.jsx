@@ -5849,6 +5849,73 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   );
 }
 
+// ── 입력창 `/` 목록 — 명령 · 공용 스킬 · 내 스킬 ─────────────────────────────────
+// 맨 앞 `/` 에서만 뜬다. 고르면 `/이름 ` 이 채워지고, 서버가 보낼 때 스킬 본문을 붙인다
+// (qai_utils/slash_skills.py). 띄어쓰기가 든 이름도 있어서 공백만으로 닫지 않는다 — 맞는 항목이
+// 없어지거나, 고른 이름 뒤에 공백이 오면(질문을 쓰기 시작) 닫힌다.
+const SLASH_GROUPS = [["command", "명령"], ["public", "공용 스킬"], ["personal", "내 스킬"]];
+const SLASH_MAX = 30;
+
+function slashMatches(items, value) {
+  if (!value.startsWith("/") || value.includes("\n")) return [];
+  const q = value.slice(1).toLowerCase();
+  const qt = q.trim();
+  // 고른 이름 뒤에 공백 — 질문을 쓰는 중이다
+  if (q !== qt && items.some((it) => it.name.toLowerCase() === qt)) return [];
+  const hits = items.filter((it) => !qt || it.name.toLowerCase().includes(qt)
+    || (it.description || "").toLowerCase().includes(qt));
+  const rank = (it) => (it.name.toLowerCase().startsWith(qt) ? 0 : it.name.toLowerCase().includes(qt) ? 1 : 2);
+  const order = { command: 0, public: 1, personal: 2 };
+  return hits.sort((a, b) => order[a.kind] - order[b.kind] || rank(a) - rank(b) || a.name.localeCompare(b.name))
+    .slice(0, SLASH_MAX);
+}
+
+function SlashHighlight({ text, q }) {
+  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return <>{text}</>;
+  return <>{text.slice(0, i)}<b>{text.slice(i, i + q.length)}</b>{text.slice(i + q.length)}</>;
+}
+
+function SlashMenu({ items, active, query, onPick, onHover }) {
+  const listRef = useRef(null);
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+  let idx = -1;
+  return (
+    <div className="slash-menu" role="listbox" aria-label="명령과 스킬" ref={listRef}>
+      {SLASH_GROUPS.map(([kind, label]) => {
+        const group = items.filter((it) => it.kind === kind);
+        if (!group.length) return null;
+        return (
+          <div key={kind} className="slash-group">
+            <div className="slash-group-label">{label}</div>
+            {group.map((it) => {
+              idx += 1;
+              const my = idx;
+              return (
+                <button key={`${kind}:${it.name}`} type="button" role="option" data-idx={my}
+                        aria-selected={my === active} className={my === active ? "slash-item active" : "slash-item"}
+                        onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => onHover(my)}
+                        onClick={() => onPick(it)}>
+                  <span className="material-symbols-outlined">
+                    {kind === "command" ? "bolt" : kind === "public" ? "menu_book" : "person"}
+                  </span>
+                  <span className="slash-item-text">
+                    <span className="slash-item-name">/<SlashHighlight text={it.name} q={query} /></span>
+                    {it.description ? <span className="slash-item-desc">{it.description}</span> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })}
+      <div className="slash-foot">↑↓ 이동 · Enter 고르기 · Esc 닫기</div>
+    </div>
+  );
+}
+
 function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   useEffect(() => {
     const handler = (e) => {
@@ -5959,6 +6026,11 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
+  // 입력창 `/` 목록 — 처음 `/` 를 칠 때 /api/skills 를 받는다(30초 동안은 다시 안 받는다)
+  const [slashItems, setSlashItems] = useState([]);
+  const [slashActive, setSlashActive] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);   // Esc 로 닫았다 — `/` 를 지울 때까지
+  const slashLoadedAt = useRef(0);
   const [docOpen, setDocOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
   const [vocOpen, setVocOpen] = useState(false);
@@ -7024,9 +7096,47 @@ const deleteThread = async (threadId) => {
     }
   };
 
+  // ── `/` 목록 ──
+  const slashList = slashDismissed ? [] : slashMatches(slashItems, composerValue);
+  const slashOpen = slashList.length > 0;
+  const slashQuery = composerValue.startsWith("/") ? composerValue.slice(1).trim() : "";
+  const loadSlashItems = async () => {
+    if (Date.now() - slashLoadedAt.current < 30000 || !session.token) return;
+    slashLoadedAt.current = Date.now();
+    try {
+      const d = await api(session.token, "/api/skills");
+      setSlashItems([
+        ...(d.commands || []).flatMap((c) => [{ kind: "command", name: c.name, description: c.description },
+          ...(c.aliases || []).map((a) => ({ kind: "command", name: a, description: c.description }))]),
+        ...(d.public || []).map((x) => ({ kind: "public", name: x.name, description: x.description })),
+        ...(d.personal || []).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
+      ]);
+    } catch {
+      slashLoadedAt.current = 0;          // 실패하면 다음 `/` 에서 다시 받는다
+    }
+  };
+  const pickSlash = (it) => {
+    setComposerValue(`/${it.name} `);
+    setSlashActive(0);
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    });
+  };
+  const onComposerChange = (v) => {
+    setComposerValue(v);
+    setSlashActive(0);
+    if (!v.startsWith("/")) setSlashDismissed(false);
+    else loadSlashItems();
+  };
+
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
       <div className="composer-input-wrap">
+        {slashOpen ? (
+          <SlashMenu items={slashList} active={Math.min(slashActive, slashList.length - 1)} query={slashQuery}
+                     onPick={pickSlash} onHover={setSlashActive} />
+        ) : null}
         <textarea
           id="composerInput"
           // 눈에 보이는 label 을 지웠으니 이름을 여기서 준다 —
@@ -7038,8 +7148,20 @@ const deleteThread = async (threadId) => {
           placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
             : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
-          onChange={(event) => setComposerValue(event.target.value)}
+          onChange={(event) => onComposerChange(event.target.value)}
           onKeyDown={(event) => {
+            // `/` 목록이 떠 있으면 ↑↓·Enter·Tab·Esc 는 목록 몫이다(한글 조합 중 Enter 는 조합 확정이라 건너뛴다)
+            if (slashOpen && !event.nativeEvent.isComposing) {
+              const n = slashList.length;
+              if (event.key === "ArrowDown") { event.preventDefault(); setSlashActive((i) => (i + 1) % n); return; }
+              if (event.key === "ArrowUp") { event.preventDefault(); setSlashActive((i) => (i - 1 + n) % n); return; }
+              if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                event.preventDefault();
+                pickSlash(slashList[Math.min(slashActive, n - 1)]);
+                return;
+              }
+              if (event.key === "Escape") { event.preventDefault(); setSlashDismissed(true); return; }
+            }
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
             // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
             // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).

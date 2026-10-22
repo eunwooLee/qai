@@ -1597,6 +1597,22 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
     return row._asdict() if row else None
 
 
+def check_reserved_name(name: str) -> None:
+    """개인 스킬이 쓰면 안 되는 이름이면 SkillValidationError — 공용 스킬 이름·입력창 명령과 같거나
+    '/' 로 시작하면 `/이름` 이 무엇을 가리키는지 모호해진다(qai_utils/slash_skills.py)."""
+    if name.startswith("/"):
+        raise SkillValidationError("스킬 이름은 '/' 로 시작할 수 없습니다.")
+    try:
+        from qai_utils.slash_skills import command_names, reserved_names
+        reserved = reserved_names()
+        is_cmd = name in command_names()
+    except Exception:                                             # noqa: BLE001
+        return                                # 목록을 못 읽으면 막지 않는다(저장이 우선)
+    if name.casefold() in reserved:
+        what = "입력창 명령" if is_cmd else "공용 스킬"
+        raise SkillValidationError(f"'{name}' 은(는) {what} 이름과 같아 쓸 수 없습니다. 다른 이름을 써 주세요.")
+
+
 def _name_taken(conn, user_id: str, name: str, *, except_id: str | None = None) -> bool:
     row = conn.execute(
         text("SELECT id FROM personal_skills WHERE user_id = :uid AND name = :name"),
@@ -1617,6 +1633,7 @@ def create_personal_skill(
     source_shared_id: str | None = None,
 ) -> dict[str, Any]:
     name, description, body = validate_skill_fields(name, description, body)
+    check_reserved_name(name)
     folder = validate_folder(folder)
     skill_id = _skill_id("sk")
     now = utc_now()
@@ -1658,11 +1675,13 @@ def update_personal_skill(
     folder = None if folder is None else validate_folder(folder)
     with get_conn() as conn:
         owned = conn.execute(
-            text("SELECT id FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            text("SELECT id, name FROM personal_skills WHERE id = :sid AND user_id = :uid"),
             {"sid": skill_id, "uid": user_id},
         ).fetchone()
         if owned is None:
             return None
+        if name != owned.name:
+            check_reserved_name(name)
         if _name_taken(conn, user_id, name, except_id=skill_id):
             raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다.")
         conn.execute(
@@ -1701,8 +1720,14 @@ def create_skill_draft(
     skill_id 를 주면 기존 스킬 수정 제안이다 — **본인 것인지 여기서 확인한다.**
     """
     name, description, body = validate_skill_fields(name, description, body)
-    if skill_id and get_personal_skill(user_id, skill_id) is None:
-        raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+    if skill_id:
+        current = get_personal_skill(user_id, skill_id)
+        if current is None:
+            raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+        if name != current["name"]:
+            check_reserved_name(name)
+    else:
+        check_reserved_name(name)
     draft_id = _skill_id("skd")
     with get_conn() as conn:
         conn.execute(
@@ -2165,13 +2190,19 @@ def import_shared_skill(user_id: str, shared_id: str, *, loginid: str = "",
             f"이미 가져온 스킬입니다(내 스킬의 '{shared['my_copy']['name']}'). "
             "최신 내용으로 업데이트하거나 사본을 하나 더 받으세요.")
     taken = {s["name"] for s in list_personal_skills(user_id)}
+    try:                                       # 공용 스킬·명령 이름도 피한다(check_reserved_name)
+        from qai_utils.slash_skills import reserved_names
+        _reserved = reserved_names()
+    except Exception:                                             # noqa: BLE001
+        _reserved = set()
+    taken_cf = {n.casefold() for n in taken} | set(_reserved)
     base = shared["name"]
     name = base
-    if name in taken:
+    if name.casefold() in taken_cf:
         tag = shared.get("author_name") or "가져옴"
         name = f"{base} ({tag})"[:PERSONAL_SKILL_NAME_MAX]
         n = 2
-        while name in taken:
+        while name.casefold() in taken_cf:
             suffix = f" ({tag} {n})"
             name = base[:PERSONAL_SKILL_NAME_MAX - len(suffix)] + suffix
             n += 1
