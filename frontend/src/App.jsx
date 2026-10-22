@@ -5876,11 +5876,23 @@ function SlashHighlight({ text, q }) {
   return <>{text.slice(0, i)}<b>{text.slice(i, i + q.length)}</b>{text.slice(i + q.length)}</>;
 }
 
-function SlashMenu({ items, active, query, onPick, onHover }) {
+// 고른 칸(active)은 이 안에만 둔다 — App 에 두면 방향키를 꾹 누를 때 키 반복마다 화면 전체가
+// 다시 그려져 칸이 끊겼다가 한 번에 건너뛴다. 입력창은 ref 의 move·pick 으로만 움직인다.
+// 마우스는 mousemove 로만 따라간다 — mouseenter 는 목록이 스크롤돼 포인터 밑으로 칸이 지나갈 때도
+// 와서, 방향키로 내려가던 칸을 마우스 위치로 되돌렸다.
+const SlashMenu = forwardRef(function SlashMenu({ items, query, onPick }, ref) {
   const listRef = useRef(null);
+  const [active, setActive] = useState(0);
+  const n = items.length;
+  const cur = Math.min(active, n - 1);
+  useEffect(() => { setActive(0); }, [query]);
   useEffect(() => {
-    listRef.current?.querySelector(`[data-idx="${active}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    listRef.current?.querySelector(`[data-idx="${cur}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [cur]);
+  useImperativeHandle(ref, () => ({
+    move: (d) => setActive((i) => (Math.min(i, n - 1) + d + n) % n),
+    pick: () => items[cur] && onPick(items[cur]),
+  }), [items, cur, n, onPick]);
   let idx = -1;
   return (
     <div className="slash-menu" role="listbox" aria-label="명령과 스킬" ref={listRef}>
@@ -5895,8 +5907,8 @@ function SlashMenu({ items, active, query, onPick, onHover }) {
               const my = idx;
               return (
                 <button key={`${kind}:${it.name}`} type="button" role="option" data-idx={my}
-                        aria-selected={my === active} className={my === active ? "slash-item active" : "slash-item"}
-                        onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => onHover(my)}
+                        aria-selected={my === cur} className={my === cur ? "slash-item active" : "slash-item"}
+                        onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (my !== cur) setActive(my); }}
                         onClick={() => onPick(it)}>
                   <span className="material-symbols-outlined">
                     {kind === "command" ? "bolt" : kind === "public" ? "menu_book" : "person"}
@@ -5914,7 +5926,7 @@ function SlashMenu({ items, active, query, onPick, onHover }) {
       <div className="slash-foot">↑↓ 이동 · Enter 고르기 · Esc 닫기</div>
     </div>
   );
-}
+});
 
 function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   useEffect(() => {
@@ -6028,7 +6040,7 @@ export default function App() {
   const composerRef = useRef(null);
   // 입력창 `/` 목록 — 처음 `/` 를 칠 때 /api/skills 를 받는다(30초 동안은 다시 안 받는다)
   const [slashItems, setSlashItems] = useState([]);
-  const [slashActive, setSlashActive] = useState(0);
+  const slashMenuRef = useRef(null);
   const [slashDismissed, setSlashDismissed] = useState(false);   // Esc 로 닫았다 — `/` 를 지울 때까지
   const slashLoadedAt = useRef(0);
   const [docOpen, setDocOpen] = useState(false);
@@ -7117,7 +7129,6 @@ const deleteThread = async (threadId) => {
   };
   const pickSlash = (it) => {
     setComposerValue(`/${it.name} `);
-    setSlashActive(0);
     requestAnimationFrame(() => {
       const el = composerRef.current;
       if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
@@ -7125,7 +7136,6 @@ const deleteThread = async (threadId) => {
   };
   const onComposerChange = (v) => {
     setComposerValue(v);
-    setSlashActive(0);
     if (!v.startsWith("/")) setSlashDismissed(false);
     else loadSlashItems();
   };
@@ -7134,8 +7144,7 @@ const deleteThread = async (threadId) => {
     <form className="composer" onSubmit={submitMessage}>
       <div className="composer-input-wrap">
         {slashOpen ? (
-          <SlashMenu items={slashList} active={Math.min(slashActive, slashList.length - 1)} query={slashQuery}
-                     onPick={pickSlash} onHover={setSlashActive} />
+          <SlashMenu ref={slashMenuRef} items={slashList} query={slashQuery} onPick={pickSlash} />
         ) : null}
         <textarea
           id="composerInput"
@@ -7152,12 +7161,11 @@ const deleteThread = async (threadId) => {
           onKeyDown={(event) => {
             // `/` 목록이 떠 있으면 ↑↓·Enter·Tab·Esc 는 목록 몫이다(한글 조합 중 Enter 는 조합 확정이라 건너뛴다)
             if (slashOpen && !event.nativeEvent.isComposing) {
-              const n = slashList.length;
-              if (event.key === "ArrowDown") { event.preventDefault(); setSlashActive((i) => (i + 1) % n); return; }
-              if (event.key === "ArrowUp") { event.preventDefault(); setSlashActive((i) => (i - 1 + n) % n); return; }
+              if (event.key === "ArrowDown") { event.preventDefault(); slashMenuRef.current?.move(1); return; }
+              if (event.key === "ArrowUp") { event.preventDefault(); slashMenuRef.current?.move(-1); return; }
               if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
                 event.preventDefault();
-                pickSlash(slashList[Math.min(slashActive, n - 1)]);
+                slashMenuRef.current?.pick();
                 return;
               }
               if (event.key === "Escape") { event.preventDefault(); setSlashDismissed(true); return; }
