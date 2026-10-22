@@ -1344,7 +1344,7 @@ async def post_message_stream(
     # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
     _t0 = _time.monotonic()
 
-    # 입력창 `/` 명령 — `/스킬명` 은 스킬 본문을 붙여, `/스킬만들기` 는 초안 지시로 풀어 Hermes 에
+    # 입력창 `/` 명령 — `/스킬명` 은 스킬 본문을 붙여, `/개인스킬생성` 은 초안 지시로 풀어 Hermes 에
     # 보낸다(qai_utils/slash_skills.py). 대화 기록에는 위에서 저장한 원문이 남는다.
     agent_content = content
     if content.startswith("/"):

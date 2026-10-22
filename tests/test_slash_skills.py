@@ -2,7 +2,7 @@
 
     · `/스킬명 질문` → 본문이 붙고, 질문은 [사용자 요청] 으로 남는다(개인 우선, 가장 긴 이름)
     · 띄어쓰기가 든 한글 이름도 맞는다 — 짧은 이름보다 긴 이름이 이긴다
-    · `/스킬만들기`·`/개인스킬생성` → personal_skill_propose 지시
+    · `/개인스킬생성` → personal_skill_propose 지시(`/스킬만들기` 는 명령이 아니다)
     · 없는 이름 → 안내 + 원문 / `/` 로 안 시작하면 그대로 / 풀어 쓴 메시지는 `/` 로 시작하지 않는다
     · 개인 스킬 이름이 공용 스킬·명령과 같거나 '/' 로 시작하면 거절
 
@@ -65,14 +65,15 @@ def test_개인이_공용보다_먼저_공용도_찾는다():
 
 def test_명령과_없는_이름():
     S = _install_fakes()
-    for cmd in ("/스킬만들기", "/개인스킬생성 주간 CPK 정리로"):
+    for cmd in ("/개인스킬생성", "/개인스킬생성 주간 CPK 정리로"):
         out, info = S.expand(cmd, "u1")
         assert info["kind"] == "command" and "personal_skill_propose" in out, (cmd, out)
-    assert "주간 CPK 정리로" in S.expand("/스킬만들기 주간 CPK 정리로", "u1")[0]
+    assert "주간 CPK 정리로" in S.expand("/개인스킬생성 주간 CPK 정리로", "u1")[0]
+    assert S.expand("/스킬만들기", "u1")[1]["kind"] == "not_found", "없앤 명령이 아직 산다"
     out, info = S.expand("/없는스킬 질문", "u1")
     assert info == {"kind": "not_found", "name": "없는스킬"} and "/없는스킬 질문" in out, out
     assert S.expand("평범한 질문 /경로", "u1") == ("평범한 질문 /경로", None)
-    for text in ("/CD 산포", "/스킬만들기", "/없는것"):
+    for text in ("/CD 산포", "/개인스킬생성", "/없는것"):
         assert not S.expand(text, "u1")[0].startswith("/"), "Hermes 로 / 로 시작하는 메시지가 간다"
 
 
@@ -85,7 +86,7 @@ def test_이름이_공용이나_명령과_겹치면_거절():
     except Exception as e:                                        # pragma: no cover — 의존성 없음
         print(f"  skip  qai_store import 불가: {e!r}")
         return
-    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "스킬만들기", "/주간"):
+    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "/주간"):
         try:
             qai_store.check_reserved_name(bad)
         except qai_store.SkillValidationError:

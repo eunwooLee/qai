@@ -5853,7 +5853,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 // 맨 앞 `/` 에서만 뜬다. 고르면 `/이름 ` 이 채워지고, 서버가 보낼 때 스킬 본문을 붙인다
 // (qai_utils/slash_skills.py). 띄어쓰기가 든 이름도 있어서 공백만으로 닫지 않는다 — 맞는 항목이
 // 없어지거나, 고른 이름 뒤에 공백이 오면(질문을 쓰기 시작) 닫힌다.
-const SLASH_GROUPS = [["command", "명령"], ["public", "공용 스킬"], ["personal", "내 스킬"]];
+const SLASH_GROUPS = [["command", "명령"], ["personal", "내 스킬"], ["public", "공용 스킬"]];
 const SLASH_MAX = 30;
 
 function slashMatches(items, value) {
@@ -5865,7 +5865,7 @@ function slashMatches(items, value) {
   const hits = items.filter((it) => !qt || it.name.toLowerCase().includes(qt)
     || (it.description || "").toLowerCase().includes(qt));
   const rank = (it) => (it.name.toLowerCase().startsWith(qt) ? 0 : it.name.toLowerCase().includes(qt) ? 1 : 2);
-  const order = { command: 0, public: 1, personal: 2 };
+  const order = { command: 0, personal: 1, public: 2 };
   return hits.sort((a, b) => order[a.kind] - order[b.kind] || rank(a) - rank(b) || a.name.localeCompare(b.name))
     .slice(0, SLASH_MAX);
 }
