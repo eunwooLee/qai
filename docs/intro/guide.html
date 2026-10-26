@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>WAVE 사용 안내</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500&family=Fira+Sans:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
+<style>
+/* 왼쪽 고정 목차 + 가운데 본문 한 줄. 장(章)마다 번호 — 처음 쓰는 사람이 위에서부터 따라가는 순서다.
+   색은 WAVE 앱 토큰(네이비·파랑)을 그대로, 다크는 앱 다크 테마 값. */
+:root {
+  --bg: #f6f8fc;
+  --surface: #ffffff;
+  --surface-soft: #eef2f9;
+  --primary: #1e40af;
+  --primary-strong: #2563eb;
+  --primary-soft: #dbeafe;
+  --accent: #b45309;
+  --accent-soft: #fef3c7;
+  --text: #0f172a;
+  --text-soft: #475569;
+  --text-muted: #8492a6;
+  --outline: #e2e8f0;
+  --danger: #b91c1c;
+  --danger-soft: #fee2e2;
+  --ok: #047857;
+  --ok-soft: #d1fae5;
+  --hero-from: #0f2a66;
+  --hero-to: #0a1a40;
+  --font-kr: "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  --font-en: "Fira Sans", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: "Fira Code", Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1220; --surface: #111a2e; --surface-soft: #18233b; --primary: #93b0ff; --primary-strong: #4f6ae6;
+    --primary-soft: #1d2b52; --accent: #fbbf24; --accent-soft: #3a2a0a; --text: #e6ebf5; --text-soft: #a8b3c7;
+    --text-muted: #6f7c93; --outline: #26324b; --danger: #fca5a5; --danger-soft: #3b1518; --ok: #6ee7b7; --ok-soft: #0f2e25;
+    --hero-from: #142a5c; --hero-to: #0a1430; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1220; --surface: #111a2e; --surface-soft: #18233b; --primary: #93b0ff; --primary-strong: #4f6ae6;
+  --primary-soft: #1d2b52; --accent: #fbbf24; --accent-soft: #3a2a0a; --text: #e6ebf5; --text-soft: #a8b3c7;
+  --text-muted: #6f7c93; --outline: #26324b; --danger: #fca5a5; --danger-soft: #3b1518; --ok: #6ee7b7; --ok-soft: #0f2e25;
+  --hero-from: #142a5c; --hero-to: #0a1430; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--font-kr); font-size: 15px; line-height: 1.75;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--primary-strong); }
+:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; border-radius: 4px; }
+code, kbd, .mono { font-family: var(--font-mono); font-size: 0.86em; }
+code { background: var(--surface-soft); border: 1px solid var(--outline); border-radius: 5px; padding: 0 5px; color: var(--primary); }
+kbd { background: var(--surface); border: 1px solid var(--outline); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; }
+.btn { display: inline-block; font-size: 0.92em; font-weight: 700; padding: 0 7px; border-radius: 6px; background: var(--primary-soft); color: var(--primary); white-space: nowrap; }
+
+/* ── 머리 ── */
+.hero { background: linear-gradient(160deg, var(--hero-from), var(--hero-to)); color: #fff; }
+.hero-in {
+  max-width: 1180px; margin: 0 auto; padding-block: 44px 40px;
+  padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px));
+  display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 20px;
+}
+.brand { display: flex; align-items: center; gap: 10px; font-family: var(--font-en); font-weight: 800; letter-spacing: .06em; }
+.brand-mark { width: 34px; height: 34px; border-radius: 10px; background: #2563eb; display: grid; place-items: center; }
+.brand-mark svg { width: 24px; height: 24px; color: #fff; }
+.hero h1 { margin: 18px 0 6px; font-size: clamp(28px, 4.6vw, 40px); line-height: 1.2; font-weight: 900; letter-spacing: -0.02em; text-wrap: balance; }
+.hero p { margin: 0; color: #c7d4f2; max-width: 40em; }
+.hero-link { color: #fff; font-weight: 700; text-decoration: none; border: 1px solid rgba(255,255,255,.35); border-radius: 10px; padding: 8px 14px; white-space: nowrap; }
+.hero-link:hover { background: rgba(255,255,255,.08); }
+
+/* ── 배치 ── */
+.layout {
+  max-width: 1180px; margin: 0 auto; padding-block: 36px 80px;
+  padding-left: max(24px, env(safe-area-inset-left, 0px)); padding-right: max(24px, env(safe-area-inset-right, 0px));
+  display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 48px;
+}
+.toc { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 20px); align-self: start; max-height: calc(100vh - 40px); overflow: auto; }
+.toc-title { font-size: 11.5px; font-weight: 700; letter-spacing: .12em; color: var(--text-muted); margin: 0 0 8px; }
+.toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.toc a { display: grid; grid-template-columns: 26px minmax(0,1fr); gap: 6px; padding: 6px 10px; border-radius: 8px; color: var(--text-soft); text-decoration: none; font-size: 14px; line-height: 1.45; }
+.toc a .n { font-family: var(--font-en); font-weight: 700; color: var(--text-muted); }
+.toc a:hover { background: var(--surface-soft); color: var(--text); }
+.toc a.on { background: var(--primary-soft); color: var(--primary); font-weight: 700; }
+.toc a.on .n { color: var(--primary); }
+
+main { min-width: 0; max-width: 780px; }
+section.ch { padding-bottom: 44px; margin-bottom: 44px; border-bottom: 1px solid var(--outline); scroll-margin-top: 20px; }
+section.ch:last-child { border-bottom: none; }
+.eyebrow { font-family: var(--font-en); font-size: 12px; font-weight: 700; letter-spacing: .14em; color: var(--primary-strong); text-transform: uppercase; }
+h2 { margin: 4px 0 12px; font-size: 26px; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
+h3 { margin: 28px 0 8px; font-size: 18px; }
+p { margin: 0 0 12px; }
+.lead { font-size: 16.5px; color: var(--text-soft); }
+ul, ol { padding-left: 1.3em; margin: 0 0 12px; }
+li { margin: 3px 0; }
+
+.callout { display: grid; grid-template-columns: 22px minmax(0,1fr); gap: 10px; padding: 12px 16px; border-radius: 12px; margin: 14px 0; font-size: 14px; }
+.callout svg { width: 20px; height: 20px; margin-top: 3px; }
+.callout.info { background: var(--primary-soft); color: var(--text); }
+.callout.info svg { color: var(--primary); }
+.callout.warn { background: var(--accent-soft); }
+.callout.warn svg { color: var(--accent); }
+.callout p:last-child { margin: 0; }
+
+.table-wrap { overflow-x: auto; margin: 14px 0 18px; border: 1px solid var(--outline); border-radius: 12px; background: var(--surface); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--outline); vertical-align: top; }
+th { background: var(--surface-soft); font-size: 12.5px; color: var(--text-soft); font-weight: 700; white-space: nowrap; }
+tr:last-child td { border-bottom: none; }
+td.nowrap { white-space: nowrap; }
+td .tname { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); display: block; }
+
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin: 14px 0 18px; }
+.card { background: var(--surface); border: 1px solid var(--outline); border-radius: 14px; padding: 16px 18px; min-width: 0; }
+.card b { display: block; font-size: 15px; margin-bottom: 4px; }
+.card span { font-size: 13.5px; color: var(--text-soft); line-height: 1.6; display: block; }
+.card .ex { margin-top: 8px; font-size: 13px; color: var(--text); background: var(--surface-soft); border-radius: 8px; padding: 6px 10px; }
+
+.steps { list-style: none; padding: 0; counter-reset: s; display: grid; gap: 12px; margin: 14px 0 18px; }
+.steps > li { counter-increment: s; display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 12px; margin: 0; }
+.steps > li::before { content: counter(s); width: 30px; height: 30px; border-radius: 9px; background: var(--primary); color: var(--surface); font-family: var(--font-en); font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+:root[data-theme="dark"] .steps > li::before { color: #0b1220; }
+.steps > li > div { min-width: 0; padding-top: 3px; }
+
+/* 화면 흉내 — 실제 화면의 모양만 단순하게 옮긴 그림 */
+.mock { border: 1px solid var(--outline); border-radius: 14px; background: var(--surface); padding: 14px; margin: 14px 0 18px; font-size: 13.5px; box-shadow: 0 10px 24px rgba(15,23,42,.06); }
+.mock-cap { font-size: 12px; color: var(--text-muted); margin: -6px 0 18px; }
+.m-input { display: flex; align-items: center; gap: 8px; border: 1px solid var(--outline); border-radius: 12px; padding: 9px 12px; font-family: var(--font-mono); }
+.m-menu { border: 1px solid var(--outline); border-radius: 12px; padding: 6px; margin-bottom: 8px; }
+.m-group { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; color: var(--text-muted); padding: 6px 10px 3px; }
+.m-item { display: grid; grid-template-columns: 18px minmax(0,1fr); gap: 10px; padding: 7px 10px; border-radius: 9px; }
+.m-item.on { background: var(--primary-soft); }
+.m-item svg { width: 16px; height: 16px; color: var(--text-soft); margin-top: 3px; }
+.m-item.on svg { color: var(--primary); }
+.m-item b { font-family: var(--font-mono); font-size: 13px; font-weight: 500; }
+.m-item small { display: block; color: var(--text-muted); font-size: 12px; }
+.m-foot { font-size: 11px; color: var(--text-muted); padding: 6px 10px 2px; border-top: 1px solid var(--outline); margin-top: 4px; }
+.m-mail .row { display: grid; grid-template-columns: 54px minmax(0,1fr); gap: 10px; padding: 6px 0; border-bottom: 1px dashed var(--outline); }
+.m-mail .row:last-of-type { border-bottom: none; }
+.m-mail .k { color: var(--text-muted); font-size: 12.5px; }
+.m-chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-soft); border: 1px solid var(--outline); margin: 2px 4px 2px 0; }
+.m-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.m-btn { font-size: 13px; font-weight: 700; padding: 6px 14px; border-radius: 9px; border: 1px solid var(--outline); background: var(--surface); color: var(--text-soft); }
+.m-btn.p { background: var(--primary-strong); border-color: var(--primary-strong); color: #fff; }
+
+.flow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 16px; font-size: 13.5px; }
+.flow span { background: var(--surface); border: 1px solid var(--outline); border-radius: 999px; padding: 4px 12px; }
+.flow i { font-style: normal; color: var(--text-muted); }
+
+.faq details { border: 1px solid var(--outline); border-radius: 12px; background: var(--surface); margin: 8px 0; }
+.faq summary { cursor: pointer; padding: 12px 16px; font-weight: 700; list-style: none; }
+.faq summary::-webkit-details-marker { display: none; }
+.faq summary::before { content: "+"; display: inline-block; width: 18px; color: var(--primary-strong); font-family: var(--font-en); }
+.faq details[open] summary::before { content: "–"; }
+.faq details > div { padding: 0 16px 12px 34px; color: var(--text-soft); font-size: 14px; }
+
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0,1fr); gap: 8px; padding-top: 20px; }
+  .toc { position: static; max-height: none; border: 1px solid var(--outline); border-radius: 12px; padding: 12px; background: var(--surface); }
+  .toc ol { grid-template-columns: repeat(2, minmax(0,1fr)); }
+}
+@media (max-width: 560px) {
+  .cards { grid-template-columns: minmax(0,1fr); }
+  .toc ol { grid-template-columns: minmax(0,1fr); }
+  .hero-in, .layout { padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+}
+@media print { .toc { display: none; } .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="wave-mark" fill="currentColor" transform="translate(0.3 0)">
+      <rect x="1.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="1.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="1.5" y="13.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="4.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="4.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="4.5" y="13.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="4.5" y="10.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="4.5" y="7.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="7.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="7.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="7.5" y="13.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="7.5" y="10.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="7.5" y="7.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="7.5" y="4.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="10.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="10.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="10.5" y="13.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="10.5" y="10.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="13.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="13.5" y="16.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="16.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="16.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="16.5" y="13.5" width="2.4" height="2.4" rx=".55"/>
+      <rect x="19.5" y="19.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="19.5" y="16.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="19.5" y="13.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="19.5" y="10.5" width="2.4" height="2.4" rx=".55" opacity=".55"/><rect x="19.5" y="7.5" width="2.4" height="2.4" rx=".55"/>
+    </g>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6M12 7.5v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v5M12 18v.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5c3-1 6-1 8 1 2-2 5-2 8-1v14c-3-1-6-1-8 1-2-2-5-2-8-1z M12 6v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<header class="hero">
+  <div class="hero-in">
+    <div>
+      <div class="brand"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wave-mark"/></svg></span>WAVE</div>
+      <h1>WAVE 사용 안내</h1>
+      <p>질문하는 법부터 품질 툴, 결과 활용, 스킬북, MCP 연결까지. 처음 쓰는 분은 위에서부터 순서대로 읽으면 됩니다.</p>
+    </div>
+    <a class="hero-link" href="poster.html">한 장 요약 보기 →</a>
+  </div>
+</header>
+
+<div class="layout">
+  <nav class="toc" aria-label="목차">
+    <p class="toc-title">목차</p>
+    <ol>
+      <li><a href="#start"><span class="n">1</span><span>화면 둘러보기</span></a></li>
+      <li><a href="#ask"><span class="n">2</span><span>질문하기</span></a></li>
+      <li><a href="#tools"><span class="n">3</span><span>품질 툴</span></a></li>
+      <li><a href="#results"><span class="n">4</span><span>결과 다루기</span></a></li>
+      <li><a href="#mail"><span class="n">5</span><span>메일 보내기</span></a></li>
+      <li><a href="#skills"><span class="n">6</span><span>스킬북</span></a></li>
+      <li><a href="#share"><span class="n">7</span><span>스킬 공유</span></a></li>
+      <li><a href="#slash"><span class="n">8</span><span><code style="background:none;border:none;padding:0">/</code> 명령</span></a></li>
+      <li><a href="#mcp"><span class="n">9</span><span>MCP 연결</span></a></li>
+      <li><a href="#trust"><span class="n">10</span><span>답변을 믿는 법</span></a></li>
+      <li><a href="#manage"><span class="n">11</span><span>대화 관리·피드백·VOC</span></a></li>
+      <li><a href="#faq"><span class="n">12</span><span>자주 묻는 질문</span></a></li>
+    </ol>
+  </nav>
+
+  <main>
+    <!-- 1 -->
+    <section class="ch" id="start">
+      <div class="eyebrow">01 · Overview</div>
+      <h2>화면 둘러보기</h2>
+      <p class="lead">WAVE는 반도체 품질 데이터를 자연어로 조회·분석하는 AI 에이전트입니다. 질문을 받으면 알맞은 품질 툴을 골라 조회하고, 결과를 표·해석과 함께 보여줍니다.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>위치</th><th>무엇이 있나</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap">왼쪽 사이드바 위</td><td><span class="btn">새 대화</span> <span class="btn">스킬북</span>, 그 아래 <b>최근 대화</b> 목록</td></tr>
+          <tr><td class="nowrap">왼쪽 사이드바 아래</td><td><span class="btn">사용 가이드</span> (연결된 데이터 안내) · <span class="btn">MCP 가이드</span> (외부 도구 연결)</td></tr>
+          <tr><td class="nowrap">위쪽 막대 왼쪽</td><td>모델 선택. 복잡한 분석은 고성능 모델, 빠른 답은 경량 모델</td></tr>
+          <tr><td class="nowrap">위쪽 막대 오른쪽</td><td><span class="btn">VOC</span> (의견 보내기) · 내 계정</td></tr>
+          <tr><td class="nowrap">가운데 아래</td><td>입력창. <kbd>Enter</kbd> 보내기, <kbd>Shift</kbd>+<kbd>Enter</kbd> 줄바꿈, <kbd>/</kbd> 스킬·명령 목록</td></tr>
+        </tbody>
+      </table></div>
+      <p>사이드바의 화면 테마 버튼으로 라이트·다크를 바꿀 수 있습니다.</p>
+    </section>
+
+    <!-- 2 -->
+    <section class="ch" id="ask">
+      <div class="eyebrow">02 · Ask</div>
+      <h2>질문하기</h2>
+      <p class="lead">평소 말하듯 물으면 됩니다. 테이블 이름이나 SQL은 몰라도 됩니다. 제품·LOT·기간·공정처럼 <b>조회 조건</b>을 함께 적으면 한 번에 정확한 결과가 나옵니다.</p>
+      <div class="cards">
+        <div class="card"><b>테이블 검색 (SQL)</b><span>품질 DB를 자연어로 조회합니다. SQL을 자동으로 만들고 검증·실행·해석까지 합니다.</span><div class="ex">SNOWMAN의 PART ID 테이블에서 찾아줘</div></div>
+        <div class="card"><b>API · Tool 활용</b><span>LOT 정보, CPK·PPK, 공정흐름도처럼 목적이 정해진 조회는 전용 툴이 처리합니다.</span><div class="ex">NXT12 랏 이력 검색해줘</div></div>
+        <div class="card"><b>문서 검색 (RAG)</b><span>표준·절차·OCAP 문서에서 근거를 찾아 답합니다.</span><div class="ex">RACB에 대해 용어사전에서 찾아줘</div></div>
+        <div class="card"><b>일반 대화</b><span>요약, 보고 문장 다듬기, 개념 설명 같은 일반 질문입니다. 앞서 받은 결과를 이어서 다룰 수도 있습니다.</span><div class="ex">위 결과를 보고용으로 세 줄 요약해줘</div></div>
+      </div>
+      <h3>되묻기 카드</h3>
+      <p>LOT ID·기간·공정처럼 조회에 꼭 필요한 값이 빠지면 WAVE는 값을 지어내지 않고 <b>질문 카드</b>를 띄웁니다. 선택지를 누르거나 입력창에 답을 쓰면, 이미 조회한 내용을 버리지 않고 같은 실행이 이어집니다.</p>
+      <h3>답변 중에 덧붙이기</h3>
+      <p>답변이 나오는 중에도 입력창에 쓸 수 있습니다. 보내면 지금 실행을 멈추고 덧붙인 내용으로 이어서 답합니다. 멈추기만 하려면 <span class="btn">중지</span> 를 누릅니다.</p>
+      <h3>진행 상황 보기</h3>
+      <p>답변 위에는 에이전트가 어떤 툴을 어떤 조건으로 불렀는지, 어떤 단계를 거쳤는지가 표시됩니다. SQL 조회는 실제 실행한 SQL도 카드로 볼 수 있습니다.</p>
+    </section>
+
+    <!-- 3 -->
+    <section class="ch" id="tools">
+      <div class="eyebrow">03 · Tools</div>
+      <h2>연결된 품질 툴</h2>
+      <p class="lead">어떤 툴을 쓸지는 에이전트가 질문을 보고 고릅니다. 사용자가 툴 이름을 외울 필요는 없지만, 무엇을 물을 수 있는지 알면 질문이 쉬워집니다.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>툴</th><th>하는 일</th><th>이렇게 물어보세요</th></tr></thead>
+        <tbody>
+          <tr><td><b>품질 데이터 분석</b><span class="tname">query_quality_data</span></td><td>불량률·수율·추이 같은 분석·집계. 자연어로 SQL을 만들고 검증·실행·해석까지 한 번에 합니다.</td><td>“지난주 라인별 불량률 추이”</td></tr>
+          <tr><td><b>LOT INFO</b><span class="tname">quality_lot_get_lot_info</span></td><td>LOT 이름으로 LOT 정보를 조회하고 항목별 건수를 표로 보여줍니다.</td><td>“NXT12 랏 정보 보여줘”</td></tr>
+          <tr><td><b>CPK · PPK</b><span class="tname">quality_metro_extract_cpk_ppk</span></td><td>계측 데이터를 뽑아 지정한 기간의 CPK(단기)·PPK(장기) 공정능력지수를 계산합니다. 스텝·아이템·라인·공정·공법·LOT TYPE으로 거를 수 있습니다.</td><td>“LNPU 공정 이번 달 CPK, 스텝별로”</td></tr>
+          <tr><td><b>공정흐름도</b><span class="tname">espec_process_flow_pro_id</span></td><td>E-SPEC에서 제품(공정)의 공정흐름도를 조회합니다. <b>PRP 권한이 있는 사람만</b> 볼 수 있습니다.</td><td>“LN0PM 공정흐름도”, “KU 공법의 공정흐름도”</td></tr>
+          <tr><td><b>공법·스텝 → 공정</b><span class="tname">resolve_process_group</span></td><td>공법이나 스텝 코드로 해당 공정을 찾습니다. 다른 툴이 공정 이름을 필요로 할 때 함께 쓰입니다.</td><td>“KKKI 공법은 어느 공정이야?”</td></tr>
+          <tr><td><b>표준문서 검색</b><span class="tname">search_quality_documents</span></td><td>Foundry 표준문서에서 OCAP·기준·절차를 찾아 근거와 함께 답합니다.</td><td>“OCAP 대응 절차 찾아줘”</td></tr>
+          <tr><td><b>결과 분석</b><span class="tname">analyze_result · execute_code</span></td><td>이미 받은 표를 다시 조회하지 않고 열어 봅니다. 기초 통계는 analyze_result, 조건부 집계·그룹 비교·두 표 교차는 코드 실행으로 합니다.</td><td>“위 결과에서 LOT TYPE별 평균 비교해줘”</td></tr>
+          <tr><td><b>메일 준비</b><span class="tname">qai_prepare_mail</span></td><td>요약 본문과 표 첨부로 메일을 준비합니다. 발송은 사용자가 확인 카드에서 누를 때만 됩니다. → <a href="#mail">5장</a></td><td>“이 결과 메일로 보내줘”</td></tr>
+        </tbody>
+      </table></div>
+      <div class="callout info"><svg aria-hidden="true"><use href="#i-info"/></svg><p>왼쪽 아래 <span class="btn">사용 가이드</span> 에서 지금 연결된 데이터와 테이블 안내를 볼 수 있습니다. WAVE에게 “무슨 데이터 있어?”, “뭘 할 수 있어?” 라고 물어도 같은 내용으로 답합니다.</p></div>
+    </section>
+
+    <!-- 4 -->
+    <section class="ch" id="results">
+      <div class="eyebrow">04 · Results</div>
+      <h2>결과 다루기</h2>
+      <p class="lead">조회 결과는 답변 안에 <b>표 카드</b>로 붙습니다. 카드에는 앞부분 몇 행만 보이고, 전체는 아래 기능으로 봅니다.</p>
+      <div class="cards">
+        <div class="card"><b>표 탐색기 (Fullscreen)</b><span>전체 화면에서 모든 행을 봅니다. 키워드 검색, 컬럼별 필터, 정렬, 행 간격(Compact · Default · Relaxed)을 지원합니다. 긴 셀은 눌러서 전체 내용을 봅니다.</span></div>
+        <div class="card"><b>차트 스튜디오 (Chart)</b><span>Line · Bar · Scatter · Pie · Box 차트. X·Y 축과 색상 그룹(Breakdown), 기준선(Reference Lines), 축 이름을 정하고 이미지로 내려받습니다.</span></div>
+        <div class="card"><b>엑셀 내려받기</b><span>표마다 <span class="btn">Export Excel</span> 로 받습니다. 한 답변에 표가 여럿이면 결과 전체를 한 번에 받을 수도 있습니다.</span></div>
+        <div class="card"><b>이어서 묻기</b><span>“위 결과에서…” 처럼 물으면 같은 데이터를 다시 조회하지 않고 받은 표로 계산합니다. 더 빠르고 DB에 부담도 없습니다.</span></div>
+      </div>
+      <div class="callout warn"><svg aria-hidden="true"><use href="#i-warn"/></svg><p>한 번의 조회는 최대 <b>1,000,000행</b>까지 가져옵니다. 이 상한에 걸리면 답변 맨 앞에 <b>※ 경고 두 줄</b>이 붙고, 수치는 받은 데이터 기준임을 밝힙니다. 전체가 필요하면 기간·조건을 좁히거나 집계해서 다시 물어보세요.</p></div>
+    </section>
+
+    <!-- 5 -->
+    <section class="ch" id="mail">
+      <div class="eyebrow">05 · Mail</div>
+      <h2>메일 보내기</h2>
+      <p class="lead">분석이 끝난 대화에서 “메일로 보내줘” 또는 <code>/첨부메일발송</code> 이라고 하면, WAVE가 요약 본문을 쓰고 표를 엑셀로 붙여 <b>확인 카드</b>를 띄웁니다.</p>
+      <div class="mock m-mail" role="img" aria-label="메일 확인 카드 예시">
+        <div class="row"><span class="k">제목</span><span>8월 부적합 현황</span></div>
+        <div class="row"><span class="k">받는 사람</span><span>나 (로그인 계정)</span></div>
+        <div class="row"><span class="k">첨부</span><span><span class="m-chip">부적합_내역.xlsx</span><span class="m-chip">본문.html</span></span></div>
+        <div class="m-actions"><span class="m-btn">본문 미리보기</span><span class="m-btn p">보내기</span></div>
+      </div>
+      <p class="mock-cap">화면을 단순하게 옮긴 그림입니다.</p>
+      <ul>
+        <li><b>발송은 [보내기] 를 눌러야만</b> 됩니다. WAVE가 혼자 보내지 않습니다.</li>
+        <li>지금은 <b>로그인한 본인에게만</b> 보냅니다. 다른 사람에게는 받은 메일을 전달(forward)해 주세요.</li>
+        <li>대화에서 받은 표는 엑셀로 첨부되고(최대 10개), 본문은 <code>.html</code> 파일로도 함께 첨부됩니다.</li>
+        <li>제목이나 강조할 내용이 있으면 덧붙여 말하면 됩니다. 예: <code>/첨부메일발송 제목은 8월 부적합</code></li>
+      </ul>
+      <div class="callout info"><svg aria-hidden="true"><use href="#i-info"/></svg><p>메일 준비는 WAVE 웹 화면에서만 됩니다. OpenCode·Roo 같은 외부 도구에서는 확인 카드를 띄울 수 없습니다.</p></div>
+    </section>
+
+    <!-- 6 -->
+    <section class="ch" id="skills">
+      <div class="eyebrow">06 · Skillbook</div>
+      <h2>스킬북</h2>
+      <p class="lead">스킬은 “이런 일은 이 순서로 한다”는 <b>절차서</b>입니다. 스킬이 있으면 에이전트가 매번 방법을 새로 고민하지 않고, 정해 둔 순서대로 조회·분석합니다.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>종류</th><th>누가 보나</th><th>설명</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap"><b>공용 스킬</b></td><td class="nowrap">모두</td><td>관리자가 관리하는 기본 스킬. 메일 본문 작성 규칙(<code>qai-html-report</code>), WAVE 기능 안내(<code>qai-capabilities</code>) 등</td></tr>
+          <tr><td class="nowrap"><b>내 스킬</b></td><td class="nowrap">나만</td><td>내가 만든 개인 절차. 폴더로 정리하고, 언제든 고치거나 지울 수 있습니다</td></tr>
+        </tbody>
+      </table></div>
+
+      <h3>스킬 만들기 — 세 가지 방법</h3>
+      <ol class="steps">
+        <li><div><b>대화에서 만들기 (추천)</b><br>분석을 한 번 해 본 뒤 <code>/개인스킬생성</code> 을 치거나 “스킬북에 등록해줘”, “이 절차 저장해 둬” 라고 말합니다. 방금 한 단계를 바탕으로 초안 카드가 뜨고, 이번 LOT ID·날짜 같은 값은 <code>&lt;LOT ID&gt;</code> 처럼 일반화됩니다. 카드에서 확인하고 <span class="btn">저장</span> 을 누르면 끝입니다.</div></li>
+        <li><div><b>직접 쓰기</b><br>스킬북 → <span class="btn">새 스킬</span> 에서 이름·설명·본문을 직접 씁니다. 직접 쓴 스킬은 원하는 대로 동작하지 않을 수 있으니, 한 번 써 보고 다듬어 주세요.</div></li>
+        <li><div><b>동료 스킬 가져오기</b><br>스킬 공유 탭에서 마음에 드는 스킬을 <span class="btn">내 스킬로 가져오기</span> 합니다. → <a href="#share">7장</a></div></li>
+      </ol>
+
+      <h3>스킬 고치기</h3>
+      <ul>
+        <li><span class="btn">AI 로 수정</span> 무엇을 고칠지 적으면(예: “2단계 뒤에 SPC 등급 확인을 넣어줘”) 고친 초안이 편집기에 채워집니다. <span class="btn">저장</span> 을 눌러야 반영됩니다.</li>
+        <li><span class="btn">직접 수정</span> 본문을 직접 고칩니다.</li>
+        <li>지우기는 오른쪽 위 <b>⋯</b> 메뉴에 있습니다.</li>
+      </ul>
+
+      <h3>스킬 쓰기</h3>
+      <p>스킬 설명과 맞는 질문을 하면 에이전트가 알아서 스킬을 열지만, 설명과 조금 어긋나면 놓칠 수 있습니다. <b>확실하게 쓰려면 입력창에 <code>/스킬이름</code></b> 을 칩니다. → <a href="#slash">8장</a></p>
+      <div class="callout info"><svg aria-hidden="true"><use href="#i-info"/></svg><p>내 스킬 이름은 공용 스킬이나 명령(<code>개인스킬생성</code>, <code>첨부메일발송</code>)과 같을 수 없고, <code>/</code> 로 시작할 수 없습니다. 본문은 20,000자까지입니다.</p></div>
+    </section>
+
+    <!-- 7 -->
+    <section class="ch" id="share">
+      <div class="eyebrow">07 · Share</div>
+      <h2>스킬 공유</h2>
+      <p class="lead">잘 만든 절차는 팀 전체가 쓰면 좋습니다. 스킬북의 <b>스킬 공유</b> 탭에서 내 스킬을 올리고, 동료의 스킬을 가져옵니다.</p>
+      <h3>공유하기</h3>
+      <ol class="steps">
+        <li><div><span class="btn">내 스킬 공유하기</span> 에서 공유할 스킬을 고릅니다. 내 스킬 화면에서 <span class="btn">공유하기</span> 를 눌러도 됩니다.</div></li>
+        <li><div>작성자 표시를 <b>이름·부서</b> 또는 <b>닉네임</b> 중에서 고릅니다. 닉네임은 계정당 하나이고 다른 사람과 겹칠 수 없습니다.</div></li>
+        <li><div>공유한 뒤 원본을 고쳤다면 <span class="btn">공유본 업데이트</span> 로 공유본에 반영합니다. 내리려면 <span class="btn">공유 취소</span>.</div></li>
+      </ol>
+      <h3>가져오기</h3>
+      <div class="flow"><span>목록에서 찾기</span><i>→</i><span>상세 보기</span><i>→</i><span>내 스킬로 가져오기</span><i>→</i><span>/스킬이름 으로 사용</span></div>
+      <ul>
+        <li>목록은 <b>좋아요순 · 최신순 · 많이 가져간 순</b>으로 정렬하고, 이름·설명·작성자로 찾습니다.</li>
+        <li>이미 가져온 스킬은 이름을 바꿨거나 고쳤어도 알아봅니다. 이때 버튼이 <span class="btn">가져온 스킬 열기</span> 로 바뀝니다.</li>
+        <li>가져간 뒤 공유자가 업데이트하면 <span class="btn">최신 내용으로 업데이트</span> 가 나타납니다. 내가 고친 사본을 지키고 싶으면 <span class="btn">사본으로 하나 더 받기</span> 를 고릅니다.</li>
+        <li>파일로 보관하려면 <span class="btn">SKILL.md 내려받기</span>.</li>
+        <li>“가져간 수”는 한 사람당 한 번만 셉니다.</li>
+      </ul>
+    </section>
+
+    <!-- 8 -->
+    <section class="ch" id="slash">
+      <div class="eyebrow">08 · Slash</div>
+      <h2><code style="font-size:.9em">/</code> 명령</h2>
+      <p class="lead">입력창 <b>맨 앞</b>에 <kbd>/</kbd> 를 치면 명령과 스킬 목록이 뜹니다. 글자를 더 치면 이름·설명으로 걸러집니다. 한글 이름, 띄어쓰기가 든 이름도 됩니다.</p>
+      <div class="mock" role="img" aria-label="입력창 슬래시 목록 예시">
+        <div class="m-menu">
+          <div class="m-group">명령</div>
+          <div class="m-item on"><svg aria-hidden="true"><use href="#i-bolt"/></svg><span><b>/개인스킬생성</b><small>지금 대화에서 한 절차로 내 스킬 초안을 만듭니다(카드에서 [저장]).</small></span></div>
+          <div class="m-item"><svg aria-hidden="true"><use href="#i-bolt"/></svg><span><b>/첨부메일발송</b><small>지금 대화의 결과를 요약 메일로 준비하고 표를 엑셀로 첨부합니다.</small></span></div>
+          <div class="m-group">내 스킬</div>
+          <div class="m-item"><svg aria-hidden="true"><use href="#i-person"/></svg><span><b>/CD 산포 이상 점검</b><small>예시 — 내가 만든 스킬</small></span></div>
+          <div class="m-group">공용 스킬</div>
+          <div class="m-item"><svg aria-hidden="true"><use href="#i-book"/></svg><span><b>/qai-capabilities</b><small>WAVE 기능·연결된 데이터 안내</small></span></div>
+          <div class="m-foot">↑↓ 이동 · Enter 고르기 · Esc 닫기</div>
+        </div>
+        <div class="m-input">/<span style="color:var(--text-muted)">스킬 이름을 치거나 위에서 고르세요</span></div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>입력</th><th>무엇이 되나</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap"><code>/스킬이름 질문</code></td><td>그 스킬의 절차를 <b>반드시</b> 따라 질문에 답합니다. 내 스킬과 공용 스킬 이름이 같으면 내 스킬이 먼저입니다.</td></tr>
+          <tr><td class="nowrap"><code>/개인스킬생성</code></td><td>지금까지 대화에서 한 절차로 내 스킬 초안 카드를 띄웁니다. 뒤에 힌트를 붙여도 됩니다.</td></tr>
+          <tr><td class="nowrap"><code>/첨부메일발송</code></td><td>지금까지 결과로 메일을 준비해 확인 카드를 띄웁니다. → <a href="#mail">5장</a></td></tr>
+          <tr><td class="nowrap"><code>/없는이름</code></td><td>그런 스킬이 없다고 알려주고, 비슷한 이름이 있으면 안내합니다.</td></tr>
+        </tbody>
+      </table></div>
+      <ul>
+        <li>대화 중 언제든 쓸 수 있습니다. <code>/개인스킬생성</code> 과 <code>/첨부메일발송</code> 은 분석을 한 <b>뒤</b>에 써야 의미가 있습니다.</li>
+        <li>문장 중간의 <code>/</code> 는 그냥 글자입니다.</li>
+        <li>되묻기 카드에 답할 때는 <code>/</code> 를 쳐도 명령으로 바뀌지 않습니다.</li>
+      </ul>
+    </section>
+
+    <!-- 9 -->
+    <section class="ch" id="mcp">
+      <div class="eyebrow">09 · MCP</div>
+      <h2>MCP 연결 — OpenCode · Roo 에서 쓰기</h2>
+      <p class="lead">WAVE의 품질 툴은 MCP 서버로도 열려 있습니다. VS Code의 <b>Roo</b>나 <b>OpenCode</b>에 연결하면 코딩 도구 안에서 같은 툴로 데이터를 조회합니다.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>서버 이름</th><th>들어 있는 툴</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap"><code>wave</code></td><td>LOT INFO, CPK · PPK, 공정흐름도, 공법·스텝 → 공정, 결과 분석, 결과 출처 찾기</td></tr>
+          <tr><td class="nowrap"><code>wave-sql</code></td><td>품질 데이터 분석(자연어 → SQL). 조회가 길 수 있어 따로 둔 서버입니다</td></tr>
+        </tbody>
+      </table></div>
+      <h3>한 번에 설정 (권장)</h3>
+      <ol class="steps">
+        <li><div>WAVE 왼쪽 아래 <span class="btn">MCP 가이드</span> 를 열고 <span class="btn">내 토큰 발급</span> 을 누릅니다.</div></li>
+        <li><div>설정 스크립트(<code>.ps1</code>)를 내려받고, 화면에 나온 명령을 PowerShell 에 붙여넣어 실행합니다. 기존 설정은 <code>.bak</code> 로 백업하고, 다른 MCP 설정은 그대로 둔 채 <code>wave</code> · <code>wave-sql</code> 만 덧붙입니다.</div></li>
+        <li><div>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</div></li>
+      </ol>
+      <h3>직접 붙여넣기</h3>
+      <p>스크립트를 쓸 수 없으면 MCP 가이드의 <b>직접 붙여넣기</b> 탭에서 OpenCode(<code>opencode.jsonc</code>) 또는 Roo(<code>mcp_settings.json</code>) 설정을 복사해 넣습니다. 설정 파일 위치도 같은 화면에 나옵니다.</p>
+      <div class="callout warn"><svg aria-hidden="true"><use href="#i-warn"/></svg><p><b>토큰은 나만 씁니다.</b> 이 토큰으로 한 조회는 내 ID로 기록되니 남에게 주지 마세요. 재발급하면 이전 토큰으로 설정한 곳은 바로 끊기므로 스크립트를 다시 실행합니다.</p></div>
+      <p>외부 도구에서는 표가 크면 응답에 요약과 함께 <b>전체 데이터 내려받기 주소</b>가 옵니다. 메일 준비, 스킬북, 되묻기 카드처럼 화면이 필요한 기능은 WAVE 웹에서만 됩니다.</p>
+    </section>
+
+    <!-- 10 -->
+    <section class="ch" id="trust">
+      <div class="eyebrow">10 · Accuracy</div>
+      <h2>답변을 믿는 법</h2>
+      <p class="lead">품질 데이터는 틀린 수치가 그럴듯하게 나가면 그대로 판단에 쓰입니다. 그래서 WAVE는 <b>모르는 것을 모른다고 말하도록</b> 만들어져 있습니다.</p>
+      <div class="cards">
+        <div class="card"><b>잘린 표로 전체를 말하지 않습니다</b><span>표의 앞부분만 받았을 때는 “앞 15행 기준으로는…” 처럼 범위를 밝힙니다. 합계·건수·최대/최소가 필요하면 전체 데이터로 다시 계산합니다.</span></div>
+        <div class="card"><b>툴이 실패하면 그대로 알립니다</b><span>서버 오류를 “LOT ID 형식이 틀린 것 같다” 처럼 짐작해서 설명하지 않습니다. 받은 오류를 그대로 전합니다.</span></div>
+        <div class="card"><b>없는 값은 지어내지 않습니다</b><span>LOT ID·기간·공정이 빠졌으면 되묻기 카드로 묻습니다.</span></div>
+        <div class="card"><b>근거의 강도를 드러냅니다</b><span>“~로 보입니다”, “N행 기준입니다”, “문서에는 이 부분만 있습니다” 처럼 확인된 것과 해석을 나눠 씁니다.</span></div>
+      </div>
+      <p>문서 질문은 표준문서 검색으로만 답합니다. 검색이 실패하거나 문서를 못 찾으면 다른 방법으로 우회하지 않고 그 사실을 알려줍니다.</p>
+    </section>
+
+    <!-- 11 -->
+    <section class="ch" id="manage">
+      <div class="eyebrow">11 · Manage</div>
+      <h2>대화 관리 · 피드백 · VOC</h2>
+      <h3>대화 관리</h3>
+      <ul>
+        <li>최근 대화 항목의 <b>⋯</b> 메뉴에서 <b>즐겨찾기</b>(위에 고정), <b>이름 바꾸기</b>, <b>삭제</b>를 합니다.</li>
+        <li>대화 안의 질문·답변 한 쌍만 지울 수도 있습니다.</li>
+      </ul>
+      <h3>답변 피드백</h3>
+      <p>답변 아래 <b>좋아요 · 싫어요</b>와 코멘트로 품질을 알려주세요. 어떤 질문에서 틀렸는지가 개선에 가장 큰 도움이 됩니다.</p>
+      <h3>VOC — 관리자에게 의견 보내기</h3>
+      <ol class="steps">
+        <li><div>오른쪽 위 <span class="btn">VOC</span> 를 누릅니다.</div></li>
+        <li><div>유형(<b>데이터 추가 · UI 오류 · 기타 개선</b>)과 제목, 내용을 씁니다. 화면을 캡처해 <kbd>Ctrl</kbd>+<kbd>V</kbd> 로 붙여넣으면 이미지가 첨부됩니다(최대 5장).</div></li>
+        <li><div><b>내 이름으로</b> 또는 <b>익명</b>을 골라 보냅니다. 관리자에게 메일로만 가고 <b>어디에도 저장하지 않습니다.</b> 익명이면 메일 어디에도 보낸 사람이 나오지 않습니다.</div></li>
+      </ol>
+    </section>
+
+    <!-- 12 -->
+    <section class="ch faq" id="faq">
+      <div class="eyebrow">12 · FAQ</div>
+      <h2>자주 묻는 질문</h2>
+      <details><summary>스킬을 만들었는데 가끔 안 따라 해요.</summary><div>질문이 스킬 설명과 조금만 달라도 에이전트가 스킬을 안 열 수 있습니다. <code>/스킬이름</code> 으로 부르면 반드시 그 절차를 씁니다. 설명을 “언제 쓰는지” 위주로 다듬는 것도 도움이 됩니다.</div></details>
+      <details><summary>같은 결과를 또 조회하나요?</summary><div>아닙니다. “위 결과에서…” 처럼 이어서 물으면 이미 받은 표로 계산합니다. 새 조건이 필요할 때만 다시 조회합니다.</div></details>
+      <details><summary>다른 사람에게 메일을 보내고 싶어요.</summary><div>지금은 로그인한 본인에게만 보낼 수 있습니다. 받은 메일을 전달(forward)해 주세요.</div></details>
+      <details><summary>공정흐름도가 “권한이 없습니다” 라고 나와요.</summary><div>공정흐름도는 PRP 권한이 있는 사번만 조회할 수 있습니다. 권한 신청은 소속 절차를 따라 주세요.</div></details>
+      <details><summary>MCP 연결이 갑자기 끊겼어요.</summary><div>토큰을 재발급했다면 이전 토큰은 바로 끊깁니다. MCP 가이드에서 스크립트를 다시 내려받아 실행하고 도구를 다시 시작하세요.</div></details>
+      <details><summary>필요한 데이터가 없어요.</summary><div><span class="btn">VOC</span> 에서 “데이터 추가” 유형으로 알려주세요. 어떤 테이블·항목이 필요한지 적어 주면 빨리 반영할 수 있습니다.</div></details>
+    </section>
+  </main>
+</div>
+
+<script>
+// 목차 — 지금 읽는 장을 표시한다.
+(function () {
+  var links = Array.prototype.slice.call(document.querySelectorAll(".toc a"));
+  if (!("IntersectionObserver" in window) || !links.length) return;
+  var byId = {};
+  links.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
+  var io = new IntersectionObserver(function (entries) {
+    entries.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      links.forEach(function (a) { a.classList.remove("on"); });
+      var a = byId[e.target.id]; if (a) a.classList.add("on");
+    });
+  }, { rootMargin: "-20% 0px -70% 0px" });
+  document.querySelectorAll("section.ch").forEach(function (s) { io.observe(s); });
+})();
+</script>
+</body>
+</html>
