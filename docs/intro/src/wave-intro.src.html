@@ -247,6 +247,15 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; background: #fff; border
 .end .tips div { border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.05); border-radius: 1cqw; padding: 1.3cqw 1.4cqw; font-size: 1.05cqw; line-height: 1.55; color: var(--on-navy); }
 .end .tips b { display: block; color: #fff; font-size: 1.25cqw; margin-bottom: 0.3cqw; }
 
+/* 스크롤판(wave-intro-scroll.html) — 같은 카드들을 아래로 쭉 붙인다. build_intro.py 가 body 에 scroll-mode 를 붙인다. */
+html:has(body.scroll-mode) { height: auto; }
+body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: block; padding-block: 28px; }
+.scroll-mode .stage { width: min(100%, 1400px); margin: 0 auto; }
+.scroll-mode .deck { aspect-ratio: auto; display: grid; gap: 28px; }
+.scroll-mode .slide { position: relative; inset: auto; aspect-ratio: 16 / 9; opacity: 1; visibility: visible; transform: none; transition: none; }
+.scroll-mode .bar { display: none; }
+.scroll-mode .cover .cta b { display: none; }
+
 @media print {
   @page { size: 16in 9in; margin: 0; }
   html, body { height: auto; overflow: visible; background: none; padding: 0; display: block; }
@@ -785,6 +794,14 @@ kbd { font-family: var(--font-mono); font-size: 0.85em; background: #fff; border
   if ("ResizeObserver" in window) new ResizeObserver(function () { paint(slides[cur]); }).observe(stage);
   else window.addEventListener("resize", function () { paint(slides[cur]); });
 
+  if (document.body.classList.contains("scroll-mode")) {
+    // 스크롤판 — 넘기기 없이 모든 장을 보인다. 배경 픽셀은 장마다 그린다.
+    slides.forEach(function (s) { s.classList.add("on"); s.removeAttribute("aria-hidden"); });
+    var paintAll = function () { slides.forEach(paint); };
+    paintAll();
+    if ("ResizeObserver" in window) new ResizeObserver(paintAll).observe(stage);
+    return;
+  }
   var h = parseInt((location.hash || "").slice(1), 10);
   go(isNaN(h) ? 0 : h - 1);
 })();
