@@ -1,5 +1,14 @@
 from __future__ import annotations
 
+# glibc 메모리 설정(아레나 2개) — 스레드가 생기기 **전에** 한다(qai_utils.common.tune_malloc).
+try:
+    from qai_utils.common import tune_malloc as _tune_malloc
+    _MALLOC_TUNE = _tune_malloc()
+    print(f"[MEM] {_MALLOC_TUNE}", flush=True)
+except Exception as _e:                                          # noqa: BLE001
+    _MALLOC_TUNE = f"malloc tune 생략: {_e!r}"
+    print(f"[MEM] {_MALLOC_TUNE}", flush=True)
+
 import asyncio
 import contextlib as _contextlib
 import math
@@ -185,6 +194,88 @@ def _read_mem_ratio() -> str:
     return "n/a"
 
 
+def _proc_rss_mb() -> int:
+    """이 프로세스(app_server)가 실제로 잡은 메모리(RSS, MB). 실패하면 -1.
+    리눅스는 /proc, 윈도우(로컬 PC)는 GetProcessMemoryInfo 의 WorkingSetSize."""
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:                                    # 설치돼 있으면 가장 확실하다(윈도우·맥·리눅스)
+        import psutil
+        return int(psutil.Process().memory_info().rss) // 1048576
+    except Exception:                                             # noqa: BLE001
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class _PMC(ctypes.Structure):
+                _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                            ("PeakWorkingSetSize", ctypes.c_size_t),
+                            ("WorkingSetSize", ctypes.c_size_t),
+                            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                            ("PagefileUsage", ctypes.c_size_t),
+                            ("PeakPagefileUsage", ctypes.c_size_t)]
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            # ⚠️ 타입을 꼭 지정한다 — 안 하면 핸들(64비트)이 int(32비트)로 잘려 넘어가 실패한다.
+            k32.GetCurrentProcess.restype = wintypes.HANDLE
+            get_info = k32.K32GetProcessMemoryInfo
+            get_info.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PMC), wintypes.DWORD]
+            get_info.restype = wintypes.BOOL
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            if get_info(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+                return int(pmc.WorkingSetSize) // 1048576
+        except Exception:                                         # noqa: BLE001
+            pass
+    return -1
+
+
+def _mem_snapshot() -> dict:
+    """메모리 상태 한 벌 — 5분마다 로그 한 줄([MEM])과 GET /api/diag/memory 가 같은 값을 쓴다.
+
+    cgroup 은 컨테이너 전체(게이트웨이 등 다른 프로세스 포함), rss 는 app_server 만이다.
+    둘의 차이가 크게 벌어지면 다른 프로세스(Hermes 게이트웨이 등)가 먹고 있는 것이다.
+    fine_queues·artifact_threads 는 열린 화면 스트림 수(active_streams) 근처여야 정상이다 —
+    계속 늘면 진행표시·카드가 새는 것이다.
+    """
+    snap: dict = {"cgroup": _read_mem_ratio(), "rss_mb": _proc_rss_mb(),
+                  "active_streams": len(_active_sessions)}
+    try:
+        c = _RESULT_CACHE.stats()
+        snap["result_cache"] = {"entries": c["entries"], "mb": round(c["bytes"] / 1048576),
+                                "limit_mb": round(c["limit_bytes"] / 1048576)}
+    except Exception:                                             # noqa: BLE001
+        pass
+    try:
+        from hermes_bridge import fine_progress as _fp
+        snap["fine_queues"] = len(_fp._fine_queues)
+        snap["artifact_threads"] = len(_fp._artifacts)
+    except Exception:                                             # noqa: BLE001
+        pass
+    return snap
+
+
+def _mem_log_line() -> str:
+    s = _mem_snapshot()
+    c = s.get("result_cache") or {}
+    return (f"[MEM] cgroup={s['cgroup']} rss={s['rss_mb']}MB "
+            f"cache={c.get('entries', '?')}개/{c.get('mb', '?')}MB/{c.get('limit_mb', '?')}MB "
+            f"streams={s['active_streams']} fine_queues={s.get('fine_queues', '?')} "
+            f"artifact_threads={s.get('artifact_threads', '?')}")
+
+
+MEM_LOG_SEC = 300          # [MEM] 한 줄 주기(5분)
+
+
 async def _diag_monitor() -> None:
     """0.5초마다 루프 지연을 샘플링하고, ~10초마다 요약을 로그로 남긴다.
     단발성 지연이 크면 즉시 경고를 찍는다."""
@@ -192,6 +283,7 @@ async def _diag_monitor() -> None:
     tick = 0.5
     max_lag = 0.0
     count = 0
+    mem_ticks = 0
     while True:
         t0 = _time.monotonic()
         await asyncio.sleep(tick)
@@ -199,6 +291,14 @@ async def _diag_monitor() -> None:
         if lag > max_lag:
             max_lag = lag
         count += 1
+        mem_ticks += 1
+        # 5분마다 메모리 한 줄 — 운영 파드에 셸이 없어 이 로그가 메모리 추이를 보는 길이다.
+        if mem_ticks * tick >= MEM_LOG_SEC:
+            mem_ticks = 0
+            try:
+                print(_mem_log_line(), flush=True)
+            except Exception as _e:                                  # noqa: BLE001
+                print(f"[MEM] 기록 실패: {_e!r}", flush=True)
         # 단발 지연이 크면(루프가 그만큼 멈췄다는 뜻) 즉시 경고
         if lag > 0.5:
             print(f"[DIAG][WARN] event loop stalled ~{lag:.2f}s "
@@ -489,8 +589,6 @@ def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
        것처럼 보였다. 붙잡힌 요청은 끝나지 않으므로 SSO 가 금방 돌아와도 **재시작 전까지**
        풀리지 않았고, 프로세스는 살아 있어 Docker 재시작 정책에도 안 걸렸다.
     """
-    print('_verify_sso_token🤩')
-    print(sso_token)
     query_dict = {"token": sso_token}
     json_data = json.dumps(query_dict)
     api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
@@ -513,7 +611,8 @@ def _verify_sso_token(sso_token: str) -> tuple[Optional[str], str]:
         return None, f"검증 서버 응답이 JSON 이 아님: HTTP {resp.status_code} {resp.text[:80]!r}"
     if not isinstance(result, dict):
         return None, f"검증 서버 응답 형식이 다름: {type(result).__name__}"
-    print(result)
+    # 토큰은 로그에 남기지 않는다(그 자체로 로그인 수단이다). 응답은 사용자 정보뿐이라 남긴다.
+    print(f"[SSO] 재검증 응답: {result}", flush=True)
     return result.get("permission", "N"), result.get("reason", "알 수 없는 오류")
 
 
@@ -646,6 +745,17 @@ _DIAG_ENABLED = _diag_enabled()
 def _diag_guard() -> None:
     if not _DIAG_ENABLED:
         raise HTTPException(status_code=404, detail="Not Found")
+
+
+@app.get("/api/diag/memory")
+def diag_memory() -> dict:
+    """지금 메모리 상태 — 브라우저로 연다. 셸 없는 운영 파드에서 메모리를 보는 길.
+
+    다른 진단 경로와 달리 QAI_DIAG 없이 열린다 — 수치뿐이라(경로·설정·커널 정보 없음)
+    노출돼도 위험이 없고, 메모리가 오를 때 **바로** 봐야 해서 재배포를 기다릴 수 없다.
+    5분마다 찍히는 [MEM] 로그와 같은 값이다(_mem_snapshot 참고).
+    """
+    return _diag_safe("memory", lambda: {**_mem_snapshot(), "malloc_tune": _MALLOC_TUNE})
 
 
 @app.get("/api/diag/sandbox")
@@ -978,14 +1088,11 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
     try:
         print(f"[SSO] payload 수신: loginid={payload.loginid}, username={payload.username}")
 
-        print('sso_collback🤩')
-        print(payload)
-
+        # 토큰·검증 응답 원문은 남기지 않는다(토큰은 그 자체로 로그인 수단 — URL 에도 들어 있다).
         query_dict = {"token": payload.token}
 
         json_data = json.dumps(query_dict, ensure_ascii=False, default=str)
         api_url = SSO_VERIFY_URL + f"?{urlencode(query_dict)}"
-        print(api_url)
         resp = requests.post(
             api_url,
             headers={'Content-Type': 'application/json'},
@@ -993,9 +1100,8 @@ def sso_callback(payload: SSOCallbackRequest) -> dict:
             timeout=5,
             verify=False
         )
-        print('collback resp:')
-        print(resp.text)
         result = resp.json()
+        print(f"[SSO] 검증 응답: {result}")      # 사용자 정보만 — 토큰은 들어 있지 않다
         permission = result.get("permission", "N")
 
         print(f"[SSO] permission={permission}")
@@ -1238,9 +1344,20 @@ async def post_message_stream(
     # 질문 수신 시각 — 응답 완료(done)까지의 경과를 상태줄에 찍는다(백엔드 종류 무관).
     _t0 = _time.monotonic()
 
+    # 입력창 `/` 명령 — `/스킬명` 은 스킬 본문을 붙여, `/개인스킬생성` 은 초안 지시로 풀어 Hermes 에
+    # 보낸다(qai_utils/slash_skills.py). 대화 기록에는 위에서 저장한 원문이 남는다.
+    agent_content = content
+    if content.startswith("/"):
+        try:
+            from qai_utils.slash_skills import expand as _expand_slash
+            agent_content, _slash = _expand_slash(content, user_id)
+            print(f"[slash] thread={thread_id} {_slash}", flush=True)
+        except Exception as _e:                                   # noqa: BLE001
+            print(f"[slash] 풀기 생략: {_e!r}", flush=True)
+
     async def producer():
         try:
-            async for event in stream_agent(content, model=selected_model, history=history, thread_id=thread_id):
+            async for event in stream_agent(agent_content, model=selected_model, history=history, thread_id=thread_id):
                 # 정지 이후 게이트웨이에서 늦게 도착한 stage/token/done 은 모두 폐기한다.
                 if stream_session.cancelled:
                     break
@@ -1764,8 +1881,10 @@ def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dic
     from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders
     from qai_utils.skillbook import list_public_categories, list_public_skills
     from qai_store import my_shares
+    from qai_utils.slash_skills import COMMANDS as _slash_commands
     return {"public": list_public_skills(),
             "public_categories": list_public_categories(),
+            "commands": _slash_commands,          # 입력창 `/` 목록 맨 위(qai_utils/slash_skills.py)
             "personal": list_personal_skills(user["id"]),
             "my_shares": my_shares(user["id"]),
             "personal_folders": list_skill_folders(user["id"]),
@@ -1789,6 +1908,109 @@ def skillbook_personal(skill_id: str, x_session_token: Optional[str] = Header(de
     skill = get_personal_skill(user["id"], skill_id)
     if skill is None:
         raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+class VocImage(BaseModel):
+    name: str = ""
+    data_url: str
+
+
+class VocRequest(BaseModel):
+    type: str
+    title: str = ""
+    text: str
+    anonymous: bool = False
+    images: list[VocImage] = []
+    client: str = ""            # 브라우저·화면 크기(UI 오류 확인용, 개인정보 없음)
+
+
+@app.post("/api/voc")
+def send_voc(payload: VocRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """VOC 를 관리자에게 메일로 바로 보낸다 — qai_utils/voc.py.
+
+    ⚠️ 아무것도 저장하지 않는다(익명 약속). 익명이면 발신자도 본인 계정이 아니라 첫 번째
+       관리자 계정이다 — 본인 계정으로 보내면 메일 발신자에 이름이 찍힌다.
+    """
+    user = current_user(x_session_token)
+    import tempfile
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from pathlib import Path as _Path
+
+    from qai_utils import voc as _voc
+    from qai_utils.knox_mail_api import _build_recipients, send_mail
+
+    voc_type = str(payload.type or "").strip()
+    title = " ".join(str(payload.title or "").split())
+    text = str(payload.text or "").strip()
+    try:
+        if voc_type not in _voc.VOC_TYPES:
+            raise _voc.VocError("유형을 골라 주세요.")
+        if not title:
+            raise _voc.VocError("제목을 적어 주세요.")
+        if len(title) > _voc.MAX_TITLE:
+            raise _voc.VocError(f"제목은 {_voc.MAX_TITLE}자까지 쓸 수 있습니다.")
+        if not text:
+            raise _voc.VocError("내용을 적어 주세요.")
+        if len(text) > _voc.MAX_TEXT:
+            raise _voc.VocError(f"내용은 {_voc.MAX_TEXT:,}자까지 쓸 수 있습니다.")
+        images = _voc.decode_images([i.model_dump() if hasattr(i, "model_dump") else i.dict()
+                                     for i in payload.images])
+        _voc.check_interval(str(user["id"]))
+    except _voc.VocError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    to = _voc.admins()
+    if payload.anonymous:
+        sender_email = to[0]
+        sender_id = sender_email.split("@", 1)[0]
+        sender_label = None
+    else:
+        sender_id = str(user.get("loginid") or "").strip()
+        if not sender_id:
+            raise HTTPException(status_code=400,
+                                detail="로그인 계정에 Knox 아이디가 없어 내 이름으로 보낼 수 없습니다. 익명으로 보내 주세요.")
+        sender_email = f"{sender_id}@samsung.com"
+        dept = str(user.get("deptname") or "").strip()
+        sender_label = f"{user.get('username') or sender_id} ({sender_id}{' · ' + dept if dept else ''})"
+
+    sent_at = _dt.now(_tz(_td(hours=9))).strftime("%Y-%m-%d %H:%M")
+    subject, body = _voc.build_mail(voc_type=voc_type, title=title, text=text, sender=sender_label, sent_at=sent_at,
+                                    image_names=[n for n, _ in images], client=payload.client)
+    try:
+        with tempfile.TemporaryDirectory(prefix="qai_voc_") as tmp:
+            paths = []
+            for name, data in images:
+                f = _Path(tmp) / name
+                f.write_bytes(data)
+                paths.append(str(f))
+            result = send_mail(subject=subject, contents=body, recipients=_build_recipients(to),
+                               user_id=sender_id, sender_email=sender_email, content_type="HTML",
+                               attachments=paths or None)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[voc] 발송 실패 {type(e).__name__}: {e}", flush=True)
+        raise HTTPException(status_code=502, detail=f"VOC 를 보내지 못했습니다. 잠시 후 다시 시도해 주세요. ({e})")
+    if str(result.get("result", "")).lower() != "success":
+        print(f"[voc] 발송 거절 {result}", flush=True)
+        raise HTTPException(status_code=502,
+                            detail=f"VOC 를 보내지 못했습니다: {result.get('error_message') or result.get('result')}")
+    _voc.mark_sent(str(user["id"]))
+    # 누가 보냈는지는 로그에도 남기지 않는다(익명 약속) — 유형·첨부 수만.
+    print(f"[voc] 발송 완료 type={voc_type} 이미지={len(images)}장 익명={payload.anonymous}", flush=True)
+    return {"ok": True}
+
+
+@app.post("/api/skills/personal")
+def skillbook_create(payload: SkillBody, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """스킬북에서 직접 쓴 새 스킬. 이름 중복·개수 한도는 create_personal_skill 이 막는다."""
+    user = current_user(x_session_token)
+    from qai_store import create_personal_skill
+    try:
+        skill = create_personal_skill(user["id"], name=payload.name, description=payload.description,
+                                      body=payload.body, loginid=user.get("loginid") or "",
+                                      folder=payload.folder or "")
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
     return {"skill": skill}
 
 
@@ -1970,17 +2192,38 @@ def shared_delete(shared_id: str, x_session_token: Optional[str] = Header(defaul
     return {"ok": True}
 
 
+class SharedImportRequest(BaseModel):
+    as_copy: bool = False       # 이미 가져온 사본이 있어도 하나 더 받는다
+
+
 @app.post("/api/skills/shared/{shared_id}/import")
-def shared_import(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
-    """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다)."""
+def shared_import(shared_id: str, req: Optional[SharedImportRequest] = None,
+                  x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """내 스킬로 가져오기 — 사본이 생긴다(원작자가 고쳐도 내 사본은 안 바뀐다).
+    이미 가져왔으면 막는다 — as_copy=true 일 때만 사본을 하나 더 만든다."""
     user = current_user(x_session_token)
     from qai_store import import_shared_skill
     try:
-        got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "")
+        got = import_shared_skill(user["id"], shared_id, loginid=user.get("loginid") or "",
+                                  as_copy=bool(req and req.as_copy))
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if got is None:
         raise HTTPException(status_code=404, detail="공유된 스킬을 찾을 수 없습니다.")
+    return {"skill": got}
+
+
+@app.post("/api/skills/shared/{shared_id}/sync")
+def shared_sync(shared_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """가져온 내 사본을 공유본 최신 내용으로 — 설명·본문만 바뀌고 내가 바꾼 이름은 그대로."""
+    user = current_user(x_session_token)
+    from qai_store import sync_imported_skill
+    try:
+        got = sync_imported_skill(user["id"], shared_id)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if got is None:
+        raise HTTPException(status_code=404, detail="가져온 사본이나 공유된 스킬을 찾을 수 없습니다.")
     return {"skill": got}
 
 

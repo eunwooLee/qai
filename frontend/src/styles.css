@@ -6707,11 +6707,16 @@ tbody tr:last-child td {
   box-shadow: 0 1px 3px #0f172a05;
 }
 
+/* hover — 테두리 색은 그대로 두고 그림자와 함께 살짝 떠오른다(위쪽 색 띠는 유지) */
 .skill-share-card:hover {
-  transform: none;
-  border-color: var(--sb-blue);
+  transform: translateY(-3px);
+  border-color: var(--outline);
   border-top-color: var(--sb-blue);
-  box-shadow: 0 4px 14px #0f172a0a;
+  box-shadow: 0 10px 24px #0f172a14, 0 2px 6px #0f172a0a;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skill-share-card:hover { transform: none; }
 }
 
 .skill-share-card-name { font-size: 16px; font-weight: 650; letter-spacing: -0.025em; overflow-wrap: anywhere; }
@@ -6838,144 +6843,88 @@ tbody tr:last-child td {
 .sidebar.collapsed .meta-links .meta-link { flex: none; }
 
 /* ── MCP 가이드 팝업 ───────────────────────────────────────────────────────── */
-.mg-modal { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+/* MCP 가이드 — 시안(VOC 카드 · MCP 가이드 모달). 창 틀·머리·아래 버튼은 .voc-* 를 같이 쓴다 */
+.mg-dialog { width: min(760px, calc(100vw - 32px)); }
+.mg-head { border-bottom: 1px solid var(--outline); }
+.mg-body { flex: 1; min-height: 0; overflow: auto; padding: 24px; display: flex; flex-direction: column; gap: 28px; }
+.mg-sec { display: flex; flex-direction: column; gap: 14px; }
 
-.mg-h {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px 0 10px;
-  font-size: 15px;
-  font-weight: 800;
-  color: var(--text);
-}
-
-.sd-scroll > .mg-h ~ .mg-h { margin-top: 26px; }
-
-.mg-h em {
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: var(--sb-selected);
-  color: var(--sb-blue);
-  font-size: 11px;
-  font-style: normal;
-  font-weight: 700;
-}
-
-.mg-num {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--sb-blue);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.mg-steps {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin: 0;
-  padding-left: 20px;
-  font-size: 13.5px;
-  line-height: 1.6;
-  color: var(--text);
-}
-
-.mg-steps li > div, .mg-steps li > .mg-row, .mg-steps li > .mg-block { margin-top: 8px; }
-.mg-steps li::marker { color: var(--sb-muted); font-weight: 700; }
-
-.mg-help { display: block; margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--sb-muted); }
-p.mg-help { margin: -4px 0 10px; }
-
-.mg-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 12px;
-  border: 1px solid var(--outline);
-  border-radius: 9px;
-  background: var(--sb-tint);
-}
-
-.mg-row code {
-  flex: 1;
-  min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  color: var(--text);
-}
-
-.mg-copy.sb-btn { height: 30px; padding: 0 10px; font-size: 12px; flex-shrink: 0; }
-.mg-copy .material-symbols-outlined { font-size: 16px; }
-
-.mg-block {
-  position: relative;
-  border: 1px solid var(--outline);
-  border-radius: 9px;
-  background: var(--sb-tint);
-}
-
-.mg-block { overflow: hidden; }
-
-.mg-block-bar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 6px 6px 12px;
-  border-bottom: 1px solid var(--outline);
-  background: var(--surface);
-  font-size: 12px;
-  color: var(--sb-muted);
-}
-
-.mg-block-bar > .material-symbols-outlined { font-size: 16px; }
-.mg-block-name { flex: 1; min-width: 0; font-family: var(--font-mono); font-weight: 600; color: var(--text-soft); }
-
-.mg-block pre {
-  margin: 0;
-  max-height: 340px;
-  overflow: auto;
-  padding: 14px 16px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text);
-}
-
-.mg-inline {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--sb-tint);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.mg-seg { margin: 0 0 14px; }
-
-/* MCP 가이드 — 내 토큰 */
 .mg-token {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 22px;
-  padding: 14px 16px;
-  border: 1px solid var(--outline);
-  border-radius: 12px;
-  background: var(--surface);
+  display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; border-radius: 16px;
+  background: color-mix(in srgb, var(--primary-soft) 35%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary-soft) 80%, var(--outline));
 }
-
-.mg-token-head { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); }
-.mg-token-head .material-symbols-outlined { font-size: 18px; color: var(--sb-blue); }
-.mg-token-meta { margin-left: auto; font-size: 11.5px; color: var(--sb-muted); }
+.mg-token-head { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--text); }
+.mg-token-head svg { color: var(--primary); }
+.mg-token-head b { font-weight: 700; }
+.mg-token-meta { margin-left: auto; font-size: 11px; color: var(--text-soft); }
+.mg-token .mg-row { background: var(--surface); }
 .mg-token .mg-row code { letter-spacing: 0.02em; }
 .mg-token-empty { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-soft); }
 .mg-token-empty > span { flex: 1; min-width: 200px; }
+
+.mg-h { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: var(--text); }
+.mg-num {
+  width: 24px; height: 24px; flex: none; border-radius: 999px; display: flex; align-items: center; justify-content: center;
+  background: var(--primary-strong); color: #fff; font-size: 12px; font-weight: 800;
+}
+.mg-h em {
+  padding: 3px 9px; border-radius: 999px; background: var(--primary-soft); color: var(--primary);
+  font-size: 11px; font-weight: 700; font-style: normal;
+}
+.mg-help { display: block; font-size: 12px; line-height: 1.6; color: var(--text-soft); }
+.mg-sub { margin: 6px 0 0 34px; }
+.mg-steps { margin: 0; padding: 0 0 0 34px; display: flex; flex-direction: column; gap: 16px; font-size: 14px; line-height: 1.6; color: var(--text); }
+.mg-steps li > div, .mg-steps li > .mg-row, .mg-steps li > .mg-block { margin-top: 8px; }
+.mg-steps li > .mg-help { margin-top: 8px; }
+.mg-steps li::marker { color: var(--text-soft); font-weight: 700; }
+
+.mg-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px;
+  background: var(--surface-soft); border: 1px solid var(--outline); border-radius: 12px;
+}
+.mg-row code {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--font-mono, D2Coding, ui-monospace, Consolas, monospace); font-size: 12.5px; color: var(--text);
+}
+.mg-sbtn {
+  height: 36px; padding: 0 12px; flex: none; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--outline); background: var(--surface); color: var(--text-soft); border-radius: 8px;
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.mg-sbtn:hover:not(:disabled) { background: var(--surface-soft); }
+.mg-sbtn:disabled { opacity: 0.5; cursor: default; }
+.mg-pbtn {
+  height: 40px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px;
+  border: none; background: var(--primary-strong); color: #fff; border-radius: 12px;
+  font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.mg-pbtn:hover:not(:disabled) { background: #1d4ed8; }
+.mg-pbtn:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+.mg-sbtn:focus-visible, .mg-pbtn:focus-visible, .mg-seg button:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+
+.mg-block { border: 1px solid var(--outline); border-radius: 12px; overflow: hidden; background: var(--surface-soft); }
+.mg-block-bar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px;
+  background: var(--surface); border-bottom: 1px solid var(--outline); color: var(--text-soft);
+}
+.mg-block-name { flex: 1; min-width: 0; font-family: var(--font-mono, D2Coding, ui-monospace, Consolas, monospace); font-size: 12px; font-weight: 600; color: var(--text-soft); }
+.mg-block pre {
+  margin: 0; padding: 14px 16px; max-height: 320px; overflow: auto;
+  font-family: var(--font-mono, D2Coding, ui-monospace, Consolas, monospace); font-size: 12px; line-height: 1.6; color: var(--text);
+}
+.mg-inline {
+  padding: 1px 6px; border-radius: 6px; background: var(--primary-soft); color: var(--primary);
+  font-family: var(--font-mono, D2Coding, ui-monospace, Consolas, monospace); font-size: 12px;
+}
+
+.mg-seg { margin-left: 34px; display: inline-flex; align-self: flex-start; gap: 4px; padding: 4px; background: var(--surface-soft); border-radius: 999px; }
+.mg-seg button {
+  height: 36px; padding: 0 18px; border: none; border-radius: 999px; background: transparent; color: var(--text-soft);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.mg-seg button:hover { color: var(--text); }
+.mg-seg button.active { background: var(--surface); color: var(--primary); font-weight: 700; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1); }
 
 /* 답변 위 안내 띠 — 조회가 행 수 상한에 걸려 잘렸을 때(항상 보이게) */
 .answer-notice {
@@ -6996,3 +6945,354 @@ p.mg-help { margin: -4px 0 10px; }
 .answer-notice > span:last-child { white-space: pre-line; }
 .assistant-detail--warn { color: #b45309; font-weight: 700; }
 .assistant-detail--warn .status-dot { background: var(--warning); }
+
+/* 스킬 공유 카드 — 이미 가져온 스킬 표시(가져옴: 파랑 / 업데이트 있음: 주황) */
+.skill-share-card .skill-copy-badge {
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--sb-blue) 9%, var(--surface));
+  color: var(--sb-blue);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.skill-share-card .skill-copy-badge.is-outdated {
+  background: color-mix(in srgb, #d97706 12%, var(--surface));
+  color: #b45309;
+}
+
+/* 내 스킬 목록 위 — [새 스킬] [새 폴더] 아이콘 */
+.skill-list-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.skill-icon-btn:disabled { opacity: 0.45; cursor: default; background: transparent; color: var(--text-soft); }
+.se-head-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── VOC ──────────────────────────────────────────────────────────────────── */
+/* 오른쪽 위 — D · 연파랑 틴트(시안 VOC 버튼 v2). 테두리·그림자 없이 연파랑 면 + 파랑 말풍선.
+   이름 옆 동그라미(.avatar, 파랑 채움)보다 한 톤 연해 같은 식구로 보이되 구분된다. 크기는 같다. */
+.voc-btn {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary);
+  cursor: pointer;
+  flex: none;
+  transition: background 0.15s;
+}
+.voc-btn:hover { background: color-mix(in srgb, var(--primary-strong) 22%, var(--primary-soft)); }
+.voc-btn:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+
+/* VOC 창 — 시안(VOC 카드) 그대로. 색은 화면 공통 토큰(같은 값이라 다크 모드도 따라간다) */
+.voc-dialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 16px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.voc-bar { height: 4px; flex: none; background: linear-gradient(90deg, var(--primary), var(--primary-strong)); }
+.voc-head { display: flex; align-items: flex-start; gap: 12px; padding: 22px 24px 18px; }
+.voc-head-icon {
+  width: 36px; height: 36px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 10px; background: var(--primary-soft); color: var(--primary);
+}
+.voc-head-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.voc-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: var(--primary); }
+.voc-head-text h2 { margin: 0; font-size: 18px; line-height: 1.3; font-weight: 700; letter-spacing: -0.02em; }
+.voc-head-text p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--text-soft); }
+.voc-x {
+  width: 36px; height: 36px; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  border: none; border-radius: 8px; background: transparent; color: var(--text-soft); cursor: pointer;
+}
+.voc-x:hover { background: var(--surface-soft); }
+
+.voc-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 24px 24px; display: flex; flex-direction: column; gap: 18px; }
+.voc-row { display: grid; grid-template-columns: 170px 1fr; gap: 12px; }
+.voc-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.voc-label { font-size: 12px; font-weight: 700; color: var(--text-soft); }
+.voc-label-row { display: flex; justify-content: space-between; align-items: baseline; }
+.voc-count { font-size: 11px; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+.voc-input {
+  width: 100%; box-sizing: border-box; height: 44px; padding: 0 14px;
+  font: inherit; font-size: 14px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--outline); border-radius: 12px; outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.voc-input::placeholder { color: var(--text-muted); }
+.voc-input:focus { border-color: var(--primary-strong); box-shadow: 0 0 0 4px var(--primary-soft); }
+.voc-select-wrap { position: relative; }
+.voc-select { appearance: none; -webkit-appearance: none; padding-right: 36px; cursor: pointer; }
+.voc-select.is-empty { color: var(--text-muted); }
+.voc-select-wrap svg { position: absolute; right: 12px; top: 14px; pointer-events: none; color: var(--text-soft); }
+.voc-textarea { height: 260px; padding: 12px 14px; line-height: 1.6; resize: vertical; }
+
+.voc-images { display: flex; flex-wrap: wrap; gap: 8px; }
+.voc-attach { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-soft); }
+
+.voc-sender {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; box-sizing: border-box;
+  padding: 0 14px; background: var(--surface-soft); border-radius: 12px;
+}
+.voc-sender-avatar {
+  width: 28px; height: 28px; flex: none; border-radius: 999px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--primary-strong); color: #fff; font-size: 12px; font-weight: 700;
+}
+.voc-sender-avatar.is-anon { background: var(--text-soft); }
+.voc-sender-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.voc-sender-name { font-size: 14px; font-weight: 600; color: var(--text); }
+.voc-sender-sub { font-size: 12px; color: var(--text-soft); }
+.voc-switch { display: inline-flex; align-items: center; gap: 7px; flex: none; font-size: 12.5px; font-weight: 600; color: var(--text-soft); cursor: pointer; }
+.voc-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.voc-switch-track {
+  position: relative; width: 34px; height: 20px; border-radius: 999px;
+  background: color-mix(in srgb, var(--text-soft) 35%, var(--surface)); transition: background 0.15s;
+}
+.voc-switch-track span {
+  position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25); transition: transform 0.15s;
+}
+.voc-switch input:checked + .voc-switch-track { background: var(--primary-strong); }
+.voc-switch input:checked + .voc-switch-track span { transform: translateX(14px); }
+.voc-switch input:focus-visible + .voc-switch-track { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+
+.voc-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 16px 24px; border-top: 1px solid var(--outline); flex: none; }
+.voc-fbtn {
+  height: 44px; padding: 0 18px; border-radius: 12px;
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 8px;
+}
+.voc-fbtn:focus-visible, .voc-x:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+.voc-ghost { border: 1px solid var(--outline); background: var(--surface); color: var(--text-soft); }
+.voc-ghost:hover:not(:disabled) { background: var(--surface-soft); }
+.voc-primary {
+  padding: 0 20px; border: none; background: var(--primary-strong); color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.voc-primary:hover:not(:disabled) { background: #1d4ed8; }
+.voc-primary:disabled { opacity: 0.5; cursor: default; box-shadow: none; }
+
+@media (max-width: 640px) {
+  .voc-row { grid-template-columns: 1fr; }
+}
+
+.voc-image { position: relative; margin: 0; width: 92px; height: 70px; border: 1px solid var(--outline); border-radius: 8px; overflow: hidden; background: var(--surface-soft); }
+.voc-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.voc-image button {
+  position: absolute; top: 3px; right: 3px; display: grid; place-items: center;
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: 50%;
+  background: #0f172acc; color: #fff; cursor: pointer;
+}
+.voc-image button .material-symbols-outlined { font-size: 14px; }
+.voc-warn { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #b45309; }
+.voc-warn .material-symbols-outlined { font-size: 16px; }
+.voc-done { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 260px; }
+.voc-done .material-symbols-outlined { font-size: 44px; color: var(--success); }
+.voc-done strong { font-size: 15px; }
+
+/* ════════════════════════════════════════════════════════════════════════════
+   스킬북 — 시안(R01–R21) 중 고른 것만: ① 맨 위 소개 ② 상세 카드의 파란 띠·입체감 ③ 버튼 전부.
+   나머지(탭·목록·본문·편집·공유 카드·팝업 틀)는 기존 그대로다. 색은 화면 공통 토큰.
+   ════════════════════════════════════════════════════════════════════════════ */
+
+/* ① 소개 — 작은 SKILL BOOK + 큰 제목 + 설명, 오른쪽 [대화로] */
+.skillbook .skillbook-hero {
+  display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap;
+  padding: 12px 0 0; background: none; border: none; box-shadow: none;
+}
+.skillbook .skillbook-hero-mark { display: none; }
+.skillbook .skillbook-hero-text { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 6px; }
+.skillbook .skillbook-eyebrow {
+  margin: 0; font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: var(--primary); text-transform: uppercase;
+}
+.skillbook .skillbook-hero-text h2 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.skillbook .skillbook-hero-text p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.skillbook .skillbook-back {
+  height: 40px; padding: 0 14px; border: 1px solid var(--outline); background: var(--surface);
+  color: var(--text-soft); border-radius: 12px; font-size: 13px; font-weight: 600; box-shadow: none;
+}
+.skillbook .skillbook-back:hover { background: var(--surface-soft); color: var(--text); }
+
+/* ② 상세 카드 — 위 파란 띠 + 그림자로 살짝 떠 보이게(안쪽 배치는 그대로) */
+.skillbook .skill-detail {
+  position: relative; overflow: hidden; padding-top: 24px;
+  border: 1px solid var(--outline); border-radius: 16px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
+}
+.skillbook .skill-detail::before {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 4px;
+  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+}
+
+/* ③ 버튼 — 40px · 둥근 12px. 주(파랑 채움+그림자) / 보조(테두리) / 위험(빨간 글씨만) */
+.skillbook .sb-btn, .skill-modal .sb-btn {
+  height: 40px; padding: 0 16px; border-radius: 12px; font-size: 13px; gap: 8px;
+}
+.skillbook .sb-btn .material-symbols-outlined, .skill-modal .sb-btn .material-symbols-outlined { font-size: 17px; }
+.skillbook .sb-btn--primary, .skill-modal .sb-btn--primary {
+  background: var(--primary-strong); border: none; color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skillbook .sb-btn--primary:hover:not(:disabled), .skill-modal .sb-btn--primary:hover:not(:disabled) { background: #1d4ed8; filter: none; }
+.skillbook .sb-btn--primary:disabled, .skill-modal .sb-btn--primary:disabled { box-shadow: none; }
+.skillbook .sb-btn--ghost, .skill-modal .sb-btn--ghost {
+  background: var(--surface); border: 1px solid var(--outline); color: var(--text-soft); font-weight: 600;
+}
+.skillbook .sb-btn--ghost:hover:not(:disabled), .skill-modal .sb-btn--ghost:hover:not(:disabled) {
+  background: var(--surface-soft); border-color: var(--outline); color: var(--text);
+}
+.skillbook .sb-btn--danger, .skill-modal .sb-btn--danger {
+  background: transparent; border: none; color: #b91c1c; font-weight: 600; box-shadow: none; padding: 0 12px;
+}
+.skillbook .sb-btn--danger:hover:not(:disabled), .skill-modal .sb-btn--danger:hover:not(:disabled) { background: #fee2e2; filter: none; }
+[data-theme="dark"] .skillbook .sb-btn--danger, [data-theme="dark"] .skill-modal .sb-btn--danger { color: #fca5a5; }
+[data-theme="dark"] .skillbook .sb-btn--danger:hover:not(:disabled),
+[data-theme="dark"] .skill-modal .sb-btn--danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.14); }
+.skillbook .skill-share-open {
+  height: 44px; padding: 0 16px; border: none; border-radius: 12px; gap: 8px;
+  background: var(--primary-strong); color: #fff; font-size: 13px; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skillbook .skill-share-open:hover { background: #1d4ed8; filter: none; }
+
+/* 스킬 공유 상세 팝업 — 시안(R15·R17): 위 파란 띠, SHARED SKILL, 이름·설명·메타, 좋아요 알약, 아래 버튼 줄.
+   SKILL.md 본문 카드(.sd-file)는 기존 그대로 둔다. */
+.sb-eyebrow { font-size: 10px; font-weight: 800; letter-spacing: 0.16em; color: var(--primary); text-transform: uppercase; }
+.skill-modal--detail {
+  padding: 0; border: none; border-radius: 16px; overflow: hidden; display: flex; flex-direction: column;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.skill-modal--detail::before {
+  content: ""; display: block; flex: none; height: 4px;
+  background: linear-gradient(90deg, var(--primary), var(--primary-strong));
+}
+.skill-modal--detail > .sd-head { padding: 22px 24px 18px; gap: 12px; border-bottom: 1px solid var(--outline); }
+.skill-modal--detail .sd-head-main { display: flex; flex-direction: column; gap: 6px; }
+.skill-modal--detail .sd-title { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; color: var(--text); }
+.skill-modal--detail .sd-desc { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.skill-modal--detail .sd-meta { margin: 0; display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: var(--text-muted); }
+.skill-modal--detail .sd-author { color: var(--text-soft); font-weight: 600; }
+.skill-modal--detail .sd-head-side { display: flex; align-items: center; gap: 8px; }
+.skill-modal--detail .skill-like-btn {
+  height: 36px; padding: 0 12px; display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--outline); border-radius: 999px; background: var(--surface);
+  color: var(--text-soft); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.skill-modal--detail .skill-like-btn .material-symbols-outlined { font-size: 16px; }
+.skill-modal--detail .skill-like-btn:hover:not(:disabled) { background: var(--surface-soft); }
+.skill-modal--detail .skill-like-btn.liked {
+  border-color: color-mix(in srgb, var(--primary-strong) 40%, var(--outline));
+  background: var(--primary-soft); color: var(--primary);
+}
+.skill-modal--detail .skill-like-btn:disabled { border-color: transparent; background: var(--surface-soft); color: var(--text-muted); cursor: default; }
+.skill-modal--detail .sd-close {
+  width: 36px; height: 36px; display: grid; place-items: center; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-muted);
+}
+.skill-modal--detail .sd-close:hover { background: var(--surface-soft); color: var(--text); }
+.skill-modal--detail .sd-scroll { padding: 20px 24px 24px; }
+.skill-modal--detail .sd-foot { padding: 14px 24px; gap: 8px; flex-wrap: wrap; background: var(--surface); border-top: 1px solid var(--outline); }
+.skill-modal--detail .sd-foot-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.skill-modal--detail .sd-foot-hint .material-symbols-outlined { font-size: 15px; }
+/* 안내 글은 버튼 줄 위 한 줄로 — 버튼 사이에 두면 스킬 이름이 길 때 [SKILL.md 내려받기] 가 다음 줄로 밀렸다 */
+.skill-modal--detail .sd-foot-hint { order: -1; flex-basis: 100%; margin-bottom: 2px; }
+.skill-modal--detail .sb-btn--success {
+  background: var(--primary-strong); border: none; color: #fff; font-weight: 700;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
+}
+.skill-modal--detail .sb-btn--success:hover:not(:disabled) { background: #1d4ed8; filter: none; }
+.skill-modal--detail .sb-btn--success:disabled { box-shadow: none; }
+
+/* 스킬북 왼쪽 목록 — 스킬 한 줄의 hover·선택(시안 WPublicTree·WMineTree). 폴더 줄은 기존 그대로.
+   hover: 연회색 면 / 선택: 연파랑 면 + 파란 굵은 이름(왼쪽 띠·테두리 없이) */
+.skillbook .skill-item { border: none; border-radius: 12px; box-shadow: none; transition: background 0.15s; }
+.skillbook .skill-item:hover { background: var(--surface-soft); }
+.skillbook .skill-item.active,
+.skillbook .skill-item.active:hover { background: var(--primary-soft); border: none; box-shadow: none; }
+.skillbook .skill-item.active .skill-item-name { color: var(--primary); font-weight: 700; }
+
+/* 스킬북 상세 머리 — 시안 R05: 제목·설명·메타·알약 → 동작 버튼 → 구분선 */
+.skillbook .sd-headblock { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--outline); }
+.skillbook .sd-headblock > .sd-page-head { padding-bottom: 0; margin-bottom: 0; border-bottom: none; }
+.skillbook .sd-headblock > .sd-actions { margin: 16px 0 0; gap: 8px; }
+.skillbook .sd-more { position: relative; margin-left: auto; }
+.skillbook .sd-more-btn { width: 40px; padding: 0; justify-content: center; }
+.skillbook .sd-more-btn .material-symbols-outlined { font-size: 20px; }
+.skillbook .sd-more-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 140px; padding: 6px;
+  background: var(--surface); border: 1px solid var(--outline); border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.skillbook .sd-more-item {
+  width: 100%; height: 38px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
+  border: none; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px;
+  font-weight: 600; cursor: pointer; text-align: left;
+}
+.skillbook .sd-more-item .material-symbols-outlined { font-size: 18px; }
+.skillbook .sd-more-item:hover { background: var(--surface-soft); }
+.skillbook .sd-more-item.is-danger { color: #b91c1c; }
+.skillbook .sd-more-item.is-danger:hover { background: #fee2e2; }
+[data-theme="dark"] .skillbook .sd-more-item.is-danger { color: #fca5a5; }
+[data-theme="dark"] .skillbook .sd-more-item.is-danger:hover { background: rgba(248, 113, 113, 0.14); }
+
+/* 확인 창 — 시안 R18(공유 취소): 400px, 가운데 정렬, 연빨강 아이콘 타일, [아니요][빨강 채움] 두 칸 */
+.wv-confirm {
+  width: min(400px, calc(100vw - 32px)); box-sizing: border-box; padding: 28px;
+  display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center;
+  background: var(--surface); color: var(--text); border-radius: 16px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+.wv-confirm-icon {
+  width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center;
+  background: #fee2e2; color: #b91c1c;
+}
+.wv-confirm-icon .material-symbols-outlined { font-size: 22px; }
+.wv-confirm h3 { margin: 4px 0 0; font-size: 17px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
+.wv-confirm p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-soft); }
+.wv-confirm-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.wv-confirm-cancel, .wv-confirm-danger {
+  height: 44px; border-radius: 12px; font: inherit; font-size: 13px; cursor: pointer;
+}
+.wv-confirm-cancel { border: 1px solid var(--outline); background: var(--surface); color: var(--text-soft); font-weight: 600; }
+.wv-confirm-cancel:hover { background: var(--surface-soft); }
+.wv-confirm-danger { border: none; background: #dc2626; color: #fff; font-weight: 700; }
+.wv-confirm-danger:hover:not(:disabled) { background: #b91c1c; }
+.wv-confirm-danger:disabled { opacity: 0.6; cursor: default; }
+.wv-confirm-cancel:focus-visible, .wv-confirm-danger:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+[data-theme="dark"] .wv-confirm-icon { background: rgba(248, 113, 113, 0.14); color: #fca5a5; }
+
+/* 입력창 `/` 목록 — 입력칸 바로 위에 뜬다 */
+.composer-input-wrap { position: relative; }
+.slash-menu {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); z-index: 30;
+  max-height: min(360px, 50vh); overflow: auto; padding: 6px;
+  background: var(--surface); border: 1px solid var(--outline); border-radius: 14px;
+  box-shadow: 0 16px 36px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
+}
+/* 첫 화면은 입력창이 화면 가운데라 위로 띄우면 위쪽 흐림 영역까지 올라가 잘린다 — 아래로 띄운다
+   (아래 예시 카드 위에 덮인다). */
+.hero-composer-wrap .slash-menu { top: calc(100% + 10px); bottom: auto; max-height: min(340px, 40vh); }
+.slash-group + .slash-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--outline); }
+.slash-group-label { padding: 6px 10px 4px; font-size: 10.5px; font-weight: 800; letter-spacing: 0.08em; color: var(--text-muted); }
+.slash-item {
+  width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px;
+  border: none; border-radius: 10px; background: transparent; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.slash-item .material-symbols-outlined { font-size: 18px; color: var(--text-soft); margin-top: 1px; }
+.slash-item.active { background: var(--primary-soft); }
+.slash-item.active .material-symbols-outlined { color: var(--primary); }
+.slash-item-text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.slash-item-name { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.slash-item-name b { color: var(--primary); font-weight: 800; }
+.slash-item-desc { font-size: 12px; line-height: 1.45; color: var(--text-soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.slash-foot { padding: 6px 10px 2px; font-size: 11px; color: var(--text-muted); }

@@ -54,13 +54,13 @@ _SKILL_FILE_PATTERNS = (
 
 EXEC_BLOCK_MESSAGE = (
     "코드 실행으로 스킬 파일(SKILL.md, .hermes/skills)을 만들거나 고칠 수 없습니다. "
-    "사용자가 절차를 스킬로 저장해 달라고 하면 personal_skill_propose 로 개인 스킬 초안을 "
+    "사용자가 절차를 스킬로 저장·스킬북에 등록해 달라고 하면 personal_skill_propose 로 개인 스킬 초안을 "
     "만드세요(사용자가 카드에서 [저장] 을 누릅니다). 다른 방법으로 다시 시도하지 마세요."
 )
 
 BLOCK_MESSAGE = (
     "이 서비스에서는 공용 스킬을 만들거나 고칠 수 없습니다(관리자만 관리합니다). "
-    "사용자가 절차를 자기 스킬로 저장해 달라고 하면 personal_skill_propose 로 "
+    "사용자가 절차를 자기 스킬로 저장·스킬북에 등록해 달라고 하면 personal_skill_propose 로 "
     "개인 스킬 초안을 만드세요. 다시 시도하지 마세요."
 )
 

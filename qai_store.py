@@ -286,6 +286,16 @@ def init_db() -> None:
             PRIMARY KEY (shared_id, user_id)
         ) CHARACTER SET utf8mb4
         """,
+        # 가져간 사람 — 다운로드 수(import_count)를 **사람당 한 번만** 세려고 적어 둔다.
+        # 사본을 지우고 다시 가져오거나 사본을 하나 더 받아도 숫자는 안 오른다.
+        """
+        CREATE TABLE IF NOT EXISTS shared_skill_imports (
+            shared_id  VARCHAR(16) NOT NULL,
+            user_id    VARCHAR(36) NOT NULL,
+            created_at VARCHAR(64) NOT NULL,
+            PRIMARY KEY (shared_id, user_id)
+        ) CHARACTER SET utf8mb4
+        """,
         # 개인 스킬 초안 — 대화 중 에이전트가 제안한 것. 사용자가 카드에서 [저장] 을
         # 눌러야 personal_skills 로 간다(메일의 발송 대기와 같은 구조 — 저장 결정을
         # LLM 이 아니라 사람이 한다). skill_id 가 있으면 기존 스킬 수정 제안이다.
@@ -333,6 +343,10 @@ def init_db() -> None:
         ("message_feedback", "answer_content", "LONGTEXT"),
         ("personal_skills", "folder", "VARCHAR(100) NOT NULL DEFAULT ''"),
         ("personal_skills", "source_shared_id", "VARCHAR(16)"),
+        # 가져온 사본이 공유본의 어느 시점 내용인가(그 공유본의 updated_at). 공유자가 그 뒤에
+        # 업데이트했으면 화면에 [최신 내용으로 업데이트] 가 뜬다. 예전 사본은 비어 있다 →
+        # 사본을 만든 시각(created_at)으로 본다.
+        ("personal_skills", "source_synced_at", "VARCHAR(64)"),
         ("shared_skills", "author_is_nickname", "TINYINT NOT NULL DEFAULT 0"),
         ("shared_skills", "owner_loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
     ]
@@ -1583,6 +1597,22 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
     return row._asdict() if row else None
 
 
+def check_reserved_name(name: str) -> None:
+    """개인 스킬이 쓰면 안 되는 이름이면 SkillValidationError — 공용 스킬 이름·입력창 명령과 같거나
+    '/' 로 시작하면 `/이름` 이 무엇을 가리키는지 모호해진다(qai_utils/slash_skills.py)."""
+    if name.startswith("/"):
+        raise SkillValidationError("스킬 이름은 '/' 로 시작할 수 없습니다.")
+    try:
+        from qai_utils.slash_skills import command_names, reserved_names
+        reserved = reserved_names()
+        is_cmd = name in command_names()
+    except Exception:                                             # noqa: BLE001
+        return                                # 목록을 못 읽으면 막지 않는다(저장이 우선)
+    if name.casefold() in reserved:
+        what = "입력창 명령" if is_cmd else "공용 스킬"
+        raise SkillValidationError(f"'{name}' 은(는) {what} 이름과 같아 쓸 수 없습니다. 다른 이름을 써 주세요.")
+
+
 def _name_taken(conn, user_id: str, name: str, *, except_id: str | None = None) -> bool:
     row = conn.execute(
         text("SELECT id FROM personal_skills WHERE user_id = :uid AND name = :name"),
@@ -1603,6 +1633,7 @@ def create_personal_skill(
     source_shared_id: str | None = None,
 ) -> dict[str, Any]:
     name, description, body = validate_skill_fields(name, description, body)
+    check_reserved_name(name)
     folder = validate_folder(folder)
     skill_id = _skill_id("sk")
     now = utc_now()
@@ -1644,11 +1675,13 @@ def update_personal_skill(
     folder = None if folder is None else validate_folder(folder)
     with get_conn() as conn:
         owned = conn.execute(
-            text("SELECT id FROM personal_skills WHERE id = :sid AND user_id = :uid"),
+            text("SELECT id, name FROM personal_skills WHERE id = :sid AND user_id = :uid"),
             {"sid": skill_id, "uid": user_id},
         ).fetchone()
         if owned is None:
             return None
+        if name != owned.name:
+            check_reserved_name(name)
         if _name_taken(conn, user_id, name, except_id=skill_id):
             raise SkillValidationError(f"'{name}' 이름의 스킬이 이미 있습니다.")
         conn.execute(
@@ -1687,8 +1720,14 @@ def create_skill_draft(
     skill_id 를 주면 기존 스킬 수정 제안이다 — **본인 것인지 여기서 확인한다.**
     """
     name, description, body = validate_skill_fields(name, description, body)
-    if skill_id and get_personal_skill(user_id, skill_id) is None:
-        raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+    if skill_id:
+        current = get_personal_skill(user_id, skill_id)
+        if current is None:
+            raise SkillValidationError(f"수정할 스킬을 찾지 못했습니다: {skill_id}")
+        if name != current["name"]:
+            check_reserved_name(name)
+    else:
+        check_reserved_name(name)
     draft_id = _skill_id("skd")
     with get_conn() as conn:
         conn.execute(
@@ -1942,7 +1981,39 @@ def list_shared_skills(viewer_id: str, *, sort: str = "likes") -> list[dict[str,
             """),
             {"uid": viewer_id},
         ).fetchall()
-    return [_shared_view(r._asdict(), viewer_id) for r in rows]
+    copies = _my_copies(viewer_id)
+    return [_attach_copy(_shared_view(r._asdict(), viewer_id), copies) for r in rows]
+
+
+def _my_copies(user_id: str, shared_id: str | None = None) -> dict[str, dict[str, Any]]:
+    """{공유본 id: 내 사본} — 가져온 사본 중 가장 최근에 고친 것 하나씩.
+    사본은 이름을 바꾸거나 내용을 고쳐도 source_shared_id 로 알아본다."""
+    sql = """
+        SELECT id, name, source_shared_id, updated_at,
+               COALESCE(source_synced_at, created_at) AS synced_at
+          FROM personal_skills
+         WHERE user_id = :uid AND source_shared_id IS NOT NULL
+    """
+    params: dict[str, Any] = {"uid": user_id}
+    if shared_id:
+        sql += " AND source_shared_id = :ssid"
+        params["ssid"] = shared_id
+    out: dict[str, dict[str, Any]] = {}
+    with get_conn() as conn:
+        for r in conn.execute(text(sql + " ORDER BY updated_at DESC"), params).fetchall():
+            out.setdefault(r.source_shared_id, {"id": r.id, "name": r.name, "synced_at": r.synced_at})
+    return out
+
+
+def _attach_copy(view: dict[str, Any], copies: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """my_copy = {id, name, outdated} 또는 None. outdated — 사본을 만든(업데이트한) 뒤에
+    공유자가 공유본을 업데이트했다."""
+    c = copies.get(view.get("id"))
+    view["my_copy"] = None if c is None else {
+        "id": c["id"], "name": c["name"],
+        "outdated": str(view.get("updated_at") or "") > str(c["synced_at"] or ""),
+    }
+    return view
 
 
 def _shared_view(row: dict[str, Any], viewer_id: str) -> dict[str, Any]:
@@ -1971,7 +2042,9 @@ def get_shared_skill(viewer_id: str, shared_id: str) -> dict[str, Any] | None:
             """),
             {"sid": shared_id, "uid": viewer_id},
         ).fetchone()
-    return _shared_view(row._asdict(), viewer_id) if row else None
+    if not row:
+        return None
+    return _attach_copy(_shared_view(row._asdict(), viewer_id), _my_copies(viewer_id, shared_id))
 
 
 def my_shares(user_id: str) -> dict[str, str]:
@@ -2098,30 +2171,82 @@ def unshare_skill(user_id: str, shared_id: str) -> bool:
     return n > 0
 
 
-def import_shared_skill(user_id: str, shared_id: str, *, loginid: str = "") -> dict[str, Any] | None:
-    """공유본을 내 스킬로 **복사**한다. 이름이 겹치면 '(작성자)' 를 붙인다. 없으면 None."""
+def import_shared_skill(user_id: str, shared_id: str, *, loginid: str = "",
+                        as_copy: bool = False) -> dict[str, Any] | None:
+    """공유본을 내 스킬로 **복사**한다. 이름이 겹치면 '(작성자)' 를 붙인다. 없으면 None.
+
+    이미 가져온 사본이 있으면(이름을 바꿨거나 고쳤어도 — source_shared_id 로 안다) 막는다.
+    그때는 [최신 내용으로 업데이트](sync_imported_skill)를 쓰거나, 고친 버전을 남겨 두고
+    원본도 따로 갖고 싶으면 as_copy=True 로 사본을 하나 더 받는다.
+    다운로드 수는 **사람당 한 번만** 오른다(shared_skill_imports).
+    """
     shared = get_shared_skill(user_id, shared_id)
     if shared is None:
         return None
     if shared["mine"]:
         raise SkillValidationError("내가 공유한 스킬은 이미 내 스킬에 있습니다.")
+    if shared.get("my_copy") and not as_copy:
+        raise SkillValidationError(
+            f"이미 가져온 스킬입니다(내 스킬의 '{shared['my_copy']['name']}'). "
+            "최신 내용으로 업데이트하거나 사본을 하나 더 받으세요.")
     taken = {s["name"] for s in list_personal_skills(user_id)}
+    try:                                       # 공용 스킬·명령 이름도 피한다(check_reserved_name)
+        from qai_utils.slash_skills import reserved_names
+        _reserved = reserved_names()
+    except Exception:                                             # noqa: BLE001
+        _reserved = set()
+    taken_cf = {n.casefold() for n in taken} | set(_reserved)
     base = shared["name"]
     name = base
-    if name in taken:
+    if name.casefold() in taken_cf:
         tag = shared.get("author_name") or "가져옴"
         name = f"{base} ({tag})"[:PERSONAL_SKILL_NAME_MAX]
         n = 2
-        while name in taken:
+        while name.casefold() in taken_cf:
             suffix = f" ({tag} {n})"
             name = base[:PERSONAL_SKILL_NAME_MAX - len(suffix)] + suffix
             n += 1
     skill = create_personal_skill(user_id, name=name, description=shared["description"],
                                   body=shared["body"], loginid=loginid, source_shared_id=shared_id)
     with get_conn() as conn:
-        conn.execute(text("UPDATE shared_skills SET import_count = import_count + 1 WHERE id = :sid"),
-                     {"sid": shared_id})
-    return skill
+        conn.execute(text("UPDATE personal_skills SET source_synced_at = :sa WHERE id = :sid AND user_id = :uid"),
+                     {"sa": shared["updated_at"], "sid": skill["id"], "uid": user_id})
+        counted = conn.execute(
+            text("SELECT 1 FROM shared_skill_imports WHERE shared_id = :sid AND user_id = :uid"),
+            {"sid": shared_id, "uid": user_id},
+        ).fetchone()
+        # 이 기능 전에 가져간 사람은 기록이 없다 — 그때 이미 셌으므로(사본이 있었다) 다시 안 센다.
+        if counted is None:
+            conn.execute(
+                text("INSERT INTO shared_skill_imports (shared_id, user_id, created_at) VALUES (:sid, :uid, :ca)"),
+                {"sid": shared_id, "uid": user_id, "ca": utc_now()},
+            )
+            if not shared.get("my_copy"):
+                conn.execute(text("UPDATE shared_skills SET import_count = import_count + 1 WHERE id = :sid"),
+                             {"sid": shared_id})
+    return get_personal_skill(user_id, skill["id"])
+
+
+def sync_imported_skill(user_id: str, shared_id: str) -> dict[str, Any] | None:
+    """가져온 내 사본을 공유본 **최신 내용**으로 바꾼다 — 설명·본문만, 내가 바꾼 이름·폴더는
+    그대로 둔다. 내가 고친 내용은 덮어써진다(화면이 먼저 확인을 받는다). 다운로드 수는 그대로.
+    공유본이나 사본이 없으면 None."""
+    shared = get_shared_skill(user_id, shared_id)
+    if shared is None or not shared.get("my_copy"):
+        return None
+    copy_id = shared["my_copy"]["id"]
+    _, description, body = validate_skill_fields(shared["my_copy"]["name"], shared["description"], shared["body"])
+    with get_conn() as conn:
+        conn.execute(
+            text("""
+                UPDATE personal_skills
+                   SET description = :desc, body = :body, source_synced_at = :sa, updated_at = :ua
+                 WHERE id = :cid AND user_id = :uid
+            """),
+            {"desc": description, "body": body, "sa": shared["updated_at"], "ua": utc_now(),
+             "cid": copy_id, "uid": user_id},
+        )
+    return get_personal_skill(user_id, copy_id)
 
 
 def toggle_shared_like(user_id: str, shared_id: str) -> dict[str, Any] | None:

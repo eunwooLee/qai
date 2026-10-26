@@ -10,8 +10,16 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- 글자 글꼴은 swap(먼저 대체 글꼴로 그리고 바꾼다 — 글이 바로 보인다). -->
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Fira+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500&family=Noto+Sans+KR:wght@400;500;700&family=Material+Symbols+Outlined:wght@100..700&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Fira+Sans:wght@400;500;600;700&family=Fira+Code:wght@400;500&family=Noto+Sans+KR:wght@400;500;700&display=swap"
+      rel="stylesheet"
+    />
+    <!-- 아이콘 글꼴은 따로, block 으로. 아이콘은 글자 이름(edit_square 등)을 글꼴이 그림으로 바꾸는
+         방식이라 swap 이면 글꼴이 오기 전까지 그 이름이 글자로 보였다(첫 화면에서 1초쯤 깨져 보임).
+         block 은 도착할 때까지(최대 약 3초) 자리만 비워 둔다. -->
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght@100..700&display=block"
       rel="stylesheet"
     />
     <script type="module" src="/src/main.jsx"></script>

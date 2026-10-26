@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 import uuid
 import pandas as pd
 import numpy as np
@@ -179,6 +180,76 @@ def release_memory() -> None:
         ctypes.CDLL("libc.so.6").malloc_trim(0)
     except Exception:                                             # noqa: BLE001
         pass
+
+
+def trim_memory() -> None:
+    """해제된 빈 영역만 운영체제에 돌려준다(malloc_trim). **gc 를 돌리지 않는다** — 자주
+    불러도 된다. ctypes 호출은 GIL 을 놓으므로 도는 동안 다른 스레드·이벤트 루프가 안 멈춘다.
+    (release_memory 의 gc.collect 는 객체가 많으면 수백 ms 동안 GIL 을 쥐어 서버 전체가 선다.)"""
+    try:
+        import ctypes
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+_trim_lock = __import__("threading").Lock()
+_trim_last = [0.0]
+TRIM_MIN_INTERVAL_SEC = 10.0
+
+
+def trim_memory_soon() -> None:
+    """툴 호출이 끝날 때마다 부른다 — 스레드에서 trim_memory, 10초에 한 번까지만.
+
+    반납이 SQL 저장 뒤에만 있어서, 다른 툴(로컬 툴·analyze_result·엑셀·스테이징)이 찍은
+    피크는 그 높이에 그대로 남았다 — 메모리가 계단식으로 오르는 모양. **절대 안 터진다.**
+    """
+    try:
+        import threading
+        now = time.monotonic()
+        with _trim_lock:
+            if now - _trim_last[0] < TRIM_MIN_INTERVAL_SEC:
+                return
+            _trim_last[0] = now
+        threading.Thread(target=trim_memory, name="qai-trim", daemon=True).start()
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+def tune_malloc() -> str:
+    """glibc 메모리 할당 설정 — 서버가 뜰 때 **한 번**, 되도록 일찍 부른다. 결과 한 줄을 돌려준다.
+
+    왜 — 스레드(asyncio.to_thread·스레드풀)마다 glibc 아레나가 따로 생겨(최대 코어×8) 각자
+    빈 영역을 쥔다. 해제한 메모리가 운영체제로 안 돌아가 계단식으로 오르는 전형적인 원인이다
+    → M_ARENA_MAX=2 (환경변수 MALLOC_ARENA_MAX=2 와 같다 — 시작 스크립트를 안 고쳐도 된다).
+
+    실측(4코어, 스레드 6개로 큰 표를 만들고 버리기 3바퀴): 남는 메모리 +336MB → +83~128MB,
+    malloc_trim 까지 하면 +67~89MB. pandas 계산 속도는 그대로였다.
+
+    mmap 임계값 고정(M_MMAP_THRESHOLD)은 **기본으로 켜지 않는다.** 1MB 로 고정하면 남는 메모리는
+    조금 더 줄지만(+67MB) pandas 계산이 35% 느려졌다(큰 임시 배열마다 mmap/munmap·페이지 폴트).
+    필요하면 QAI_MALLOC_MMAP_MB=1 처럼 켠다. QAI_MALLOC_TUNE=0 이면 아무것도 안 한다.
+    이미 MALLOC_ARENA_MAX 환경변수를 줬으면 그 값을 둔다. 리눅스(glibc) 전용.
+    """
+    if str(os.environ.get("QAI_MALLOC_TUNE", "1")).strip() in ("0", "false", "no"):
+        return "malloc tune: off(QAI_MALLOC_TUNE=0)"
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+    except Exception:                                             # noqa: BLE001
+        return "malloc tune: skip(glibc 아님 — 리눅스 운영 서버에서만 적용된다)"
+    done = []
+    M_MMAP_THRESHOLD, M_ARENA_MAX = -3, -8
+    if "MALLOC_ARENA_MAX" not in os.environ and libc.mallopt(M_ARENA_MAX, 2):
+        done.append("arena_max=2")
+    try:
+        mmap_mb = float(os.environ.get("QAI_MALLOC_MMAP_MB", "0") or "0")
+    except ValueError:
+        mmap_mb = 0.0
+    if mmap_mb > 0 and "MALLOC_MMAP_THRESHOLD_" not in os.environ \
+            and libc.mallopt(M_MMAP_THRESHOLD, int(mmap_mb * 1024 * 1024)):
+        done.append(f"mmap_threshold={mmap_mb:g}MB")
+    return f"malloc tune: {', '.join(done) or '변경 없음(환경변수로 지정됨)'}"
 
 
 def save_result(tabs: list[dict], node: str = "tool") -> str:

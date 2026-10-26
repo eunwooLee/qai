@@ -29,7 +29,7 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, source_synced_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_folders (
         user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -43,6 +43,9 @@ _DDL = [
         UNIQUE (owner_user_id, source_skill_id))""",
     """CREATE TABLE skill_nicknames (
         user_id TEXT PRIMARY KEY, nickname TEXT NOT NULL UNIQUE, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE shared_skill_imports (
+        shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (shared_id, user_id))""",
     """CREATE TABLE shared_skill_likes (
         shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
         PRIMARY KEY (shared_id, user_id))""",
@@ -298,9 +301,37 @@ def test_공유_가져오기_좋아요():
     s.create_personal_skill("u2", name="CD 점검", description="d", body="내 것")
     got = s.import_shared_skill("u2", sh["id"])
     assert got["name"] == "CD 점검 (김)" and got["body"] == "v2" and got["source_shared_id"] == sh["id"]
-    got2 = s.import_shared_skill("u2", sh["id"])
-    assert got2["name"] == "CD 점검 (김 2)", got2["name"]
-    assert s.get_shared_skill("u1", sh["id"])["import_count"] == 2
+    # 이미 가져왔으면 막는다 — 이름을 바꾸거나 고쳐도 원본 공유 id 로 알아본다
+    s.update_personal_skill("u2", got["id"], name="내가 바꾼 이름", description="d", body="내가 고침")
+    view = s.get_shared_skill("u2", sh["id"])
+    assert view["my_copy"] == {"id": got["id"], "name": "내가 바꾼 이름", "outdated": False}, view["my_copy"]
+    try:
+        s.import_shared_skill("u2", sh["id"])
+    except s.SkillValidationError:
+        pass
+    else:
+        raise AssertionError("이미 가져온 스킬을 또 가져왔다")
+    # 사본을 하나 더 받는 건 된다 — 다운로드 수는 사람당 한 번만
+    got2 = s.import_shared_skill("u2", sh["id"], as_copy=True)
+    assert got2["name"] == "CD 점검 (김)" and got2["body"] == "v2", got2
+    assert s.get_shared_skill("u1", sh["id"])["import_count"] == 1, "같은 사람이 두 번 셌다"
+    # 공유자가 업데이트하면 outdated → 업데이트하면 본문만 최신, 내가 바꾼 이름은 그대로
+    import time as _t
+    _t.sleep(0.01)
+    s.update_personal_skill("u1", mine["id"], name="CD 점검", description="d3", body="v3")
+    s.refresh_shared_skill("u1", sh["id"])
+    s.update_personal_skill("u2", got2["id"], name="CD 점검 (김)", description="d", body="고친 사본2")
+    assert s.get_shared_skill("u2", sh["id"])["my_copy"]["outdated"] is True
+    synced = s.sync_imported_skill("u2", sh["id"])
+    assert synced["body"] == "v3" and synced["description"] == "d3", synced
+    assert s.get_shared_skill("u2", sh["id"])["my_copy"]["outdated"] is False
+    assert s.sync_imported_skill("u3", sh["id"]) is None, "가져온 적 없는데 업데이트했다"
+    # 사본을 다 지우면 다시 가져올 수 있다 — 그래도 숫자는 안 오른다
+    for x in s.list_personal_skills("u2"):
+        if x.get("source_shared_id") == sh["id"]:
+            s.delete_personal_skill("u2", x["id"])
+    got = s.import_shared_skill("u2", sh["id"])
+    assert s.get_shared_skill("u1", sh["id"])["import_count"] == 1
     try:
         s.share_personal_skill("u2", got["id"])
     except s.SkillValidationError:

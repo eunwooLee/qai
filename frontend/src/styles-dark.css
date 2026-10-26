@@ -372,6 +372,11 @@
 /* 스킬 상세 버튼 — 어두운 바탕에서는 [새 대화] 처럼 같은 색 계열을 한 단계 밝게 */
 [data-theme="dark"] .sb-btn--primary { background: linear-gradient(135deg, #6b84f5, #4f6ae6); }
 [data-theme="dark"] .sb-btn--success { background: linear-gradient(135deg, #2f9e5b, #23864b); }
+/* 스킬북·스킬 공유 창은 새 버튼(파란 단색)으로 바꿨다 — 위 두 줄(그라데이션·초록)이 이 파일이 나중에
+   불려 이겨서 [가져온 스킬 열기]·[내 스킬로 가져오기] 등이 초록으로 보였다. 여기서 되돌린다. */
+[data-theme="dark"] .skillbook .sb-btn--primary,
+[data-theme="dark"] .skill-modal .sb-btn--primary,
+[data-theme="dark"] .skill-modal--detail .sb-btn--success { background: var(--primary-strong); }
 
 /* 내 공유 카드 배지 — 어두운 바탕에서는 초록 글자를 밝게 */
 [data-theme="dark"] .delete-modal-confirm--primary { background: linear-gradient(135deg, #6b84f5, #4f6ae6); }

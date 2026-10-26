@@ -2389,33 +2389,53 @@ function DocumentModal({ onClose }) {
 
 
 // 한 줄 복사 칸 — 경로·명령처럼 짧은 것. [복사] 를 누르면 잠깐 "복사됨".
-function McpCopyRow({ text }) {
+// 선 아이콘 — VOC·MCP 가이드 창(시안과 같은 모양). 글자색을 따른다.
+const LINE_ICONS = {
+  copy: <><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></>,
+  check: <path d="M20 6 9 17l-5-5" />,
+  refresh: <><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" /></>,
+  download: <><path d="M12 15V3" /><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /></>,
+  key: <><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></>,
+  file: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" /></>,
+  message: <><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M13 8H7" /><path d="M17 12H7" /></>,
+  plug: <><path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" /></>,
+  x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
+};
+function LineIcon({ name, size = 15 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{LINE_ICONS[name]}</svg>
+  );
+}
+
+// 복사 버튼 — 누르면 1.5초 동안 "복사됨"
+function McpCopyButton({ text }) {
   const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className="mg-sbtn"
+            onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+      <LineIcon name={copied ? "check" : "copy"} />{copied ? "복사됨" : "복사"}
+    </button>
+  );
+}
+
+function McpCopyRow({ text }) {
   return (
     <div className="mg-row">
       <code>{text}</code>
-      <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-              onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-        <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
-        {copied ? "복사됨" : "복사"}
-      </button>
+      <McpCopyButton text={text} />
     </div>
   );
 }
 
 // 여러 줄 복사 칸 — 설정 JSON 전체. [복사] 는 위 띠에 둔다(글 위에 떠 있으면 스크롤할 때 겹친다).
 function McpCopyBlock({ text, label }) {
-  const [copied, setCopied] = useState(false);
   return (
     <div className="mg-block">
       <div className="mg-block-bar">
-        <span className="material-symbols-outlined">description</span>
+        <LineIcon name="file" />
         <span className="mg-block-name">{label}</span>
-        <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-                onClick={async () => { await copyToClipboard(text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
-          <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
-          {copied ? "복사됨" : "복사"}
-        </button>
+        <McpCopyButton text={text} />
       </div>
       <pre>{text}</pre>
     </div>
@@ -2429,6 +2449,213 @@ function McpCopyBlock({ text, label }) {
  *  사용 가이드(DocumentModal)처럼 iframe 에 띄우지 않는 이유: [복사] 가 sandbox 안에서
  *  클립보드에 닿지 못한다.
  */
+// ── VOC — 관리자에게 의견 보내기 ────────────────────────────────────────────────
+// 서버는 아무것도 저장하지 않고 메일로만 보낸다(qai_utils/voc.py). 익명이면 발신자도 관리자 계정이다.
+const VOC_TYPES = ["데이터 추가", "UI 오류", "기타 개선"];
+const VOC_TITLE_MAX = 100;
+const VOC_MAX_IMAGES = 5;
+const VOC_MAX_IMAGE_MB = 5;
+
+function VocModal({ token, user, onClose }) {
+  const [type, setType] = useState("");
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [anonymous, setAnonymous] = useState(false);
+  const [images, setImages] = useState([]);       // [{name, data_url}]
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+  const fileRef = useRef(null);
+
+  // 쓰는 데 시간이 걸리는 창이라 바깥 클릭·Esc 로는 닫지 않는다(실수로 날아갔다). ✕·취소로만 닫는다.
+
+  // 캡처를 붙여넣거나(Ctrl+V) [이미지 추가]로 골라서 붙인다(사내 PC 는 끌어다 놓기가 막혀 있다).
+  const addFiles = (files) => {
+    const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!list.length) return false;
+    setError("");
+    list.forEach((f) => {
+      if (f.size > VOC_MAX_IMAGE_MB * 1024 * 1024) {
+        setError(`이미지 한 장은 ${VOC_MAX_IMAGE_MB}MB 까지입니다.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => setImages((cur) => {
+        if (cur.length >= VOC_MAX_IMAGES) { setError(`이미지는 ${VOC_MAX_IMAGES}장까지 붙일 수 있습니다.`); return cur; }
+        return [...cur, { name: f.name || "capture.png", data_url: String(reader.result) }];
+      });
+      reader.readAsDataURL(f);
+    });
+    return true;
+  };
+  // ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
+  //    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
+  const onPaste = (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    let files = Array.from(cd.files || []);
+    if (!files.length && cd.items) {
+      for (let i = 0; i < cd.items.length; i += 1) {
+        const it = cd.items[i];
+        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+      }
+    }
+    if (files.length && addFiles(files)) e.preventDefault();
+  };
+
+  const ready = !!type && !!title.trim() && !!text.trim() && !sending;
+  const send = async () => {
+    if (!ready) return;
+    setSending(true);
+    setError("");
+    try {
+      await api(token, "/api/voc", {
+        method: "POST",
+        body: JSON.stringify({
+          type, title, text, anonymous, images,
+          client: `${navigator.userAgent} · 화면 ${window.innerWidth}×${window.innerHeight}`,
+        }),
+      });
+      setSent(true);
+      setTimeout(onClose, 1600);
+    } catch (e) {
+      setError(e.message || "보내지 못했습니다.");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const who = user || {};
+  const whoName = who.username || who.loginid || "";
+  const whoSub = [who.deptname, who.loginid ? `${who.loginid}@samsung.com` : ""].filter(Boolean).join(" · ");
+  const ICON = (d, size = 18) => (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+  );
+
+  return createPortal(
+    <div className="modal-backdrop">
+      <section className="voc-dialog" role="dialog" aria-modal="true" aria-labelledby="voc-title">
+        <div className="voc-bar" />
+
+        <header className="voc-head">
+          <div className="voc-head-icon">
+            {ICON(<><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /><path d="M13 8H7" /><path d="M17 12H7" /></>)}
+          </div>
+          <div className="voc-head-text">
+            <div className="voc-eyebrow">VOC</div>
+            <h2 id="voc-title">의견 보내기</h2>
+            <p>WAVE 사용 중 불편한 점이나 개선 아이디어를 알려주세요.</p>
+          </div>
+          <button type="button" className="voc-x" aria-label="닫기" onClick={onClose} disabled={sending}>
+            {ICON(<><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>)}
+          </button>
+        </header>
+
+        {sent ? (
+          <div className="voc-done">
+            <span className="material-symbols-outlined">check_circle</span>
+            <strong>보냈습니다. 감사합니다!</strong>
+          </div>
+        ) : (
+          <div className="voc-body">
+            {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
+
+            <div className="voc-row">
+              <div className="voc-col">
+                <label htmlFor="voc-type" className="voc-label">유형</label>
+                <div className="voc-select-wrap">
+                  <select id="voc-type" className={type ? "voc-input voc-select" : "voc-input voc-select is-empty"}
+                          value={type} onChange={(e) => setType(e.target.value)}>
+                    <option value="" disabled>선택</option>
+                    {VOC_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                  {ICON(<path d="m6 9 6 6 6-6" />, 16)}
+                </div>
+              </div>
+              <div className="voc-col">
+                <label htmlFor="voc-subject" className="voc-label">제목</label>
+                <input id="voc-subject" className="voc-input" value={title} maxLength={VOC_TITLE_MAX} autoFocus
+                       placeholder="한 줄로 요약해 주세요" onChange={(e) => setTitle(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="voc-col">
+              <div className="voc-label-row">
+                <label htmlFor="voc-text" className="voc-label">내용</label>
+                <span className="voc-count">{text.length.toLocaleString()} / 5,000</span>
+              </div>
+              <textarea id="voc-text" className="voc-input voc-textarea" value={text} maxLength={5000}
+                        onPaste={onPaste}
+                        placeholder={"내용을 작성해 주세요.\n화면을 캡처해 붙여넣으면(Ctrl+V) 이미지도 함께 보냅니다."}
+                        onChange={(e) => setText(e.target.value)} />
+              {images.length ? (
+                <div className="voc-images">
+                  {images.map((img, i) => (
+                    <figure key={i} className="voc-image">
+                      <img src={img.data_url} alt={`첨부 ${i + 1}`} />
+                      <button type="button" aria-label="이미지 빼기"
+                              onClick={() => setImages((cur) => cur.filter((_, j) => j !== i))}>
+                        <span className="material-symbols-outlined">close</span>
+                      </button>
+                    </figure>
+                  ))}
+                </div>
+              ) : null}
+              <div className="voc-attach">
+                <button type="button" className="skill-link" onClick={() => fileRef.current?.click()}
+                        disabled={images.length >= VOC_MAX_IMAGES}>이미지 추가</button>
+                <span>캡처 붙여넣기 · 최대 {VOC_MAX_IMAGES}장</span>
+                <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+                       onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+              </div>
+            </div>
+
+            <div className="voc-col">
+              <span className="voc-label">보내는 사람</span>
+              <div className="voc-sender">
+                <div className={anonymous ? "voc-sender-avatar is-anon" : "voc-sender-avatar"}>
+                  {anonymous ? "?" : (whoName.charAt(0) || "?")}
+                </div>
+                <div className="voc-sender-text">
+                  <span className="voc-sender-name">{anonymous ? "익명" : whoName}</span>
+                  <span className="voc-sender-sub">
+                    {anonymous ? "보낸 사람이 메일·서버 어디에도 남지 않습니다 · 회신 불가" : whoSub}
+                  </span>
+                </div>
+                <label className="voc-switch">
+                  <input type="checkbox" checked={anonymous} onChange={(e) => setAnonymous(e.target.checked)} />
+                  <span className="voc-switch-track" aria-hidden="true"><span /></span>
+                  익명
+                </label>
+              </div>
+              {anonymous && images.length ? (
+                <span className="voc-warn">
+                  <span className="material-symbols-outlined">warning</span>
+                  캡처에 내 이름이 보이지 않는지 확인해 주세요(오른쪽 위 이름 등).
+                </span>
+              ) : null}
+            </div>
+          </div>
+        )}
+
+        {sent ? null : (
+          <footer className="voc-foot">
+            <button type="button" className="voc-fbtn voc-ghost" onClick={onClose} disabled={sending}>취소</button>
+            <button type="button" className="voc-fbtn voc-primary" onClick={send} disabled={!ready}
+                    title={!type ? "유형을 골라 주세요" : !title.trim() ? "제목을 적어 주세요"
+                      : !text.trim() ? "내용을 적어 주세요" : undefined}>
+              {ICON(<><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /><path d="m21.854 2.147-10.94 10.939" /></>, 16)}
+              {sending ? "보내는 중…" : "보내기"}
+            </button>
+          </footer>
+        )}
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
 function McpGuideModal({ token, onClose }) {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState("");
@@ -2492,19 +2719,22 @@ function McpGuideModal({ token, onClose }) {
 
   return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="skill-modal mg-modal" role="dialog" aria-modal="true" aria-labelledby="mg-title"
-           onClick={(e) => e.stopPropagation()}>
-        <header className="sd-head">
-          <div className="sd-head-main">
-            <h2 id="mg-title" className="sd-title">MCP 가이드</h2>
-            <p className="sd-desc">OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
+      <section className="voc-dialog mg-dialog" role="dialog" aria-modal="true" aria-labelledby="mg-title"
+               onClick={(e) => e.stopPropagation()}>
+        <div className="voc-bar" />
+        <header className="voc-head mg-head">
+          <div className="voc-head-icon"><LineIcon name="plug" size={18} /></div>
+          <div className="voc-head-text">
+            <div className="voc-eyebrow">MCP · TOOL</div>
+            <h2 id="mg-title">MCP 가이드</h2>
+            <p>OpenCode · Roo 에서 WAVE 품질 툴(wave, wave-sql)을 쓰도록 연결합니다.</p>
           </div>
-          <button type="button" className="sd-close" aria-label="닫기" onClick={onClose}>
-            <span className="material-symbols-outlined">close</span>
+          <button type="button" className="voc-x" aria-label="닫기" onClick={onClose}>
+            <LineIcon name="x" size={18} />
           </button>
         </header>
 
-        <div className="sd-scroll">
+        <div className="mg-body">
           {error ? <p className="mail-error"><span className="material-symbols-outlined">error</span>{error}</p> : null}
           {!info && !error ? <div className="skill-detail-empty">불러오는 중…</div> : null}
           {info ? (
@@ -2512,7 +2742,7 @@ function McpGuideModal({ token, onClose }) {
               {/* 내 토큰 — 사람마다 따로 발급한다. 이 토큰으로 들어온 호출은 내 ID 로 남는다. */}
               <section className="mg-token">
                 <div className="mg-token-head">
-                  <span className="material-symbols-outlined">key</span>
+                  <LineIcon name="key" size={18} />
                   <b>내 토큰</b>
                   {mine ? (
                     <span className="mg-token-meta">
@@ -2524,25 +2754,16 @@ function McpGuideModal({ token, onClose }) {
                 {mine ? (
                   <div className="mg-row">
                     <code>{`${mine.token.slice(0, 9)}${"•".repeat(12)}${mine.token.slice(-4)}`}</code>
-                    <button type="button" className="sb-btn sb-btn--ghost mg-copy"
-                            onClick={async () => {
-                              await copyToClipboard(mine.token);
-                              setTokenCopied(true);
-                              setTimeout(() => setTokenCopied(false), 1500);
-                            }}>
-                      <span className="material-symbols-outlined">{tokenCopied ? "check" : "content_copy"}</span>
-                      {tokenCopied ? "복사됨" : "복사"}
-                    </button>
-                    <button type="button" className="sb-btn sb-btn--ghost mg-copy" disabled={issuing}
-                            onClick={() => setAskReissue(true)}>
-                      <span className="material-symbols-outlined">autorenew</span>재발급
+                    <McpCopyButton text={mine.token} />
+                    <button type="button" className="mg-sbtn" disabled={issuing} onClick={() => setAskReissue(true)}>
+                      <LineIcon name="refresh" />재발급
                     </button>
                   </div>
                 ) : (
                   <div className="mg-token-empty">
                     <span>아직 발급한 토큰이 없습니다. 먼저 내 토큰을 발급해 주세요.</span>
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={issuing} onClick={issue}>
-                      <span className="material-symbols-outlined">key</span>
+                    <button type="button" className="mg-pbtn" disabled={issuing} onClick={issue}>
+                      <LineIcon name="key" size={16} />
                       {issuing ? "발급 중…" : "내 토큰 발급"}
                     </button>
                   </div>
@@ -2550,6 +2771,7 @@ function McpGuideModal({ token, onClose }) {
                 <span className="mg-help">나만 쓰는 토큰입니다. 남에게 주지 마세요 — 이 토큰으로 한 조회는 내 ID 로 기록됩니다.</span>
               </section>
 
+              <section className="mg-sec">
               <h3 className="mg-h">
                 <span className="mg-num">1</span>한 번에 설정 <em>권장</em>
               </h3>
@@ -2557,9 +2779,9 @@ function McpGuideModal({ token, onClose }) {
                 <li>
                   설정 스크립트를 내려받습니다.
                   <div>
-                    <button type="button" className="sb-btn sb-btn--primary" disabled={downloading || !mine}
+                    <button type="button" className="mg-pbtn" disabled={downloading || !mine}
                             onClick={download} title={mine ? "" : "먼저 내 토큰을 발급해 주세요"}>
-                      <span className="material-symbols-outlined">download</span>
+                      <LineIcon name="download" size={16} />
                       {downloading ? "내려받는 중…" : `${info.script_name} 내려받기`}
                     </button>
                   </div>
@@ -2573,10 +2795,14 @@ function McpGuideModal({ token, onClose }) {
                 </li>
                 <li>OpenCode 나 VS Code 를 다시 시작하면 적용됩니다.</li>
               </ol>
+              </section>
 
-              <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
-              <p className="mg-help">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
-              <div className="se-seg mg-seg" role="tablist">
+              <section className="mg-sec">
+              <div>
+                <h3 className="mg-h"><span className="mg-num">2</span>직접 붙여넣기</h3>
+                <p className="mg-help mg-sub">스크립트를 받을 수 없거나 직접 넣고 싶을 때.</p>
+              </div>
+              <div className="mg-seg" role="tablist">
                 <button type="button" role="tab" aria-selected={tab === "opencode"}
                         className={tab === "opencode" ? "active" : ""} onClick={() => setTab("opencode")}>OpenCode</button>
                 <button type="button" role="tab" aria-selected={tab === "roo"}
@@ -2610,15 +2836,15 @@ function McpGuideModal({ token, onClose }) {
                   </li>
                 </ol>
               )}
+              </section>
             </>
           ) : null}
         </div>
 
-        <footer className="sd-foot">
-          <span className="sd-foot-spacer" />
-          <button type="button" className="sb-btn sb-btn--ghost" onClick={onClose}>닫기</button>
+        <footer className="voc-foot">
+          <button type="button" className="voc-fbtn voc-ghost" onClick={onClose}>닫기</button>
         </footer>
-      </div>
+      </section>
       {askReissue ? (
         <SkillAskModal icon="autorenew" tone="info" title="토큰을 재발급할까요?"
                        cancelLabel="아니요" confirmLabel="재발급" confirmIcon="autorenew" busy={issuing}
@@ -4325,6 +4551,20 @@ function SkillAskModal({ icon, tone = "info", title, children, cancelLabel, conf
 // modalOnly — 내 스킬 화면에서 [공유하기]/[공유 중 · 보기] 를 눌렀을 때. 탭을 옮기지 않고
 // 팝업만 띄우고, 닫으면 onClose 로 알려 원래 보던 화면이 그대로 남는다. 공유를 마치면
 // "보러 갈까요?" 를 묻고, [보러 가기] 일 때만 onGoShared 로 스킬 공유 탭으로 옮긴다.
+// 새 스킬 본문 칸의 흐린 안내(placeholder) — 쓰기 시작하면 사라진다.
+const NEW_SKILL_BODY_HINT = `# 목적
+이 스킬이 무엇을 하는지 한두 줄로.
+
+## 언제 쓰나
+- 사용자가 이런 요청을 할 때
+
+## 절차
+1. 어떤 툴로 무엇을 조회한다
+2. 결과를 어떻게 정리한다
+
+## 주의
+- 지켜야 할 것, 하지 말아야 할 것`;
+
 function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, onSharedChange, modalOnly, onClose, onGoShared }) {
   const [list, setList] = useState(null);
   const [myShares, setMyShares] = useState({});
@@ -4337,6 +4577,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
   const [notice, setNotice] = useState(null);           // {text, skillId?}
   const [busy, setBusy] = useState(false);
   const [confirmUnshare, setConfirmUnshare] = useState(false);
+  const [confirmSync, setConfirmSync] = useState(false);    // 가져온 사본을 최신 공유본으로 덮어쓰기 확인
   const [shareDone, setShareDone] = useState(null);     // modalOnly 에서 공유를 마친 뒤 {id, name}
   // 내 스킬 공유하기 — 고른 스킬, 작성자 표시 방식, 닉네임
   const [picker, setPicker] = useState(null);           // null | {skillId, mode: "name"|"nick", nickname, q}
@@ -4409,10 +4650,30 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     setList((l) => (l || []).map((x) => (x.id === detail.id ? { ...x, ...res } : x)));
   });
 
-  const doImport = () => run(async () => {
-    const res = await api(token, `/api/skills/shared/${detail.id}/import`, { method: "POST" });
+  // 가져오기·업데이트 뒤에는 상세를 다시 읽는다 — 내 사본(my_copy)·가져감 수는 서버가 정한다
+  // (가져감 수는 사람당 한 번만 오른다).
+  const refetchDetail = async (id) => {
+    const res = await api(token, `/api/skills/shared/${id}`);
+    setDetail(res.skill);
+    reload();
+  };
+
+  // copy=true — 이미 가져온 사본이 있어도 하나 더 받는다(고친 버전을 남겨 두고 원본도 갖고 싶을 때).
+  const doImport = (copy = false) => run(async () => {
+    const res = await api(token, `/api/skills/shared/${detail.id}/import`, {
+      method: "POST", body: JSON.stringify({ as_copy: copy }),
+    });
     setNotice({ text: `내 스킬에 '${res.skill.name}' 으로 가져왔습니다.`, skillId: res.skill.id });
-    setDetail((d) => ({ ...d, import_count: (d.import_count || 0) + 1 }));
+    await refetchDetail(detail.id);
+    onImported?.();
+  });
+
+  // 가져온 내 사본을 공유본 최신 내용으로 — 설명·본문만 바뀌고 내가 바꾼 이름은 그대로.
+  const doSync = () => run(async () => {
+    const res = await api(token, `/api/skills/shared/${detail.id}/sync`, { method: "POST" });
+    setConfirmSync(false);
+    setNotice({ text: `'${res.skill.name}' 을(를) 최신 내용으로 업데이트했습니다.`, skillId: res.skill.id });
+    await refetchDetail(detail.id);
     onImported?.();
   });
 
@@ -4455,7 +4716,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
     : <>{x.author_name || "이름 없음"}{x.author_dept ? ` · ${x.author_dept}` : ""}</>);
 
   const closeModal = () => {
-    setSelId(null); setPicker(null); setConfirmUnshare(false); setShareDone(null);
+    setSelId(null); setPicker(null); setConfirmUnshare(false); setConfirmSync(false); setShareDone(null);
     if (modalOnly) onClose?.();
   };
   useEffect(() => {
@@ -4529,6 +4790,12 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
             <span className="skill-share-card-top">
               <span className="skill-share-card-name">{x.name}</span>
               {x.mine ? <span className="skill-mine-badge">내 공유</span> : null}
+              {x.my_copy ? (
+                <span className={x.my_copy.outdated ? "skill-mine-badge skill-copy-badge is-outdated" : "skill-mine-badge skill-copy-badge"}
+                      title={x.my_copy.outdated ? "가져간 뒤에 공유자가 업데이트했습니다" : `내 스킬의 '${x.my_copy.name}'`}>
+                  {x.my_copy.outdated ? "업데이트 있음" : "가져옴"}
+                </span>
+              ) : null}
             </span>
             <span className="skill-share-card-desc">{x.description}</span>
             <span className="skill-share-card-foot">
@@ -4548,7 +4815,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
           머리와 바닥은 고정이고 본문만 스크롤한다 — 긴 절차에서도 버튼이 늘 같은 자리에 있다. */}
       {selId ? createPortal(
         <div className="modal-backdrop" onClick={closeModal}>
-          <div className="skill-modal" role="dialog" aria-modal="true" aria-labelledby="sd-title"
+          <div className="skill-modal skill-modal--detail" role="dialog" aria-modal="true" aria-labelledby="sd-title"
                onClick={(e) => e.stopPropagation()}>
             {!detail ? (
               <>
@@ -4564,6 +4831,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
               <>
                 <header className="sd-head">
                   <div className="sd-head-main">
+                    <div className="sb-eyebrow">{detail.mine ? "MY SHARED SKILL" : "SHARED SKILL"}</div>
                     <h2 id="sd-title" className="sd-title">{detail.name}</h2>
                     <p className="sd-desc">{detail.description}</p>
                     <p className="sd-meta">
@@ -4591,7 +4859,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                   <SkillFile body={detail.body} />
                 </div>
 
-                {/* 왼쪽 = 이 스킬에 하는 동작(초록·빨강), 오른쪽 = 파일로 받기(파랑) */}
+                {/* 왼쪽 = 이 스킬에 하는 동작(주 버튼·빨간 글씨), 오른쪽 끝 = 파일로 받기(테두리) */}
                 <footer className="sd-foot">
                   {detail.mine ? (
                     <>
@@ -4602,9 +4870,33 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                         <span className="material-symbols-outlined">link_off</span>공유 취소
                       </button>
                     </>
+                  ) : detail.my_copy ? (
+                    <>
+                      {/* 이미 가져왔다 — 이름을 바꿨거나 고쳤어도 원본 공유로 알아본다 */}
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy}
+                              onClick={() => { const id = detail.my_copy.id; closeModal(); onImported?.(id); }}>
+                        <span className="material-symbols-outlined">open_in_new</span>가져온 스킬 열기
+                      </button>
+                      {detail.my_copy.outdated ? (
+                        <button type="button" className="sb-btn sb-btn--primary" disabled={busy}
+                                onClick={() => setConfirmSync(true)}>
+                          <span className="material-symbols-outlined">sync</span>최신 내용으로 업데이트
+                        </button>
+                      ) : null}
+                      <button type="button" className="sb-btn sb-btn--ghost" disabled={busy} onClick={() => doImport(true)}
+                              title="내가 고친 사본은 그대로 두고 원본을 하나 더 받습니다">
+                        <span className="material-symbols-outlined">content_copy</span>사본으로 하나 더 받기
+                      </button>
+                      <span className="sd-foot-hint">
+                        <span className="material-symbols-outlined">info</span>
+                        {detail.my_copy.outdated
+                          ? `'${detail.my_copy.name}' 으로 가져간 뒤 공유자가 업데이트했습니다`
+                          : `'${detail.my_copy.name}' 으로 가져왔습니다`}
+                      </span>
+                    </>
                   ) : (
                     <>
-                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={doImport}>
+                      <button type="button" className="sb-btn sb-btn--success" disabled={busy} onClick={() => doImport(false)}>
                         <span className="material-symbols-outlined">add_circle</span>내 스킬로 가져오기
                       </button>
                       <span className="sd-foot-hint">
@@ -4613,7 +4905,7 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
                     </>
                   )}
                   <span className="sd-foot-spacer" />
-                  <button type="button" className="sb-btn sb-btn--primary" disabled={busy} onClick={doDownload}>
+                  <button type="button" className="sb-btn sb-btn--ghost" disabled={busy} onClick={doDownload}>
                     <span className="material-symbols-outlined">download</span>SKILL.md 내려받기
                   </button>
                 </footer>
@@ -4627,20 +4919,40 @@ function SharedSkillsPanel({ token, personal, shareIntent, focusId, onImported, 
       {/* 공유 취소 확인 — 대화 삭제와 같은 확인 창. 상세 팝업 위에 뜬다. */}
       {confirmUnshare && detail ? createPortal(
         <div className="modal-backdrop modal-backdrop--top" onClick={() => setConfirmUnshare(false)}>
-          <div className="delete-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-icon">
+          {/* 시안 R18 — 가운데 정렬 확인 창: 연빨강 아이콘 타일 · 질문 제목 · 설명 · [아니요][공유 취소] */}
+          <section className="wv-confirm" role="alertdialog" aria-modal="true"
+                   aria-labelledby="unshare-title" aria-describedby="unshare-desc" onClick={(e) => e.stopPropagation()}>
+            <div className="wv-confirm-icon">
               <span className="material-symbols-outlined">link_off</span>
             </div>
-            <h3 className="delete-modal-title">공유 취소</h3>
+            <h3 id="unshare-title">'{detail.name}'<br />공유를 취소할까요?</h3>
+            <p id="unshare-desc">스킬 공유 목록에서 내려갑니다.<br />이미 가져간 사람의 사본은 그대로 남습니다.</p>
+            <div className="wv-confirm-actions">
+              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmUnshare(false)}>아니요</button>
+              <button type="button" className="wv-confirm-danger" disabled={busy} onClick={doUnshare}>공유 취소</button>
+            </div>
+          </section>
+        </div>,
+        document.body,
+      ) : null}
+
+      {/* 가져온 사본을 최신 공유본으로 덮어쓰기 확인 — 공유 취소 확인과 같은 창 */}
+      {confirmSync && detail?.my_copy ? createPortal(
+        <div className="modal-backdrop modal-backdrop--top" onClick={() => setConfirmSync(false)}>
+          <div className="delete-modal" role="alertdialog" aria-modal="true" onClick={(e) => e.stopPropagation()}>
+            <div className="delete-modal-icon delete-modal-icon--info">
+              <span className="material-symbols-outlined">sync</span>
+            </div>
+            <h3 className="delete-modal-title">최신 내용으로 업데이트</h3>
             <p className="delete-modal-desc">
-              <strong>'{detail.name}'</strong><br />공유를 취소할까요?<br />
-              이미 가져간 사람의 사본은 그대로 남습니다.
+              <strong>'{detail.my_copy.name}'</strong><br />공유본의 최신 내용으로 바꿀까요?<br />
+              이름은 그대로이고, 내가 고친 설명·본문은 사라집니다.
             </p>
             <div className="delete-modal-actions">
-              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmUnshare(false)}>아니요</button>
-              <button type="button" className="delete-modal-confirm" disabled={busy} onClick={doUnshare}>
-                <span className="material-symbols-outlined">link_off</span>
-                공유 취소
+              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmSync(false)}>아니요</button>
+              <button type="button" className="delete-modal-confirm delete-modal-confirm--primary" disabled={busy} onClick={doSync}>
+                <span className="material-symbols-outlined">sync</span>
+                업데이트
               </button>
             </div>
           </div>
@@ -4743,6 +5055,10 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   const [detailError, setDetailError] = useState("");
   const [mode, setMode] = useState("view");       // view | edit | ai
   const [form, setForm] = useState({ name: "", description: "", body: "" });
+  const [creating, setCreating] = useState(null);  // 새 스킬 쓰는 중이면 {folder}, 아니면 null
+  const [moreOpen, setMoreOpen] = useState(false); // 상세의 [⋯] 메뉴(삭제)
+  const moreRef = useRef(null);
+  useEffect(() => { setCreating(null); }, [tab]);
   const [aiText, setAiText] = useState("");
   const [aiNote, setAiNote] = useState("");
   const [aiElapsed, setAiElapsed] = useState(0);
@@ -4983,7 +5299,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     const draggable = tab === "personal" && !q;
     return (
       <button key={key} type="button" className={active ? "skill-item active" : "skill-item"}
-              onClick={() => setSel({ kind: tab, key })}
+              onClick={() => { setCreating(null); setSel({ kind: tab, key }); }}
               draggable={draggable}
               onDragStart={draggable ? (e) => {
                 e.dataTransfer.setData(SKILL_MIME, sk.id);
@@ -5028,6 +5344,36 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     }
   };
 
+  // 새 스킬 — 수정과 같은 편집기를 빈 칸으로 연다. 고른 스킬이 있으면 그 폴더에 만든다.
+  const startNew = () => {
+    setForm({ name: "", description: "", body: "" });
+    setEditPreview(false);
+    setActionError("");
+    setAiNote("");
+    setCreating({ folder: (sel?.kind === "personal" && detail?.folder) || "" });
+  };
+  const newReady = !!(form.name.trim() && form.description.trim() && form.body.trim());
+  const newTouched = !!(form.name || form.description || form.body);
+
+  const saveNew = async () => {
+    if (busy || !newReady || !creating) return;
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await api(token, "/api/skills/personal", {
+        method: "POST", body: JSON.stringify({ ...form, folder: creating.folder }),
+      });
+      setCreating(null);
+      setMode("view");
+      setSel({ kind: "personal", key: res.skill.id });
+      reload();
+    } catch (e) {
+      setActionError(e.message || "저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const refreshShared = async () => {
     if (busy || !askRefresh) return;
     setBusy(true);
@@ -5047,7 +5393,16 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     const t = setTimeout(() => setPageNotice(""), 4000);
     return () => clearTimeout(t);
   }, [pageNotice]);
-  useEffect(() => { setPageNotice(""); setAskRefresh(null); }, [sel]);
+  useEffect(() => { setPageNotice(""); setAskRefresh(null); setMoreOpen(false); }, [sel]);
+  // [⋯] 메뉴 — 바깥을 누르거나 Esc 면 닫는다
+  useEffect(() => {
+    if (!moreOpen) return undefined;
+    const onDown = (e) => { if (moreRef.current && !moreRef.current.contains(e.target)) setMoreOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setMoreOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [moreOpen]);
 
   const askAi = async () => {
     if (busy || !aiText.trim()) return;
@@ -5087,6 +5442,75 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       setBusy(false);
     }
   };
+
+  const editorJSX = (
+            <div className="skill-form se"
+                 onKeyDown={(e) => {
+                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); (creating ? saveNew : saveEdit)(); }
+                 }}>
+              <div className="se-head">
+                <div className="se-head-main">
+                  <span className="se-eyebrow">
+                    <span className="material-symbols-outlined">{creating ? "note_add" : aiNote ? "auto_awesome" : "edit"}</span>
+                    {creating ? `새 스킬${creating.folder ? ` · ${creating.folder}` : ""}` : aiNote ? "AI 수정안 검토" : "스킬 수정"}
+                  </span>
+                  {creating ? <span className="se-help se-head-hint">직접 쓴 스킬은 원하는대로 동작하지 않을 수 있습니다.</span> : null}
+                  {(creating ? newTouched : editDirty) ? <span className="se-dirty">저장 안 됨</span> : null}
+                </div>
+                <div className="se-actions">
+                  <button type="button" className="sb-btn sb-btn--ghost"
+                          onClick={() => { setCreating(null); setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
+                  <button type="button" className="sb-btn sb-btn--primary" onClick={creating ? saveNew : saveEdit}
+                          disabled={busy || !(creating ? newReady : editDirty)}
+                          title={creating && !newReady ? "이름·설명·본문을 모두 채우면 저장할 수 있습니다" : "Ctrl+S"}>
+                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
+                  </button>
+                </div>
+              </div>
+              {aiNote ? (
+                <p className="skill-ai-note">
+                  <span className="material-symbols-outlined">auto_awesome</span>
+                  <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
+                </p>
+              ) : null}
+              {actionError ? (
+                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
+              ) : null}
+              <label className="se-field">
+                <span className="se-label">이름</span>
+                <input className="se-name" value={form.name} maxLength={64} autoFocus={!!creating}
+                       placeholder={creating ? "예: 주간 부적합 현황 정리" : undefined}
+                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </label>
+              <label className="se-field">
+                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
+                <input value={form.description} maxLength={300}
+                       placeholder={creating ? "예: 주간 부적합 현황을 라인별로 정리해 메일로 보낼 때" : undefined}
+                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
+                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
+              </label>
+              <section className="sd-file se-file">
+                <div className="sd-file-bar">
+                  <span className="material-symbols-outlined">description</span>
+                  <span className="sd-file-name">SKILL.md</span>
+                  <span className="se-seg" role="tablist">
+                    <button type="button" role="tab" aria-selected={!editPreview}
+                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
+                    <button type="button" role="tab" aria-selected={editPreview}
+                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
+                  </span>
+                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
+                </div>
+                {editPreview ? (
+                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
+                ) : (
+                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
+                            placeholder={creating ? NEW_SKILL_BODY_HINT : undefined}
+                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
+                )}
+              </section>
+            </div>
+  );
 
   return (
     <div className="skillbook">
@@ -5162,15 +5586,18 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               </p>
             )}
             {tab === "personal" ? (
-              <button type="button" className="skill-icon-btn" title="새 폴더"
-                      onClick={() => startFolder({ mode: "new", parent: "" })}>
-                <span className="material-symbols-outlined">create_new_folder</span>
-              </button>
+              <span className="skill-list-actions">
+                <button type="button" className="skill-icon-btn" onClick={startNew} disabled={!!creating}
+                        title="새 스킬" aria-label="새 스킬">
+                  <span className="material-symbols-outlined">note_add</span>
+                </button>
+                <button type="button" className="skill-icon-btn" title="새 폴더"
+                        onClick={() => startFolder({ mode: "new", parent: "" })}>
+                  <span className="material-symbols-outlined">create_new_folder</span>
+                </button>
+              </span>
             ) : null}
           </div>
-          {tab === "personal" && personalFolderList.length && personal.length && !q ? (
-            <p className="skill-list-hint">스킬을 끌어서 폴더에 넣을 수 있습니다.</p>
-          ) : null}
           {listError ? (
             <p className="mail-error"><span className="material-symbols-outlined">error</span>{listError}</p>
           ) : null}
@@ -5271,7 +5698,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
         </div>
 
         <div className="skill-detail">
-          {!sel ? (
+          {creating ? editorJSX : !sel ? (
             <div className="skill-detail-empty">
               <span className="material-symbols-outlined">local_library</span>
               왼쪽에서 스킬을 고르세요.
@@ -5281,125 +5708,71 @@ function SkillbookPage({ token, focusId, onClose, model }) {
           ) : !detail ? (
             <div className="skill-detail-empty">불러오는 중…</div>
           ) : mode === "edit" ? (
-            // 수정 — 위에 고정된 머리(무엇을 고치는지 · 저장 안 됨 · 취소/저장), 이름·설명,
-            // 그리고 본문은 보기 화면과 같은 SKILL.md 틀 안에서 [편집 | 미리보기] 로 고친다.
-            <div className="skill-form se"
-                 onKeyDown={(e) => {
-                   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveEdit(); }
-                 }}>
-              <div className="se-head">
-                <div className="se-head-main">
-                  <span className="se-eyebrow">
-                    <span className="material-symbols-outlined">{aiNote ? "auto_awesome" : "edit"}</span>
-                    {aiNote ? "AI 수정안 검토" : "스킬 수정"}
-                  </span>
-                  {editDirty ? <span className="se-dirty">저장 안 됨</span> : null}
-                </div>
-                <div className="se-actions">
-                  <button type="button" className="sb-btn sb-btn--ghost"
-                          onClick={() => { setMode("view"); setAiNote(""); setActionError(""); }}>취소</button>
-                  <button type="button" className="sb-btn sb-btn--primary" onClick={saveEdit}
-                          disabled={busy || !editDirty} title="Ctrl+S">
-                    <span className="material-symbols-outlined">check</span>{busy ? "저장 중…" : "저장"}
-                  </button>
-                </div>
-              </div>
-              {aiNote ? (
-                <p className="skill-ai-note">
-                  <span className="material-symbols-outlined">auto_awesome</span>
-                  <span><strong>AI 수정안</strong> — {aiNote.replace(/[.。]\s*$/, "")}. 확인하고 [저장] 을 눌러야 바뀝니다.</span>
-                </p>
-              ) : null}
-              {actionError ? (
-                <p className="mail-error"><span className="material-symbols-outlined">error</span>{actionError}</p>
-              ) : null}
-              <label className="se-field">
-                <span className="se-label">이름</span>
-                <input className="se-name" value={form.name} maxLength={64}
-                       onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              </label>
-              <label className="se-field">
-                <span className="se-label">설명<span className="se-count">{form.description.length}/300</span></span>
-                <input value={form.description} maxLength={300}
-                       onChange={(e) => setForm({ ...form, description: e.target.value })} />
-                <span className="se-help">언제 쓰는 스킬인지 한 줄로. 에이전트는 이 문장을 보고 스킬을 엽니다.</span>
-              </label>
-              <section className="sd-file se-file">
-                <div className="sd-file-bar">
-                  <span className="material-symbols-outlined">description</span>
-                  <span className="sd-file-name">SKILL.md</span>
-                  <span className="se-seg" role="tablist">
-                    <button type="button" role="tab" aria-selected={!editPreview}
-                            className={editPreview ? "" : "active"} onClick={() => setEditPreview(false)}>편집</button>
-                    <button type="button" role="tab" aria-selected={editPreview}
-                            className={editPreview ? "active" : ""} onClick={() => setEditPreview(true)}>미리보기</button>
-                  </span>
-                  <span className="sd-file-lines">{form.body.split("\n").length}줄</span>
-                </div>
-                {editPreview ? (
-                  <div className="skill-body sd-file-body"><MarkdownContent content={form.body} style={NO_TOP_MARGIN} /></div>
-                ) : (
-                  <textarea className="se-textarea" value={form.body} rows={18} spellCheck={false}
-                            onChange={(e) => setForm({ ...form, body: e.target.value })} />
-                )}
-              </section>
-            </div>
+            editorJSX
           ) : (
             <>
-              <div className="skill-detail-head sd-page-head">
-                <div className="sd-head-main">
-                  <h2 className="sd-title">{detail.name}</h2>
-                  <p className="sd-desc">{detail.description}</p>
-                  {detail.updated_at ? <p className="sd-meta"><span>마지막 수정 {formatDate(detail.updated_at)}</span></p> : null}
+              {/* 시안 R05 — 제목·설명·메타·알약 아래에 동작 버튼, 그 아래가 구분선 */}
+              <div className="sd-headblock">
+                <div className="skill-detail-head sd-page-head">
+                  <div className="sd-head-main">
+                    <h2 className="sd-title">{detail.name}</h2>
+                    <p className="sd-desc">{detail.description}</p>
+                    {detail.updated_at ? <p className="sd-meta"><span>마지막 수정 {formatDate(detail.updated_at)}</span></p> : null}
+                  </div>
+                  <div className="skill-chips">
+                    {(isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category) ? (
+                      <span className="skill-chip skill-chip--folder">
+                        <span className="material-symbols-outlined">folder</span>
+                        {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
+                      </span>
+                    ) : null}
+                    {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
+                    {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
+                    {isPersonal && myShares[detail.id]
+                      ? <span className="skill-chip skill-chip--shared">공유 중</span>
+                      : <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>}
+                  </div>
                 </div>
-                <div className="skill-chips">
-                  {(isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category) ? (
-                    <span className="skill-chip skill-chip--folder">
-                      <span className="material-symbols-outlined">folder</span>
-                      {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
-                    </span>
-                  ) : null}
-                  {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
-                  {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
-                  {isPersonal && myShares[detail.id]
-                    ? <span className="skill-chip skill-chip--shared">공유 중</span>
-                    : <span className="skill-chip">{isPersonal ? "나만 보임" : "공용 · 읽기 전용"}</span>}
-                </div>
-              </div>
-              {isPersonal ? (
-                // 동작 줄 — 편집(직접·AI) | 공유 | (오른쪽 끝) 삭제. 크기는 전부 같다(.sb-btn).
-                <div className="sd-actions">
-                  <div className="sd-actions-group">
-                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
-                      <span className="material-symbols-outlined">edit</span>직접 수정
-                    </button>
+                {isPersonal ? (
+                  <div className="sd-actions">
                     <button type="button" aria-pressed={mode === "ai"}
                             className={mode === "ai" ? "sb-btn sb-btn--primary is-on" : "sb-btn sb-btn--primary"}
                             onClick={() => { setMode(mode === "ai" ? "view" : "ai"); setActionError(""); }}>
                       <span className="material-symbols-outlined">auto_awesome</span>AI 로 수정
                     </button>
-                  </div>
-                  {detail.source_shared_id ? null : (
-                    <div className="sd-actions-group">
-                      {myShares[detail.id] ? (
-                        <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => setSharedFocus(myShares[detail.id])}>
-                          <span className="material-symbols-outlined">ios_share</span>공유 중 · 보기
-                        </button>
-                      ) : (
-                        <button type="button" className="sb-btn sb-btn--ghost"
-                                onClick={() => setShareIntent({ skillId: detail.id, at: Date.now() })}>
-                          <span className="material-symbols-outlined">ios_share</span>공유하기
-                        </button>
-                      )}
+                    <button type="button" className="sb-btn sb-btn--ghost" onClick={() => startEdit()}>
+                      <span className="material-symbols-outlined">edit</span>직접 수정
+                    </button>
+                    {detail.source_shared_id ? null : myShares[detail.id] ? (
+                      <button type="button" className="sb-btn sb-btn--ghost"
+                              onClick={() => setSharedFocus(myShares[detail.id])}>
+                        <span className="material-symbols-outlined">ios_share</span>공유 중 · 보기
+                      </button>
+                    ) : (
+                      <button type="button" className="sb-btn sb-btn--ghost"
+                              onClick={() => setShareIntent({ skillId: detail.id, at: Date.now() })}>
+                        <span className="material-symbols-outlined">ios_share</span>공유하기
+                      </button>
+                    )}
+                    {/* 더보기 — 삭제처럼 자주 안 쓰고 되돌릴 수 없는 동작은 한 번 더 열어야 보이게 */}
+                    <div className="sd-more" ref={moreRef}>
+                      <button type="button" className="sb-btn sb-btn--ghost sd-more-btn" aria-label="더보기"
+                              title="더보기" aria-haspopup="menu" aria-expanded={moreOpen}
+                              onClick={() => setMoreOpen((o) => !o)}>
+                        <span className="material-symbols-outlined">more_horiz</span>
+                      </button>
+                      {moreOpen ? (
+                        <div className="sd-more-menu" role="menu">
+                          <button type="button" role="menuitem" className="sd-more-item is-danger"
+                                  onClick={() => { setMoreOpen(false); setConfirmDelete({ kind: "skill" }); }}>
+                            <span className="material-symbols-outlined">delete</span>삭제
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-                  )}
-                  <span className="sd-foot-spacer" />
-                  <button type="button" className="sb-btn sb-btn--danger" onClick={() => setConfirmDelete({ kind: "skill" })}>
-                    <span className="material-symbols-outlined">delete</span>삭제
-                  </button>
-                </div>
-              ) : null}
+                  </div>
+                ) : null}
+              </div>
               {isPersonal && mode === "ai" ? (
                 <div className="skill-ai-box">
                   <textarea className="skill-textarea" rows={3} value={aiText} maxLength={2000} disabled={busy}
@@ -5447,41 +5820,113 @@ function SkillbookPage({ token, focusId, onClose, model }) {
 
       {confirmDelete && (confirmDelete.kind === "folder" || detail) ? createPortal(
         <div className="modal-backdrop" onClick={() => setConfirmDelete(null)}>
-          <div className="delete-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="delete-modal-icon">
-              <span className="material-symbols-outlined">delete_forever</span>
+          {/* 공유 취소 확인(시안 R18)과 같은 창 */}
+          <section className="wv-confirm" role="alertdialog" aria-modal="true"
+                   aria-labelledby="del-title" aria-describedby="del-desc" onClick={(e) => e.stopPropagation()}>
+            <div className="wv-confirm-icon">
+              <span className="material-symbols-outlined">{confirmDelete.kind === "folder" ? "folder_delete" : "delete_forever"}</span>
             </div>
             {confirmDelete.kind === "folder" ? (
               <>
-                <h3 className="delete-modal-title">폴더 삭제</h3>
-                <p className="delete-modal-desc">
-                  <strong>'{confirmDelete.path}'</strong><br />폴더를 삭제할까요?<br />
-                  안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.
-                </p>
+                <h3 id="del-title">'{confirmDelete.path}'<br />폴더를 삭제할까요?</h3>
+                <p id="del-desc">안의 스킬은 지워지지 않고 위 폴더로 옮겨집니다.</p>
               </>
             ) : (
               <>
-                <h3 className="delete-modal-title">스킬 삭제</h3>
-                <p className="delete-modal-desc">
-                  <strong>'{detail.name}'</strong><br />스킬을 삭제할까요?<br />
-                  삭제한 스킬은 복구할 수 없습니다.
-                </p>
+                <h3 id="del-title">'{detail.name}'<br />스킬을 삭제할까요?</h3>
+                <p id="del-desc">삭제한 스킬은 복구할 수 없습니다.</p>
               </>
             )}
-            <div className="delete-modal-actions">
-              <button type="button" className="delete-modal-cancel" onClick={() => setConfirmDelete(null)}>취소</button>
-              <button type="button" className="delete-modal-confirm" onClick={doDelete}>
-                <span className="material-symbols-outlined">delete</span>
-                삭제
-              </button>
+            <div className="wv-confirm-actions">
+              <button type="button" className="wv-confirm-cancel" onClick={() => setConfirmDelete(null)}>아니요</button>
+              <button type="button" className="wv-confirm-danger" onClick={doDelete}>삭제</button>
             </div>
-          </div>
+          </section>
         </div>,
         document.body,
       ) : null}
     </div>
   );
 }
+
+// ── 입력창 `/` 목록 — 명령 · 공용 스킬 · 내 스킬 ─────────────────────────────────
+// 맨 앞 `/` 에서만 뜬다. 고르면 `/이름 ` 이 채워지고, 서버가 보낼 때 스킬 본문을 붙인다
+// (qai_utils/slash_skills.py). 띄어쓰기가 든 이름도 있어서 공백만으로 닫지 않는다 — 맞는 항목이
+// 없어지거나, 고른 이름 뒤에 공백이 오면(질문을 쓰기 시작) 닫힌다.
+const SLASH_GROUPS = [["command", "명령"], ["personal", "내 스킬"], ["public", "공용 스킬"]];
+const SLASH_MAX = 30;
+
+function slashMatches(items, value) {
+  if (!value.startsWith("/") || value.includes("\n")) return [];
+  const q = value.slice(1).toLowerCase();
+  const qt = q.trim();
+  // 고른 이름 뒤에 공백 — 질문을 쓰는 중이다
+  if (q !== qt && items.some((it) => it.name.toLowerCase() === qt)) return [];
+  const hits = items.filter((it) => !qt || it.name.toLowerCase().includes(qt)
+    || (it.description || "").toLowerCase().includes(qt));
+  const rank = (it) => (it.name.toLowerCase().startsWith(qt) ? 0 : it.name.toLowerCase().includes(qt) ? 1 : 2);
+  const order = { command: 0, personal: 1, public: 2 };
+  return hits.sort((a, b) => order[a.kind] - order[b.kind] || rank(a) - rank(b) || a.name.localeCompare(b.name))
+    .slice(0, SLASH_MAX);
+}
+
+function SlashHighlight({ text, q }) {
+  const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (i < 0) return <>{text}</>;
+  return <>{text.slice(0, i)}<b>{text.slice(i, i + q.length)}</b>{text.slice(i + q.length)}</>;
+}
+
+// 고른 칸(active)은 이 안에만 둔다 — App 에 두면 방향키를 꾹 누를 때 키 반복마다 화면 전체가
+// 다시 그려져 칸이 끊겼다가 한 번에 건너뛴다. 입력창은 ref 의 move·pick 으로만 움직인다.
+// 마우스는 mousemove 로만 따라간다 — mouseenter 는 목록이 스크롤돼 포인터 밑으로 칸이 지나갈 때도
+// 와서, 방향키로 내려가던 칸을 마우스 위치로 되돌렸다.
+const SlashMenu = forwardRef(function SlashMenu({ items, query, onPick }, ref) {
+  const listRef = useRef(null);
+  const [active, setActive] = useState(0);
+  const n = items.length;
+  const cur = Math.min(active, n - 1);
+  useEffect(() => { setActive(0); }, [query]);
+  useEffect(() => {
+    listRef.current?.querySelector(`[data-idx="${cur}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [cur]);
+  useImperativeHandle(ref, () => ({
+    move: (d) => setActive((i) => (Math.min(i, n - 1) + d + n) % n),
+    pick: () => items[cur] && onPick(items[cur]),
+  }), [items, cur, n, onPick]);
+  let idx = -1;
+  return (
+    <div className="slash-menu" role="listbox" aria-label="명령과 스킬" ref={listRef}>
+      {SLASH_GROUPS.map(([kind, label]) => {
+        const group = items.filter((it) => it.kind === kind);
+        if (!group.length) return null;
+        return (
+          <div key={kind} className="slash-group">
+            <div className="slash-group-label">{label}</div>
+            {group.map((it) => {
+              idx += 1;
+              const my = idx;
+              return (
+                <button key={`${kind}:${it.name}`} type="button" role="option" data-idx={my}
+                        aria-selected={my === cur} className={my === cur ? "slash-item active" : "slash-item"}
+                        onMouseDown={(e) => e.preventDefault()} onMouseMove={() => { if (my !== cur) setActive(my); }}
+                        onClick={() => onPick(it)}>
+                  <span className="material-symbols-outlined">
+                    {kind === "command" ? "bolt" : kind === "public" ? "menu_book" : "person"}
+                  </span>
+                  <span className="slash-item-text">
+                    <span className="slash-item-name">/<SlashHighlight text={it.name} q={query} /></span>
+                    {it.description ? <span className="slash-item-desc">{it.description}</span> : null}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        );
+      })}
+      <div className="slash-foot">↑↓ 이동 · Enter 고르기 · Esc 닫기</div>
+    </div>
+  );
+});
 
 function DeleteConfirmModal({ threadTitle, onConfirm, onCancel }) {
   useEffect(() => {
@@ -5593,8 +6038,14 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
+  // 입력창 `/` 목록 — 처음 `/` 를 칠 때 /api/skills 를 받는다(30초 동안은 다시 안 받는다)
+  const [slashItems, setSlashItems] = useState([]);
+  const slashMenuRef = useRef(null);
+  const [slashDismissed, setSlashDismissed] = useState(false);   // Esc 로 닫았다 — `/` 를 지울 때까지
+  const slashLoadedAt = useRef(0);
   const [docOpen, setDocOpen] = useState(false);
   const [mcpGuideOpen, setMcpGuideOpen] = useState(false);
+  const [vocOpen, setVocOpen] = useState(false);
   // 본문 자리에 무엇을 그리나 — 대화(chat) 또는 스킬북(skills). 대화를 고르거나 새로
   // 시작하면 대화로 돌아온다. skillFocus 는 초안 카드의 "스킬북에서 보기" 가 넘긴 스킬 id.
   const [view, setView] = useState("chat");
@@ -6657,9 +7108,44 @@ const deleteThread = async (threadId) => {
     }
   };
 
+  // ── `/` 목록 ──
+  const slashList = slashDismissed ? [] : slashMatches(slashItems, composerValue);
+  const slashOpen = slashList.length > 0;
+  const slashQuery = composerValue.startsWith("/") ? composerValue.slice(1).trim() : "";
+  const loadSlashItems = async () => {
+    if (Date.now() - slashLoadedAt.current < 30000 || !session.token) return;
+    slashLoadedAt.current = Date.now();
+    try {
+      const d = await api(session.token, "/api/skills");
+      setSlashItems([
+        ...(d.commands || []).flatMap((c) => [{ kind: "command", name: c.name, description: c.description },
+          ...(c.aliases || []).map((a) => ({ kind: "command", name: a, description: c.description }))]),
+        ...(d.public || []).map((x) => ({ kind: "public", name: x.name, description: x.description })),
+        ...(d.personal || []).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
+      ]);
+    } catch {
+      slashLoadedAt.current = 0;          // 실패하면 다음 `/` 에서 다시 받는다
+    }
+  };
+  const pickSlash = (it) => {
+    setComposerValue(`/${it.name} `);
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    });
+  };
+  const onComposerChange = (v) => {
+    setComposerValue(v);
+    if (!v.startsWith("/")) setSlashDismissed(false);
+    else loadSlashItems();
+  };
+
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
       <div className="composer-input-wrap">
+        {slashOpen ? (
+          <SlashMenu ref={slashMenuRef} items={slashList} query={slashQuery} onPick={pickSlash} />
+        ) : null}
         <textarea
           id="composerInput"
           // 눈에 보이는 label 을 지웠으니 이름을 여기서 준다 —
@@ -6671,8 +7157,23 @@ const deleteThread = async (threadId) => {
           placeholder={pendingClarify ? "질문에 대한 답을 쓰거나 위 선택지를 누르세요"
             : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
-          onChange={(event) => setComposerValue(event.target.value)}
+          onChange={(event) => onComposerChange(event.target.value)}
+          // 입력창 밖을 누르면 `/` 목록을 닫는다(목록 칸은 mousedown 을 막아 포커스가 안 빠진다).
+          // 다시 입력창을 누르면 그대로 다시 뜬다.
+          onBlur={() => { if (slashOpen) setSlashDismissed(true); }}
+          onFocus={(event) => { if (event.target.value.startsWith("/")) setSlashDismissed(false); }}
           onKeyDown={(event) => {
+            // `/` 목록이 떠 있으면 ↑↓·Enter·Tab·Esc 는 목록 몫이다(한글 조합 중 Enter 는 조합 확정이라 건너뛴다)
+            if (slashOpen && !event.nativeEvent.isComposing) {
+              if (event.key === "ArrowDown") { event.preventDefault(); slashMenuRef.current?.move(1); return; }
+              if (event.key === "ArrowUp") { event.preventDefault(); slashMenuRef.current?.move(-1); return; }
+              if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+                event.preventDefault();
+                slashMenuRef.current?.pick();
+                return;
+              }
+              if (event.key === "Escape") { event.preventDefault(); setSlashDismissed(true); return; }
+            }
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
             // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
             // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).
@@ -6835,6 +7336,10 @@ const deleteThread = async (threadId) => {
             </div>
 
             <div className="topbar-right">
+              <button type="button" className="voc-btn" onClick={() => setVocOpen(true)}
+                      title="의견 보내기" aria-label="VOC 보내기">
+                <LineIcon name="message" size={18} />
+              </button>
               <div
                 className="current-user"
                 ref={userMenuRef}
@@ -6998,6 +7503,7 @@ const deleteThread = async (threadId) => {
 
       {docOpen ? <DocumentModal onClose={() => setDocOpen(false)} /> : null}
       {mcpGuideOpen ? <McpGuideModal token={session.token} onClose={() => setMcpGuideOpen(false)} /> : null}
+      {vocOpen ? <VocModal token={session.token} user={session.user} onClose={() => setVocOpen(false)} /> : null}
     </SkillbookNav.Provider>
   );
 }

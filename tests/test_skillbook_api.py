@@ -30,7 +30,7 @@ _DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, source_synced_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_folders (
         user_id TEXT NOT NULL, path TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -44,6 +44,9 @@ _DDL = [
         UNIQUE (owner_user_id, source_skill_id))""",
     """CREATE TABLE skill_nicknames (
         user_id TEXT PRIMARY KEY, nickname TEXT NOT NULL UNIQUE, updated_at TEXT NOT NULL)""",
+    """CREATE TABLE shared_skill_imports (
+        shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY (shared_id, user_id))""",
     """CREATE TABLE shared_skill_likes (
         shared_id TEXT NOT NULL, user_id TEXT NOT NULL, created_at TEXT NOT NULL,
         PRIMARY KEY (shared_id, user_id))""",
@@ -67,6 +70,7 @@ def _client():
             conn.execute(text("DELETE FROM personal_skill_folders"))
             conn.execute(text("DELETE FROM shared_skills"))
             conn.execute(text("DELETE FROM shared_skill_likes"))
+            conn.execute(text("DELETE FROM shared_skill_imports"))
             conn.execute(text("DELETE FROM skill_nicknames"))
         return _state["client"], _state["store"]
     engine = create_engine("sqlite://", future=True, connect_args={"check_same_thread": False},
@@ -194,6 +198,24 @@ def test_내_스킬_수정_삭제():
     assert s.get_personal_skill("u1", mine["id"]) is None
 
 
+def test_새_스킬을_직접_쓴다():
+    if _skip():
+        return
+    c, s = _client()
+    r = c.post("/api/skills/personal", headers=_h("tok1"),
+               json={"name": "주간 정리", "description": "주간 부적합 정리", "body": "# 절차", "folder": "계측"})
+    assert r.status_code == 200, r.text
+    got = r.json()["skill"]
+    assert got["folder"] == "계측" and s.get_personal_skill("u1", got["id"])["body"] == "# 절차"
+    assert s.get_personal_skill("u2", got["id"]) is None, "남에게 보인다"
+    dup = c.post("/api/skills/personal", headers=_h("tok1"),
+                 json={"name": "주간 정리", "description": "d", "body": "b"})
+    assert dup.status_code == 400 and "이미" in dup.json()["detail"], dup.text
+    empty = c.post("/api/skills/personal", headers=_h("tok1"), json={"name": "x", "description": "", "body": "b"})
+    assert empty.status_code in (400, 422), "빈 설명이 통과했다"
+    assert c.post("/api/skills/personal", json={"name": "y", "description": "d", "body": "b"}).status_code == 401
+
+
 def test_초안_저장은_본인만_한_번():
     if _skip():
         return
@@ -256,6 +278,12 @@ def test_공유_API():
     assert c.post(f"/api/skills/shared/{sid}/like", headers=_h("tok1")).status_code == 400
     got = c.post(f"/api/skills/shared/{sid}/import", headers=_h("tok2")).json()["skill"]
     assert got["body"] == "v1" and s.get_personal_skill("u2", got["id"]) is not None
+    assert c.post(f"/api/skills/shared/{sid}/import", headers=_h("tok2")).status_code == 400, "또 가져왔다"
+    more = c.post(f"/api/skills/shared/{sid}/import", json={"as_copy": True}, headers=_h("tok2"))
+    assert more.status_code == 200 and more.json()["skill"]["id"] != got["id"], more.text
+    assert c.get(f"/api/skills/shared/{sid}", headers=_h("tok2")).json()["skill"]["my_copy"]
+    assert c.post(f"/api/skills/shared/{sid}/sync", headers=_h("tok2")).status_code == 200
+    assert c.post(f"/api/skills/shared/{sid}/sync", headers=_h("tok1")).status_code == 404
     d = c.get(f"/api/skills/shared/{sid}/download", headers=_h("tok2"))
     assert d.status_code == 200 and d.text.startswith("---\nname:") and "v1" in d.text
     assert "attachment" in d.headers["content-disposition"] and "kim.a" not in d.text
