@@ -7203,6 +7203,8 @@ tbody tr:last-child td {
 .skill-modal--detail .sd-foot { padding: 14px 24px; gap: 8px; flex-wrap: wrap; background: var(--surface); border-top: 1px solid var(--outline); }
 .skill-modal--detail .sd-foot-hint { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
 .skill-modal--detail .sd-foot-hint .material-symbols-outlined { font-size: 15px; }
+/* 안내 글은 버튼 줄 위 한 줄로 — 버튼 사이에 두면 스킬 이름이 길 때 [SKILL.md 내려받기] 가 다음 줄로 밀렸다 */
+.skill-modal--detail .sd-foot-hint { order: -1; flex-basis: 100%; margin-bottom: 2px; }
 .skill-modal--detail .sb-btn--success {
   background: var(--primary-strong); border: none; color: #fff; font-weight: 700;
   box-shadow: 0 8px 20px rgba(37, 99, 235, 0.3);
