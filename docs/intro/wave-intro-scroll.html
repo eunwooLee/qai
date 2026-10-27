@@ -104,7 +104,11 @@ body {
 .feats b { display: block; margin-top: 0.6cqw; font-size: 1.02cqw; line-height: 1.3; }
 .feats span { display: block; margin-top: 0.25cqw; font-size: 0.8cqw; line-height: 1.4; color: var(--on-navy-mute); }
 .cover .cta { margin-top: auto; display: flex; align-items: center; gap: 1.2cqw; font-size: 1cqw; color: var(--on-navy-mute); }
-.cover .cta b { color: #fff; background: var(--blue); border-radius: 0.8cqw; padding: 0.75cqw 1.4cqw; box-shadow: 0 0.6cqw 1.6cqw rgba(37, 99, 235, 0.45); }
+.go { display: inline-flex; align-items: center; gap: 0.9cqw; text-decoration: none; background: var(--amber); color: #1f1300; border-radius: 1cqw; padding: 0.7cqw 1.5cqw 0.7cqw 1.1cqw; box-shadow: 0 0.8cqw 2cqw rgba(245, 158, 11, 0.35); }
+.go span { font-size: 0.95cqw; font-weight: 800; background: rgba(31, 19, 0, 0.12); border-radius: 0.5cqw; padding: 0.25cqw 0.6cqw; }
+.go b { font: 800 2.2cqw/1 var(--font-en); letter-spacing: 0.01em; }
+.go:hover { filter: brightness(1.05); }
+.go:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
 .visual { position: absolute; left: 45cqw; top: 6.2cqw; width: 50cqw; height: 44cqw; perspective: 120cqw; }
 .win {
@@ -254,7 +258,35 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
 .scroll-mode .deck { aspect-ratio: auto; display: grid; gap: 28px; }
 .scroll-mode .slide { position: relative; inset: auto; aspect-ratio: 16 / 9; opacity: 1; visibility: visible; transform: none; transition: none; }
 .scroll-mode .bar { display: none; }
-.scroll-mode .cover .cta b { display: none; }
+.scroll-mode .cover .cta .keys { display: none; }
+
+
+/* ═════════ 품질 툴 장 ═════════ */
+.st-row { display: grid; grid-template-columns: 1.15fr repeat(4, minmax(0, 1fr)); gap: 1.1cqw; }
+.st-total, .st-tile { border-radius: 1.1cqw; padding: 1.5cqw 1.6cqw; min-height: 12cqw; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; }
+.st-total { background: var(--navy-900); color: #fff; }
+.st-total b { font: 900 4.6cqw/1 var(--font-en); }
+.st-total span { margin-top: 0.4cqw; font-size: 1.1cqw; color: var(--on-navy); }
+.st-tile { background: var(--paper); border: 1px solid var(--line); }
+.st-tile .ic { width: 2.6cqw; height: 2.6cqw; border-radius: 0.75cqw; background: var(--blue-soft); color: var(--navy-700); display: grid; place-items: center; margin-bottom: auto; }
+.st-tile .ic svg { width: 1.4cqw; height: 1.4cqw; }
+.st-tile b { margin-top: 1cqw; font: 800 2.8cqw/1 var(--font-en); color: var(--ink); }
+.st-tile span { margin-top: 0.3cqw; font-size: 1.02cqw; color: var(--ink-soft); }
+.ar-wrap { display: flex; flex-wrap: wrap; gap: 0.7cqw; margin: 1.2cqw 0 1.4cqw; }
+.ar { display: inline-flex; align-items: center; gap: 0.5cqw; font-size: 1.15cqw; font-weight: 700; color: var(--navy-700); background: var(--paper); border: 1px solid var(--blue-soft); border-radius: 99px; padding: 0.35cqw 0.5cqw 0.35cqw 0.9cqw; }
+.ar em { font: 800 0.85cqw/1 var(--font-en); font-style: normal; background: var(--navy-700); color: #fff; border-radius: 99px; padding: 0.25cqw 0.5cqw; }
+.ar.ar-an { color: var(--amber-ink); border-color: #fde3b0; }
+.ar.ar-an em { background: var(--amber-ink); }
+.tools-pg { padding-bottom: 2.6cqw; }
+.tools-pg .pg-body { margin-top: 1cqw; }
+.tt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.95cqw; }
+.tt th { text-align: left; font-size: 0.78cqw; font-weight: 700; color: var(--ink-mute); letter-spacing: 0.04em; padding: 0 0.8cqw 0.5cqw; border-bottom: 1.5px solid var(--line); }
+.tt td { padding: 0.42cqw 0.8cqw; border-bottom: 1px solid #eef2f7; vertical-align: top; line-height: 1.45; color: var(--ink-soft); }
+.tt tr.grp td { background: var(--paper-soft); color: var(--navy-700); font-weight: 800; font-size: 0.92cqw; padding: 0.4cqw 0.8cqw; border-bottom: none; }
+.tt tr.grp em { font-style: normal; font: 800 0.75cqw/1 var(--font-en); background: var(--navy-700); color: #fff; border-radius: 99px; padding: 0.15cqw 0.45cqw; margin-left: 0.3cqw; vertical-align: 0.1cqw; }
+.tt td.tn2 { font-family: var(--font-mono); font-size: 0.86cqw; font-weight: 500; color: var(--ink); word-break: break-all; }
+.tt .sk { display: inline-block; font-family: var(--font-mono); font-size: 0.7cqw; line-height: 1.35; background: var(--blue-faint); color: var(--navy-700); border-radius: 0.3cqw; padding: 0.08cqw 0.4cqw; margin: 0.08cqw 0.25cqw 0.08cqw 0; word-break: break-all; }
+.tt .none { color: var(--ink-mute); }
 
 @media print {
   @page { size: 16in 9in; margin: 0; }
@@ -371,14 +403,14 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
         </div>
         <div class="eyebrow">반도체 품질 데이터 AI 에이전트</div>
         <h1>물어보면,<br><em class="grad">품질 데이터</em>가<br>답합니다</h1>
-        <p class="lede">SQL 없이 질문 한 줄로 <b>LOT · CPK · 공정흐름도 · 표준문서</b>까지. 결과는 표·차트·메일로 바로 이어집니다.</p>
+        <p class="lede">SQL 없이 질문 한 줄로 <b>제품 · LOT · 설비 · 계측/SPC · 사고 · 인터락</b>까지. 결과는 표·차트·메일로 바로 이어집니다.</p>
         <ul class="feats">
           <li><svg><use href="#i-db"/></svg><b>자연어 조회</b><span>품질 툴 자동 선택</span></li>
           <li><svg><use href="#i-chart"/></svg><b>표 · 차트</b><span>탐색기 · 엑셀 · 메일</span></li>
           <li><svg><use href="#i-book"/></svg><b>스킬북</b><span>내 절차를 /이름 으로</span></li>
           <li><svg><use href="#i-plug"/></svg><b>MCP 연결</b><span>OpenCode · Roo</span></li>
         </ul>
-        <div class="cta"><b>→ 키로 넘겨 보세요</b><span>실제 화면과 함께 13장</span></div>
+        <div class="cta"><a class="go" href="http://go/wavee"><span>접속</span><b>go/wavee</b></a><span class="keys">← → 키로 넘겨 보세요 · 18장</span></div>
       </div>
       <div class="visual" aria-hidden="true">
         <div class="win">
@@ -497,25 +529,70 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
       </div>
     </section>
 
-    <!-- 4 품질 툴 -->
-    <section class="slide pg" data-title="품질 툴" aria-label="4. 연결된 품질 툴">
-      <div class="pg-top"><div><div class="num">03 · TOOLS</div><h2>연결된 품질 툴</h2>
-        <p class="sub">툴 이름을 외울 필요는 없습니다. 무엇을 물을 수 있는지만 알면 됩니다.</p></div>
+    <!-- 4 품질 툴 한눈에 -->
+    <section class="slide pg" data-title="툴 한눈에" aria-label="4. 연결된 품질 툴">
+      <div class="pg-top"><div><div class="num">03 · TOOLS</div><h2>연결된 품질 툴 32개</h2>
+        <p class="sub">툴 이름을 외울 필요는 없습니다. 질문을 보면 WAVE 가 알맞은 툴을 골라 씁니다. 이름은 <code>quality_&lt;영역&gt;_&lt;기능&gt;</code> 규칙입니다.</p></div>
         <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
-      <div class="pg-body cols-4" style="grid-template-rows: 1fr 1fr;">
-        <div class="c navy"><div class="ic"><svg><use href="#i-db"/></svg></div><b>품질 데이터 분석</b><span>불량률·수율·추이 분석·집계. 자연어 → SQL 자동</span><span class="tn" style="color:#7f95c8">query_quality_data</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-lot"/></svg></div><b>LOT INFO</b><span>LOT 이름으로 LOT 정보와 항목별 건수</span><span class="tn">quality_lot_get_lot_info</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-cpk"/></svg></div><b>CPK · PPK</b><span>계측 데이터 추출 → 공정능력지수 계산. 스텝·아이템·라인·공정·공법으로 필터</span><span class="tn">quality_metro_extract_cpk_ppk</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-flow"/></svg></div><b>공정흐름도</b><span>E-SPEC 공정흐름도. <b style="display:inline;font-size:inherit">PRP 권한자만</b> 조회</span><span class="tn">espec_process_flow_pro_id</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-swap"/></svg></div><b>공법·스텝 → 공정</b><span>공법이나 스텝 코드로 해당 공정을 찾습니다</span><span class="tn">resolve_process_group</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-doc"/></svg></div><b>표준문서 검색</b><span>Foundry 표준문서에서 OCAP·기준·절차를 근거와 함께</span><span class="tn">search_quality_documents</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-calc"/></svg></div><b>결과 분석</b><span>받은 표를 다시 조회하지 않고 통계·그룹 비교·교차 계산</span><span class="tn">analyze_result · execute_code</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-mail"/></svg></div><b>메일 준비</b><span>요약 본문 + 표 엑셀 첨부. 발송은 내가 누를 때만</span><span class="tn">qai_prepare_mail</span></div>
+      <div class="pg-body" style="grid-template-rows:auto auto; align-content:start;">
+        <div class="st-row"><div class="st-total"><b>32</b><span>전체 툴</span></div><div class="st-tile"><div class="ic"><svg><use href="#i-db"/></svg></div><b>25</b><span>데이터 조회 툴</span></div><div class="st-tile"><div class="ic"><svg><use href="#i-calc"/></svg></div><b>5</b><span>분석 툴</span></div><div class="st-tile"><div class="ic"><svg><use href="#i-doc"/></svg></div><b>1</b><span>문서 검색 툴</span></div><div class="st-tile"><div class="ic"><svg><use href="#i-mail"/></svg></div><b>1</b><span>자료 작성 툴</span></div></div>
+        <div class="c soft"><div class="tag">영역별 · 파랑 = 데이터 조회, 주황 = 분석·문서·자료 작성</div>
+          <div class="ar-wrap"><span class="ar">Product<em>3</em></span><span class="ar">LOT<em>2</em></span><span class="ar">EQP<em>4</em></span><span class="ar">METRO·SPC<em>4</em></span><span class="ar">STEP<em>1</em></span><span class="ar">EDS<em>1</em></span><span class="ar">ABNORMAL<em>2</em></span><span class="ar">ESPEC<em>1</em></span><span class="ar">사고(Excursion)<em>1</em></span><span class="ar">FDC<em>1</em></span><span class="ar">SQL<em>1</em></span><span class="ar">변경(Change)<em>1</em></span><span class="ar">Internal Audit<em>1</em></span><span class="ar">NPW<em>1</em></span><span class="ar">TMAX<em>1</em></span><span class="ar ar-an">METRO<em>2</em></span><span class="ar ar-an">ABNORMAL<em>1</em></span><span class="ar ar-an">사고(Excursion)<em>1</em></span><span class="ar ar-an">데이터검증<em>1</em></span><span class="ar ar-an">RAG<em>1</em></span><span class="ar ar-an">메일<em>1</em></span></div>
+          <span>각 툴 옆의 <b style="display:inline;font-size:inherit">연동 스킬</b>은 그 툴을 쓰는 스킬 절차입니다. 스킬로 부르면 정해진 순서대로 여러 툴을 이어서 씁니다.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 툴 표 1 -->
+    <section class="slide pg tools-pg" data-title="툴 1/4" aria-label="5. 데이터 조회 툴 ① — 제품 · LOT · 설비">
+      <div class="pg-top"><div><div class="num">03 · TOOLS · 1 / 4</div><h2>데이터 조회 툴 ① — 제품 · LOT · 설비</h2>
+        <p class="sub">데이터 조회 툴 25개 중 9개</p></div>
+        <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
+      <div class="pg-body" style="align-content:start;">
+        <table class="tt"><colgroup><col style="width:30%"><col style="width:36%"><col style="width:34%"></colgroup>
+          <thead><tr><th>툴명</th><th>기능</th><th>연동 스킬</th></tr></thead>
+          <tbody><tr class="grp"><td colspan="3">Product <em>3</em></td></tr><tr><td class="tn2">quality_product_fab_inout</td><td>FAB 투입(fab-in)/산출(fab-out) 물량 조회, P/E type별 집계</td><td><span class="sk">product-info-analysis-workflow</span></td></tr><tr><td class="tn2">quality_product_product_info</td><td>조회 조건에 따른 제품정보 조회 (라인/공법/제품명/노드/고객/Part ID)</td><td><span class="sk">eqp-moving-by-compatible-eqp</span><span class="sk">excursion-product-search-tips</span><span class="sk">new-ppid-comparison</span><span class="sk">product-info-analysis-workflow</span><span class="sk">qai-cpk-calculation-workflow</span><span class="sk">spc-a-grade-cpk-ppk-calculation</span><span class="sk">spc-interlock-setup-analysis</span><span class="sk">wip-top-interlock-analysis</span><span class="sk">metro-rate-html-report</span><span class="sk">wip-by-line-report</span></td></tr><tr><td class="tn2">quality_product_wip_summary</td><td>라인 내 LOT/WAFER 재공(현재공) 조회, 라인/공법/STEP별 집계</td><td><span class="sk">metro-rate-by-wip-top-n</span><span class="sk">product-info-analysis-workflow</span><span class="sk">wip-top-interlock-analysis</span><span class="sk">wip-by-line-report</span></td></tr><tr class="grp"><td colspan="3">LOT <em>2</em></td></tr><tr><td class="tn2">quality_lot_affect_lot</td><td>사고 LOT 정보 조회, 사고명/최초보고일/Affect 구간</td><td><span class="sk">excursion-product-search-tips</span></td></tr><tr><td class="tn2">quality_lot_get_lot_info</td><td>ROOT LOT ID로 LOT 정보 테이블 조회, LOT 이력·속성</td><td><span class="none">—</span></td></tr><tr class="grp"><td colspan="3">EQP <em>4</em></td></tr><tr><td class="tn2">quality_eqp_eqp_down</td><td>설비 DOWN 이력, DOWN START/END 시점·사유 확인</td><td><span class="none">—</span></td></tr><tr><td class="tn2">quality_eqp_eqp_info</td><td>설비 마스터 기준정보 (area/모델명/타입/챔버)</td><td><span class="sk">eqp-moving-by-compatible-eqp</span></td></tr><tr><td class="tn2">quality_eqp_eqp_moving</td><td>설비(챔버)/STEP별 MOVING(진행이력 WAFER 매수) 조회</td><td><span class="sk">eqp-moving-by-compatible-eqp</span><span class="sk">new-ppid-eqp-moving</span><span class="sk">product-info-analysis-workflow</span></td></tr><tr><td class="tn2">quality_eqp_eqp_step_arrg</td><td>제품 step별 호환설비 리스트, STEP의 PPID 조회</td><td><span class="sk">eqp-moving-by-compatible-eqp</span><span class="sk">new-ppid-eqp-moving</span></td></tr></tbody></table>
+      </div>
+    </section>
+
+    <!-- 6 툴 표 2 -->
+    <section class="slide pg tools-pg" data-title="툴 2/4" aria-label="6. 데이터 조회 툴 ② — 계측·SPC · 수율 · 이상">
+      <div class="pg-top"><div><div class="num">03 · TOOLS · 2 / 4</div><h2>데이터 조회 툴 ② — 계측·SPC · 수율 · 이상</h2>
+        <p class="sub">데이터 조회 툴 25개 중 9개</p></div>
+        <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
+      <div class="pg-body" style="align-content:start;">
+        <table class="tt"><colgroup><col style="width:30%"><col style="width:36%"><col style="width:34%"></colgroup>
+          <thead><tr><th>툴명</th><th>기능</th><th>연동 스킬</th></tr></thead>
+          <tbody><tr class="grp"><td colspan="3">METRO·SPC <em>4</em></td></tr><tr><td class="tn2">quality_metro_distinct_count</td><td>step/item별 distinct 계측 Wafer 조회 및 계측수 count</td><td><span class="sk">metro-rate-html-report</span></td></tr><tr><td class="tn2">quality_metro_get_spc_grade_item</td><td>공정/공법별 SPC Grade Item 조회, 동적 필터링</td><td><span class="sk">metro-rate-by-wip-top-n</span><span class="sk">qai-cpk-calculation-workflow</span><span class="sk">spc-a-grade-cpk-ppk-calculation</span><span class="sk">spc-interlock-setup-analysis</span><span class="sk">metro-rate-html-report</span></td></tr><tr><td class="tn2">quality_metro_spc_integrated_setting</td><td>SPC 통합 기준정보 (Control limit, Chart class, 인터락 셋업)</td><td><span class="sk">spc-interlock-setup-analysis</span></td></tr><tr><td class="tn2">quality_metro_yms_fab_trend</td><td>YMS FAB TREND 데이터, 계측값/SPEC/SPC LIMIT/진행설비 조인</td><td><span class="sk">metro-rate-by-wip-top-n</span><span class="sk">metro-rate-html-report</span></td></tr><tr class="grp"><td colspan="3">STEP <em>1</em></td></tr><tr><td class="tn2">quality_step_prc_metro_step_map</td><td>계측/검사 STEP_SEQ → 생산 STEP_SEQ 매핑 기준정보</td><td><span class="none">—</span></td></tr><tr class="grp"><td colspan="3">EDS <em>1</em></td></tr><tr><td class="tn2">quality_eds_bin</td><td>EDS 수율(Yield)/BIN 조회, wafer 단위 + chip 단위</td><td><span class="sk">product-info-analysis-workflow</span><span class="sk">eds-yield-chart-analysis</span></td></tr><tr class="grp"><td colspan="3">ABNORMAL <em>2</em></td></tr><tr><td class="tn2">quality_abnormal_fmea_info</td><td>FMEA 정보 조회, 동적 필터링 (PFMEA 이력/세부 내용)</td><td><span class="none">—</span></td></tr><tr><td class="tn2">quality_abnormal_interlock</td><td>인터락 rawdata (ALPS/ALPSOCAP/SPC/FDC/NPW/DCOP), 타입별 필터</td><td><span class="sk">interlock-rate-workflow</span><span class="sk">wip-top-interlock-analysis</span></td></tr><tr class="grp"><td colspan="3">ESPEC <em>1</em></td></tr><tr><td class="tn2">espec_process_flow_pro_id</td><td>E-SPEC API 공정흐름도(PCS) 조회, 공정별/공법별</td><td><span class="none">—</span></td></tr></tbody></table>
+      </div>
+    </section>
+
+    <!-- 7 툴 표 3 -->
+    <section class="slide pg tools-pg" data-title="툴 3/4" aria-label="7. 데이터 조회 툴 ③ — 사고 · FDC · SQL · 감사 · TMAX">
+      <div class="pg-top"><div><div class="num">03 · TOOLS · 3 / 4</div><h2>데이터 조회 툴 ③ — 사고 · FDC · SQL · 감사 · TMAX</h2>
+        <p class="sub">데이터 조회 툴 25개 중 7개</p></div>
+        <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
+      <div class="pg-body" style="align-content:start;">
+        <table class="tt"><colgroup><col style="width:30%"><col style="width:36%"><col style="width:34%"></colgroup>
+          <thead><tr><th>툴명</th><th>기능</th><th>연동 스킬</th></tr></thead>
+          <tbody><tr class="grp"><td colspan="3">사고(Excursion) <em>1</em></td></tr><tr><td class="tn2">quality_excursion_structured_excursion_list</td><td>정형화된 사고 목록, 부서/시간/등급/Affect/COPQ 필터</td><td><span class="sk">excursion-product-search-tips</span><span class="sk">excursion-tbt-keyword-search</span><span class="sk">structured-excursion-deep-analysis</span></td></tr><tr class="grp"><td colspan="3">FDC <em>1</em></td></tr><tr><td class="tn2">quality_fdc_sensor_integrated_spec</td><td>FDC 센서 통합 SPEC 정보 조회 (인터락 기준정보)</td><td><span class="sk">fdc-sensor-spec-validation</span></td></tr><tr class="grp"><td colspan="3">SQL <em>1</em></td></tr><tr><td class="tn2">query_quality_data</td><td>자연어 → SQL 자동 생성, 불량률/수율/추이 분석·집계</td><td><span class="sk">qai-agent-capability-docs</span></td></tr><tr class="grp"><td colspan="3">변경(Change) <em>1</em></td></tr><tr><td class="tn2">quality_change_racb_info</td><td>RACB 변경점 정보 조회 (라인/부서/상태/level/title)</td><td><span class="none">—</span></td></tr><tr class="grp"><td colspan="3">Internal Audit <em>1</em></td></tr><tr><td class="tn2">quality_internal_audit_action</td><td>내부감사(Internal Audit) 리스트·부적합/예방조치 현황 조회 (query_mode: list/nonconformance/all)</td><td><span class="sk">internal-audit-cause-analysis</span></td></tr><tr class="grp"><td colspan="3">NPW <em>1</em></td></tr><tr><td class="tn2">quality_npw_namas</td><td>NPW(비제품 웨이퍼) 검증 데이터 조회 — S3 NAMAS/ 11개 데이터셋(계측/SPC/산포/R-term/주간 준수율)</td><td><span class="sk">npw-namas-query</span></td></tr><tr class="grp"><td colspan="3">TMAX <em>1</em></td></tr><tr><td class="tn2">quality_tmax (fdc/alarm/mcc/ec/apc)</td><td>TMAX TTTM 준수율·불일치(FAIL)·추이 조회 — FDC/ALARM/MCC/EC/APC 5개 카테고리 툴 묶음 (data_level: SUMMARY_AREA/LINE/MODEL/PROCID)</td><td><span class="sk">qai-tmax-tttm-answer-format</span></td></tr></tbody></table>
+      </div>
+    </section>
+
+    <!-- 8 툴 표 4 -->
+    <section class="slide pg tools-pg" data-title="툴 4/4" aria-label="8. 분석 · 문서 검색 · 자료 작성 툴">
+      <div class="pg-top"><div><div class="num">03 · TOOLS · 4 / 4</div><h2>분석 · 문서 검색 · 자료 작성 툴</h2>
+        <p class="sub">분석 5 · 문서 검색 1 · 자료 작성 1</p></div>
+        <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
+      <div class="pg-body" style="align-content:start;">
+        <table class="tt"><colgroup><col style="width:30%"><col style="width:36%"><col style="width:34%"></colgroup>
+          <thead><tr><th>툴명</th><th>기능</th><th>연동 스킬</th></tr></thead>
+          <tbody><tr class="grp"><td colspan="3">분석 · METRO <em>2</em></td></tr><tr><td class="tn2">quality_metro_extract_cpk_ppk</td><td>FAB 데이터 추출 → CPK/PPK 지표 계산, Step/Item별</td><td><span class="none">—</span></td></tr><tr><td class="tn2">quality_metro_metro_rate</td><td>계측률(=측정매수/MOVING) 계산, MAIN STEP별 LOT/WF 기준</td><td><span class="sk">metro-rate-by-wip-top-n</span></td></tr><tr class="grp"><td colspan="3">분석 · ABNORMAL <em>1</em></td></tr><tr><td class="tn2">quality_abnormal_interlock_rate</td><td>인터락율 계산 = 인터락건수 / MOVING 또는 계측수 (SPC/FDC)</td><td><span class="sk">interlock-rate-workflow</span></td></tr><tr class="grp"><td colspan="3">분석 · 사고(Excursion) <em>1</em></td></tr><tr><td class="tn2">quality_excursion_tbt</td><td>Excursion TBT 검색, Knox Beta API → LLM 요약 → 구조화</td><td><span class="sk">excursion-tbt-keyword-search</span><span class="sk">structured-excursion-deep-analysis</span></td></tr><tr class="grp"><td colspan="3">분석 · 데이터검증 <em>1</em></td></tr><tr><td class="tn2">quality_validation_column_check</td><td>source_refs DataFrame 검증 규칙 적용, PASS/FAIL/SKIP 판정</td><td><span class="sk">fdc-sensor-spec-validation</span></td></tr><tr class="grp"><td colspan="3">문서 검색 · RAG <em>1</em></td></tr><tr><td class="tn2">search_quality_documents</td><td>표준/절차/OCAP 문서 검색 (RAG), db_key 선택 가능</td><td><span class="sk">internal-audit-cause-analysis</span></td></tr><tr class="grp"><td colspan="3">자료 작성 · 메일 <em>1</em></td></tr><tr><td class="tn2">qai_prepare_mail</td><td>HTML 본문+조회 결과 첨부로 메일 발송 준비 (실제 발송은 화면 [보내기])</td><td><span class="sk">fdc-sensor-spec-validation</span><span class="sk">qai-agent-capability-docs</span></td></tr></tbody></table>
       </div>
     </section>
 
     <!-- 5 결과 카드 -->
-    <section class="slide scr" data-title="결과" aria-label="5. 결과 다루기">
+    <section class="slide scr" data-title="결과" aria-label="9. 결과 다루기">
       <div class="side-t">
         <div class="num">04 · RESULTS</div>
         <h2>결과는 답변 안에서 바로 씁니다</h2>
@@ -539,7 +616,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 6 탐색기 · 차트 -->
-    <section class="slide pg" data-title="탐색기·차트" aria-label="6. 표 탐색기와 차트 스튜디오">
+    <section class="slide pg" data-title="탐색기·차트" aria-label="10. 표 탐색기와 차트 스튜디오">
       <div class="pg-top"><div><div class="num">04 · RESULTS</div><h2>전체 행은 탐색기로, 그림은 차트 스튜디오로</h2>
         <p class="sub">표 카드의 <b>Fullscreen</b> 과 <b>Chart</b> 를 누르면 열리는 화면입니다. 다시 조회하지 않고 받은 결과로 바로 동작합니다.</p></div>
         <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
@@ -558,7 +635,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 7 메일 -->
-    <section class="slide scr" data-title="메일" aria-label="7. 메일 보내기">
+    <section class="slide scr" data-title="메일" aria-label="11. 메일 보내기">
       <div class="side-t">
         <div class="num">05 · MAIL</div>
         <h2>분석 결과를 메일로</h2>
@@ -581,7 +658,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 8 스킬북 -->
-    <section class="slide scr" data-title="스킬북" aria-label="8. 스킬북">
+    <section class="slide scr" data-title="스킬북" aria-label="12. 스킬북">
       <div class="side-t">
         <div class="num">06 · SKILLBOOK</div>
         <h2>내 일하는 절차를 스킬로</h2>
@@ -603,7 +680,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 9 스킬 공유 -->
-    <section class="slide scr" data-title="스킬 공유" aria-label="9. 스킬 공유">
+    <section class="slide scr" data-title="스킬 공유" aria-label="13. 스킬 공유">
       <div class="side-t">
         <div class="num">07 · SHARE</div>
         <h2>잘 만든 절차는 팀이 함께</h2>
@@ -625,7 +702,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 10 / 명령 -->
-    <section class="slide scr" data-title="/ 명령" aria-label="10. 슬래시 명령">
+    <section class="slide scr" data-title="/ 명령" aria-label="14. 슬래시 명령">
       <div class="side-t">
         <div class="num">08 · SLASH</div>
         <h2><code style="font-size:.9em; background:none; padding:0">/</code> 하나로 스킬을 확실하게</h2>
@@ -645,7 +722,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 11 MCP -->
-    <section class="slide scr wide-l" data-title="MCP" aria-label="11. MCP 연결">
+    <section class="slide scr wide-l" data-title="MCP" aria-label="15. MCP 연결">
       <div class="side-t">
         <div class="num">09 · MCP</div>
         <h2>OpenCode · Roo 에서도 같은 툴로</h2>
@@ -665,7 +742,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 12 정확도 -->
-    <section class="slide pg" data-title="정확도" aria-label="12. 답변을 믿는 법">
+    <section class="slide pg" data-title="정확도" aria-label="16. 답변을 믿는 법">
       <div class="pg-top"><div><div class="num">10 · ACCURACY</div><h2>모르면 모른다고 말합니다</h2>
         <p class="sub">품질 데이터는 틀린 수치가 그럴듯하게 나가면 그대로 판단에 쓰입니다. 그래서 WAVE 는 <b>확인된 것과 해석을 나눠</b> 말하도록 만들어져 있습니다.</p></div>
         <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
@@ -675,11 +752,11 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
         <div class="c"><div class="ic"><svg><use href="#i-ask"/></svg></div><b>없는 값은 되묻기</b><span>LOT ID·기간·공정이 빠지면 그럴듯한 값을 채우지 않고 질문 카드로 묻습니다</span></div>
         <div class="c"><div class="ic"><svg><use href="#i-scale"/></svg></div><b>근거의 강도 드러내기</b><span>“~로 보입니다”, “N행 기준입니다”, “문서에는 이 부분만 있습니다”</span></div>
       </div>
-      <div class="pg-foot">문서 질문은 <b>표준문서 검색으로만</b> 답합니다. 검색이 실패하면 다른 방법으로 우회하지 않고 실패했다고 알려줍니다.</div>
+      <div class="pg-foot">확인된 수치와 해석을 <b>섞어 쓰지 않습니다</b>. 어디까지가 조회 결과이고 어디부터가 해석인지 문장에서 드러납니다.</div>
     </section>
 
     <!-- 13 관리 · VOC -->
-    <section class="slide scr" data-title="관리·VOC" aria-label="13. 대화 관리, 피드백, VOC">
+    <section class="slide scr" data-title="관리·VOC" aria-label="17. 대화 관리, 피드백, VOC">
       <div class="side-t">
         <div class="num">11 · MANAGE</div>
         <h2>대화 관리 · 피드백 · VOC</h2>
@@ -699,11 +776,12 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
     </section>
 
     <!-- 14 마무리 -->
-    <section class="slide end" data-title="시작" aria-label="14. 시작하기">
+    <section class="slide end" data-title="시작" aria-label="18. 시작하기">
       <canvas class="pix" aria-hidden="true"></canvas>
       <div class="brand" style="position:relative"><div class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wave-mark"/></svg></div><div><div class="brand-name">WAVE</div><div class="brand-sub">Work with AI-Agents for Value Evolution</div></div></div>
       <h2 style="position:relative">지금, <em class="grad">한 줄</em>로<br>물어보세요</h2>
       <p style="position:relative">처음이라면 메인 화면의 예시 카드 하나를 눌러 보는 것부터. 자주 하는 분석이 생기면 스킬로 저장해 두세요.</p>
+      <a class="go" href="http://go/wavee" style="position:relative; margin-top:2cqw"><span>접속</span><b>go/wavee</b></a>
       <div class="tips" style="position:relative">
         <div><b>조건을 함께</b>제품 · LOT · 기간 · 공정을 같이 적으면 한 번에 정확합니다</div>
         <div><b>이어서 묻기</b>“위 결과에서…” 는 다시 조회하지 않아 빠릅니다</div>
@@ -718,7 +796,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
   <button type="button" id="prev" aria-label="이전 장"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
   <div class="dots" id="dots"></div>
   <span class="hint">← → 키 · 스페이스</span>
-  <span class="count" id="count">1 / 14</span>
+  <span class="count" id="count">1 / 18</span>
   <button type="button" id="next" aria-label="다음 장"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
 </nav>
 

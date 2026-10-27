@@ -104,7 +104,11 @@ body {
 .feats b { display: block; margin-top: 0.6cqw; font-size: 1.02cqw; line-height: 1.3; }
 .feats span { display: block; margin-top: 0.25cqw; font-size: 0.8cqw; line-height: 1.4; color: var(--on-navy-mute); }
 .cover .cta { margin-top: auto; display: flex; align-items: center; gap: 1.2cqw; font-size: 1cqw; color: var(--on-navy-mute); }
-.cover .cta b { color: #fff; background: var(--blue); border-radius: 0.8cqw; padding: 0.75cqw 1.4cqw; box-shadow: 0 0.6cqw 1.6cqw rgba(37, 99, 235, 0.45); }
+.go { display: inline-flex; align-items: center; gap: 0.9cqw; text-decoration: none; background: var(--amber); color: #1f1300; border-radius: 1cqw; padding: 0.7cqw 1.5cqw 0.7cqw 1.1cqw; box-shadow: 0 0.8cqw 2cqw rgba(245, 158, 11, 0.35); }
+.go span { font-size: 0.95cqw; font-weight: 800; background: rgba(31, 19, 0, 0.12); border-radius: 0.5cqw; padding: 0.25cqw 0.6cqw; }
+.go b { font: 800 2.2cqw/1 var(--font-en); letter-spacing: 0.01em; }
+.go:hover { filter: brightness(1.05); }
+.go:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
 .visual { position: absolute; left: 45cqw; top: 6.2cqw; width: 50cqw; height: 44cqw; perspective: 120cqw; }
 .win {
@@ -254,8 +258,9 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
 .scroll-mode .deck { aspect-ratio: auto; display: grid; gap: 28px; }
 .scroll-mode .slide { position: relative; inset: auto; aspect-ratio: 16 / 9; opacity: 1; visibility: visible; transform: none; transition: none; }
 .scroll-mode .bar { display: none; }
-.scroll-mode .cover .cta b { display: none; }
+.scroll-mode .cover .cta .keys { display: none; }
 
+/*{{tools-css}}*/
 @media print {
   @page { size: 16in 9in; margin: 0; }
   html, body { height: auto; overflow: visible; background: none; padding: 0; display: block; }
@@ -371,14 +376,14 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
         </div>
         <div class="eyebrow">반도체 품질 데이터 AI 에이전트</div>
         <h1>물어보면,<br><em class="grad">품질 데이터</em>가<br>답합니다</h1>
-        <p class="lede">SQL 없이 질문 한 줄로 <b>LOT · CPK · 공정흐름도 · 표준문서</b>까지. 결과는 표·차트·메일로 바로 이어집니다.</p>
+        <p class="lede">SQL 없이 질문 한 줄로 <b>제품 · LOT · 설비 · 계측/SPC · 사고 · 인터락</b>까지. 결과는 표·차트·메일로 바로 이어집니다.</p>
         <ul class="feats">
           <li><svg><use href="#i-db"/></svg><b>자연어 조회</b><span>품질 툴 자동 선택</span></li>
           <li><svg><use href="#i-chart"/></svg><b>표 · 차트</b><span>탐색기 · 엑셀 · 메일</span></li>
           <li><svg><use href="#i-book"/></svg><b>스킬북</b><span>내 절차를 /이름 으로</span></li>
           <li><svg><use href="#i-plug"/></svg><b>MCP 연결</b><span>OpenCode · Roo</span></li>
         </ul>
-        <div class="cta"><b>→ 키로 넘겨 보세요</b><span>실제 화면과 함께 13장</span></div>
+        <div class="cta"><a class="go" href="http://go/wavee"><span>접속</span><b>go/wavee</b></a><span class="keys">← → 키로 넘겨 보세요 · {{slide_count}}장</span></div>
       </div>
       <div class="visual" aria-hidden="true">
         <div class="win">
@@ -497,23 +502,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
       </div>
     </section>
 
-    <!-- 4 품질 툴 -->
-    <section class="slide pg" data-title="품질 툴" aria-label="4. 연결된 품질 툴">
-      <div class="pg-top"><div><div class="num">03 · TOOLS</div><h2>연결된 품질 툴</h2>
-        <p class="sub">툴 이름을 외울 필요는 없습니다. 무엇을 물을 수 있는지만 알면 됩니다.</p></div>
-        <div class="pg-mark"><i><svg viewBox="0 0 24 24"><use href="#wave-mark"/></svg></i>WAVE</div></div>
-      <div class="pg-body cols-4" style="grid-template-rows: 1fr 1fr;">
-        <div class="c navy"><div class="ic"><svg><use href="#i-db"/></svg></div><b>품질 데이터 분석</b><span>불량률·수율·추이 분석·집계. 자연어 → SQL 자동</span><span class="tn" style="color:#7f95c8">query_quality_data</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-lot"/></svg></div><b>LOT INFO</b><span>LOT 이름으로 LOT 정보와 항목별 건수</span><span class="tn">quality_lot_get_lot_info</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-cpk"/></svg></div><b>CPK · PPK</b><span>계측 데이터 추출 → 공정능력지수 계산. 스텝·아이템·라인·공정·공법으로 필터</span><span class="tn">quality_metro_extract_cpk_ppk</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-flow"/></svg></div><b>공정흐름도</b><span>E-SPEC 공정흐름도. <b style="display:inline;font-size:inherit">PRP 권한자만</b> 조회</span><span class="tn">espec_process_flow_pro_id</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-swap"/></svg></div><b>공법·스텝 → 공정</b><span>공법이나 스텝 코드로 해당 공정을 찾습니다</span><span class="tn">resolve_process_group</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-doc"/></svg></div><b>표준문서 검색</b><span>Foundry 표준문서에서 OCAP·기준·절차를 근거와 함께</span><span class="tn">search_quality_documents</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-calc"/></svg></div><b>결과 분석</b><span>받은 표를 다시 조회하지 않고 통계·그룹 비교·교차 계산</span><span class="tn">analyze_result · execute_code</span></div>
-        <div class="c"><div class="ic"><svg><use href="#i-mail"/></svg></div><b>메일 준비</b><span>요약 본문 + 표 엑셀 첨부. 발송은 내가 누를 때만</span><span class="tn">qai_prepare_mail</span></div>
-      </div>
-    </section>
-
+{{tools}}
     <!-- 5 결과 카드 -->
     <section class="slide scr" data-title="결과" aria-label="5. 결과 다루기">
       <div class="side-t">
@@ -675,7 +664,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
         <div class="c"><div class="ic"><svg><use href="#i-ask"/></svg></div><b>없는 값은 되묻기</b><span>LOT ID·기간·공정이 빠지면 그럴듯한 값을 채우지 않고 질문 카드로 묻습니다</span></div>
         <div class="c"><div class="ic"><svg><use href="#i-scale"/></svg></div><b>근거의 강도 드러내기</b><span>“~로 보입니다”, “N행 기준입니다”, “문서에는 이 부분만 있습니다”</span></div>
       </div>
-      <div class="pg-foot">문서 질문은 <b>표준문서 검색으로만</b> 답합니다. 검색이 실패하면 다른 방법으로 우회하지 않고 실패했다고 알려줍니다.</div>
+      <div class="pg-foot">확인된 수치와 해석을 <b>섞어 쓰지 않습니다</b>. 어디까지가 조회 결과이고 어디부터가 해석인지 문장에서 드러납니다.</div>
     </section>
 
     <!-- 13 관리 · VOC -->
@@ -704,6 +693,7 @@ body.scroll-mode { height: auto; min-height: 100%; overflow: auto; display: bloc
       <div class="brand" style="position:relative"><div class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#wave-mark"/></svg></div><div><div class="brand-name">WAVE</div><div class="brand-sub">Work with AI-Agents for Value Evolution</div></div></div>
       <h2 style="position:relative">지금, <em class="grad">한 줄</em>로<br>물어보세요</h2>
       <p style="position:relative">처음이라면 메인 화면의 예시 카드 하나를 눌러 보는 것부터. 자주 하는 분석이 생기면 스킬로 저장해 두세요.</p>
+      <a class="go" href="http://go/wavee" style="position:relative; margin-top:2cqw"><span>접속</span><b>go/wavee</b></a>
       <div class="tips" style="position:relative">
         <div><b>조건을 함께</b>제품 · LOT · 기간 · 공정을 같이 적으면 한 번에 정확합니다</div>
         <div><b>이어서 묻기</b>“위 결과에서…” 는 다시 조회하지 않아 빠릅니다</div>
