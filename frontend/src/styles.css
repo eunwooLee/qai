@@ -6973,13 +6973,15 @@ tbody tr:last-child td {
   place-items: center;
   width: 34px;
   height: 34px;
-  padding: 0;
   border: none;
   border-radius: 50%;
   background: var(--primary-soft);
   color: var(--primary);
   font: 800 10.5px/1 "Fira Sans", "Inter", sans-serif;   /* 원 안의 "VOC" 글자 */
   letter-spacing: 0.04em;
+  /* 대문자만 있으면 글자 아래(받침선 아래) 빈 공간 때문에 위로 떠 보인다(실측 0.75px) —
+     위에 1.5px 를 줘 가운데로 내린다. */
+  padding: 1.5px 0 0;
   cursor: pointer;
   flex: none;
   transition: background 0.15s;
