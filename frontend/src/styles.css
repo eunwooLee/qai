@@ -6978,6 +6978,8 @@ tbody tr:last-child td {
   border-radius: 50%;
   background: var(--primary-soft);
   color: var(--primary);
+  font: 800 10.5px/1 "Fira Sans", "Inter", sans-serif;   /* 원 안의 "VOC" 글자 */
+  letter-spacing: 0.04em;
   cursor: pointer;
   flex: none;
   transition: background 0.15s;

@@ -7364,7 +7364,7 @@ const deleteThread = async (threadId) => {
             <div className="topbar-right">
               <button type="button" className="voc-btn" onClick={() => setVocOpen(true)}
                       title="의견 보내기" aria-label="VOC 보내기">
-                <LineIcon name="message" size={18} />
+                VOC
               </button>
               <div
                 className="current-user"
