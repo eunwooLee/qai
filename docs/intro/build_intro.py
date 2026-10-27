@@ -7,6 +7,7 @@
 채우는 것
     {{img:이름}}     src/img/이름.webp → data URI
     {{tools}}        src/tools.py 의 툴 목록 → '연결된 품질 툴' 장들(목록은 거기서 고친다)
+    {{skills}}       src/skills.py 의 스킬 목록 → 스킬북 장 뒤 '바로 쓸 수 있는 스킬' 장들
     {{slide_count}}  전체 장 수. 장 번호(aria-label)도 순서대로 다시 매긴다
 
     python3 docs/intro/build_intro.py
@@ -19,6 +20,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "src"))
+import skills  # noqa: E402
 import tools  # noqa: E402
 
 src = (HERE / "src" / "wave-intro.src.html").read_text(encoding="utf-8")
@@ -29,7 +31,8 @@ def _img(m: re.Match) -> str:
     return "data:image/webp;base64," + base64.b64encode(data).decode()
 
 
-out = src.replace("/*{{tools-css}}*/", tools.CSS).replace("{{tools}}", tools.slides(4))
+out = (src.replace("/*{{tools-css}}*/", tools.CSS).replace("{{tools}}", tools.slides(4))
+       .replace("/*{{skills-css}}*/", skills.CSS).replace("{{skills}}", skills.slides(0)))
 out = re.sub(r"\{\{img:([\w-]+)\}\}", _img, out)
 n = itertools.count(1)
 out = re.sub(r'(<section class="slide[^"]*"[^>]*aria-label=")\d+\.', lambda m: f"{m.group(1)}{next(n)}.", out)

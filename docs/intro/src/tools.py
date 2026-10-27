@@ -37,11 +37,11 @@ TOOLS = [
     ("데이터 조회", "FDC", "quality_fdc_sensor_integrated_spec", "FDC 센서 통합 SPEC 정보 조회 (인터락 기준정보)", ["fdc-sensor-spec-validation"]),
     ("데이터 조회", "SQL", "query_quality_data", "자연어 → SQL 자동 생성, 불량률/수율/추이 분석·집계", ["qai-agent-capability-docs"]),
     ("데이터 조회", "변경(Change)", "quality_change_racb_info", "RACB 변경점 정보 조회 (라인/부서/상태/level/title)", []),
-    ("데이터 조회", "Internal Audit", "quality_internal_audit_action", "내부감사(Internal Audit) 리스트·부적합/예방조치 현황 조회 (query_mode: list/nonconformance/all)",
+    ("데이터 조회", "Internal Audit", "quality_internal_audit_action", "내부감사 리스트 · 부적합/예방조치 현황 조회",
      ["internal-audit-cause-analysis"]),
-    ("데이터 조회", "NPW", "quality_npw_namas", "NPW(비제품 웨이퍼) 검증 데이터 조회 — S3 NAMAS/ 11개 데이터셋(계측/SPC/산포/R-term/주간 준수율)", ["npw-namas-query"]),
+    ("데이터 조회", "NPW", "quality_npw_namas", "NPW(비제품 웨이퍼) 검증 데이터 조회 — NAMAS 11개 데이터셋", ["npw-namas-query"]),
     ("데이터 조회", "TMAX", "quality_tmax (fdc/alarm/mcc/ec/apc)",
-     "TMAX TTTM 준수율·불일치(FAIL)·추이 조회 — FDC/ALARM/MCC/EC/APC 5개 카테고리 툴 묶음 (data_level: SUMMARY_AREA/LINE/MODEL/PROCID)",
+     "TMAX TTTM 준수율·불일치(FAIL)·추이 조회 — FDC/ALARM/MCC/EC/APC 5개 묶음",
      ["qai-tmax-tttm-answer-format"]),
     ("분석", "METRO", "quality_metro_extract_cpk_ppk", "FAB 데이터 추출 → CPK/PPK 지표 계산, Step/Item별", []),
     ("분석", "METRO", "quality_metro_metro_rate", "계측률(=측정매수/MOVING) 계산, MAIN STEP별 LOT/WF 기준", ["metro-rate-by-wip-top-n"]),
@@ -49,17 +49,19 @@ TOOLS = [
     ("분석", "사고(Excursion)", "quality_excursion_tbt", "Excursion TBT 검색, Knox Beta API → LLM 요약 → 구조화",
      ["excursion-tbt-keyword-search", "structured-excursion-deep-analysis"]),
     ("분석", "데이터검증", "quality_validation_column_check", "source_refs DataFrame 검증 규칙 적용, PASS/FAIL/SKIP 판정", ["fdc-sensor-spec-validation"]),
-    ("문서 검색", "RAG", "search_quality_documents", "표준/절차/OCAP 문서 검색 (RAG), db_key 선택 가능", ["internal-audit-cause-analysis"]),
+    ("문서 검색", "RAG", "search_quality_documents", "용어사전 · 시스템 매뉴얼 등 문서 검색 (RAG), db_key 선택 가능", ["internal-audit-cause-analysis"]),
     ("자료 작성", "메일", "qai_prepare_mail", "HTML 본문+조회 결과 첨부로 메일 발송 준비 (실제 발송은 화면 [보내기])",
      ["fdc-sensor-spec-validation", "qai-agent-capability-docs"]),
 ]
 
-# 표 한 장 = (큰 분류, 영역들, 제목)
+# 표 한 장 = (제목, 왼쪽 묶음, 오른쪽 묶음). 묶음 = [(큰 분류, 영역), …]
+_D = "데이터 조회"
 PAGES = [
-    ("데이터 조회", ["Product", "LOT", "EQP"], "데이터 조회 툴 ① — 제품 · LOT · 설비"),
-    ("데이터 조회", ["METRO·SPC", "STEP", "EDS", "ABNORMAL", "ESPEC"], "데이터 조회 툴 ② — 계측·SPC · 수율 · 이상"),
-    ("데이터 조회", ["사고(Excursion)", "FDC", "SQL", "변경(Change)", "Internal Audit", "NPW", "TMAX"], "데이터 조회 툴 ③ — 사고 · FDC · SQL · 감사 · TMAX"),
-    (None, None, "분석 · 문서 검색 · 자료 작성 툴"),
+    ("데이터 조회 툴 ① — 제품 · LOT · 설비 · 계측 · 이상", [(_D, "Product"), (_D, "LOT"), (_D, "EQP")],
+     [(_D, "METRO·SPC"), (_D, "STEP"), (_D, "EDS"), (_D, "ABNORMAL"), (_D, "ESPEC")]),
+    ("데이터 조회 툴 ② · 분석 · 문서 · 자료 작성", [(_D, "사고(Excursion)"), (_D, "FDC"), (_D, "SQL"), (_D, "변경(Change)"),
+                                          (_D, "Internal Audit"), (_D, "NPW"), (_D, "TMAX")],
+     [("분석", "METRO"), ("분석", "ABNORMAL"), ("분석", "사고(Excursion)"), ("분석", "데이터검증"), ("문서 검색", "RAG"), ("자료 작성", "메일")]),
 ]
 KINDS = [("데이터 조회", "i-db"), ("분석", "i-calc"), ("문서 검색", "i-doc"), ("자료 작성", "i-mail")]
 
@@ -100,48 +102,41 @@ def overview(no):
         <div class="st-row"><div class="st-total"><b>{total}</b><span>전체 툴</span></div>{tiles}</div>
         <div class="c soft"><div class="tag">영역별 · 파랑 = 데이터 조회, 주황 = 분석·문서·자료 작성</div>
           <div class="ar-wrap">{"".join(chips)}</div>
-          <span>각 툴 옆의 <b style="display:inline;font-size:inherit">연동 스킬</b>은 그 툴을 쓰는 스킬 절차입니다. 스킬로 부르면 정해진 순서대로 여러 툴을 이어서 씁니다.</span>
+          <span>여러 툴을 정해진 순서로 이어 쓰는 절차는 <b style="display:inline;font-size:inherit">스킬</b>로 묶여 있습니다 — 스킬북 장에서 목록을 볼 수 있습니다.</span>
         </div>
       </div>
     </section>
 '''
 
 
-def table_page(no, kind, areas, title, idx, pages):
-    if kind is None:
-        rows_src = [t for t in TOOLS if t[0] != "데이터 조회"]
-        group_key = lambda t: f"{t[0]} · {t[1]}"
-    else:
-        rows_src = [t for t in TOOLS if t[0] == kind and t[1] in areas]
-        group_key = lambda t: t[1]
-    body, last = [], None
-    for t in rows_src:
-        g = group_key(t)
-        if g != last:
-            n = sum(1 for r in rows_src if group_key(r) == g)
-            body.append(f'<tr class="grp"><td colspan="3">{escape(g)} <em>{n}</em></td></tr>')
-            last = g
-        body.append(f'<tr><td class="tn2">{escape(t[2])}</td><td>{escape(t[3])}</td><td>{_skills(t[4])}</td></tr>')
-    sub = (f"{kind} 툴 {sum(1 for t in TOOLS if t[0] == kind)}개 중 {len(rows_src)}개" if kind
-           else f"분석 {_count(lambda t: t[0] == '분석')} · 문서 검색 {_count(lambda t: t[0] == '문서 검색')} · 자료 작성 {_count(lambda t: t[0] == '자료 작성')}")
+def _table(groups):
+    body = []
+    for kind, area in groups:
+        rows = [t for t in TOOLS if (t[0], t[1]) == (kind, area)]
+        label = area if kind == _D else f"{kind} · {area}"
+        cls = "grp" if kind == _D else "grp grp-an"
+        body.append(f'<tr class="{cls}"><td colspan="2">{escape(label)} <em>{len(rows)}</em></td></tr>')
+        body += [f'<tr><td class="tn2">{escape(t[2])}</td><td>{escape(t[3])}</td></tr>' for t in rows]
+    return ('<table class="tt"><colgroup><col style="width:47%"><col style="width:53%"></colgroup>'
+            f'<thead><tr><th>툴명</th><th>기능</th></tr></thead><tbody>{"".join(body)}</tbody></table>')
+
+
+def table_page(no, title, left, right, idx, pages):
+    n = sum(1 for t in TOOLS if (t[0], t[1]) in set(left) | set(right))
     return f'''    <!-- {no} 툴 표 {idx} -->
     <section class="slide pg tools-pg" data-title="툴 {idx}/{pages}" aria-label="{no}. {escape(title)}">
       <div class="pg-top"><div><div class="num">03 · TOOLS · {idx} / {pages}</div><h2>{escape(title)}</h2>
-        <p class="sub">{sub}</p></div>
+        <p class="sub">{n}개 툴 · 파랑 = 데이터 조회, 주황 = 분석 · 문서 검색 · 자료 작성</p></div>
         {_mark()}</div>
-      <div class="pg-body" style="align-content:start;">
-        <table class="tt"><colgroup><col style="width:30%"><col style="width:36%"><col style="width:34%"></colgroup>
-          <thead><tr><th>툴명</th><th>기능</th><th>연동 스킬</th></tr></thead>
-          <tbody>{"".join(body)}</tbody></table>
-      </div>
+      <div class="pg-body tt-two">{_table(left)}{_table(right)}</div>
     </section>
 '''
 
 
 def slides(start_no):
     out = [overview(start_no)]
-    for i, (kind, areas, title) in enumerate(PAGES, 1):
-        out.append(table_page(start_no + i, kind, areas, title, i, len(PAGES)))
+    for i, (title, left, right) in enumerate(PAGES, 1):
+        out.append(table_page(start_no + i, title, left, right, i, len(PAGES)))
     return "\n".join(out)
 
 
@@ -163,13 +158,16 @@ CSS = '''
 .ar.ar-an { color: var(--amber-ink); border-color: #fde3b0; }
 .ar.ar-an em { background: var(--amber-ink); }
 .tools-pg { padding-bottom: 2.6cqw; }
-.tools-pg .pg-body { margin-top: 1cqw; }
-.tt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.95cqw; }
+.tools-pg .pg-body { margin-top: 1.2cqw; }
+.tt-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2.2cqw; align-content: start; align-items: start; }
+.tt { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.98cqw; }
 .tt th { text-align: left; font-size: 0.78cqw; font-weight: 700; color: var(--ink-mute); letter-spacing: 0.04em; padding: 0 0.8cqw 0.5cqw; border-bottom: 1.5px solid var(--line); }
-.tt td { padding: 0.42cqw 0.8cqw; border-bottom: 1px solid #eef2f7; vertical-align: top; line-height: 1.45; color: var(--ink-soft); }
+.tt td { padding: 0.36cqw 0.7cqw; border-bottom: 1px solid #eef2f7; vertical-align: top; line-height: 1.45; color: var(--ink-soft); }
 .tt tr.grp td { background: var(--paper-soft); color: var(--navy-700); font-weight: 800; font-size: 0.92cqw; padding: 0.4cqw 0.8cqw; border-bottom: none; }
 .tt tr.grp em { font-style: normal; font: 800 0.75cqw/1 var(--font-en); background: var(--navy-700); color: #fff; border-radius: 99px; padding: 0.15cqw 0.45cqw; margin-left: 0.3cqw; vertical-align: 0.1cqw; }
-.tt td.tn2 { font-family: var(--font-mono); font-size: 0.86cqw; font-weight: 500; color: var(--ink); word-break: break-all; }
+.tt tr.grp-an td { color: var(--amber-ink); background: #fff7e6; }
+.tt tr.grp-an em { background: var(--amber-ink); }
+.tt td.tn2 { font-family: var(--font-mono); font-size: 0.84cqw; font-weight: 500; color: var(--ink); word-break: break-all; }
 .tt .sk { display: inline-block; font-family: var(--font-mono); font-size: 0.7cqw; line-height: 1.35; background: var(--blue-faint); color: var(--navy-700); border-radius: 0.3cqw; padding: 0.08cqw 0.4cqw; margin: 0.08cqw 0.25cqw 0.08cqw 0; word-break: break-all; }
 .tt .none { color: var(--ink-mute); }
 '''
