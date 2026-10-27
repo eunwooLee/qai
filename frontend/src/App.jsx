@@ -2319,6 +2319,8 @@ function AlertModal({ message, onClose }) {
 }
 
 /** 문서 모달. 사이드바 왼쪽 아래 "사용 가이드" 버튼으로 열린다.
+ *  탭 둘 — [서비스 소개] docs/wave-intro.html(docs/intro/build_intro.py 가 만든다) ·
+ *  [사용 가능한 데이터] docs/data.html. 둘 다 아래처럼 iframe 에 띄운다.
  *
  *  docs/data.html 을 **iframe 에 통째로** 띄운다. 그래서 그 파일은 <!DOCTYPE html>
  *  부터 시작하는 **완전한 HTML 문서**이고, <style> 을 자기 안에 얼마든지 박아도 된다.
@@ -2348,7 +2350,22 @@ function AlertModal({ message, onClose }) {
  *  페이지가 하나뿐이라 좌측 네비게이션은 두지 않는다. 문서가 여럿이 되면 그때
  *  다시 넣는다(예전 DOC_PAGES 구조).
  */
+// 사용 가이드 탭 — [서비스 소개] 는 docs/intro 소개 자료의 스크롤판(build_intro.py 가 여기로도 쓴다).
+// 화면 캡처가 들어 있어 1MB 가까이 되므로 탭을 열 때만 따로 받는다(첫 화면 번들에 넣지 않는다).
+const DOC_TABS = [["intro", "서비스 소개"], ["data", "사용 가능한 데이터"]];
+
 function DocumentModal({ onClose }) {
+  const [tab, setTab] = useState("intro");
+  const [introHtml, setIntroHtml] = useState("");
+  useEffect(() => {
+    if (tab !== "intro" || introHtml) return;
+    let alive = true;
+    import("./docs/wave-intro.html?raw")
+      .then((m) => { if (alive) setIntroHtml(m.default); })
+      .catch(() => { if (alive) setIntroHtml("<p style='font-family:sans-serif;padding:24px'>소개 자료를 불러오지 못했습니다.</p>"); });
+    return () => { alive = false; };
+  }, [tab, introHtml]);
+  const html = tab === "intro" ? introHtml : dataHtml;
   return createPortal(
     // 표의 Fullscreen 모달과 **같은 껍데기**를 쓴다 — .explorer-modal /
     // .explorer-header / .explorer-eyebrow / .explorer-btn(styles.css 3530~).
@@ -2364,6 +2381,12 @@ function DocumentModal({ onClose }) {
             <span className="material-symbols-outlined">menu_book</span>
             <span>사용 가이드</span>
           </div>
+          <div className="mg-seg" role="tablist" aria-label="사용 가이드" style={{ margin: "0 auto 0 18px" }}>
+            {DOC_TABS.map(([k, label]) => (
+              <button key={k} type="button" role="tab" aria-selected={tab === k}
+                      className={tab === k ? "active" : ""} onClick={() => setTab(k)}>{label}</button>
+            ))}
+          </div>
           <div className="explorer-actions">
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
@@ -2374,13 +2397,16 @@ function DocumentModal({ onClose }) {
 
         {/* 헤더 바로 아래부터 문서. 스크롤은 문서 자신이 갖는다
             (여기서 overflow 를 잡으면 두 겹이 된다). */}
-        <iframe
-          style={{ flex: 1, width: "100%", border: "none", background: "#fff" }}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          srcDoc={withSandboxShim(dataHtml)}
-          title="사용 가이드"
-        />
+        {html ? (
+          <iframe
+            key={tab}
+            style={{ flex: 1, width: "100%", border: "none", background: tab === "intro" ? "#050b1c" : "#fff" }}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={withSandboxShim(html)}
+            title={tab === "intro" ? "서비스 소개" : "사용 가능한 데이터"}
+          />
+        ) : <div className="skill-detail-empty" style={{ flex: 1 }}>불러오는 중…</div>}
       </div>
     </div>,
     document.body
