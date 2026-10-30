@@ -6072,6 +6072,17 @@ export default function App() {
   const [composerImages, setComposerImages] = useState([]);   // [{name, data_url}]
   const [composerImageError, setComposerImageError] = useState("");
   const composerFileRef = useRef(null);
+  // [+] 를 누르면 바로 파일 창이 아니라 첨부 메뉴가 먼저 뜬다 — 나중에 항목이 늘어날 자리다.
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const attachRef = useRef(null);
+  useEffect(() => {
+    if (!attachMenuOpen) return undefined;
+    const onDown = (e) => { if (!attachRef.current?.contains(e.target)) setAttachMenuOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") setAttachMenuOpen(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+  }, [attachMenuOpen]);
   const [slashDismissed, setSlashDismissed] = useState(false);   // Esc 로 닫았다 — `/` 를 지울 때까지
   const slashLoadedAt = useRef(0);
   const [docOpen, setDocOpen] = useState(false);
@@ -7217,11 +7228,27 @@ const deleteThread = async (threadId) => {
 
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
-      <button type="button" className="attach-action" title="이미지 첨부 (캡처는 Ctrl+V 로 붙여넣기)"
-              aria-label="이미지 첨부" disabled={composerImages.length >= VOC_MAX_IMAGES}
-              onClick={() => composerFileRef.current?.click()}>
-        <span className="material-symbols-outlined">add</span>
-      </button>
+      <div className="attach-wrap" ref={attachRef}>
+        <button type="button" className={attachMenuOpen ? "attach-action open" : "attach-action"} title="첨부"
+                aria-label="첨부" aria-haspopup="menu" aria-expanded={attachMenuOpen}
+                onClick={() => setAttachMenuOpen((o) => !o)}>
+          <span className="material-symbols-outlined">add</span>
+        </button>
+        {attachMenuOpen ? (
+          <div className="attach-menu" role="menu">
+            <button type="button" role="menuitem" disabled={composerImages.length >= VOC_MAX_IMAGES}
+                    onClick={() => { setAttachMenuOpen(false); composerFileRef.current?.click(); }}>
+              <span className="material-symbols-outlined">image</span>
+              <span className="attach-menu-text">
+                <b>이미지 추가</b>
+                <small>{composerImages.length >= VOC_MAX_IMAGES
+                  ? `최대 ${VOC_MAX_IMAGES}장까지 붙였습니다`
+                  : `캡처는 입력창에 Ctrl+V · 최대 ${VOC_MAX_IMAGES}장`}</small>
+              </span>
+            </button>
+          </div>
+        ) : null}
+      </div>
       <input ref={composerFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
              onChange={(e) => { addComposerImages(e.target.files || []); e.target.value = ""; }} />
       <div className="composer-input-wrap">
