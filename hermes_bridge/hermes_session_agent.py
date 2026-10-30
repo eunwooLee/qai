@@ -38,6 +38,7 @@ import json
 import os
 import time
 import uuid
+from urllib.parse import urlparse
 from typing import AsyncGenerator, Optional
 
 import httpx
@@ -46,6 +47,12 @@ from qai_utils.brand import BRAND as _BRAND
 
 HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
 HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
+
+# 게이트웨이는 보통 같은 서버(루프백)다. httpx 는 기본으로 HTTP(S)_PROXY 환경변수를 따르므로,
+# 서버에 사내 프록시가 잡혀 있으면 127.0.0.1 호출까지 프록시로 나가 프록시가 403 으로 막는다
+# ("The requested URL could not be retrieved … access control settings" → 세션 생성 실패 403).
+# 루프백이면 환경변수의 프록시를 쓰지 않는다. 다른 호스트를 가리키면 예전처럼 따른다.
+GATEWAY_TRUST_ENV = (urlparse(HERMES_API_URL).hostname or "") not in ("127.0.0.1", "localhost", "::1")
 
 # 401 디버깅용 — 값은 절대 안 남기고 길이/앞자리만. uvicorn 이 실제로 이 프로세스에서
 # 어떤 키를 물고 있는지(파일 내용이 아니라 "지금 메모리에 로드된 값")를 기동 로그로 즉시 확인.
@@ -438,7 +445,7 @@ async def stream_agent(
     _SENTINEL = object()
 
     try:
-        async with httpx.AsyncClient(timeout=None) as client:
+        async with httpx.AsyncClient(timeout=None, trust_env=GATEWAY_TRUST_ENV) as client:
             err = await _ensure_session(client, session_id, model)
             if err:
                 yield _done(f"AI 응답 오류: {err}", label=f"{_BRAND} · Error",
