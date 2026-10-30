@@ -7305,7 +7305,7 @@ tbody tr:last-child td {
 .attach-action {
   flex: none; width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%;
   display: grid; place-items: center; cursor: pointer;
-  background: var(--surface-soft); color: var(--text-soft); transition: background 0.15s, color 0.15s;
+  background: transparent; color: var(--text-soft); transition: background 0.15s, color 0.15s;   /* 평소엔 배경 없이, 올리거나 메뉴가 열리면 연파랑 */
 }
 .attach-action:hover:not(:disabled) { background: var(--primary-soft); color: var(--primary); }
 .attach-action.open { background: var(--primary-soft); color: var(--primary); }
