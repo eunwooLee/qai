@@ -6067,6 +6067,11 @@ export default function App() {
   // 입력창 `/` 목록 — 처음 `/` 를 칠 때 /api/skills 를 받는다(30초 동안은 다시 안 받는다)
   const [slashItems, setSlashItems] = useState([]);
   const slashMenuRef = useRef(null);
+  // 입력창에 붙인 이미지 — 캡처를 Ctrl+V 로 붙이거나 [+] 로 고른다. 질문과 함께 보내면 서버가 저장해
+  // Hermes 에 경로로 넘긴다(qai_utils/chat_images.py, 규칙은 VOC 와 같다: 5장 · 장당 5MB).
+  const [composerImages, setComposerImages] = useState([]);   // [{name, data_url}]
+  const [composerImageError, setComposerImageError] = useState("");
+  const composerFileRef = useRef(null);
   const [slashDismissed, setSlashDismissed] = useState(false);   // Esc 로 닫았다 — `/` 를 지울 때까지
   const slashLoadedAt = useRef(0);
   const [docOpen, setDocOpen] = useState(false);
@@ -6834,7 +6839,7 @@ const deleteThread = async (threadId) => {
    *  서버(/interrupt)가 Hermes 를 멈추고 중간까지의 답변을 "중단됨" 으로 남긴다. Hermes 도
    *  중간 작업을 세션 기록에 남기므로 새 질문은 그걸 보고 이어서 답한다. 멈춘 뒤에 보내야
    *  한다 — 같은 대화에 실행은 하나뿐이다(서버가 409 로 막는다). */
-  const interruptAndSend = async (content) => {
+  const interruptAndSend = async (content, images = []) => {
     const tid = activeThreadId;
     setComposerValue("");
     setStoppingByThread((prev) => ({ ...prev, [tid]: true }));
@@ -6876,17 +6881,20 @@ const deleteThread = async (threadId) => {
       delete next[tid];
       return next;
     });
-    await sendContent(content);
+    await sendContent(content, images);
   };
 
   const submitMessage = async (event) => {
     event.preventDefault();
     const content = composerValue.trim();
-    if (!content || isStopping) return;
+    const images = composerImages;
+    if ((!content && !images.length) || isStopping) return;
 
     if (isStreaming) {
       // 에이전트가 질문하고 기다리는 중이면 → 그 답으로 보낸다(실행이 이어진다).
+      // 되묻기 답은 글자만 간다 — 붙인 이미지는 입력창에 남겨 다음 질문에 쓴다.
       if (pendingClarify) {
+        if (!content) return;
         setComposerValue("");
         try {
           await answerClarify(activeThreadId, pendingClarify.id, content);
@@ -6897,15 +6905,23 @@ const deleteThread = async (threadId) => {
         return;
       }
       // 아니면 → 지금 실행을 멈추고 이어서 묻는다.
-      await interruptAndSend(content);
+      setComposerImages([]);
+      setComposerImageError("");
+      await interruptAndSend(content, images);
       return;
     }
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
-    await sendContent(content);
+    setComposerImages([]);
+    setComposerImageError("");
+    await sendContent(content, images);
   };
 
-  const sendContent = async (content) => {
+  const sendContent = async (rawContent, images = []) => {
+    // 서버와 같은 모양으로 화면에 먼저 띄운다 — 이미지만 보냈으면 기본 질문, 말풍선 끝에 "[이미지 N장 첨부]"
+    // (app_server.post_message_stream · qai_utils/chat_images.stored_note).
+    const content = rawContent || "첨부한 이미지를 분석해줘";
+    const shown = content + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
 
     // activeThread가 없으면 새 스레드 자동 생성
     let activeThread = session.activeThread;
@@ -6919,13 +6935,13 @@ const deleteThread = async (threadId) => {
     abortControllersRef.current[activeThread.id] = ctrl;
     setStreamingByThread(prev => ({
       ...prev,
-      [activeThread.id]: { pendingUser: content, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
+      [activeThread.id]: { pendingUser: shown, pendingStage: { icon: "hourglass_empty", label: "요청 전송 중" } },
     }));
 
 
     // 첫 질문이면 백엔드와 동일한 로직으로 제목을 즉시 낙관적 업데이트
     if (activeThread.title === "New chat") {
-      const compact = content.replace(/\s+/g, " ").trim();
+      const compact = shown.replace(/\s+/g, " ").trim();
       const derivedTitle = compact.length > 44 ? compact.slice(0, 44) + "..." : compact;
       setSession(prev => ({
         ...prev,
@@ -7073,7 +7089,7 @@ const deleteThread = async (threadId) => {
             "Content-Type": "application/json",
             "X-Session-Token": session.token,
           },
-          body: JSON.stringify({ content, model: selectedModel }),
+          body: JSON.stringify({ content, model: selectedModel, images }),
           signal: ctrl.signal,
                 },
       );
@@ -7153,6 +7169,39 @@ const deleteThread = async (threadId) => {
       slashLoadedAt.current = 0;          // 실패하면 다음 `/` 에서 다시 받는다
     }
   };
+  const addComposerImages = (files) => {
+    const list = [...files].filter((f) => /^image\/(png|jpeg|gif|webp)$/.test(f.type));
+    if (!list.length) return false;
+    setComposerImageError("");
+    list.forEach((f) => {
+      if (f.size > VOC_MAX_IMAGE_MB * 1024 * 1024) {
+        setComposerImageError(`이미지 한 장은 ${VOC_MAX_IMAGE_MB}MB 까지입니다.`);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => setComposerImages((cur) => {
+        if (cur.length >= VOC_MAX_IMAGES) { setComposerImageError(`이미지는 ${VOC_MAX_IMAGES}장까지 붙일 수 있습니다.`); return cur; }
+        return [...cur, { name: f.name || "capture.png", data_url: String(reader.result) }];
+      });
+      reader.readAsDataURL(f);
+    });
+    return true;
+  };
+  // 클립보드는 files 를 먼저 보고, 없으면 items 를 번호로 돈다(VocModal onPaste 와 같은 이유).
+  // 글자만 붙여넣으면 아무것도 막지 않는다 — 평소 붙여넣기는 그대로다.
+  const onComposerPaste = (e) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const files = Array.from(cd.files || []);
+    if (!files.length && cd.items) {
+      for (let i = 0; i < cd.items.length; i += 1) {
+        const it = cd.items[i];
+        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+      }
+    }
+    if (files.length && addComposerImages(files)) e.preventDefault();
+  };
+
   const pickSlash = (it) => {
     setComposerValue(`/${it.name} `);
     requestAnimationFrame(() => {
@@ -7168,7 +7217,28 @@ const deleteThread = async (threadId) => {
 
   const composerForm = (
     <form className="composer" onSubmit={submitMessage}>
+      <button type="button" className="attach-action" title="이미지 첨부 (캡처는 Ctrl+V 로 붙여넣기)"
+              aria-label="이미지 첨부" disabled={composerImages.length >= VOC_MAX_IMAGES}
+              onClick={() => composerFileRef.current?.click()}>
+        <span className="material-symbols-outlined">add</span>
+      </button>
+      <input ref={composerFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+             onChange={(e) => { addComposerImages(e.target.files || []); e.target.value = ""; }} />
       <div className="composer-input-wrap">
+        {composerImages.length || composerImageError ? (
+          <div className="composer-thumbs">
+            {composerImages.map((img, i) => (
+              <span className="composer-thumb" key={i} title={img.name}>
+                <img src={img.data_url} alt={`첨부 이미지 ${i + 1}`} />
+                <button type="button" aria-label="이미지 빼기"
+                        onClick={() => setComposerImages((cur) => cur.filter((_, k) => k !== i))}>
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              </span>
+            ))}
+            {composerImageError ? <span className="composer-thumb-error">{composerImageError}</span> : null}
+          </div>
+        ) : null}
         {slashOpen ? (
           <SlashMenu ref={slashMenuRef} items={slashList} query={slashQuery} onPick={pickSlash} />
         ) : null}
@@ -7184,6 +7254,7 @@ const deleteThread = async (threadId) => {
             : isStreaming ? "덧붙일 내용이 있으면 바로 입력하세요 😊"
             : "무엇이든 물어보세요 😊"}
           onChange={(event) => onComposerChange(event.target.value)}
+          onPaste={onComposerPaste}
           // 입력창 밖을 누르면 `/` 목록을 닫는다(목록 칸은 mousedown 을 막아 포커스가 안 빠진다).
           // 다시 입력창을 누르면 그대로 다시 뜬다.
           onBlur={() => { if (slashOpen) setSlashDismissed(true); }}
@@ -7214,7 +7285,7 @@ const deleteThread = async (threadId) => {
 <div className="composer-actions">
         {/* 실행 중이라도 입력이 있으면 보내기 — 되묻기의 답이거나, 지금 실행을 멈추고
             이어서 묻는 끼어들기다(submitMessage). 입력이 비어 있을 때만 정지 버튼. */}
-        {isStreaming && !composerValue.trim() ? (
+        {isStreaming && !composerValue.trim() && !composerImages.length ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
@@ -7226,7 +7297,7 @@ const deleteThread = async (threadId) => {
             className="send-action"
             aria-label={pendingClarify ? "답변 보내기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
             title={pendingClarify ? "질문에 답하기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : undefined}
-            disabled={isStopping || !composerValue.trim()}
+            disabled={isStopping || (!composerValue.trim() && !composerImages.length)}
           >
             <span className="material-symbols-outlined">send</span>
           </button>

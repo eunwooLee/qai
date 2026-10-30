@@ -7300,3 +7300,25 @@ tbody tr:last-child td {
 .slash-item-name b { color: var(--primary); font-weight: 800; }
 .slash-item-desc { font-size: 12px; line-height: 1.45; color: var(--text-soft); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
 .slash-foot { padding: 6px 10px 2px; font-size: 11px; color: var(--text-muted); }
+
+/* ── 입력창 이미지 첨부 — [+] 버튼 · 보내기 전 미리보기 ── */
+.attach-action {
+  flex: none; width: 36px; height: 36px; padding: 0; border: none; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  background: var(--surface-soft); color: var(--text-soft); transition: background 0.15s, color 0.15s;
+}
+.attach-action:hover:not(:disabled) { background: var(--primary-soft); color: var(--primary); }
+.attach-action:disabled { opacity: 0.4; cursor: default; }
+.attach-action:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+.attach-action .material-symbols-outlined { font-size: 22px; }
+/* 입력칸은 가로 flex — 미리보기 줄이 한 줄을 다 차지해 입력칸 위로 올라가게 한다 */
+.composer-input-wrap { flex-wrap: wrap; min-width: 0; }
+.composer-thumbs { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.composer-thumb { position: relative; width: 56px; height: 56px; border-radius: 10px; overflow: hidden; border: 1px solid var(--outline); background: var(--surface-soft); }
+.composer-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.composer-thumb button {
+  position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; padding: 0; border: none; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer; background: rgba(15, 23, 42, 0.72); color: #fff;
+}
+.composer-thumb button .material-symbols-outlined { font-size: 14px; }
+.composer-thumb-error { font-size: 12px; color: var(--danger); }
