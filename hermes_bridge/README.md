@@ -92,13 +92,13 @@ conda activate hermes311
 **③ React** — 둘 중 하나만.
 - **개발(hot reload)**: 새 창에서
   ```powershell
-  cd C:\Users\eunwooo.lee\Desktop\QAI\frontend
+  cd D:\workproject_hermes_agent\qai\frontend
   npm run dev
   ```
   `http://127.0.0.1:5173` 접속(→ `/api` 를 8001 로 자동 프록시, `vite.config.js`).
 - **빌드해서 FastAPI 가 직접 서빙** (운영과 동일한 형태로 확인하고 싶을 때):
   ```powershell
-  cd C:\Users\eunwooo.lee\Desktop\QAI\frontend
+  cd D:\workproject_hermes_agent\qai\frontend
   npm run build
   ```
   이후 `http://127.0.0.1:8001` 로 접속(②가 `frontend/dist` 를 서빙). App.jsx/styles.css 를
