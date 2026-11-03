@@ -291,7 +291,7 @@ def _identity(caller, thread_id: str) -> tuple:
                 user_id = str(row.get("user_id") or "") or None
                 loginid = str(row.get("loginid") or "")
     except Exception as e:                                        # noqa: BLE001
-        print(f"[audit] ⚠️ 신원 해석 실패 kind={caller.kind} thread={thread_id!r}: {e!r}",
+        _say(f"[audit] ⚠️ 신원 해석 실패 kind={caller.kind} thread={thread_id!r}: {e!r}",
               flush=True)
         return (None, caller.name if caller.kind == "external" else "")
 
@@ -327,6 +327,15 @@ def _external_reference_id(caller_name: str) -> str:
     """
     slug = _SAFE_NAME.sub("_", caller_name or "anon")[:40]
     return f"ext-{slug}+EXT"
+
+
+def _say(*args, **kwargs) -> None:
+    """except 블록 안에서 쓰는 print. 로그를 찍다 터지면(cp949 콘솔의 한글 등) 그 예외가
+    가드 밖으로 새어 **가드가 무력화**된다 — 로그는 못 남겨도 가드는 살아야 한다."""
+    try:
+        print(*args, **kwargs)
+    except Exception:                                             # noqa: BLE001
+        pass
 
 
 def _thread_of(reference_id: str) -> str:
@@ -403,7 +412,7 @@ def _start(name: str, server: str, kwargs: dict) -> str | None:
             question=question,
         )
     except Exception as e:                                        # noqa: BLE001
-        print(f"[audit] ⚠️ 시작 기록 실패 tool={name!r}: {e!r}", flush=True)
+        _say(f"[audit] ⚠️ 시작 기록 실패 tool={name!r}: {e!r}", flush=True)
         return None
 
 
@@ -531,7 +540,7 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
                     )
             except Exception as e:                                # noqa: BLE001
                 # 링크를 못 달아도 조회 결과는 그대로 나가야 한다.
-                print(f"[audit] ⚠️ 다운로드 링크 발급 실패 tool={name!r}: {e!r}", flush=True)
+                _say(f"[audit] ⚠️ 다운로드 링크 발급 실패 tool={name!r}: {e!r}", flush=True)
 
         user_id, loginid = _identity(caller, thread_id)
         record_tool_call(
@@ -547,7 +556,7 @@ def _observe(name: str, server: str, kwargs: dict, result, started: float, statu
     except Exception as e:                                        # noqa: BLE001
         # 감사가 툴을 죽이면 안 된다. 다만 **조용히** 죽어도 안 된다 — 이력이
         # 안 쌓이고 있는데 아무도 모르는 상태를 막으려고 로그는 남긴다.
-        print(f"[audit] ⚠️ 관측 실패 tool={name!r}: {e!r}", flush=True)
+        _say(f"[audit] ⚠️ 관측 실패 tool={name!r}: {e!r}", flush=True)
     return result
 
 
@@ -572,7 +581,7 @@ def _policy_cap_of(name: str) -> int | None:
         from qai_utils import row_cap_policy
         return row_cap_policy.get_cap(name)
     except Exception as e:                                        # noqa: BLE001
-        print(f"[MCP] ⚠️ 행 수 상한 정책 읽기 실패 — 기본 상한 사용 tool={name!r}: {e!r}", flush=True)
+        _say(f"[MCP] ⚠️ 행 수 상한 정책 읽기 실패 — 기본 상한 사용 tool={name!r}: {e!r}", flush=True)
         return None
 
 
@@ -607,7 +616,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
             if caller.kind == "external":
                 kwargs["reference_id"] = _external_reference_id(caller.name)
         except Exception as e:                                    # noqa: BLE001
-            print(f"[audit] ⚠️ reference_id 보완 실패 tool={name!r}: {e!r}", flush=True)
+            _say(f"[audit] ⚠️ reference_id 보완 실패 tool={name!r}: {e!r}", flush=True)
 
     if inspect.iscoroutinefunction(fn):
         @functools.wraps(fn)
@@ -657,7 +666,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                     await post_row_cap_notice(str(kwargs.get("thread_id") or "") or _thread_of(ref_id),
                                               cap, name)
                 except Exception as e:                            # noqa: BLE001
-                    print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
+                    _say(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
             # ⚠️ to_thread 로 돌린다. _observe 는 동기 DB INSERT 를 하는데, async 툴은
             #    MCP 서버·에이전트 턴과 **같은 이벤트루프**에서 돈다 — 여기서 블로킹하면
             #    그동안 다른 툴 호출이 전부 멈춘다.
@@ -666,7 +675,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 return await asyncio.to_thread(_observe, name, server, kwargs, out, started, status,
                                                call_id)
             except Exception as e:                                # noqa: BLE001
-                print(f"[audit] ⚠️ 관측 스레드 실패 tool={name!r}: {e!r}", flush=True)
+                _say(f"[audit] ⚠️ 관측 스레드 실패 tool={name!r}: {e!r}", flush=True)
                 return out
         return async_wrapper
 
@@ -696,7 +705,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
             try:
                 out = _attach_row_cap(out, max(capped))
             except Exception as e:                                # noqa: BLE001
-                print(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
+                _say(f"[MCP] ⚠️ 잘림 표시 실패 tool={name!r}: {e!r}", flush=True)
         return _observe(name, server, kwargs, out, started, status, call_id)
     return sync_wrapper
 
