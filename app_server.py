@@ -366,6 +366,15 @@ except Exception as _e:
     print(f"[MCP] ⚠️ RAG 서버 초기화 실패 — search_quality_documents 가 비활성된다: {_e!r}",
           flush=True)
 
+# 외부 CLI 에이전트용 Hermes 위임 서버 (/mcp-hermes, hermes_ask/hermes_context).
+# QAI_HERMES_MCP=0 이면 None 이 돌아온다(mcp_server.build_hermes_server 참고).
+_mcp_hermes_server = None
+try:
+    _mcp_hermes_server = _mcp_pkg.build_hermes_server()
+except Exception as _e:
+    print(f"[MCP] ⚠️ Hermes 서버 초기화 실패 — hermes_ask/hermes_context 가 비활성된다: "
+          f"{_e!r}", flush=True)
+
 
 @_contextlib.asynccontextmanager
 async def _lifespan(_app):
@@ -396,7 +405,8 @@ async def _lifespan(_app):
     try:
         async with _contextlib.AsyncExitStack() as _stack:
             for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql"),
-                                 (_mcp_rag_server, "/mcp-rag")):
+                                 (_mcp_rag_server, "/mcp-rag"),
+                                 (_mcp_hermes_server, "/mcp-hermes")):
                 await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
                 if _srv is not None:
                     print(f"[MCP] 활성 — POST {_label}", flush=True)
@@ -546,13 +556,14 @@ except Exception as _e:
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
-                        MCP_SQL_PATH as _MCP_SQL_PATH, MCP_RAG_PATH as _MCP_RAG_PATH)
+                        MCP_SQL_PATH as _MCP_SQL_PATH, MCP_RAG_PATH as _MCP_RAG_PATH,
+                        MCP_HERMES_PATH as _MCP_HERMES_PATH)
 if _mcp_server is None and _mcp_sql_server is None and _mcp_rag_server is None:
     print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql, /mcp-rag 라우트 없음. 게이트웨이는 기동 시 "
           "한 번만 접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
           flush=True)
 for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH),
-                    (_mcp_rag_server, _MCP_RAG_PATH)):
+                    (_mcp_rag_server, _MCP_RAG_PATH), (_mcp_hermes_server, _MCP_HERMES_PATH)):
     if _srv is None:
         continue
     if _attach_mcp(app, _srv):
