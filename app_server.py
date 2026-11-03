@@ -405,7 +405,8 @@ async def _lifespan(_app):
     try:
         async with _contextlib.AsyncExitStack() as _stack:
             for _srv, _label in ((_mcp_server, "/mcp"), (_mcp_sql_server, "/mcp-sql"),
-                                 (_mcp_rag_server, "/mcp-rag")):
+                                 (_mcp_rag_server, "/mcp-rag"),
+                                 (_mcp_hermes_server, "/mcp-hermes")):
                 await _stack.enter_async_context(_mcp_lifespan(_srv, _app))
                 if _srv is not None:
                     print(f"[MCP] 활성 — POST {_label}", flush=True)
