@@ -391,3 +391,6 @@
   --sb-tint: #182234;
 }
 [data-theme="dark"] .assistant-detail--warn { color: var(--warning); }
+
+/* 위쪽 막대 [VOC] — 원 안 글자가 어두운 바탕에서 묻히지 않게 한 단계 밝게 */
+[data-theme="dark"] .voc-btn { color: #bcd0ff; }

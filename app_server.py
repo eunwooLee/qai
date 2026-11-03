@@ -630,8 +630,10 @@ class SSOCallbackRequest(BaseModel):
 
 
 class MessageRequest(BaseModel):
-    content: str
+    content: str = ""
     model: Optional[str] = None
+    # 입력창에 붙인 이미지 [{name, data_url}] — qai_utils/chat_images.py 가 저장해 Hermes 에 경로로 넘긴다
+    images: list[dict] = []
 
 
 class ThreadUpdateRequest(BaseModel):
@@ -1303,8 +1305,10 @@ async def post_message_stream(
         raise HTTPException(status_code=404, detail="Thread not found.")
 
     content = payload.content.strip()
-    if not content:
+    if not content and not payload.images:
         raise HTTPException(status_code=400, detail="Message content is required.")
+    if not content:
+        content = "첨부한 이미지를 분석해줘"          # 이미지만 붙이고 보냈다
 
     # thread_id 기반 Hermes 세션/MCP 취소·진행 큐는 동시에 한 실행만 안전하게 소유한다.
     # 이전 실행이 stopping 중이면 새 실행으로 덮어쓰지 말고 프론트가 종료를 기다리게 한다.
@@ -1312,9 +1316,20 @@ async def post_message_stream(
     if existing_session is not None and not existing_session.done:
         raise HTTPException(status_code=409, detail="Previous response is still stopping.")
 
+    # 붙인 이미지 — 대화 기록에 남기기 **전에** 검사·저장한다(형식·크기가 틀리면 질문도 남기지 않는다).
+    image_paths = []
+    if payload.images:
+        from qai_utils import chat_images as _chat_images
+        try:
+            image_paths = await asyncio.to_thread(_chat_images.save, thread_id, payload.images)
+        except _chat_images.ImageError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        print(f"[image] thread={thread_id} {len(image_paths)}장 저장", flush=True)
+
     history = thread.get("messages", [])
     ui = _ui(user)
-    append_message(thread_id, "user", content, user_id=user["id"], **ui)
+    from qai_utils.chat_images import stored_note as _image_stored_note
+    append_message(thread_id, "user", content + _image_stored_note(len(image_paths)), user_id=user["id"], **ui)
     user_id = user["id"]
     # 안 골랐으면 models.yaml 의 default — SQL(llm_conn.DEFAULT_MODEL_NAME)·화면과 같은 값이다.
     from qai_utils import model_registry as _models
@@ -1354,6 +1369,9 @@ async def post_message_stream(
             print(f"[slash] thread={thread_id} {_slash}", flush=True)
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)
+    if image_paths:
+        from qai_utils.chat_images import agent_note as _image_agent_note
+        agent_content += _image_agent_note(image_paths)
 
     async def producer():
         try:
@@ -1505,8 +1523,8 @@ async def _halt_run(thread_id: str, *, keep_partial: bool) -> dict:
     #    끝까지 돌고 '그 다음'에 에이전트가 멈춘다(추가 LLM 호출/재시도 없이 종료).
     try:
         import httpx
-        from hermes_bridge.hermes_session_agent import HERMES_API_URL, _headers
-        async with httpx.AsyncClient(timeout=5.0) as _c:
+        from hermes_bridge.hermes_session_agent import GATEWAY_TRUST_ENV, HERMES_API_URL, _headers
+        async with httpx.AsyncClient(timeout=5.0, trust_env=GATEWAY_TRUST_ENV) as _c:
             r = await _c.post(f"{HERMES_API_URL}/v1/runs/{thread_id}/stop", headers=_headers())
             print(f"[cancel] gateway stop {thread_id} -> {r.status_code}", flush=True)
     except Exception as _e:

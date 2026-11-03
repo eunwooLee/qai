@@ -328,9 +328,11 @@ def test_targets_point_at_the_real_directories():
     # 생긴다. qai_mailpending 은 body_id·result_id 를 들고 있으므로 메타 쪽이다.
     names = [t.name for t in retention.targets()]
     assert names == ["qai_reference", "qai_mailpending",
-                     "qai_result", "qai_mailbody", ".graph_agent_logs"], names
-    for path in retention.targets():
+                     "qai_result", "qai_mailbody", ".graph_agent_logs", "wave"], names
+    for path in retention.targets()[:-1]:
         assert path.parent == REPO_ROOT, path
+    # 입력창 이미지는 Hermes 가 읽을 수 있는 HERMES_HOME/cache 아래에 둔다(qai_utils/chat_images.py)
+    assert retention.targets()[-1].parts[-3:] == ("cache", "images", "wave"), retention.targets()[-1]
 
 
 def test_mail_directories_are_swept():

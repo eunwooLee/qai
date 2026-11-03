@@ -186,6 +186,32 @@ def note_capped(cap: int) -> None:
         events.append(int(cap))
 
 
+# ── 정책 기반 per-tool cap (외부 YAML 에서 관리) ───────────────────────────────
+# _guard 가 툴 이름으로 row_cap_policy.get_cap() 을 조회해 contextvar 에 설정한다.
+# bdq_getData 가 이 값을 읽어 cap 으로 사용한다. None 이면 기존 로직(max_rows or 1M).
+_POLICY_CAP: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    "qai_policy_cap", default=None,
+)
+
+
+def set_policy_cap(cap: int | None):
+    """_guard 가 툴 호출 시작에 부른다. 돌려준 토큰을 reset_policy_cap 에 넘긴다."""
+    return _POLICY_CAP.set(cap)
+
+
+def reset_policy_cap(token) -> None:
+    """_guard 가 툴 호출 끝에 부른다."""
+    try:
+        _POLICY_CAP.reset(token)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+def get_policy_cap() -> int | None:
+    """bdq_getData 가 부른다. None 이면 정책 미적용, int 면 그 값을 cap 으로 쓴다."""
+    return _POLICY_CAP.get()
+
+
 def warning_text(cap: int) -> str:
     """잘렸을 때 응답·화면 띠·답변에 그대로 쓰는 문구 — 한 곳에서만 만든다. **두 줄**이다
     (화면 띠는 줄바꿈을 살려 두 줄로 보인다. AGENTS.md 도 이 두 줄을 답변 첫머리에 쓴다)."""

@@ -40,6 +40,7 @@ class UTF8JSONResponse(JSONResponse):
     media_type = "application/json; charset=utf-8"
 
 HERMES_API_URL = os.getenv("HERMES_API_URL", "http://127.0.0.1:8642").rstrip("/")
+from hermes_bridge.hermes_session_agent import GATEWAY_TRUST_ENV  # 루프백이면 프록시를 타지 않는다
 HERMES_API_KEY = os.getenv("HERMES_API_KEY") or os.getenv("API_SERVER_KEY", "")
 
 # 폴링 상한(무한루프 방지). 필요시 조정.
@@ -78,7 +79,7 @@ async def ask(req: AskRequest):
 
     진행상황(스트리밍)이 필요 없는 호출용. 진행 UI 는 /ask/stream 사용.
     """
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, trust_env=GATEWAY_TRUST_ENV) as client:
         try:
             r = await client.post(f"{HERMES_API_URL}/v1/runs", headers=_headers(), json=_run_body(req))
             r.raise_for_status()
@@ -114,7 +115,7 @@ async def ask_stream(req: AskRequest):
     (디버그 전용 — 실제 진행 UI 2계층 병합은 hermes_session_agent.stream_agent 가 담당한다)
     """
     async def gen() -> AsyncGenerator[str, None]:
-        async with httpx.AsyncClient(timeout=None) as client:
+        async with httpx.AsyncClient(timeout=None, trust_env=GATEWAY_TRUST_ENV) as client:
             try:
                 r = await client.post(f"{HERMES_API_URL}/v1/runs", headers=_headers(), json=_run_body(req))
                 r.raise_for_status()
@@ -144,7 +145,7 @@ async def ask_stream(req: AskRequest):
 async def health():
     """gateway 연결 상태 점검."""
     try:
-        async with httpx.AsyncClient(timeout=5) as client:
+        async with httpx.AsyncClient(timeout=5, trust_env=GATEWAY_TRUST_ENV) as client:
             r = await client.get(f"{HERMES_API_URL}/v1/models", headers=_headers())
         return {"hermes_api_url": HERMES_API_URL, "reachable": r.status_code == 200, "status_code": r.status_code}
     except httpx.HTTPError as e:

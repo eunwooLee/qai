@@ -97,8 +97,12 @@ def targets() -> list[Path]:
     # 가리켜지는 qai_mailbody·qai_result 보다 먼저 지운다(qai_reference 와 같은 이유).
     # .graph_agent_logs — SQL 그래프의 실행 로그(.log/.json/.sql/앞부분 .csv). 아무것도
     # 가리키지 않고 가리켜지지도 않아 순서와 무관하다. 예전엔 지우는 곳이 없었다.
+    # 입력창에 붙인 이미지(qai_utils/chat_images.py) — 대화 기록에는 남기지 않고 파일만 있다.
+    # Hermes 가 읽을 수 있는 HERMES_HOME/cache 아래라 레포 루트 바로 밑이 아니다.
+    from qai_utils.chat_images import root as _chat_image_root
     return [root / "qai_reference", root / "qai_mailpending",
-            root / "qai_result", root / "qai_mailbody", root / ".graph_agent_logs"]
+            root / "qai_result", root / "qai_mailbody", root / ".graph_agent_logs",
+            _chat_image_root()]
 
 
 def _expired_files(root: Path, cutoff: float) -> list[Path]:

@@ -106,8 +106,14 @@ async def bdq_getData(sql_query, convert_type=False, max_rows=None):
     """
     print("Bigdataquery mode : ", os.getenv("stage", "dev"))
     from qai_utils import row_cap
-    implicit = max_rows is None
-    cap = row_cap.SQL_MAX_ROWS if implicit else int(max_rows or 0)
+    policy_cap = row_cap.get_policy_cap()
+    if policy_cap is not None:
+        # 정책 우선: 외부 YAML 에서 지정한 per-tool cap. max_rows 인자보다 우선.
+        cap = policy_cap
+        implicit = True  # 정책 cap 도 잘림 시 경고 표시 (note_capped 발화)
+    else:
+        implicit = max_rows is None
+        cap = row_cap.SQL_MAX_ROWS if implicit else int(max_rows or 0)
     if cap > 0:
         sql_query = row_cap.apply_row_cap(sql_query, cap + 1)
     df = await _get_with_relogin(sql_query, convert_type)
