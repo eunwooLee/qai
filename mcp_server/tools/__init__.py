@@ -559,6 +559,11 @@ def _trim_memory_soon() -> None:
         pass
 
 
+def _call_thread(kwargs: dict) -> str:
+    """이 툴 호출의 대화 ID — thread_id 인자가 있으면 그것, 없으면 reference_id 앞부분."""
+    return str(kwargs.get("thread_id") or "") or _thread_of(str(kwargs.get("reference_id") or ""))
+
+
 def _policy_cap_of(name: str) -> int | None:
     """row_cap_policy.yaml 의 이 툴 상한. 읽다가 실패하면(YAML 오타·검사 오류 등) None —
     기본 상한으로 돌게 하고 로그만 남긴다. 정책 파일 하나가 틀렸다고 모든 툴 호출이
@@ -616,7 +621,10 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 call_id = None
             # 이 호출에서 bigdataquery 가 기본 상한으로 잘랐는지 모은다(qai_utils/row_cap.py).
             from qai_utils import row_cap as _row_cap
+            from qai_utils import common as _common
             cap_token = _row_cap.begin_capture()
+            # 이 호출의 대화 ID — 결과 저장 때 PRP 권한으로 컬럼을 가릴지 정한다(common._prp_mask_cols).
+            thread_token = _common.set_call_thread(_call_thread(kwargs))
             # ── 정책 기반 per-tool cap — 외부 YAML 에서 조회 ──
             policy_cap = _policy_cap_of(name)
             policy_token = (_row_cap.set_policy_cap(policy_cap)
@@ -632,6 +640,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
             finally:
                 if policy_token is not None:
                     _row_cap.reset_policy_cap(policy_token)
+                _common.reset_call_thread(thread_token)
                 capped = _row_cap.end_capture(cap_token)
                 # 툴이 쓰고 버린 메모리를 돌려준다(스레드, 10초에 한 번까지) — 반납이 SQL 저장
                 # 뒤에만 있어서 다른 툴이 찍은 피크가 그대로 남았다(계단식 상승).
@@ -667,7 +676,9 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         _fill(kwargs)
         call_id = _start(name, server, kwargs)
         from qai_utils import row_cap as _row_cap
+        from qai_utils import common as _common
         cap_token = _row_cap.begin_capture()
+        thread_token = _common.set_call_thread(_call_thread(kwargs))
         policy_cap = _policy_cap_of(name)
         policy_token = (_row_cap.set_policy_cap(policy_cap)
                         if policy_cap is not None else None)
@@ -678,6 +689,7 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         finally:
             if policy_token is not None:
                 _row_cap.reset_policy_cap(policy_token)
+            _common.reset_call_thread(thread_token)
             capped = _row_cap.end_capture(cap_token)
             _trim_memory_soon()
         if capped:          # 동기 툴은 화면 띠를 못 띄운다(이벤트루프 밖) — 응답 경고만

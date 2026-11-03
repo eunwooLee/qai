@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import json
 import os
 import time
@@ -306,13 +307,20 @@ def fmt_float(x):
         return x
 
 
-def _clean_records(df: pd.DataFrame) -> list[dict]:
-    """DataFrame → 저장용 행 목록(inf·NaN → None, 측정값 컬럼은 6자리 반올림)."""
+def _clean_records(df: pd.DataFrame, mask: list | tuple = ()) -> list[dict]:
+    """DataFrame → 저장용 행 목록(inf·NaN → None, 측정값 컬럼은 6자리 반올림).
+    mask 에 든 컬럼은 값을 PRP_MASK 로 바꾼다(PRP 권한 없음 — _prp_mask_cols). 원본 df 는
+    건드리지 않는다(툴이 저장 뒤에도 df 를 계속 쓸 수 있다)."""
     clean = df.replace({float('inf'): None, float('-inf'): None}).where(df.notna(), None)
     for c in clean.columns:
         if is_spec_column(c):
             clean[c] = clean[c].apply(fmt_float)
-    return clean.to_dict(orient="records")
+    records = clean.to_dict(orient="records")
+    if mask:
+        for r in records:
+            for c in mask:
+                r[c] = PRP_MASK
+    return records
 
 
 def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
@@ -320,15 +328,13 @@ def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
     for title, df in summary.items():
         if df is None or df.empty:
             continue
-        denied = False #await _prp_denied(thread_id)
-        if denied:
-            for c in df.columns:
-                if c in ['step_desc','stepdesc','lot_transn_desc']:
-                    df[c] = '********'
+        # PRP 권한이 없는 사람이면 공정 설명 컬럼을 가린다. 누가 불렀는지는 _guard 가
+        # 호출마다 걸어 두는 대화 ID(contextvar)로 찾는다 — thread_id 를 인자로 받지 않는다.
+        mask = _prp_mask_cols(df.columns)
         tabs.append({
             "title":   title,
             "columns": [{"field": str(c), "label": str(c)} for c in df.columns],
-            "rows":    _clean_records(df),
+            "rows":    _clean_records(df, mask),
         })
     return tabs
 
@@ -343,6 +349,54 @@ def _to_tabs_sync(summary: dict[str, pd.DataFrame]) -> list[dict]:
 NO_PRP_MESSAGE = "공정흐름도 조회 권한(PRP 권한)이 없습니다."
 _PRP_CACHE_SEC = 600          # 권한자 목록 쿼리를 호출마다 치지 않게 사번별로 10분 기억
 _prp_cache: dict[str, tuple[float, bool]] = {}
+
+# PRP 권한이 없으면 결과 표에서 가리는 컬럼(대소문자 무시)과 대신 넣는 값.
+PRP_MASK_COLUMNS = frozenset({"step_desc", "stepdesc", "lot_transn_desc"})
+PRP_MASK = "********"
+
+# 지금 돌고 있는 툴 호출의 대화 ID. mcp_server/tools/__init__.py 의 _guard 가 호출마다
+# 걸고 푼다 — 그래서 툴·저장 함수마다 thread_id 를 인자로 넘기지 않아도 된다.
+# asyncio.to_thread 는 컨텍스트를 복사하므로 _to_tabs → _to_tabs_sync 스레드까지 따라간다.
+#   None  툴 호출 밖(테스트·스크립트) — 가리지 않는다
+#   ""    툴 호출인데 대화를 모름(외부 호출은 토큰의 loginid 로 찾는다)
+_CALL_THREAD: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "qai_call_thread", default=None)
+
+
+def set_call_thread(thread_id: str | None):
+    """_guard 가 툴 호출 시작에 부른다. 돌려준 토큰을 reset_call_thread 에 넘긴다."""
+    return _CALL_THREAD.set("" if thread_id is None else str(thread_id))
+
+
+def reset_call_thread(token) -> None:
+    try:
+        _CALL_THREAD.reset(token)
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+def _prp_mask_cols(columns) -> list:
+    """가려야 할 컬럼 목록. 가릴 컬럼이 없거나 권한이 있으면 [] (권한 조회도 안 한다).
+
+    권한 확인이 실패하면 **가린다** — 사번을 못 찾으면 막는 공정흐름도와 같은 쪽으로
+    (권한 없는 사람에게 보이는 것보다, 권한자가 잠깐 못 보는 쪽이 낫다).
+    """
+    cols = [c for c in columns if str(c).strip().lower() in PRP_MASK_COLUMNS]
+    if not cols:
+        return []
+    thread_id = _CALL_THREAD.get()
+    if thread_id is None:
+        return []
+    try:
+        sabun = _caller_sabun(thread_id)
+        if sabun and _has_prp(sabun):
+            return []
+        print(f"[prp] 권한 없음 — 컬럼 가림 {cols} sabun={sabun or '(못 찾음)'} "
+              f"thread={thread_id!r}", flush=True)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[prp] ⚠️ 권한 확인 실패 — 컬럼 가림 {cols} thread={thread_id!r}: {e!r}",
+              flush=True)
+    return cols
 
 
 def full_prp_check(sabun):
@@ -421,8 +475,9 @@ def save_df_result(summary: dict[str, pd.DataFrame], node: str = "tool") -> str:
             f.write(_dumps({"title": title, "columns": columns})[:-1])
             f.write(', "rows": [')
             head_rows: list = []
+            mask = _prp_mask_cols(df.columns)           # _to_tabs_sync 와 같은 가림
             for start in range(0, len(df), RESULT_WRITE_BATCH):
-                rows = _clean_records(df.iloc[start:start + RESULT_WRITE_BATCH])
+                rows = _clean_records(df.iloc[start:start + RESULT_WRITE_BATCH], mask)
                 if len(head_rows) < RESULT_HEAD_ROWS:
                     head_rows.extend(rows[:RESULT_HEAD_ROWS - len(head_rows)])
                 if start:
