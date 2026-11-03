@@ -604,7 +604,12 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 call_id = None
             # 이 호출에서 bigdataquery 가 기본 상한으로 잘랐는지 모은다(qai_utils/row_cap.py).
             from qai_utils import row_cap as _row_cap
+            from qai_utils import row_cap_policy as _rcp
             cap_token = _row_cap.begin_capture()
+            # ── 정책 기반 per-tool cap — 외부 YAML 에서 조회 ──
+            policy_cap = _rcp.get_cap(name)
+            policy_token = (_row_cap.set_policy_cap(policy_cap)
+                            if policy_cap is not None else None)
             try:
                 # 반환형 보정도 try 안에서 한다 — 직렬화가 터지면(순환참조 등) 그것도
                 # 가둬야 한다. 밖에서 하면 그 예외가 다시 가드를 우회한다.
@@ -614,6 +619,8 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 #    `-> dict` 툴에서 가드 자신이 같은 반환형 불일치를 일으킨다.
                 out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
             finally:
+                if policy_token is not None:
+                    _row_cap.reset_policy_cap(policy_token)
                 capped = _row_cap.end_capture(cap_token)
                 # 툴이 쓰고 버린 메모리를 돌려준다(스레드, 10초에 한 번까지) — 반납이 SQL 저장
                 # 뒤에만 있어서 다른 툴이 찍은 피크가 그대로 남았다(계단식 상승).
@@ -649,12 +656,18 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         _fill(kwargs)
         call_id = _start(name, server, kwargs)
         from qai_utils import row_cap as _row_cap
+        from qai_utils import row_cap_policy as _rcp
         cap_token = _row_cap.begin_capture()
+        policy_cap = _rcp.get_cap(name)
+        policy_token = (_row_cap.set_policy_cap(policy_cap)
+                        if policy_cap is not None else None)
         try:
             out = _coerce_result(fn, name, fn(*args, **kwargs))
         except Exception as e:
             out, status = _coerce_result(fn, name, _bug_result(name, e), warn=False), "bug"
         finally:
+            if policy_token is not None:
+                _row_cap.reset_policy_cap(policy_token)
             capped = _row_cap.end_capture(cap_token)
             _trim_memory_soon()
         if capped:          # 동기 툴은 화면 띠를 못 띄운다(이벤트루프 밖) — 응답 경고만
