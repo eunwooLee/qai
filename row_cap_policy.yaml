@@ -1,0 +1,23 @@
+# 툴별 행 수 상한 정책 (Row Cap Policy)
+#
+# 이 파일에 등록된 툴은 bdq_getData 가 지정된 max_rows 로 cap 을 적용한다.
+# 이 파일에 없는 툴은 기본 정책(1M 암시 cap)을 따른다.
+#
+# max_rows 값:
+#   0       → 제한 없음 (LIMIT 부착 안 함)
+#   N > 0   → N 행으로 제한 (LIMIT N+1 부착, 초과 시 잘라냄 + 경고)
+#
+# 파일을 수정하면 mtime 기반 자동 재로딩 (서버 재시작 불필요).
+# env QAI_ROW_CAP_POLICY=0 으로 정책 전체를 비활성화할 수 있다.
+
+tools:
+  - name: quality_eds_bin
+    max_rows: 7000000
+  - name: quality_metro_yms_fab_trend
+    max_rows: 7000000
+  - name: quality_metro_extract_cpk_ppk
+    max_rows: 7000000
+  - name: quality_abnormal_interlock
+    max_rows: 7000000
+  - name: quality_eds_et_test
+    max_rows: 7000000

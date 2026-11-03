@@ -552,8 +552,10 @@ async def extract_cpk_ppk_service(args: CpkPpkArgs,
         from qai_utils.row_cap import HISTORY_SQL_MAX_ROWS
         df = await bdq_getData(query, convert_type=True, max_rows=HISTORY_SQL_MAX_ROWS)
         if df is not None and (getattr(df, "attrs", None) or {}).get("row_capped"):
+            # 실제로 걸린 상한 — row_cap_policy.yaml 에 이 툴이 있으면 그 값이 HISTORY 상한 대신 쓰인다.
+            capped_at = int(df.attrs["row_capped"])
             del df
-            return {'content': (f'측정 데이터가 {HISTORY_SQL_MAX_ROWS:,}행을 넘어 CPK 를 계산하지 않았습니다. '
+            return {'content': (f'측정 데이터가 {capped_at:,}행을 넘어 CPK 를 계산하지 않았습니다. '
                                 '기간·공정·항목 조건을 좁혀 다시 요청해 주세요.'), **_EMPTY}
 
         # ⚠️ 컬럼 접근 **전에** 비었는지 본다. 원래는 to_numeric 이 먼저라, 0행이면
