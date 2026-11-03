@@ -366,6 +366,15 @@ except Exception as _e:
     print(f"[MCP] ⚠️ RAG 서버 초기화 실패 — search_quality_documents 가 비활성된다: {_e!r}",
           flush=True)
 
+# 외부 CLI 에이전트용 Hermes 위임 서버 (/mcp-hermes, hermes_ask/hermes_context).
+# QAI_HERMES_MCP=0 이면 None 이 돌아온다(mcp_server.build_hermes_server 참고).
+_mcp_hermes_server = None
+try:
+    _mcp_hermes_server = _mcp_pkg.build_hermes_server()
+except Exception as _e:
+    print(f"[MCP] ⚠️ Hermes 서버 초기화 실패 — hermes_ask/hermes_context 가 비활성된다: "
+          f"{_e!r}", flush=True)
+
 
 @_contextlib.asynccontextmanager
 async def _lifespan(_app):
