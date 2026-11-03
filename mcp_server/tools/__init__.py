@@ -559,6 +559,18 @@ def _trim_memory_soon() -> None:
         pass
 
 
+def _policy_cap_of(name: str) -> int | None:
+    """row_cap_policy.yaml 의 이 툴 상한. 읽다가 실패하면(YAML 오타·검사 오류 등) None —
+    기본 상한으로 돌게 하고 로그만 남긴다. 정책 파일 하나가 틀렸다고 모든 툴 호출이
+    가드 밖에서 터지면 안 된다(이 조회는 툴 실행 try 밖에 있다)."""
+    try:
+        from qai_utils import row_cap_policy
+        return row_cap_policy.get_cap(name)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[MCP] ⚠️ 행 수 상한 정책 읽기 실패 — 기본 상한 사용 tool={name!r}: {e!r}", flush=True)
+        return None
+
+
 def _guard(fn, tool_name: str | None = None, server: str = ""):
     """툴 하나에 예외 장벽을 두른다. 동기·비동기 둘 다 받는다.
 
@@ -604,10 +616,9 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
                 call_id = None
             # 이 호출에서 bigdataquery 가 기본 상한으로 잘랐는지 모은다(qai_utils/row_cap.py).
             from qai_utils import row_cap as _row_cap
-            from qai_utils import row_cap_policy as _rcp
             cap_token = _row_cap.begin_capture()
             # ── 정책 기반 per-tool cap — 외부 YAML 에서 조회 ──
-            policy_cap = _rcp.get_cap(name)
+            policy_cap = _policy_cap_of(name)
             policy_token = (_row_cap.set_policy_cap(policy_cap)
                             if policy_cap is not None else None)
             try:
@@ -656,9 +667,8 @@ def _guard(fn, tool_name: str | None = None, server: str = ""):
         _fill(kwargs)
         call_id = _start(name, server, kwargs)
         from qai_utils import row_cap as _row_cap
-        from qai_utils import row_cap_policy as _rcp
         cap_token = _row_cap.begin_capture()
-        policy_cap = _rcp.get_cap(name)
+        policy_cap = _policy_cap_of(name)
         policy_token = (_row_cap.set_policy_cap(policy_cap)
                         if policy_cap is not None else None)
         try:
