@@ -556,13 +556,14 @@ except Exception as _e:
 # mount 가 아니라 라우트 병합을 쓴다 — mount 하면 POST /mcp 가 307 리다이렉트가 되고
 # Hermes 클라이언트가 이를 따라가지 않아 연결이 실패한다(자세한 내용: mcp_server.attach_routes).
 from mcp_server import (attach_routes as _attach_mcp, MCP_PATH as _MCP_PATH,
-                        MCP_SQL_PATH as _MCP_SQL_PATH, MCP_RAG_PATH as _MCP_RAG_PATH)
+                        MCP_SQL_PATH as _MCP_SQL_PATH, MCP_RAG_PATH as _MCP_RAG_PATH,
+                        MCP_HERMES_PATH as _MCP_HERMES_PATH)
 if _mcp_server is None and _mcp_sql_server is None and _mcp_rag_server is None:
     print("[MCP] ⚠️ 서버 없음 — /mcp, /mcp-sql, /mcp-rag 라우트 없음. 게이트웨이는 기동 시 "
           "한 번만 접속을 시도하므로, 이 상태로 게이트웨이를 띄우면 품질 툴이 통째로 빠진다.",
           flush=True)
 for _srv, _path in ((_mcp_server, _MCP_PATH), (_mcp_sql_server, _MCP_SQL_PATH),
-                    (_mcp_rag_server, _MCP_RAG_PATH)):
+                    (_mcp_rag_server, _MCP_RAG_PATH), (_mcp_hermes_server, _MCP_HERMES_PATH)):
     if _srv is None:
         continue
     if _attach_mcp(app, _srv):
