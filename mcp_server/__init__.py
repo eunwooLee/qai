@@ -28,9 +28,9 @@ from __future__ import annotations
 
 import contextlib
 
-__all__ = ["build_server", "build_sql_server", "build_rag_server", "build_app",
-           "attach_routes", "lifespan", "MCP_AVAILABLE",
-           "MCP_PATH", "MCP_SQL_PATH", "MCP_RAG_PATH"]
+__all__ = ["build_server", "build_sql_server", "build_rag_server", "build_hermes_server",
+           "build_app", "attach_routes", "lifespan", "MCP_AVAILABLE",
+           "MCP_PATH", "MCP_SQL_PATH", "MCP_RAG_PATH", "MCP_HERMES_PATH"]
 
 # 엔드포인트 경로. 게이트웨이 config 의 mcp_servers.<name>.url 과 반드시 일치해야 한다.
 #
@@ -56,6 +56,10 @@ __all__ = ["build_server", "build_sql_server", "build_rag_server", "build_app",
 MCP_PATH = "/mcp"
 MCP_SQL_PATH = "/mcp-sql"
 MCP_RAG_PATH = "/mcp-rag"
+# 외부 CLI 에이전트(OpenCode 등) 전용 — 게이트웨이 세션 API 를 래핑한 hermes_ask/
+# hermes_context. 내부 Hermes 게이트웨이에는 등록하지 않는다(스스로에게 위임하는
+# 순환을 만드는 셈이라). 여기는 반대 방향의 소비자를 위한 서버다.
+MCP_HERMES_PATH = "/mcp-hermes"
 
 try:
     from fastmcp import FastMCP as _Server
@@ -121,6 +125,27 @@ def build_rag_server():
     from .tools import register_rag
     register_rag(server)
     _log_registered(server, "qairag")
+    return server
+
+
+def build_hermes_server():
+    """Hermes 게이트웨이 위임 툴(hermes_ask/hermes_context) 전용 MCP 서버.
+
+    QAI_HERMES_MCP=0/false 로 끌 수 있다(기본 on). 이 서버는 외부 CLI 에이전트용이므로
+    게이트웨이 config 의 mcp_servers 에 넣지 않는다(MCP_HERMES_PATH 주석 참고).
+    """
+    if not MCP_AVAILABLE:
+        return None
+    import os
+    if os.getenv("QAI_HERMES_MCP", "1").strip().lower() in ("0", "false", "no", "off"):
+        print("[MCP:wave-hermes] QAI_HERMES_MCP=0 — hermes_ask/hermes_context 비활성.",
+              flush=True)
+        return None
+    server = _new("wave-hermes", MCP_HERMES_PATH)
+    from hermes_as_mcp import ask as _ask_mod, context as _context_mod
+    _ask_mod.register(server)
+    _context_mod.register(server)
+    _log_registered(server, "wave-hermes")
     return server
 
 
