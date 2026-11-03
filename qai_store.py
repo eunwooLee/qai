@@ -188,6 +188,18 @@ def init_db() -> None:
             KEY idx_mcp_tokens_user (user_id)
         ) CHARACTER SET utf8mb4
         """,
+        # 외부 CLI 에이전트(hermes_ask, /mcp-hermes) 세션의 주인. 게이트웨이를 거쳐 품질
+        # 툴이 불릴 때는 호출자가 '게이트웨이' 로만 보여 누가 물었는지 모른다 — 세션 ID(ext-…)로
+        # 여기서 주인을 찾아 PRP 권한을 판정한다. 주인은 hermes_ask 를 부른 개인 토큰의 이름.
+        """
+        CREATE TABLE IF NOT EXISTS ext_sessions (
+            session_id     VARCHAR(128) PRIMARY KEY,
+            caller_name    VARCHAR(255) NOT NULL,
+            user_id        VARCHAR(36),
+            created_at     VARCHAR(64)  NOT NULL,
+            last_used_at   VARCHAR(64)
+        ) CHARACTER SET utf8mb4
+        """,
         """
         CREATE TABLE IF NOT EXISTS mcp_tool_calls (
             id             VARCHAR(36) PRIMARY KEY,
@@ -805,6 +817,80 @@ def get_user_by_loginid(loginid: str) -> dict[str, Any] | None:
             {"lid": loginid},
         ).fetchone()
     return row._asdict() if row else None
+
+
+# ── 외부 CLI 에이전트 세션(ext-…)의 주인 ────────────────────────────────────────
+EXT_SESSION_PREFIX = "ext-"
+
+
+def get_ext_session_owner(session_id: str) -> dict[str, Any] | None:
+    """ext 세션의 주인(caller_name·user_id·loginid·sabun …). 기록이 없으면 None.
+
+    get_thread_owner 와 같은 자리다 — 이것도 **권한 검사가 아니라** 주인을 알려줄 뿐이다.
+    """
+    if not session_id:
+        return None
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT s.caller_name, s.user_id,
+                       COALESCE(u.loginid, '')  AS loginid,
+                       COALESCE(u.username, '') AS username,
+                       COALESCE(u.sabun, '')    AS sabun,
+                       COALESCE(u.deptname, '') AS deptname
+                  FROM ext_sessions s
+                  LEFT JOIN app_users u ON u.id = s.user_id OR u.loginid = s.caller_name
+                 WHERE s.session_id = :sid
+                 LIMIT 1
+            """),
+            {"sid": session_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def claim_ext_session(session_id: str, caller_name: str) -> str:
+    """세션 주인을 정하거나 확인한다 — **돌려준 주인 이름이 caller_name 과 다르면 거절할 것.**
+
+    처음 보는 세션이면 caller_name 을 주인으로 적고 그 이름을 돌려준다. 이미 주인이 있으면
+    그 주인을 돌려준다(같으면 쓴 시각만 갱신). 같은 새 세션을 두 호출이 동시에 잡으면
+    하나는 기본키 충돌로 실패하는데, 그때는 먼저 잡은 주인을 다시 읽어 돌려준다.
+    """
+    now = utc_now()
+
+    def _do() -> str:
+        with get_conn() as conn:
+            row = conn.execute(
+                text("SELECT caller_name FROM ext_sessions WHERE session_id = :sid"),
+                {"sid": session_id},
+            ).fetchone()
+            if row:
+                if row.caller_name == caller_name:
+                    conn.execute(
+                        text("UPDATE ext_sessions SET last_used_at = :now WHERE session_id = :sid"),
+                        {"now": now, "sid": session_id},
+                    )
+                return row.caller_name
+            user = conn.execute(
+                text("SELECT id FROM app_users WHERE loginid = :n OR id = :n LIMIT 1"),
+                {"n": caller_name},
+            ).fetchone()
+            conn.execute(
+                text("""
+                    INSERT INTO ext_sessions (session_id, caller_name, user_id, created_at, last_used_at)
+                    VALUES (:sid, :name, :uid, :now, :now)
+                """),
+                {"sid": session_id, "name": caller_name[:255],
+                 "uid": user.id if user else None, "now": now},
+            )
+            return caller_name
+
+    try:
+        return _run_with_retry(_do)
+    except Exception:
+        owner = get_ext_session_owner(session_id)      # 동시 생성 충돌이면 먼저 잡은 쪽
+        if owner:
+            return owner["caller_name"]
+        raise
 
 
 def _update_thread_after_message(conn, thread_id: str, *, title: str | None, preview: str) -> None:

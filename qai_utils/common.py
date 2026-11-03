@@ -409,12 +409,21 @@ def full_prp_check(sabun):
 
 
 def _caller_sabun(thread_id: str) -> str:
-    """이 호출을 한 사람의 사번. 못 찾으면 "". DB 오류는 그대로 올린다."""
-    from qai_store import get_thread_owner, get_user_by_loginid
+    """이 호출을 한 사람의 사번. 못 찾으면 "". DB 오류는 그대로 올린다.
+
+        외부(개인 토큰)로 직접 호출      토큰 이름(loginid) → app_users.sabun
+        웹 대화                          대화 주인(chat_threads) → sabun
+        외부 CLI 위임(hermes_ask, ext-…)  게이트웨이가 부르므로 호출자는 '게이트웨이' 다 —
+                                         세션 주인(ext_sessions, hermes_ask 를 부른 토큰)의 sabun
+    """
+    from qai_store import (EXT_SESSION_PREFIX, get_ext_session_owner, get_thread_owner,
+                           get_user_by_loginid)
     from qai_utils import mcp_caller
     caller = mcp_caller.get_caller()
     if caller.kind == "external":
         row = get_user_by_loginid(caller.name) if caller.name else None
+    elif thread_id and thread_id.startswith(EXT_SESSION_PREFIX):
+        row = get_ext_session_owner(thread_id)
     else:
         row = get_thread_owner(thread_id) if thread_id else None
     return str((row or {}).get("sabun") or "").strip()
