@@ -1,0 +1,64 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
+<link rel="stylesheet" href="common.css">
+<style>
+.eyebrow{color:#1e40af}
+.lane-h.p{background:#fff7e6;color:#b45309}
+.lane-h.a{background:#0a1a40;color:#fff}
+.lane-h.b{background:#eff5ff;color:#1e40af}
+.steps{grid-template-columns:repeat(5,1fr)}
+.st.h{background:#fffbeb;border:1.5px solid #fcd34d}
+.st.h .n{color:#b45309}.st.h span{color:#78350f}
+.st.ai{background:#0f2a66;color:#fff}
+.st.ai .n{color:#93c5fd}.st.ai span{color:#c7d4f2}
+.st .t{background:#dbeafe;color:#1e40af}
+.st.ai .t{background:rgba(147,197,253,.18);color:#bfdbfe}
+.base{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.bx{background:#eff5ff;border:1.5px solid #bfdbfe;border-radius:14px;padding:14px 16px}
+.bx b{display:block;font-size:17px;color:#1e40af}
+.bx span{display:block;margin-top:4px;font-size:13.5px;color:#334155;line-height:1.5}
+.bx em{font-style:normal;font:900 26px/1 "Fira Sans",sans-serif;color:#0a1a40;margin-right:6px}
+.foot{background:#ecfdf5;color:#065f46;border:1.5px solid #a7f3d0}
+.loop{font:900 30px/1 "Fira Sans",sans-serif;color:#059669}
+.vline{display:grid;grid-template-columns:150px 1fr;gap:18px}
+.tag{display:flex;gap:8px;flex-wrap:wrap}
+.tag span{font-size:13px;font-weight:700;border-radius:99px;padding:5px 11px}
+.del{background:#fee2e2;color:#991b1b}.mer{background:#e0e7ff;color:#3730a3}.ord{background:#fef3c7;color:#92400e}.ai2{background:#dbeafe;color:#1e40af}
+</style></head><body><div class="wrap">
+<div class="eyebrow">TO-BE · WAVE 로 재설계한 프로세스</div>
+<h1>질문 한 줄에서 보고까지, 한 화면에서 끝납니다</h1>
+<div class="sub">사람은 묻고 · 판단하고 · 승인합니다. 찾고 · 뽑고 · 옮기고 · 쓰는 일은 AI가 합니다.</div>
+
+<div style="margin-top:24px;display:grid;gap:14px">
+  <div class="lane"><div class="lane-h p">품질 실무자<small>묻고 · 판단 · 승인</small></div>
+    <div class="steps">
+      <div class="st h"><div class="n">① 질문</div><b>자연어 한 줄</b><span>“SNOWMAN 최근 한 달<br>CPK 하위 스텝”</span><i class="arrow"></i></div>
+      <div></div>
+      <div class="st h"><div class="n">④ 판단 · 이어 묻기</div><b>결과 보고 결정</b><span>“위 결과에서 설비별로”<br>캡처 붙여 질문도 가능</span></div>
+      <div></div>
+      <div class="st h"><div class="n">⑥ 승인</div><b>[보내기] · [저장]</b><span>메일 발송과 스킬 저장은<br>사람이 확인 후</span></div>
+    </div></div>
+
+  <div class="lane"><div class="lane-h a">WAVE AI<small>Hermes 에이전트 + GaussO</small></div>
+    <div class="steps">
+      <div class="st ai"><div class="n">② 툴 선택 · 조회</div><b>32개 툴 중 자동</b><span>빠진 값은 되묻기<br>SQL 자동 생성 · 검증</span><div class="t">【 】초</div><i class="arrow"></i></div>
+      <div class="st ai"><div class="n">③ 표 · 차트 · 해석</div><b>결과 카드</b><span>잘린 데이터는 먼저 경고<br>탐색기 · 차트 · 엑셀</span><i class="arrow"></i></div>
+      <div class="st ai"><div class="n">④' 계산</div><b>다시 조회 없이</b><span>받은 표로 그룹 비교<br>조건 집계 코드 실행</span><i class="arrow"></i></div>
+      <div class="st ai"><div class="n">⑤ 보고 준비</div><b>메일 · 보고서</b><span>요약 본문 + 표 엑셀 첨부<br>/첨부메일발송</span><i class="arrow"></i></div>
+      <div class="st ai"><div class="n">⑦ 절차 저장</div><b>스킬 초안</b><span>/개인스킬생성 → 다음엔<br>/스킬명 한 줄로 반복</span></div>
+    </div></div>
+
+  <div class="lane"><div class="lane-h b">AI 전에<br>먼저 바꾼 기반</div>
+    <div class="base">
+      <div class="bx"><b><em>32</em>표준 품질 툴</b><span>개인 PC 스크립트 → 이름·입출력 규칙 통일<br>제품·LOT·설비·계측·사고·인터락 등</span></div>
+      <div class="bx"><b><em>28</em>스킬(SOP)</b><span>머릿속 노하우 → 표준 절차서<br>개인 스킬 저장 · 팀 공유</span></div>
+      <div class="bx"><b>신뢰 규칙</b><span>잘린 데이터로 단정 금지 · 없는 값은 되묻기<br>실패는 짐작 없이 그대로 알림</span></div>
+      <div class="bx"><b>보고 표준</b><span>메일 본문 템플릿 하나<br>발송은 본인 확인 후</span></div>
+    </div></div>
+
+  <div class="vline"><div></div>
+    <div class="tag"><span class="del">없앤 일 · SQL 작성 · 스크립트 찾기 · 엑셀 옮겨 적기 · 메일 본문 작성</span><span class="mer">합친 일 · 조회→분석→보고를 한 대화로</span><span class="ord">순서 바꾼 일 · 검증을 조회 시점 자동 경고로</span><span class="ai2">AI에게 맡긴 일 · 툴 선택 · SQL · 계산 · 요약 · 보고서 · 스킬 초안</span></div></div>
+</div>
+
+<div class="foot"><span class="loop">↻</span><div><b>한 건 【 】분</b> — 잘 된 절차는 스킬로 남아, 다음 주엔 <b>/스킬명</b> 한 줄로 같은 결과 · 동료도 그대로 가져다 씀</div></div>
+</div></body></html>

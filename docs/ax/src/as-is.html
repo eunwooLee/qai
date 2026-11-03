@@ -1,0 +1,55 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700;900&display=swap">
+<link rel="stylesheet" href="common.css">
+<style>
+.eyebrow{color:#b91c1c}
+.lane-h.p{background:#fee2e2;color:#991b1b}
+.lane-h.s{background:#f1f5f9;color:#334155}
+.lane-h.x{background:#fff7ed;color:#9a3412}
+.steps{grid-template-columns:repeat(6,1fr)}
+.st{background:#f8fafc;border:1.5px solid #e2e8f0}
+.st .n{color:#64748b}
+.st span{color:#475569}
+.st .t{background:#fee2e2;color:#b91c1c}
+.pain{background:#fff1f2;border:1.5px dashed #fca5a5;color:#7f1d1d}
+.sys{display:flex;flex-wrap:wrap;align-items:center;gap:6px;background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:14px;padding:12px 14px}
+.sys .chip{background:#fff;border:1px solid #cbd5e1;color:#334155}
+.sys .chip.pc{background:#fff7ed;border-color:#fdba74;color:#9a3412}
+.foot{background:#fef2f2;color:#7f1d1d;border:1.5px solid #fecaca}
+.loop{font:900 30px/1 "Fira Sans",sans-serif;color:#dc2626}
+</style></head><body><div class="wrap">
+<div class="eyebrow">AS-IS · 품질 데이터 조회 · 분석 · 보고</div>
+<h1>요청 한 건을 끝내려면, 사람이 시스템 사이를 직접 이어 붙였습니다</h1>
+<div class="sub">E2E 범위 — 요청 접수부터 보고 메일 발송까지 · 전 단계 수작업</div>
+
+<div style="margin-top:28px;display:grid;gap:14px">
+  <div class="lane"><div class="lane-h p">품질 실무자<small>모든 단계를 직접</small></div>
+    <div class="steps">
+      <div class="st"><div class="n">STEP 1</div><b>요청 접수</b><span>팀장·유관부서 요청<br>정기 보고 · 사고 발생</span><i class="arrow"></i></div>
+      <div class="st"><div class="n">STEP 2</div><b>데이터 찾기</b><span>어느 시스템·테이블?<br>모르면 아는 사람에게 문의</span><div class="t">【 】분</div><i class="arrow"></i></div>
+      <div class="st"><div class="n">STEP 3</div><b>추출</b><span>SQL 작성 또는<br>개인 PC 스크립트 실행</span><div class="t">【 】분</div><i class="arrow"></i></div>
+      <div class="st"><div class="n">STEP 4</div><b>가공 · 계산</b><span>엑셀 피벗 · CPK<br>계측률 · 인터락율 · 차트</span><div class="t">【 】분</div><i class="arrow"></i></div>
+      <div class="st"><div class="n">STEP 5</div><b>근거 확인</b><span>용어 · 매뉴얼 찾기<br>과거 사고 사례 검색</span><div class="t">【 】분</div><i class="arrow"></i></div>
+      <div class="st"><div class="n">STEP 6</div><b>보고</b><span>메일 본문 작성<br>엑셀 첨부 · 차트 붙여넣기</span><div class="t">【 】분</div></div>
+    </div></div>
+
+  <div class="lane"><div class="lane-h x">병목<small>답답했던 지점</small></div>
+    <div class="steps">
+      <div></div>
+      <div class="pain"><b>시스템이 쪼개져 있음</b>한 질문에 4~5개 시스템을 사람이 연결</div>
+      <div class="pain"><b>사람·PC에 묶임</b>스크립트가 만든 사람 PC에만 → 부재 시 멈춤</div>
+      <div class="pain"><b>옮겨 적기</b>결과를 엑셀로 복사 · 붙여넣기, 오류 발생</div>
+      <div class="pain"><b>찾는 데 시간</b>어디 있는지 모르는 문서·사례</div>
+      <div class="pain"><b>분석보다 보고가 김</b>본문 작성 · 첨부 수작업</div>
+    </div></div>
+
+  <div class="lane"><div class="lane-h s">흩어진 도구<small>시스템 · 파일</small></div>
+    <div class="sys">
+      <span class="chip">BigDataQuery</span><span class="chip">YMS</span><span class="chip">FDC</span><span class="chip">E-SPEC</span><span class="chip">사고 시스템</span><span class="chip">RACB</span><span class="chip">내부감사</span>
+      <span style="width:18px"></span>
+      <span class="chip pc">개인 PC 스크립트 약 30개</span><span class="chip pc">개인 SQL 메모</span><span class="chip pc">엑셀</span><span class="chip pc">메일</span>
+    </div></div>
+</div>
+
+<div class="foot"><span class="loop">↻</span><div><b>한 건 평균 【 】시간 · 주 【 】건 · 【 】명</b> — 잘 된 절차가 남지 않아, 다음 주 같은 요청도 STEP 1부터 다시</div></div>
+</div></body></html>

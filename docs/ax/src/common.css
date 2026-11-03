@@ -1,0 +1,21 @@
+*{box-sizing:border-box}
+body{margin:0;width:1600px;font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#0f172a;background:#fff;-webkit-font-smoothing:antialiased}
+.wrap{padding:44px 56px 44px;display:flex;flex-direction:column}
+.eyebrow{font:800 15px/1 "Fira Sans",sans-serif;letter-spacing:.14em}
+h1{margin:10px 0 6px;font-size:36px;font-weight:900;letter-spacing:-.02em}
+.sub{font-size:17px;color:#475569}
+.lane{display:grid;grid-template-columns:150px 1fr;gap:18px;align-items:stretch}
+.lane-h{border-radius:14px;display:flex;flex-direction:column;justify-content:center;padding:0 18px;font-weight:800;font-size:17px}
+.lane-h small{font-weight:500;font-size:13px;margin-top:4px;opacity:.8}
+.steps{display:grid;gap:14px}
+.st{border-radius:14px;padding:16px 16px 14px;position:relative;min-width:0}
+.st .n{font:800 13px/1 "Fira Sans",sans-serif;letter-spacing:.08em}
+.st b{display:block;margin-top:6px;font-size:18px}
+.st span{display:block;margin-top:6px;font-size:13.5px;line-height:1.5}
+.st .t{margin-top:10px;font:700 13px/1 "Fira Sans","Noto Sans KR",sans-serif;display:inline-block;border-radius:99px;padding:5px 10px}
+.arrow{position:absolute;right:-13px;top:50%;transform:translateY(-50%);width:12px;height:12px;border-top:3px solid #94a3b8;border-right:3px solid #94a3b8;transform:translateY(-50%) rotate(45deg);z-index:2}
+.pain{border-radius:12px;padding:10px 12px;font-size:13px;line-height:1.45}
+.pain b{display:block;font-size:13.5px;margin-bottom:2px}
+.chip{display:inline-block;border-radius:8px;padding:5px 9px;font-size:13px;font-weight:700;margin:3px 4px 3px 0}
+.foot{margin-top:26px;border-radius:14px;padding:14px 20px;font-size:16px;display:flex;align-items:center;gap:14px}
+.foot b{font-size:18px}
