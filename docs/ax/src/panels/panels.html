@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<style>
+  body { margin: 0; background: #ccc; font-family: "Noto Sans CJK KR", "Noto Sans KR", sans-serif; }
+  .panel { width: 1316px; height: 1000px; margin: 0 0 20px; background: #fff; }
+  svg { display: block; }
+  text { font-family: "Noto Sans CJK KR", "Noto Sans KR", sans-serif; }
+</style></head>
+<body>
+<script>
+// ───────────────────────── 공통 그리기 도구 ─────────────────────────
+const SKIN = "#F6D2B4", SKIN_D = "#E7B793", INK = "#1F2937";
+
+// 상반신 인물. (x, y) = 몸통 아래 가운데. s = 배율.
+function person(x, y, s, o = {}) {
+  const shirt = o.shirt || "#3B6FD8", hair = o.hair || "#2B2B33", face = o.face || "neutral";
+  const shirtD = o.shirtD || shade(shirt, -0.18);
+  let g = `<g transform="translate(${x},${y}) scale(${o.flip ? -s : s},${s})">`;
+  // 들어 올린 팔(뒤쪽)
+  const arm = (pts, side) => `<path d="M${pts.map(p => p.join(",")).join(" L")}" fill="none" stroke="${shirtD}" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>`;
+  if (o.pose === "head") { g += arm([[-62, -140], [-120, -205], [-56, -262]]) + arm([[62, -140], [120, -205], [56, -262]]); }
+  if (o.pose === "point") { g += arm([[62, -140], [135, -175], [200, -228]]); }
+  if (o.pose === "thumb") { g += arm([[62, -140], [128, -160], [132, -228]]); }
+  if (o.pose === "wave") { g += arm([[62, -140], [125, -190], [150, -262]]); }
+  // 몸통
+  g += `<path d="M-88,0 L-78,-118 Q-74,-166 -30,-172 L30,-172 Q74,-166 78,-118 L88,0 Z" fill="${shirt}"/>`;
+  if (o.tie) g += `<path d="M-6,-168 L6,-168 L10,-120 L0,-100 L-10,-120 Z" fill="${o.tie}"/>`;
+  g += `<path d="M-26,-172 L0,-140 L26,-172 Z" fill="#fff" opacity=".9"/>`;
+  if (o.badge) g += `<rect x="30" y="-120" width="30" height="40" rx="4" fill="#fff" stroke="${shirtD}" stroke-width="2"/><rect x="36" y="-112" width="18" height="4" fill="${shirtD}"/>`;
+  // 목·머리
+  g += `<rect x="-15" y="-196" width="30" height="30" fill="${SKIN_D}"/>`;
+  g += `<ellipse cx="-53" cy="-240" rx="10" ry="14" fill="${SKIN_D}"/><ellipse cx="53" cy="-240" rx="10" ry="14" fill="${SKIN_D}"/>`;
+  if (o.hairStyle === "long") g += `<path d="M-60,-250 Q-66,-180 -40,-176 L40,-176 Q66,-180 60,-250 Z" fill="${hair}"/>`;
+  g += `<ellipse cx="0" cy="-242" rx="52" ry="58" fill="${SKIN}"/>`;
+  // 머리카락
+  if (o.hairStyle === "long") g += `<path d="M-56,-236 Q-62,-312 0,-308 Q62,-312 56,-236 Q48,-280 10,-286 Q-26,-268 -56,-236 Z" fill="${hair}"/>`;
+  else if (o.hairStyle === "side") g += `<path d="M-55,-238 Q-62,-310 2,-308 Q60,-308 55,-240 Q52,-270 34,-282 Q-10,-262 -46,-280 Q-54,-262 -55,-238 Z" fill="${hair}"/>`;
+  else g += `<path d="M-55,-240 Q-60,-310 0,-308 Q60,-310 55,-240 Q50,-276 18,-282 Q-8,-270 -30,-286 Q-50,-272 -55,-240 Z" fill="${hair}"/>`;
+  if (o.gray) g += `<path d="M-50,-262 Q-30,-292 0,-296" stroke="#cfd4dc" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  // 얼굴
+  const E = (cx) => `<ellipse cx="${cx}" cy="-238" rx="6" ry="8" fill="${INK}"/>`;
+  if (face === "smile") {
+    g += `<path d="M-28,-236 Q-18,-248 -8,-236 M8,-236 Q18,-248 28,-236" stroke="${INK}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+    g += `<path d="M-20,-212 Q0,-192 20,-212" stroke="${INK}" stroke-width="5" fill="#fff" stroke-linecap="round"/>`;
+    g += `<ellipse cx="-34" cy="-218" rx="10" ry="6" fill="#F59E9E" opacity=".55"/><ellipse cx="34" cy="-218" rx="10" ry="6" fill="#F59E9E" opacity=".55"/>`;
+  } else if (face === "worry") {
+    g += E(-18) + E(18);
+    g += `<path d="M-30,-262 L-8,-256 M30,-262 L8,-256" stroke="${INK}" stroke-width="5" stroke-linecap="round"/>`;
+    g += `<path d="M-16,-206 Q-8,-214 0,-206 Q8,-198 16,-206" stroke="${INK}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  } else if (face === "tired") {
+    g += `<path d="M-28,-236 L-8,-236 M8,-236 L28,-236" stroke="${INK}" stroke-width="5" stroke-linecap="round"/>`;
+    g += `<path d="M-28,-226 Q-18,-220 -8,-226 M8,-226 Q18,-220 28,-226" stroke="#9b8fb0" stroke-width="4" fill="none" stroke-linecap="round"/>`;
+    g += `<path d="M-12,-206 L12,-206" stroke="${INK}" stroke-width="5" stroke-linecap="round"/>`;
+  } else if (face === "surprise") {
+    g += `<circle cx="-18" cy="-240" r="9" fill="#fff" stroke="${INK}" stroke-width="4"/><circle cx="18" cy="-240" r="9" fill="#fff" stroke="${INK}" stroke-width="4"/>`;
+    g += `<circle cx="-18" cy="-240" r="4" fill="${INK}"/><circle cx="18" cy="-240" r="4" fill="${INK}"/>`;
+    g += `<ellipse cx="0" cy="-206" rx="8" ry="10" fill="${INK}"/>`;
+  } else {
+    g += E(-18) + E(18) + `<path d="M-12,-210 Q0,-202 12,-210" stroke="${INK}" stroke-width="5" fill="none" stroke-linecap="round"/>`;
+  }
+  if (o.glasses) g += `<circle cx="-18" cy="-238" r="16" fill="none" stroke="#334155" stroke-width="4"/><circle cx="18" cy="-238" r="16" fill="none" stroke="#334155" stroke-width="4"/><path d="M-2,-240 L2,-240" stroke="#334155" stroke-width="4"/>`;
+  if (o.sweat) g += `<path d="M66,-290 Q78,-268 66,-258 Q54,-268 66,-290 Z" fill="#7CC3F5"/><path d="M-70,-270 Q-62,-254 -70,-246 Q-78,-254 -70,-270 Z" fill="#7CC3F5"/>`;
+  if (o.sparkle) g += star(78, -300, 14, "#F59E0B") + star(-80, -290, 10, "#F59E0B");
+  // 손(앞쪽)
+  const hand = (hx, hy) => `<circle cx="${hx}" cy="${hy}" r="19" fill="${SKIN}" stroke="${SKIN_D}" stroke-width="2"/>`;
+  if (o.pose === "head") g += hand(-56, -266) + hand(56, -266);
+  if (o.pose === "point") g += hand(200, -230) + `<rect x="205" y="-262" width="12" height="30" rx="6" fill="${SKIN}" transform="rotate(40 210 -246)"/>`;
+  if (o.pose === "thumb") g += hand(132, -232) + `<rect x="126" y="-276" width="13" height="30" rx="6" fill="${SKIN}" stroke="${SKIN_D}" stroke-width="2"/>`;
+  if (o.pose === "wave") g += hand(150, -266);
+  g += `</g>`;
+  return g;
+}
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16); let r = n >> 16, gg = (n >> 8) & 255, b = n & 255;
+  const f = v => Math.max(0, Math.min(255, Math.round(v + (k < 0 ? v * k : (255 - v) * k))));
+  return "#" + [f(r), f(gg), f(b)].map(v => v.toString(16).padStart(2, "0")).join("");
+}
+function star(x, y, r, c) {
+  return `<path d="M${x},${y - r} Q${x + r * .18},${y - r * .18} ${x + r},${y} Q${x + r * .18},${y + r * .18} ${x},${y + r} Q${x - r * .18},${y + r * .18} ${x - r},${y} Q${x - r * .18},${y - r * .18} ${x},${y - r} Z" fill="${c}"/>`;
+}
+// 책상 위에 올린 손
+function deskHands(x, y, s = 1) {
+  return `<g transform="translate(${x},${y}) scale(${s})"><ellipse cx="-62" cy="6" rx="26" ry="15" fill="${SKIN}" stroke="${SKIN_D}" stroke-width="2"/><ellipse cx="62" cy="6" rx="26" ry="15" fill="${SKIN}" stroke="${SKIN_D}" stroke-width="2"/></g>`;
+}
+function desk(y, top = "#C9A27A", front = "#B08A63", x = 0, w = 1316) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="22" fill="${top}"/><rect x="${x}" y="${y + 22}" width="${w}" height="${1000 - y}" fill="${front}"/>`;
+}
+// 모니터(정면). inner 는 화면 안쪽 svg 조각(0,0 기준, sw×sh).
+function monitor(x, y, w, h, inner, o = {}) {
+  const b = o.bezel || 16, sw = w - b * 2, sh = h - b * 2, id = "m" + Math.random().toString(36).slice(2, 8);
+  return `<g>
+    <rect x="${x + w / 2 - 30}" y="${y + h}" width="60" height="${o.stand ?? 60}" fill="#9AA3B2"/>
+    <rect x="${x + w / 2 - 110}" y="${y + h + (o.stand ?? 60) - 6}" width="220" height="16" rx="8" fill="#7D8697"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="18" fill="#2A3140"/>
+    <clipPath id="${id}"><rect x="0" y="0" width="${sw}" height="${sh}" rx="6"/></clipPath>
+    <g transform="translate(${x + b},${y + b})" clip-path="url(#${id})"><rect width="${sw}" height="${sh}" fill="${o.screen || "#fff"}"/>${typeof inner === "function" ? inner(sw, sh) : inner}</g>
+  </g>`;
+}
+// 창(앱 윈도). body(w, h) 는 내용.
+function win(x, y, w, h, title, color, body, rot = 0) {
+  return `<g transform="rotate(${rot} ${x + w / 2} ${y + h / 2})">
+    <rect x="${x + 6}" y="${y + 8}" width="${w}" height="${h}" rx="10" fill="#000" opacity=".12"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="#fff" stroke="#CBD5E1" stroke-width="2"/>
+    <path d="M${x},${y + 10} Q${x},${y} ${x + 10},${y} L${x + w - 10},${y} Q${x + w},${y} ${x + w},${y + 10} L${x + w},${y + 38} L${x},${y + 38} Z" fill="${color}"/>
+    <circle cx="${x + 18}" cy="${y + 19}" r="5" fill="#fff" opacity=".8"/><circle cx="${x + 34}" cy="${y + 19}" r="5" fill="#fff" opacity=".6"/>
+    <text x="${x + 50}" y="${y + 26}" font-size="18" font-weight="700" fill="#fff">${title}</text>
+    <g transform="translate(${x},${y + 38})">${body(w, h - 38)}</g></g>`;
+}
+const lines = (x, y, w, n, gap = 22, c = "#CBD5E1") => Array.from({ length: n }, (_, i) =>
+  `<rect x="${x}" y="${y + i * gap}" width="${w * (i % 3 === 2 ? .6 : i % 2 ? .85 : 1)}" height="9" rx="4" fill="${c}"/>`).join("");
+function grid(x, y, w, h, cols, rows, head = "#E2E8F0", marks = {}) {
+  let s = `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#CBD5E1"/>`;
+  const cw = w / cols, rh = h / rows;
+  s += `<rect x="${x}" y="${y}" width="${w}" height="${rh}" fill="${head}"/>`;
+  for (let i = 1; i < cols; i++) s += `<line x1="${x + i * cw}" y1="${y}" x2="${x + i * cw}" y2="${y + h}" stroke="#CBD5E1"/>`;
+  for (let j = 1; j < rows; j++) s += `<line x1="${x}" y1="${y + j * rh}" x2="${x + w}" y2="${y + j * rh}" stroke="#CBD5E1"/>`;
+  for (const [k, c] of Object.entries(marks)) { const [i, j] = k.split(",").map(Number); s += `<rect x="${x + i * cw + 1}" y="${y + j * rh + 1}" width="${cw - 2}" height="${rh - 2}" fill="${c}"/>`; }
+  return s;
+}
+function bubble(x, y, w, h, txt, o = {}) {
+  const tx = o.tail ?? [x + 40, y + h + 26], fs = o.size || 26;
+  const tl = o.tailFrom ?? x + 30;
+  return `<g><path d="M${tl},${y + h - 2} L${tx[0]},${tx[1]} L${tl + 34},${y + h - 2} Z" fill="${o.fill || "#fff"}" stroke="${o.stroke || "#1F2937"}" stroke-width="3" stroke-linejoin="round"/>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(28, h / 2)}" fill="${o.fill || "#fff"}" stroke="${o.stroke || "#1F2937"}" stroke-width="3"/>
+    <rect x="${tl + 3}" y="${y + h - 6}" width="28" height="6" fill="${o.fill || "#fff"}"/>
+    ${txt.split("\n").map((t, i, a) => `<text x="${x + w / 2}" y="${y + h / 2 + (i - (a.length - 1) / 2) * fs * 1.3 + fs * .35}" font-size="${fs}" font-weight="${o.weight || 700}" fill="${o.color || INK}" text-anchor="middle">${t}</text>`).join("")}</g>`;
+}
+function clock(x, y, r, hh, mm, o = {}) {
+  const a = (v, n) => (v / n) * Math.PI * 2 - Math.PI / 2;
+  const hx = x + Math.cos(a(hh % 12 + mm / 60, 12)) * r * .5, hy = y + Math.sin(a(hh % 12 + mm / 60, 12)) * r * .5;
+  const mx = x + Math.cos(a(mm, 60)) * r * .78, my = y + Math.sin(a(mm, 60)) * r * .78;
+  let ticks = ""; for (let i = 0; i < 12; i++) { const t = a(i, 12); ticks += `<line x1="${x + Math.cos(t) * r * .82}" y1="${y + Math.sin(t) * r * .82}" x2="${x + Math.cos(t) * r * .92}" y2="${y + Math.sin(t) * r * .92}" stroke="#64748B" stroke-width="3"/>`; }
+  return `<circle cx="${x}" cy="${y}" r="${r + 8}" fill="${o.rim || "#475569"}"/><circle cx="${x}" cy="${y}" r="${r}" fill="${o.face || "#fff"}"/>${ticks}
+    <line x1="${x}" y1="${y}" x2="${hx}" y2="${hy}" stroke="#111827" stroke-width="7" stroke-linecap="round"/>
+    <line x1="${x}" y1="${y}" x2="${mx}" y2="${my}" stroke="#111827" stroke-width="4" stroke-linecap="round"/><circle cx="${x}" cy="${y}" r="6" fill="#DC2626"/>`;
+}
+function mug(x, y, c = "#fff", steam = true) {
+  return `${steam ? `<path d="M${x + 12},${y - 14} q-8,-12 0,-24 q8,-12 0,-24 M${x + 30},${y - 14} q-8,-12 0,-24 q8,-12 0,-24" stroke="#94A3B8" stroke-width="3" fill="none" opacity=".7"/>` : ""}
+    <path d="M${x + 42},${y + 10} q22,0 22,18 q0,18 -22,18" stroke="${shade(c, -.25)}" stroke-width="7" fill="none"/>
+    <rect x="${x}" y="${y}" width="44" height="54" rx="6" fill="${c}" stroke="${shade(c, -.25)}" stroke-width="3"/>`;
+}
+function tag(x, y, txt, bg = "#1E40AF", fs = 24) {
+  const w = txt.length * fs * .82 + 36;
+  return `<g><rect x="${x}" y="${y}" width="${w}" height="${fs + 22}" rx="${(fs + 22) / 2}" fill="${bg}"/><text x="${x + w / 2}" y="${y + fs + 4}" font-size="${fs}" font-weight="800" fill="#fff" text-anchor="middle">${txt}</text></g>`;
+}
+const shot = (href, x, y, w, h, align = "xMidYMin") => `<image href="${href}" x="${x}" y="${y}" width="${w}" height="${h}" preserveAspectRatio="${align} slice"/>`;
+function card(x, y, w, h, href, rot = 0, align = "xMidYMin") {
+  const id = "c" + Math.random().toString(36).slice(2, 8);
+  return `<g transform="rotate(${rot} ${x + w / 2} ${y + h / 2})"><rect x="${x + 8}" y="${y + 12}" width="${w}" height="${h}" rx="14" fill="#0F172A" opacity=".18"/>
+    <clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14"/></clipPath>
+    <g clip-path="url(#${id})"><rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#fff"/>${shot(href, x, y, w, h, align)}</g>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" fill="none" stroke="#94A3B8" stroke-width="2"/></g>`;
+}
+function plant(x, y) {
+  return `<path d="M${x},${y} q-30,-60 -10,-110 M${x},${y} q10,-70 40,-100 M${x},${y} q-5,-40 -50,-70" stroke="#3F8F5A" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <ellipse cx="${x - 12}" cy="${y - 108}" rx="16" ry="28" fill="#4CAF6E" transform="rotate(-20 ${x - 12} ${y - 108})"/>
+    <ellipse cx="${x + 40}" cy="${y - 98}" rx="16" ry="28" fill="#5BBF7C" transform="rotate(35 ${x + 40} ${y - 98})"/>
+    <ellipse cx="${x - 50}" cy="${y - 70}" rx="14" ry="26" fill="#3F9E60" transform="rotate(-60 ${x - 50} ${y - 70})"/>
+    <path d="M${x - 34},${y - 6} L${x + 34},${y - 6} L${x + 26},${y + 50} L${x - 26},${y + 50} Z" fill="#E8875B"/>`;
+}
+function envelope(x, y, w, rot = 0) {
+  const h = w * .66;
+  return `<g transform="rotate(${rot} ${x + w / 2} ${y + h / 2})"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="#fff" stroke="#1E40AF" stroke-width="4"/>
+    <path d="M${x},${y} L${x + w / 2},${y + h * .58} L${x + w},${y}" fill="none" stroke="#1E40AF" stroke-width="4" stroke-linejoin="round"/>
+    <circle cx="${x + w - 6}" cy="${y + 4}" r="14" fill="#F59E0B"/><text x="${x + w - 6}" y="${y + 11}" font-size="18" font-weight="800" fill="#fff" text-anchor="middle">1</text></g>`;
+}
+function cursor(x, y, s = 1) {
+  return `<g transform="translate(${x},${y}) scale(${s})"><path d="M0,0 L0,46 L12,35 L21,55 L30,51 L21,32 L37,32 Z" fill="#fff" stroke="#111827" stroke-width="3.5" stroke-linejoin="round"/></g>
+    <circle cx="${x}" cy="${y}" r="${26 * s}" fill="none" stroke="#F59E0B" stroke-width="4" opacity=".9"/><circle cx="${x}" cy="${y}" r="${42 * s}" fill="none" stroke="#F59E0B" stroke-width="3" opacity=".45"/>`;
+}
+function papers(x, y, n, w = 120) {
+  let s = ""; for (let i = 0; i < n; i++) s += `<rect x="${x + (i % 2 ? 4 : -3)}" y="${y - i * 9}" width="${w}" height="10" fill="${i % 2 ? "#F8FAFC" : "#E2E8F0"}" stroke="#CBD5E1"/>`;
+  return s;
+}
+function calendar(x, y, w, head, mark, o = {}) {
+  const h = w * 1.0, cw = w / 7, top = 70;
+  let s = `<rect x="${x + 6}" y="${y + 8}" width="${w}" height="${h}" rx="10" fill="#000" opacity=".1"/><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="#fff" stroke="#CBD5E1" stroke-width="2"/>
+    <path d="M${x},${y + 10} Q${x},${y} ${x + 10},${y} L${x + w - 10},${y} Q${x + w},${y} ${x + w},${y + 10} L${x + w},${y + 56} L${x},${y + 56} Z" fill="${o.color || "#DC2626"}"/>
+    <text x="${x + w / 2}" y="${y + 40}" font-size="28" font-weight="800" fill="#fff" text-anchor="middle">${head}</text>`;
+  const rh = (h - top - 12) / 5;
+  for (let j = 0; j < 5; j++) for (let i = 0; i < 7; i++) {
+    const cx = x + cw * i + cw / 2, cy = y + top + rh * j + rh / 2, d = j * 7 + i + 1;
+    if (d > 31) continue;
+    s += `<text x="${cx}" y="${cy + 7}" font-size="18" fill="${i === 0 ? "#DC2626" : "#475569"}" text-anchor="middle">${d}</text>`;
+    if (mark && mark[0] === i && mark[1] === j) s += `<circle cx="${cx}" cy="${cy}" r="${rh * .52}" fill="none" stroke="#DC2626" stroke-width="5"/>`;
+  }
+  return s;
+}
+
+// ───────────────────────── 컷 ─────────────────────────
+const P = [];
+
+// CUT 1 — 감사 D-7 공지
+P.push(() => `
+  <rect width="1316" height="1000" fill="#F4EEE4"/>
+  <rect x="0" y="0" width="1316" height="40" fill="#E9E0D2"/>
+  ${calendar(70, 120, 260, "10월", [4, 2])}
+  <g transform="rotate(-8 330 130)">${tag(270, 96, "D-7", "#DC2626", 34)}</g>
+  <rect x="64" y="420" width="272" height="88" rx="6" fill="#FDE68A" transform="rotate(-3 200 464)"/>
+  <text x="200" y="458" font-size="24" font-weight="800" fill="#92400E" text-anchor="middle" transform="rotate(-3 200 464)">감사 사전자료</text>
+  <text x="200" y="490" font-size="22" fill="#92400E" text-anchor="middle" transform="rotate(-3 200 464)">금요일까지 제출</text>
+  ${person(1150, 830, 1.12, { shirt: "#475569", hair: "#3a3a44", face: "neutral", pose: "wave", flip: true, tie: "#B91C1C", gray: true, glasses: true })}
+  ${person(880, 860, 1.05, { shirt: "#3B6FD8", face: "worry", sweat: true, badge: true })}
+  ${desk(780)}
+  ${monitor(380, 300, 470, 330, (w, h) => `
+    <rect width="${w}" height="44" fill="#1E40AF"/><text x="18" y="30" font-size="20" font-weight="700" fill="#fff">받은편지함</text>
+    <rect x="0" y="44" width="${w}" height="48" fill="#FEF2F2"/>
+    <circle cx="24" cy="68" r="8" fill="#DC2626"/>
+    <text x="42" y="76" font-size="20" font-weight="800" fill="#991B1B">[공지] 2026 Q3 내부감사 일정 안내</text>
+    <text x="18" y="126" font-size="17" fill="#334155">감사 전 아래 사전자료를 제출해 주세요.</text>
+    <text x="28" y="160" font-size="17" fill="#334155">· 지적사항 조치 현황</text>
+    <text x="28" y="188" font-size="17" fill="#334155">· 원인 → 시정 → 예방 연계성</text>
+    <text x="28" y="216" font-size="17" fill="#334155">· 근거 자료 · 보고서</text>
+    <rect x="18" y="238" width="150" height="34" rx="6" fill="#DC2626"/><text x="93" y="262" font-size="17" font-weight="800" fill="#fff" text-anchor="middle">제출 기한 D-7</text>`)}
+  ${deskHands(880, 800, 1.05)}
+  ${mug(230, 730, "#FFFFFF")}
+  ${papers(1000, 770, 4, 130)}
+  ${bubble(930, 110, 330, 96, "금요일까지\n정리 부탁해요", { tail: [1085, 250], tailFrom: 1070, size: 28 })}
+`);
+
+// CUT 2 — 이 시스템, 저 시스템
+P.push(() => `
+  <rect width="1316" height="1000" fill="#E6EAF2"/>
+  ${clock(658, 92, 56, 4, 10)}
+  <path d="M590,40 a80,80 0 0,0 -22,34 M726,40 a80,80 0 0,1 22,34" stroke="#64748B" stroke-width="5" fill="none" stroke-linecap="round"/>
+  <g stroke="#94A3B8" stroke-width="4" stroke-dasharray="10 10" fill="none">
+    <path d="M330,250 Q480,300 560,210"/><path d="M990,250 Q860,330 760,220"/><path d="M300,520 Q420,600 520,520"/>
+    <path d="M1010,520 Q900,620 800,530"/><path d="M240,330 Q200,420 250,470"/><path d="M1080,330 Q1120,420 1070,470"/>
+  </g>
+  ${win(40, 60, 330, 220, "내부감사 시스템", "#7C3AED", (w, h) => `
+    <text x="20" y="40" font-size="18" fill="#475569">아이디</text><rect x="100" y="22" width="200" height="28" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <text x="20" y="84" font-size="18" fill="#475569">비밀번호</text><rect x="100" y="66" width="200" height="28" rx="4" fill="#F1F5F9" stroke="#CBD5E1"/>
+    <rect x="20" y="114" width="280" height="40" rx="6" fill="#FEE2E2"/><text x="160" y="141" font-size="17" font-weight="700" fill="#B91C1C" text-anchor="middle">세션 만료 — 다시 로그인</text>`, -4)}
+  ${win(950, 60, 330, 220, "부적합 관리 시스템", "#0E7490", (w, h) => grid(16, 16, w - 32, h - 40, 4, 6, "#CFFAFE", { "3,2": "#FEF3C7", "3,4": "#FEF3C7" }), 3)}
+  ${win(70, 330, 300, 210, "RACB 변경점", "#B45309", (w, h) => lines(20, 22, w - 40, 6, 24), 2)}
+  ${win(960, 330, 300, 210, "SPC 관리도", "#15803D", (w, h) => `
+    <line x1="20" y1="40" x2="${w - 20}" y2="40" stroke="#DC2626" stroke-dasharray="6 6" stroke-width="2"/><line x1="20" y1="${h - 30}" x2="${w - 20}" y2="${h - 30}" stroke="#DC2626" stroke-dasharray="6 6" stroke-width="2"/>
+    <polyline points="20,100 55,80 90,110 125,70 160,96 195,52 230,88 265,30" fill="none" stroke="#1D4ED8" stroke-width="4"/>
+    <circle cx="265" cy="30" r="7" fill="#DC2626"/>`, -3)}
+  ${win(60, 600, 330, 230, "메일함 · 검색: 감사", "#1E40AF", (w, h) => `
+    ${[0, 1, 2, 3, 4].map(i => `<rect x="16" y="${16 + i * 34}" width="18" height="18" rx="3" fill="#BFDBFE"/><rect x="44" y="${20 + i * 34}" width="${200 - i * 18}" height="10" rx="5" fill="#CBD5E1"/>`).join("")}
+    <text x="${w - 20}" y="${h - 12}" font-size="16" fill="#64748B" text-anchor="end">첨부 찾는 중…</text>`, 3)}
+  ${win(930, 600, 350, 230, "감사양식_v3_최종_진짜최종.xlsx", "#166534", (w, h) => grid(14, 14, w - 28, h - 28, 6, 7, "#DCFCE7", { "2,3": "#FEE2E2", "4,5": "#FEE2E2" }), -2)}
+  ${win(470, 200, 380, 150, "교육 이력 조회", "#9333EA", (w, h) => `
+    <circle cx="${w / 2}" cy="${h / 2 - 4}" r="26" fill="none" stroke="#E9D5FF" stroke-width="8"/>
+    <path d="M${w / 2},${h / 2 - 30} a26,26 0 0,1 26,26" fill="none" stroke="#9333EA" stroke-width="8" stroke-linecap="round"/>
+    <text x="${w / 2}" y="${h - 8}" font-size="16" fill="#64748B" text-anchor="middle">불러오는 중…</text>`, 1)}
+  ${person(658, 1000, 1.25, { shirt: "#3B6FD8", face: "worry", pose: "head", sweat: true, badge: true })}
+  <text x="430" y="470" font-size="40" font-weight="900" fill="#64748B" transform="rotate(-12 430 470)">?</text>
+  <text x="880" y="450" font-size="48" font-weight="900" fill="#64748B" transform="rotate(10 880 450)">?</text>
+  <text x="450" y="620" font-size="34" font-weight="900" fill="#94A3B8">?</text>
+`);
+
+// CUT 3 — 밤 11시, 손으로 대조
+P.push(() => `
+  <rect width="1316" height="1000" fill="#1C2541"/>
+  <rect x="70" y="70" width="380" height="290" rx="8" fill="#0B1229" stroke="#3B4A72" stroke-width="10"/>
+  <line x1="260" y1="70" x2="260" y2="360" stroke="#3B4A72" stroke-width="8"/><line x1="70" y1="215" x2="450" y2="215" stroke="#3B4A72" stroke-width="8"/>
+  <circle cx="370" cy="130" r="34" fill="#FDE68A"/><circle cx="356" cy="122" r="32" fill="#0B1229"/>
+  ${[[110, 110], [190, 160], [150, 260], [320, 280], [400, 250], [220, 300]].map(([a, b]) => star(a, b, 7, "#E2E8F0")).join("")}
+  <rect x="80" y="320" width="40" height="40" fill="#F59E0B" opacity=".6"/><rect x="140" y="300" width="30" height="60" fill="#FBBF24" opacity=".5"/><rect x="380" y="310" width="34" height="50" fill="#F59E0B" opacity=".5"/>
+  ${clock(1180, 120, 58, 11, 40, { rim: "#334155", face: "#E5E7EB" })}
+  <path d="M760,0 L700,90 L1010,90 L950,0 Z" fill="#334155"/>
+  <path d="M700,90 L470,780 L1240,780 L1010,90 Z" fill="#FDE68A" opacity=".10"/>
+  ${person(1060, 860, 1.05, { shirt: "#3B6FD8", face: "tired", badge: true })}
+  ${desk(780, "#6B5A48", "#51443A")}
+  ${monitor(420, 270, 560, 380, (w, h) => `
+    <rect width="${w}" height="34" fill="#166534"/><text x="14" y="24" font-size="17" font-weight="700" fill="#fff">감사_연계성_대조.xlsx</text>
+    ${["지적", "원인", "시정", "예방"].map((t, i) => `<rect x="${12 + i * 131}" y="46" width="125" height="34" fill="#DCFCE7" stroke="#86EFAC"/><text x="${74 + i * 131}" y="70" font-size="18" font-weight="800" fill="#166534" text-anchor="middle">${t}</text>`).join("")}
+    ${grid(12, 82, 518, 230, 4, 7, "#fff", { "1,2": "#FEE2E2", "3,2": "#FEE2E2", "3,4": "#FEE2E2", "1,5": "#FEF3C7" })}
+    <text x="340" y="163" font-size="26" font-weight="900" fill="#DC2626">?</text><text x="470" y="163" font-size="26" font-weight="900" fill="#DC2626">?</text>
+    <text x="470" y="229" font-size="26" font-weight="900" fill="#DC2626">?</text>`, { screen: "#F8FAFC" })}
+  ${deskHands(1060, 800, 1.05)}
+  ${mug(290, 726, "#F1F5F9", false)}${mug(350, 736, "#E2E8F0", false)}${mug(1180, 720, "#F1F5F9", true)}
+  ${papers(110, 770, 14, 150)}
+  <g transform="rotate(-8 300 520)"><rect x="210" y="470" width="150" height="56" rx="10" fill="#E5E7EB" stroke="#94A3B8" stroke-width="3"/><text x="285" y="508" font-size="28" font-weight="800" fill="#334155" text-anchor="middle">Ctrl+C</text></g>
+  <g transform="rotate(6 1120 560)"><rect x="1050" y="520" width="150" height="56" rx="10" fill="#E5E7EB" stroke="#94A3B8" stroke-width="3"/><text x="1125" y="558" font-size="28" font-weight="800" fill="#334155" text-anchor="middle">Ctrl+V</text></g>
+  <g transform="rotate(4 600 210)"><rect x="520" y="170" width="190" height="70" fill="#FDE68A"/><text x="615" y="203" font-size="20" font-weight="800" fill="#92400E" text-anchor="middle">보고서 작성</text><text x="615" y="228" font-size="18" fill="#B91C1C" text-anchor="middle" font-weight="700">아직 시작 못 함</text></g>
+`);
+
+// CUT 4 — 질문 한 줄 → 추출 · 양식화 (실제 화면)
+P.push(() => `
+  <defs><linearGradient id="bg4" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#EAF2FF"/><stop offset="1" stop-color="#F7FAFF"/></linearGradient></defs>
+  <rect width="1316" height="1000" fill="url(#bg4)"/>
+  ${person(1150, 900, 1.0, { shirt: "#3B6FD8", face: "smile", badge: true, sparkle: true })}
+  ${desk(820, "#D8DEE9", "#C3CBD9")}
+  ${monitor(40, 230, 880, 560, (w, h) => shot("ia-format.png", 0, 0, w, h), { stand: 30 })}
+  ${tag(64, 254, "② LLM 결과 양식화 · 연계성 판정", "#1E40AF", 22)}
+  ${card(470, 30, 520, 320, "ia-extract.png", 2)}
+  ${tag(500, 50, "① 데이터 추출 · 24건", "#0E7490", 22)}
+  ${deskHands(1150, 840, 1.0)}
+  ${plant(1250, 812)}
+  ${bubble(30, 40, 400, 140, "지난 분기 내부감사\n현황 조회하고\n연계성 정리해줘", { tail: [440, 120], tailFrom: 370, size: 26, fill: "#FFFBEB", stroke: "#B45309" })}
+`);
+
+// CUT 5 — 보고서 · 메일
+P.push(() => `
+  <rect width="1316" height="1000" fill="#EEF4FF"/>
+  ${desk(700, "#D8DEE9", "#C3CBD9")}
+  ${monitor(40, 170, 860, 460, (w, h) => `<rect width="${w}" height="${h}" fill="#F1F5F9"/>` + shot("ia-mail.png", 0, 0, w, w * 1079 / 2096), { stand: 30 })}
+  ${tag(64, 194, "③ 보고서 작성 · 메일 준비", "#1E40AF", 22)}
+  ${cursor(856, 562, 0.9)}
+  <g stroke="#1E40AF" stroke-width="5" stroke-dasharray="4 14" stroke-linecap="round" fill="none"><path d="M880,500 Q880,300 960,210"/></g>
+  ${envelope(930, 110, 120, -12)}
+  ${person(1150, 1000, 1.25, { shirt: "#475569", hair: "#3a3a44", face: "smile", pose: "thumb", flip: true, tie: "#B91C1C", gray: true, glasses: true })}
+  ${bubble(960, 330, 330, 96, "벌써 왔네요?\n보완 6건부터 보죠", { tail: [1160, 560], tailFrom: 1150, size: 26 })}
+  <rect x="40" y="800" width="480" height="70" rx="35" fill="#fff" stroke="#BFDBFE" stroke-width="3"/>
+  <text x="280" y="845" font-size="24" font-weight="700" fill="#1E40AF" text-anchor="middle">본문 + 엑셀 첨부 · [보내기]는 사람이</text>
+`);
+
+// CUT 6 — 스킬 등록 → 다음 분기
+P.push(() => `
+  <rect width="1316" height="1000" fill="#EFFAF4"/>
+  ${monitor(40, 70, 800, 560, (w, h) => `<rect width="${w}" height="${h}" fill="#F1F5F9"/>
+     <image href="ia-skill.png" x="12" y="14" width="${w - 24}" height="${(w - 24) * 733 / 2096}"/>
+     <image href="ia-slash.png" x="12" y="${36 + (w - 24) * 733 / 2096}" width="${w - 24}" height="${(w - 24) * 349 / 1898}"/>
+     <text x="${w / 2}" y="${h - 22}" font-size="20" fill="#475569" text-anchor="middle">다음 분기 — 입력창에 <tspan font-weight="800" fill="#1E40AF">/내부</tspan> 만 치면 그대로</text>`, { stand: 30 })}
+  ${tag(64, 94, "④ 스킬 등록", "#047857", 22)}
+  ${calendar(940, 70, 240, "2026 Q4", [2, 3], { color: "#047857" })}
+  <g fill="none" stroke="#047857" stroke-width="7" stroke-linecap="round"><path d="M900,380 A150,150 0 0,0 1220,380"/></g>
+  <path d="M1206,360 L1226,392 L1240,356 Z" fill="#047857"/>
+  <text x="1060" y="470" font-size="26" font-weight="800" fill="#047857" text-anchor="middle">매 분기 재사용</text>
+  ${desk(830, "#D9E4DC", "#C2D2C7")}
+  ${person(880, 920, 0.95, { shirt: "#3B6FD8", face: "smile", pose: "thumb", badge: true, sparkle: true })}
+  ${person(1160, 920, 0.95, { shirt: "#DB2777", hair: "#4B2E1E", hairStyle: "long", face: "smile", pose: "wave" })}
+  ${bubble(1000, 500, 300, 96, "공유받아서\n저도 한 줄로!", { tail: [1150, 620], tailFrom: 1120, size: 26 })}
+  <rect x="40" y="880" width="380" height="72" rx="36" fill="#047857"/>
+  <text x="230" y="927" font-size="30" font-weight="900" fill="#fff" text-anchor="middle">접속  go/wavee</text>
+`);
+
+document.body.innerHTML = P.map((f, i) => `<div class="panel" id="p${i + 1}"><svg viewBox="0 0 1316 1000" width="1316" height="1000" xmlns="http://www.w3.org/2000/svg">${f()}</svg></div>`).join("");
+</script>
+</body></html>
