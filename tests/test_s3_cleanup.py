@@ -128,3 +128,39 @@ def test_설정없거나_터져도_조용히(monkeypatch):
     _setup(monkeypatch, Boom({}))
     r = s3.purge_old_exports(now=NOW)
     assert r["errors"] == 1 and "AccessDenied" in r["reason"]
+
+
+def test_빈_AWS_PROFILE_은_무시한다(monkeypatch):
+    """운영 실측: AWS_PROFILE= (빈 값) 이면 boto3 가 ProfileNotFound 로 죽었다."""
+    import types
+    made = {}
+
+    def client(*a, **kw):
+        import os
+        if os.environ.get("AWS_PROFILE", None) == "":
+            raise RuntimeError("ProfileNotFound: The config profile () could not be found")
+        made["kw"] = kw
+        return FakeS3({})
+
+    fake_boto3 = types.ModuleType("boto3")
+    fake_boto3.client = client
+    fake_cfg = types.ModuleType("botocore.config")
+    fake_cfg.Config = lambda **kw: kw
+    monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
+    monkeypatch.setitem(sys.modules, "botocore", types.ModuleType("botocore"))
+    monkeypatch.setitem(sys.modules, "botocore.config", fake_cfg)
+    _setup(monkeypatch, None)
+    monkeypatch.setenv("AWS_PROFILE", "")
+    monkeypatch.setenv("AWS_DEFAULT_PROFILE", "  ")
+    r = s3.purge_old_exports(now=NOW)
+    assert r["errors"] == 0, r
+    assert "kw" in made and made["kw"]["aws_access_key_id"] == "a"
+    import os
+    assert "AWS_PROFILE" not in os.environ and "AWS_DEFAULT_PROFILE" not in os.environ
+
+
+def test_값이_있는_프로필은_건드리지_않는다(monkeypatch):
+    import os
+    monkeypatch.setenv("AWS_PROFILE", "team")
+    s3._drop_empty_aws_profile()
+    assert os.environ["AWS_PROFILE"] == "team"

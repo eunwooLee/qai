@@ -91,6 +91,20 @@ def enabled() -> bool:
     return not missing_config()
 
 
+def _drop_empty_aws_profile() -> None:
+    """AWS_PROFILE / AWS_DEFAULT_PROFILE 이 **빈 값**이면 지운다.
+
+    boto3 는 이 값이 빈 문자열이어도 "그 이름의 프로필"을 찾다가
+    `ProfileNotFound: The config profile () could not be found` 로 죽는다(운영 실측 —
+    .env 의 `AWS_PROFILE=` 같은 빈 줄). 우리는 접근 키를 직접 넘기므로 프로필이 필요 없다.
+    값이 있는 프로필은 건드리지 않는다(누가 일부러 쓰는 설정일 수 있다).
+    """
+    for name in ("AWS_PROFILE", "AWS_DEFAULT_PROFILE"):
+        if name in os.environ and not os.environ[name].strip():
+            os.environ.pop(name, None)
+            print(f"[s3] 빈 {name} 환경변수를 무시합니다(접근 키를 직접 쓴다)", flush=True)
+
+
 def _get_client():
     """boto3 클라이언트 하나를 만들어 재사용한다(스레드 안전)."""
     global _client
@@ -98,6 +112,7 @@ def _get_client():
         return _client
     with _client_lock:
         if _client is None:
+            _drop_empty_aws_profile()
             import boto3
             from botocore.config import Config
 
