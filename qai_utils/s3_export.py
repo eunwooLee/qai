@@ -43,6 +43,18 @@
     QAI_S3_PREFIX        기본 "qai-exports/"
     QAI_S3_URL_TTL       presigned 수명(초). 기본 30 — 리다이렉트 직후 소비되므로 짧게.
     QAI_S3_VERIFY_TLS    off/0/false 면 인증서 검증을 끈다(사내 사설 CA 대비)
+    QAI_S3_KEEP_HOURS    올린 사본을 몇 시간 두나(기본 24, 최소 24). 0 이하면 지우지 않는다
+
+정리 — 버킷에 라이프사이클 규칙이 없다
+───────────────────────────────────────────────────────────────────────────────
+인프라 쪽 자동 삭제가 없어서 **우리가 지운다**(purge_old_exports). retention 스윕이
+돌 때마다 접두(QAI_S3_PREFIX) 아래에서 올린 지 QAI_S3_KEEP_HOURS 가 지난 객체를 지운다.
+사본은 다운로드용 임시 파일이라 짧게 둔다 — 원본(로컬 qai_result)은 따로 7일 보관한다.
+메시지를 지우면 그 결과의 사본도 바로 지운다(delete_result_exports).
+
+    ⚠️ 접두가 비어 있으면 정리하지 않는다 — 버킷을 다른 용도와 같이 쓰면 남의 객체까지
+       지우게 된다. 최소 24시간은 다운로드 토큰 수명(기본 1시간)보다 길게 두기 위해서다.
+    ⚠️ 접근 키에 ListBucket·DeleteObject 권한이 있어야 한다. 없으면 로그만 남기고 넘어간다.
 """
 
 from __future__ import annotations
@@ -56,7 +68,8 @@ from typing import Any
 
 from qai_utils.common import RESULT_DIR
 
-__all__ = ["enabled", "missing_config", "export_url", "object_key"]
+__all__ = ["enabled", "missing_config", "export_url", "object_key",
+           "keep_hours", "purge_old_exports", "delete_result_exports"]
 
 _FALSY = frozenset({"0", "off", "false", "no"})
 
@@ -102,11 +115,15 @@ def _get_client():
     return _client
 
 
-def object_key(result_id: str, fmt: str) -> str:
+def _prefix() -> str:
     prefix = _env("QAI_S3_PREFIX", "qai-exports/")
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    return f"{prefix}{result_id}.{fmt}"
+    return prefix
+
+
+def object_key(result_id: str, fmt: str) -> str:
+    return f"{_prefix()}{result_id}.{fmt}"
 
 
 # ── 로컬 결과 → 파일 ──────────────────────────────────────────────────────────
@@ -286,3 +303,102 @@ def export_url(result_id: str, fmt: str = "xlsx", *, strict: bool = True,
         },
         ExpiresIn=ttl,
     )
+
+
+# ── 정리(버킷에 라이프사이클 규칙이 없어 우리가 지운다) ─────────────────────────
+
+DEFAULT_KEEP_HOURS = 24.0
+MIN_KEEP_HOURS = 24.0          # 다운로드 토큰(기본 1시간)보다 충분히 길게
+_DELETE_BATCH = 1000           # delete_objects 한 번에 최대 1000개(S3 규약)
+
+
+def keep_hours() -> float:
+    """사본 보관 시간. 0 이하면 정리를 끈다. 양수는 최소 MIN_KEEP_HOURS 로 올린다."""
+    raw = _env("QAI_S3_KEEP_HOURS")
+    try:
+        hours = float(raw) if raw else DEFAULT_KEEP_HOURS
+    except ValueError:
+        hours = DEFAULT_KEEP_HOURS
+    if hours <= 0:
+        return 0.0
+    return max(MIN_KEEP_HOURS, hours)
+
+
+def _delete_keys(client, bucket: str, keys: list[str]) -> tuple[int, int]:
+    """(지운 수, 실패 수). 한 번에 여러 개 지우기를 못 하는 구현이면 하나씩 지운다."""
+    deleted = errors = 0
+    for i in range(0, len(keys), _DELETE_BATCH):
+        chunk = keys[i:i + _DELETE_BATCH]
+        try:
+            resp = client.delete_objects(
+                Bucket=bucket,
+                Delete={"Objects": [{"Key": k} for k in chunk], "Quiet": True},
+            )
+            failed = len(resp.get("Errors") or [])
+            deleted += len(chunk) - failed
+            errors += failed
+        except Exception:                                         # noqa: BLE001
+            for k in chunk:                                       # 다중 삭제 미지원 구현 대비
+                try:
+                    client.delete_object(Bucket=bucket, Key=k)
+                    deleted += 1
+                except Exception:                                 # noqa: BLE001
+                    errors += 1
+    return deleted, errors
+
+
+def purge_old_exports(*, now: float | None = None) -> dict:
+    """접두 아래에서 올린 지 keep_hours() 가 지난 사본을 지운다. **예외를 올리지 않는다.**
+
+    돌려주는 값: {"enabled", "deleted", "errors", "kept", "reason"}
+    """
+    import time as _time
+
+    report = {"enabled": False, "deleted": 0, "errors": 0, "kept": 0, "reason": ""}
+    if not enabled():
+        report["reason"] = "s3-off"
+        return report
+    hours = keep_hours()
+    if hours <= 0:
+        report["reason"] = "keep-hours-off"
+        return report
+    prefix = _prefix()
+    if not prefix:
+        report["reason"] = "empty-prefix"           # 버킷 전체를 지우지 않게
+        return report
+    report["enabled"] = True
+    cutoff = (now if now is not None else _time.time()) - hours * 3600
+    try:
+        client = _get_client()
+        bucket = _env("QAI_S3_BUCKET")
+        old: list[str] = []
+        for page in client.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+            for obj in page.get("Contents") or []:
+                modified = obj.get("LastModified")
+                ts = modified.timestamp() if hasattr(modified, "timestamp") else None
+                if ts is not None and ts < cutoff:
+                    old.append(obj["Key"])
+                else:
+                    report["kept"] += 1
+        if old:
+            report["deleted"], report["errors"] = _delete_keys(client, bucket, old)
+    except Exception as e:                                        # noqa: BLE001
+        report["errors"] += 1
+        report["reason"] = f"{type(e).__name__}: {e}"[:200]
+    return report
+
+
+def delete_result_exports(result_id: str) -> int:
+    """한 결과의 사본(xlsx·csv·json)을 지운다 — 메시지 삭제 때. 지운 요청 수. 예외 없음."""
+    if not result_id or not enabled() or not _prefix():
+        return 0
+    try:
+        client = _get_client()
+        bucket = _env("QAI_S3_BUCKET")
+        deleted, errors = _delete_keys(client, bucket, [object_key(result_id, f) for f in _WRITERS])
+        if errors:
+            print(f"[s3] 사본 삭제 일부 실패 result_id={result_id} 실패={errors}", flush=True)
+        return deleted
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[s3] 사본 삭제 실패 result_id={result_id}: {e!r}", flush=True)
+        return 0

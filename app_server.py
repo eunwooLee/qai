@@ -1245,6 +1245,23 @@ async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(
     return {"thread": active, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
+# 메시지를 지우면 그 결과의 다운로드 사본(S3)도 지운다 — 응답을 기다리게 하지 않게 뒤에서.
+_s3_cleanup_tasks: set = set()
+
+
+def _forget_s3_copy(result_id: str) -> None:
+    try:
+        from qai_utils import s3_export
+        if not s3_export.enabled():
+            return
+        task = asyncio.get_running_loop().create_task(
+            asyncio.to_thread(s3_export.delete_result_exports, result_id))
+        _s3_cleanup_tasks.add(task)
+        task.add_done_callback(_s3_cleanup_tasks.discard)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[s3] 사본 삭제 예약 실패 result_id={result_id}: {e!r}", flush=True)
+
+
 @app.delete("/api/threads/{thread_id}/messages/{user_message_id}")
 async def remove_message_pair(
     thread_id: str,
@@ -1266,6 +1283,7 @@ async def remove_message_pair(
             result_file.unlink(missing_ok=True)
             # Remove from csv_history — path stored as absolute path
             csv_manager.remove_records_by_path(str(result_file), thread_id)
+            _forget_s3_copy(result_id)
 
     thread = get_thread(user["id"], thread_id)
     # If no messages remain, delete the thread entirely

@@ -229,6 +229,23 @@ def sweep_and_log(*, dry_run: bool = False) -> dict:
         except Exception as e:                                   # noqa: BLE001
             print(f"[retention] 토큰 정리 실패(계속 진행): {e!r}", flush=True)
 
+    # 오브젝트 스토리지의 다운로드 사본 — 버킷에 라이프사이클 규칙이 없어 여기서 지운다.
+    # 로컬 보관기간과 따로 간다(QAI_S3_KEEP_HOURS, 기본 24시간 — 사본은 임시 파일이다).
+    if not dry_run:
+        try:
+            from qai_utils import s3_export
+            s3 = s3_export.purge_old_exports()
+            if s3["enabled"] and (s3["deleted"] or s3["errors"]):
+                print(f"[retention] S3 사본 {s3['deleted']}개 정리"
+                      f"({s3_export.keep_hours():g}시간 지난 것, 남은 {s3['kept']}개)"
+                      + (f", 실패 {s3['errors']}건 {s3['reason']}" if s3["errors"] else ""),
+                      flush=True)
+            elif s3["reason"] == "empty-prefix":
+                print("[retention] ⚠️ QAI_S3_PREFIX 가 비어 있어 S3 사본을 정리하지 않습니다"
+                      "(버킷 전체를 지우지 않게)", flush=True)
+        except Exception as e:                                   # noqa: BLE001
+            print(f"[retention] S3 사본 정리 실패(계속 진행): {e!r}", flush=True)
+
     # 개인 스킬 초안 — 결과 파일과 같은 보관기간(QAI_RETENTION_DAYS, 기본 7일). 꺼져 있으면
     # 같이 안 지운다. 저장된 스킬은 다른 표(personal_skills)라 영향이 없다.
     if not dry_run and report["enabled"]:
