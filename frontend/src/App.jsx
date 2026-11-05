@@ -2501,17 +2501,37 @@ function clipboardImageFiles(cd) {
   return files;
 }
 
-// 사용자 말풍선 내용 — 엑셀에서 붙여넣은 부분(탭이 든 줄이 2줄 이상 연속)은 작은 표로,
-// 나머지는 줄바꿈을 지킨 글자로 그린다. **보이는 모양만** 바꾼다 — 에이전트에는 원문
-// (탭 구분 글자)이 그대로 간다. 셀 안 줄바꿈(엑셀이 "..." 로 감싼 것)은 따로 풀지 않는다.
-const USER_TABLE_PREVIEW_ROWS = 15;
+// ── 엑셀 표 붙여넣기 ─────────────────────────────────────────────────────────────
+// 입력창에 엑셀 셀을 붙이면 글자로 풀지 않고 이미지처럼 **칩**(표 · N행 × M열)으로 붙인다.
+// 보낼 때 질문 뒤에 아래 블록으로 덧붙인다 — 에이전트는 탭 구분 원문을 그대로 받는다.
+//     [붙여넣은 표 1 · 23행 × 5열 · 탭 구분]
+//     <탭 구분 원문>
+//     [/붙여넣은 표]
+// 말풍선은 이 블록(과 예전에 글자로 붙은 탭 표)을 같은 칩으로 접어 보여 준다.
+const COMPOSER_MAX_TABLES = 5;
+const PASTED_TABLE_OPEN_RE = /^\[붙여넣은 표[^\]]*\]$/;
+const PASTED_TABLE_CLOSE_RE = /^\[\/붙여넣은 표\]$/;
+
+function parsePastedTable(text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
+  if (lines.length < 2 || lines.filter((l) => l.includes("\t")).length < 2) return null;
+  const rows = lines.map((l) => l.split("\t"));
+  return { text: lines.join("\n"), rows: rows.length, cols: Math.max(...rows.map((r) => r.length)) };
+}
+
+function withPastedTables(content, tables) {
+  if (!tables.length) return content;
+  const blocks = tables.map((t, i) =>
+    `[붙여넣은 표 ${i + 1} · ${t.rows.toLocaleString()}행 × ${t.cols}열 · 탭 구분]\n${t.text}\n[/붙여넣은 표]`);
+  return [content, ...blocks].filter(Boolean).join("\n\n");
+}
 
 function splitUserContent(text) {
   const lines = String(text ?? "").split(/\r?\n/);
   const parts = [];
   let buf = [];
   let rows = [];
-  // 표 앞뒤의 빈 줄은 버린다(표 여백과 겹쳐 큰 공백이 된다). 글자 사이 빈 줄은 그대로.
+  // 표 앞뒤의 빈 줄은 버린다(칩 여백과 겹쳐 큰 공백이 된다). 글자 사이 빈 줄은 그대로.
   const flushText = () => {
     const t = buf.join("\n").replace(/^\n+|\n+$/g, "");
     if (t) parts.push({ kind: "text", text: t });
@@ -2523,6 +2543,7 @@ function splitUserContent(text) {
     rows = [];
   };
   for (const line of lines) {
+    if (PASTED_TABLE_OPEN_RE.test(line) || PASTED_TABLE_CLOSE_RE.test(line)) { flushRows(); continue; }
     if (line.includes("\t")) { rows.push(line.split("\t")); continue; }
     flushRows();
     buf.push(line);
@@ -2532,26 +2553,34 @@ function splitUserContent(text) {
   return parts;
 }
 
+const PASTED_TABLE_PREVIEW_ROWS = 10;
+
+// 말풍선 안 표 — 기본은 칩 한 줄. 누르면 앞 10행만 작게 펼친다(전체는 길어서 안 그린다).
 function PastedTable({ rows }) {
   const [open, setOpen] = useState(false);
   const width = Math.max(...rows.map((r) => r.length));
   const [head, ...body] = rows;
-  const shown = open ? body : body.slice(0, USER_TABLE_PREVIEW_ROWS);
+  const shown = body.slice(0, PASTED_TABLE_PREVIEW_ROWS);
   const cells = (r) => Array.from({ length: width }, (_, i) => r[i] ?? "");
   return (
     <div className="user-paste-table">
-      <div className={open ? "user-paste-scroll open" : "user-paste-scroll"}>
-        <table>
-          <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-          <tbody>
-            {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}
-          </tbody>
-        </table>
-      </div>
-      {body.length > USER_TABLE_PREVIEW_ROWS ? (
-        <button type="button" className="user-paste-more" onClick={() => setOpen((o) => !o)}>
-          {open ? "접기" : `외 ${(body.length - USER_TABLE_PREVIEW_ROWS).toLocaleString()}행 더 보기`}
-        </button>
+      <button type="button" className="user-paste-chip" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="material-symbols-outlined">table_chart</span>
+        붙여넣은 표 · {rows.length.toLocaleString()}행 × {width}열
+        <span className="material-symbols-outlined">{open ? "expand_less" : "expand_more"}</span>
+      </button>
+      {open ? (
+        <div className="user-paste-scroll">
+          <table>
+            <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
+            <tbody>
+              {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}
+            </tbody>
+          </table>
+          {body.length > shown.length ? (
+            <div className="user-paste-rest">… 외 {(body.length - shown.length).toLocaleString()}행</div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -6143,6 +6172,7 @@ export default function App() {
   // Hermes 에 경로로 넘긴다(qai_utils/chat_images.py, 규칙은 VOC 와 같다: 5장 · 장당 5MB).
   const [composerImages, setComposerImages] = useState([]);   // [{name, data_url}]
   const [composerImageError, setComposerImageError] = useState("");
+  const [composerTables, setComposerTables] = useState([]);   // [{text, rows, cols}] — 엑셀 붙여넣기
   const composerFileRef = useRef(null);
   // [+] 를 누르면 바로 파일 창이 아니라 첨부 메뉴가 먼저 뜬다 — 나중에 항목이 늘어날 자리다.
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -6969,7 +6999,7 @@ const deleteThread = async (threadId) => {
 
   const submitMessage = async (event) => {
     event.preventDefault();
-    const content = composerValue.trim();
+    const content = withPastedTables(composerValue.trim(), composerTables);
     const images = composerImages;
     if ((!content && !images.length) || isStopping) return;
 
@@ -6979,6 +7009,7 @@ const deleteThread = async (threadId) => {
       if (pendingClarify) {
         if (!content) return;
         setComposerValue("");
+        setComposerTables([]);
         try {
           await answerClarify(activeThreadId, pendingClarify.id, content);
         } catch (error) {
@@ -6989,6 +7020,7 @@ const deleteThread = async (threadId) => {
       }
       // 아니면 → 지금 실행을 멈추고 이어서 묻는다.
       setComposerImages([]);
+      setComposerTables([]);
       setComposerImageError("");
       await interruptAndSend(content, images);
       return;
@@ -6996,6 +7028,7 @@ const deleteThread = async (threadId) => {
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
     setComposerImages([]);
+    setComposerTables([]);
     setComposerImageError("");
     await sendContent(content, images);
   };
@@ -7272,9 +7305,21 @@ const deleteThread = async (threadId) => {
   };
   // 글자가 있으면(엑셀 셀 복사 포함) 평소 붙여넣기 그대로 — 표가 탭 구분 글자로 들어간다.
   // 그림만 있을 때(캡처)만 이미지로 붙인다. 규칙은 clipboardImageFiles 머리말.
+  // 엑셀 셀(탭이 든 줄 2줄 이상)은 글자로 풀지 않고 표 칩으로 붙인다(withPastedTables 머리말).
   const onComposerPaste = (e) => {
     const files = clipboardImageFiles(e.clipboardData);
-    if (files.length && addComposerImages(files)) e.preventDefault();
+    if (files.length && addComposerImages(files)) { e.preventDefault(); return; }
+    const table = parsePastedTable(e.clipboardData?.getData?.("text/plain"));
+    if (!table) return;
+    e.preventDefault();
+    setComposerImageError("");
+    setComposerTables((cur) => {
+      if (cur.length >= COMPOSER_MAX_TABLES) {
+        setComposerImageError(`표는 ${COMPOSER_MAX_TABLES}개까지 붙일 수 있습니다.`);
+        return cur;
+      }
+      return [...cur, table];
+    });
   };
 
   const pickSlash = (it) => {
@@ -7316,13 +7361,24 @@ const deleteThread = async (threadId) => {
       <input ref={composerFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
              onChange={(e) => { addComposerImages(e.target.files || []); e.target.value = ""; }} />
       <div className="composer-input-wrap">
-        {composerImages.length || composerImageError ? (
+        {composerImages.length || composerTables.length || composerImageError ? (
           <div className="composer-thumbs">
             {composerImages.map((img, i) => (
               <span className="composer-thumb" key={i} title={img.name}>
                 <img src={img.data_url} alt={`첨부 이미지 ${i + 1}`} />
                 <button type="button" aria-label="이미지 빼기"
                         onClick={() => setComposerImages((cur) => cur.filter((_, k) => k !== i))}>
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              </span>
+            ))}
+            {composerTables.map((t, i) => (
+              <span className="composer-table-chip" key={`t${i}`}
+                    title={t.text.split("\n").slice(0, 6).join("\n") + (t.rows > 6 ? "\n…" : "")}>
+                <span className="material-symbols-outlined">table_chart</span>
+                <span>표 · {t.rows.toLocaleString()}행 × {t.cols}열</span>
+                <button type="button" aria-label="표 빼기"
+                        onClick={() => setComposerTables((cur) => cur.filter((_, k) => k !== i))}>
                   <span className="material-symbols-outlined">close</span>
                 </button>
               </span>
@@ -7376,7 +7432,7 @@ const deleteThread = async (threadId) => {
 <div className="composer-actions">
         {/* 실행 중이라도 입력이 있으면 보내기 — 되묻기의 답이거나, 지금 실행을 멈추고
             이어서 묻는 끼어들기다(submitMessage). 입력이 비어 있을 때만 정지 버튼. */}
-        {isStreaming && !composerValue.trim() && !composerImages.length ? (
+        {isStreaming && !composerValue.trim() && !composerImages.length && !composerTables.length ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
@@ -7388,7 +7444,7 @@ const deleteThread = async (threadId) => {
             className="send-action"
             aria-label={pendingClarify ? "답변 보내기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
             title={pendingClarify ? "질문에 답하기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : undefined}
-            disabled={isStopping || (!composerValue.trim() && !composerImages.length)}
+            disabled={isStopping || (!composerValue.trim() && !composerImages.length && !composerTables.length)}
           >
             <span className="material-symbols-outlined">send</span>
           </button>

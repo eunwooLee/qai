@@ -1274,23 +1274,48 @@ button {
   white-space: pre-wrap;
 }
 
-/* 엑셀에서 붙여넣은 표(탭 구분) — 파란 말풍선 위라 흰 글자 + 반투명 선. */
+/* 엑셀에서 붙여넣은 표 — 말풍선에서는 칩 한 줄로 접어 둔다(누르면 앞 10행만). 파란 말풍선 위라 흰 글자. */
 .user-paste-table {
   margin: 8px 0;
 }
 
-.user-paste-scroll.open {
-  max-height: 480px;
-  overflow-y: auto;
+.user-paste-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
 }
 
-/* 접힌 상태는 미리보기 행(15)이 다 보이게 높이 제한 없음. 펼치면 높이를 묶고 안에서 스크롤. */
+.user-paste-chip:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.user-paste-chip .material-symbols-outlined {
+  font-size: 17px;
+}
+
 .user-paste-scroll {
+  margin-top: 8px;
   max-width: 100%;
-  overflow-x: auto;
+  max-height: 320px;
+  overflow: auto;
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.08);
+}
+
+.user-paste-rest {
+  padding: 4px 12px 6px;
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.8;
 }
 
 /* ⚠️ 전역 table/th/td 규칙(min-width 720px · 줄무늬 흰 배경 · 대문자 머리글 · hover 색)을
@@ -1299,17 +1324,17 @@ button {
   width: auto;
   min-width: 0;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 400;
   line-height: 1.4;
 }
 
 .user-paste-table th,
 .user-paste-table td {
-  padding: 4px 12px;
+  padding: 3px 10px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.18);
   color: #fff;
-  font-size: 13px;
+  font-size: 12.5px;
   text-align: left;
   white-space: nowrap;
 }
@@ -1323,40 +1348,14 @@ button {
   background: var(--primary-strong);
 }
 
-.user-paste-table tbody tr:nth-child(even) td {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.user-paste-table tbody tr td,
+.user-paste-table tbody tr:nth-child(odd) td,
+.user-paste-table tbody tr:nth-child(even) td,
 .user-paste-table tbody tr:hover td {
-  background-clip: padding-box;
-}
-
-.user-paste-table tbody tr:nth-child(odd) td {
   background: transparent;
-}
-
-.user-paste-table tbody tr:hover td {
-  background: rgba(255, 255, 255, 0.14);
 }
 
 .user-paste-table tbody tr:last-child td {
   border-bottom: none;
-}
-
-.user-paste-more {
-  margin-top: 6px;
-  padding: 2px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.45);
-  border-radius: 999px;
-  background: transparent;
-  color: #fff;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.user-paste-more:hover {
-  background: rgba(255, 255, 255, 0.12);
 }
 
 /* 드래그 색. 브라우저 기본 선택색은 파란 계열이라 이 말풍선(파란 그라데이션)
@@ -7432,3 +7431,15 @@ tbody tr:last-child td {
 }
 .composer-thumb button .material-symbols-outlined { font-size: 14px; }
 .composer-thumb-error { font-size: 12px; color: var(--danger); }
+/* 엑셀 표 붙여넣기 칩 — 이미지 썸네일과 같은 줄에 선다(높이를 썸네일과 맞춤). */
+.composer-table-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 56px; padding: 0 8px 0 12px;
+  border: 1px solid var(--outline); border-radius: 10px; background: var(--surface-soft);
+  font-size: 13px; color: var(--text); cursor: default;
+}
+.composer-table-chip > .material-symbols-outlined { font-size: 22px; color: var(--primary); }
+.composer-table-chip button {
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer; background: rgba(15, 23, 42, 0.72); color: #fff;
+}
+.composer-table-chip button .material-symbols-outlined { font-size: 14px; }
