@@ -68,9 +68,18 @@ PLUGIN = _load_plugin()
 QAI_TOOL = "mcp__qai__quality_lot_get_lot_info"
 
 
+_TURN_SEQ = [0]
+
+
 def _new_turn(session_id: str) -> str:
-    """사용자 턴 하나 = reference_id 하나. 발급된 값을 돌려준다."""
-    PLUGIN.on_pre_llm_call(session_id=session_id, user_message="테스트 질문")
+    """사용자 턴 하나 = reference_id 하나. 발급된 값을 돌려준다.
+
+    Hermes 는 턴마다 turn_id 를 넘긴다(agent/turn_context.py) — 같은 턴에 훅이 두 번
+    불리면 같은 값을 돌려주므로(플러그인 _STATE 머리말), 턴마다 다른 turn_id 를 준다.
+    """
+    _TURN_SEQ[0] += 1
+    PLUGIN.on_pre_llm_call(session_id=session_id, user_message="테스트 질문",
+                           turn_id=f"turn-{_TURN_SEQ[0]}")
     with PLUGIN._lock:
         return PLUGIN._active_reference_by_session[session_id]
 
@@ -89,6 +98,7 @@ def _call_with_args(tool_name: str, *, session_id: str, args: dict):
 def _reset() -> None:
     with PLUGIN._lock:
         PLUGIN._active_reference_by_session.clear()
+        PLUGIN._STATE.turns.clear()
 
 
 def _blocked(verdict) -> bool:
@@ -314,3 +324,43 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ── 훅이 두 번 불려도(플러그인 중복 로드) 같은 턴은 같은 값 ─────────────────────────
+# 운영 실측(2026-11-05): 질문 시작·툴 호출 훅이 매번 두 번씩 불려 reference_id 가 두 개
+# 생기고, 서로 상대 값을 막아 에이전트가 두 값을 번갈아 넣으며 무한 재시도했다.
+
+def test_same_turn_twice_gives_same_reference_and_no_second_context():
+    _reset()
+    first = PLUGIN.on_pre_llm_call(session_id="dup", user_message="q", turn_id="T")
+    ref = PLUGIN._active_reference_by_session["dup"]
+    second = PLUGIN.on_pre_llm_call(session_id="dup", user_message="q", turn_id="T")
+    assert PLUGIN._active_reference_by_session["dup"] == ref
+    assert first and "QAI_REFERENCE_CONTEXT" in first["context"] and second is None
+    assert _call(QAI_TOOL, session_id="dup", reference_id=ref) is None
+
+
+def test_two_plugin_copies_share_state_and_register_once():
+    import importlib.util
+
+    class Mgr:
+        def __init__(self):
+            self._hooks = {}
+
+    class Ctx:
+        def __init__(self):
+            self._manager = Mgr()
+
+        def register_hook(self, name, cb):
+            self._manager._hooks.setdefault(name, []).append(cb)
+
+    spec = importlib.util.spec_from_file_location("qdr_copy2", PLUGIN.__file__)
+    other = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(other)
+    assert other._active_reference_by_session is PLUGIN._active_reference_by_session
+    PLUGIN._ping = other._ping = lambda *a, **k: None
+    ctx = Ctx()
+    PLUGIN.register(ctx)
+    other.register(ctx)
+    assert {k: len(v) for k, v in ctx._manager._hooks.items()} == {
+        "pre_llm_call": 1, "pre_tool_call": 1, "transform_tool_result": 1}

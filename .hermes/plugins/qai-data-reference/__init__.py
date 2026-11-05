@@ -68,8 +68,25 @@ def create_reference_id(random_length: int = 10) -> str:
 
 
 logger = logging.getLogger(__name__)
-_active_reference_by_session: dict[str, str] = {}
-_lock = threading.RLock()
+
+# ── 상태는 프로세스에 **하나**만 둔다 ─────────────────────────────────────────────
+# 운영 실측(2026-11-05): 한 게이트웨이에서 이 플러그인의 훅이 **두 번씩** 불렸다 —
+# 질문 시작(pre_llm_call)이 20ms 간격으로 두 번, 툴 호출(pre_tool_call)도 1ms 간격으로 두 번.
+# 모듈 전역 dict 를 쓰면 두 벌이 서로 다른 reference_id 를 만들어 둘 다 질문에 넣고, 서로
+# 상대 값을 "틀렸다" 고 막는다 → 에이전트가 두 값을 번갈아 넣으며 끝없이 재시도한다.
+# 그래서 상태를 sys.modules 에 걸어 두 벌이 **같은 dict** 를 보게 하고(아래), 같은 질문에
+# 두 번 불리면 같은 reference_id 를 돌려준다(on_pre_llm_call). 등록도 한 번만 한다(register).
+import types as _types
+
+_STATE = sys.modules.setdefault("_qai_data_reference_state",
+                                _types.ModuleType("_qai_data_reference_state"))
+if not hasattr(_STATE, "active"):
+    _STATE.active = {}            # session_id → 이번 질문 reference_id
+    _STATE.turns = {}             # (session_id, 질문 지문) → (reference_id, 시각, context)
+    _STATE.lock = threading.RLock()
+_active_reference_by_session: dict[str, str] = _STATE.active
+_lock = _STATE.lock
+_SAME_TURN_SEC = 30.0             # 같은 대화·같은 질문이 이 안에 다시 오면 같은 턴으로 본다
 
 
 def _log_dir() -> Path:
@@ -297,10 +314,35 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     # 진단용으로 몇 개만 남기고 버린다(같은 세션에 턴이 겹쳐 들어오는지 가리려면 필요하다).
     turn_info = {k: str(kwargs.get(k) or "")[:80] for k in ("turn_id", "task_id", "platform")}
     del kwargs
+
+    # 같은 질문으로 다시 불렸으면(훅이 두 번 걸린 경우) 처음 만든 값을 그대로 돌려준다.
+    # turn_id 가 있으면 그걸로, 없으면(0.19 일부 경로) 질문 글 지문 + 시각으로 가린다.
+    import hashlib
+    import time as _time
+    turn_key = (str(session_id), turn_info.get("turn_id")
+                or hashlib.sha1(str(user_message or "").encode("utf-8")).hexdigest())
+    now = _time.monotonic()
+    with _lock:
+        for k, (_, t, _c) in list(_STATE.turns.items()):
+            if now - t > _SAME_TURN_SEC:
+                del _STATE.turns[k]
+        seen = _STATE.turns.get(turn_key)
+        if seen is not None:
+            _active_reference_by_session[str(session_id)] = seen[0]
+    if seen is not None:
+        _debug_log("PRE_LLM_REENTER", session_id=session_id, reference_id=seen[0], **turn_info)
+        # turn_id 로 같은 턴임이 확실하면 같은 안내를 두 번 넣지 않는다(첫 호출이 넣었다).
+        # 지문으로만 가린 경우는 사용자가 같은 질문을 다시 했을 수도 있으니 같은 안내를 준다
+        # — 안내가 빠지면 LLM 이 reference_id 를 지어낸다.
+        if turn_info.get("turn_id") or not seen[2]:
+            return None
+        return {"context": seen[2]}
+
     reference_id = create_reference_id()
     reference_id = str(session_id) +"+"+ reference_id
     with _lock:
         _active_reference_by_session[str(session_id)] = reference_id
+        _STATE.turns[turn_key] = (reference_id, now, None)
 
     _debug_log(
         "PRE_LLM_ENTER",
@@ -383,6 +425,9 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
             context=context,
     )
 
+    with _lock:
+        if turn_key in _STATE.turns:
+            _STATE.turns[turn_key] = (reference_id, now, context)
     return {
         "context": context
     }
@@ -987,7 +1032,32 @@ def on_pre_tool_call(
     return None
 
 
+def _already_registered(ctx) -> bool:
+    """이 파일의 훅이 이미 매니저에 걸려 있나(같은 플러그인이 두 번 로드된 경우).
+
+    파일 경로 + 함수 이름으로 본다 — 모듈 사본이 갈려도 같은 파일이면 같다. Hermes 가
+    재탐색(force)할 때는 훅 목록을 비운 뒤 register 를 다시 부르므로 그때는 False 가 나와
+    정상 등록된다. 매니저 구조를 못 읽으면 False(등록한다 — 훅이 없는 것보다 낫다).
+    """
+    try:
+        hooks = getattr(getattr(ctx, "_manager", None), "_hooks", None) or {}
+        mine = on_pre_llm_call.__code__.co_filename
+        for cb in hooks.get("pre_llm_call", []):
+            code = getattr(cb, "__code__", None)
+            if code is not None and code.co_filename == mine and cb.__name__ == "on_pre_llm_call":
+                return True
+    except Exception:                                             # noqa: BLE001
+        return False
+    return False
+
+
 def register(ctx) -> None:
+    if _already_registered(ctx):
+        # 두 번째 로드 — 훅을 또 걸면 매 질문·매 툴 호출이 두 번씩 돈다(_STATE 머리말).
+        _ping("REGISTER_DUP", pid=os.getpid())
+        print("[qai-data-reference] 이미 등록돼 있어 두 번째 등록을 건너뜁니다(중복 로드).",
+              file=sys.stderr, flush=True)
+        return
     # 플러그인이 **로드는 됐는지** 를 파일시스템 없이 확인하는 유일한 신호.
     _ping("REGISTER", prefixes=list(_tool_prefixes()),
           store=not _STORE_IMPORT_ERROR, store_error=_STORE_IMPORT_ERROR[:200])
