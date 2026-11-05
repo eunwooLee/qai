@@ -49,6 +49,40 @@
 - **SessionDB 스키마 → 32, 되돌리기 불가**: 올린 뒤 0.19 로 내리면 DB 를 못 읽을 수 있다. `state.db` 백업 필수.
 - 의존성: `mcp==2.3.0`(0.19 는 1.26), Python `>=3.11,<3.15`. 사내 미러에 있는지 먼저 확인.
 
+## 큰 기능 변화 (0.19 → 0.22.7)
+
+### 서브에이전트(delegate_task) — 가장 크게 바뀜, 우리에겐 **함정이 하나 있다**
+- 0.19 는 부르면 그 턴 안에서 끝날 때까지 기다렸다. 0.22.7 은 **맨 위 에이전트가 부르면 자동으로
+  백그라운드**로 돌리고 번호표만 돌려준 뒤, 결과는 나중에 "새 메시지"로 넣는다.
+- **api_server 에서는 결과가 타임라인에 기록만 되고, 다음 턴은 클라이언트가 일으켜야 한다**
+  (`website/docs/user-guide/features/delegation.md`). 우리 웹은 `run.completed` 까지만 받으므로
+  켜면 "조사 중입니다" 로 답이 끝나고 실제 결과는 화면에 안 온다.
+  → 켜려면 반드시 `delegation.gateway_mode: inline` (`tools/delegate_tool_config.py:117`).
+- 새로 생긴 것
+  - `output_schema`: 서브에이전트 답을 JSON 스키마로 강제(맞지 않으면 재시도)
+  - 위임 방식 플러그인(`delegation.backend`): 작업마다 모델·프로필을 고르게 할 수 있음
+  - **플러그인용 서브에이전트 API**(`ctx.subagent_lifecycle.launch`): 우리 플러그인 툴 안에서
+    `goal`·`model`·`allowed_toolsets`·`blocked_tools`·`timeout_seconds` 를 정해 자식 에이전트를 띄운다.
+    0.21 문서에서 "RAG 전문 서브에이전트는 툴 범위·모델을 작업 단위로 못 준다" 고 했던 것이 **이걸로 가능**해진다.
+- 빠진 것: 작업별 `toolsets`·`system_prompt` 인자는 `delegate_task` 스키마에서 없어졌다(자식은 부모 툴셋 기준).
+- 지금 우리 `platform_toolsets.api_server` 에 delegation 이 없다 → 웹은 서브에이전트를 안 쓰는 상태.
+
+### 문맥 압축 — 우리가 겪은 오류에 직접 해당
+- `compression.max_attempts` 가 **0.21 부터 실제로 먹는다**(0.19 는 3 고정, config.yaml 주석에 적어 둔 그 문제).
+  0.22.7: 기본 3, 1~10 (`agent/agent_init.py:1429`).
+- 마이크로 압축(`compression.micro_compact`, 기본 꺼짐): 한 번에 몰아서 요약하지 않고 턴마다 조금씩.
+  대신 매 턴 요약 호출이 늘고 프롬프트 캐시가 깨진다. 우리 사내 모델은 캐시 이득이 불분명해 시험해 볼 만은 함.
+
+### 대화 안 반복 실행 `/loop`, `/heartbeat` (신규)
+- 같은 대화 안에서 N분마다 프롬프트를 다시 돌린다(대화 문맥 유지).
+- api_server 는 먼저 보내는(push) 기능이 없고, 우리 대화 기록은 우리 DB 에 있으므로 **우리 웹에는 못 쓴다**(추정, 미검증).
+  예약 작업은 계획대로 app_server 에서.
+
+### 기타
+- api_server 가 외부 메모리 제공자를 요청 사이에 유지(`api_server_memory_sessions.py`) — 우리는 메모리 툴을 안 쓴다.
+- 프로필 여러 개를 게이트웨이 하나로(`gateway.multiplex_profiles`, 기본 켜짐) — 팀별 프로필을 나눌 때 의미.
+- 사내 PC 보안 가이드(`guides/secure-hermes-on-a-work-machine.md`), 비밀번호 금고, 송신 프록시(egress) — 우리 구조와 무관.
+
 ## 새로 쓸 만한 것 (작음)
 
 - 플러그인 훅 추가: `on_session_delete`(대화 삭제 때 우리 쪽 정리), `post_compaction`(문맥 압축 뒤 참조값
