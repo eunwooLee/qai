@@ -48,7 +48,7 @@ def main() -> None:
                 r = json.loads(line)
             except Exception:
                 continue
-            if r.get("event") not in ("PRE_LLM_ENTER", "PRE_TOOL"):
+            if r.get("event") not in ("PRE_LLM_ENTER", "PRE_LLM_REENTER", "PRE_TOOL"):
                 continue
             if a.session and not str(r.get("session_id", "")).startswith(a.session):
                 continue
@@ -58,9 +58,12 @@ def main() -> None:
         pids.add(r.get("pid")); copies.add(r.get("plugin_copy"))
         sid = str(r.get("session_id", ""))[:12]
         who = f"pid={r.get('pid', '?')} copy={str(r.get('plugin_copy', '?'))[-5:]}"
-        if r["event"] == "PRE_LLM_ENTER":
+        # turn_id = "{session}:{task}:{8자리}" — 앞은 대화 ID 라 끝 8자리만 본다.
+        if r["event"] == "PRE_LLM_REENTER":
+            print(f"{r['time'][11:23]}  ↺ 같은 질문 재진입(같은 ref 유지)  {sid}  ref=…{_tail(r.get('reference_id'))}  {who}")
+        elif r["event"] == "PRE_LLM_ENTER":
             print(f"{r['time'][11:23]}  ▶ 질문시작  {sid}  ref=…{_tail(r.get('reference_id'))}  "
-                  f"turn={r.get('turn_id', '')[:12]}  {who}")
+                  f"turn=…{str(r.get('turn_id', '')).rsplit(':', 1)[-1][:8]}  {who}")
         else:
             sup, exp = r.get("supplied_reference_id", ""), r.get("expected_reference_id", "")
             mark = "" if not exp or not sup or sup == exp else "  ✗ 차단"
