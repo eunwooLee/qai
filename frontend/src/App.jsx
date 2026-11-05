@@ -2501,6 +2501,68 @@ function clipboardImageFiles(cd) {
   return files;
 }
 
+// 사용자 말풍선 내용 — 엑셀에서 붙여넣은 부분(탭이 든 줄이 2줄 이상 연속)은 작은 표로,
+// 나머지는 줄바꿈을 지킨 글자로 그린다. **보이는 모양만** 바꾼다 — 에이전트에는 원문
+// (탭 구분 글자)이 그대로 간다. 셀 안 줄바꿈(엑셀이 "..." 로 감싼 것)은 따로 풀지 않는다.
+const USER_TABLE_PREVIEW_ROWS = 15;
+
+function splitUserContent(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const parts = [];
+  let buf = [];
+  let rows = [];
+  // 표 앞뒤의 빈 줄은 버린다(표 여백과 겹쳐 큰 공백이 된다). 글자 사이 빈 줄은 그대로.
+  const flushText = () => {
+    const t = buf.join("\n").replace(/^\n+|\n+$/g, "");
+    if (t) parts.push({ kind: "text", text: t });
+    buf = [];
+  };
+  const flushRows = () => {
+    if (rows.length >= 2) { flushText(); parts.push({ kind: "table", rows }); }
+    else buf.push(...rows.map((r) => r.join("\t")));
+    rows = [];
+  };
+  for (const line of lines) {
+    if (line.includes("\t")) { rows.push(line.split("\t")); continue; }
+    flushRows();
+    buf.push(line);
+  }
+  flushRows();
+  flushText();
+  return parts;
+}
+
+function PastedTable({ rows }) {
+  const [open, setOpen] = useState(false);
+  const width = Math.max(...rows.map((r) => r.length));
+  const [head, ...body] = rows;
+  const shown = open ? body : body.slice(0, USER_TABLE_PREVIEW_ROWS);
+  const cells = (r) => Array.from({ length: width }, (_, i) => r[i] ?? "");
+  return (
+    <div className="user-paste-table">
+      <div className={open ? "user-paste-scroll open" : "user-paste-scroll"}>
+        <table>
+          <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
+          <tbody>
+            {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}
+          </tbody>
+        </table>
+      </div>
+      {body.length > USER_TABLE_PREVIEW_ROWS ? (
+        <button type="button" className="user-paste-more" onClick={() => setOpen((o) => !o)}>
+          {open ? "접기" : `외 ${(body.length - USER_TABLE_PREVIEW_ROWS).toLocaleString()}행 더 보기`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function UserContent({ text }) {
+  return splitUserContent(text).map((p, i) => (p.kind === "table"
+    ? <PastedTable key={i} rows={p.rows} />
+    : <span key={i} className="user-text">{p.text}</span>));
+}
+
 function VocModal({ token, user, onClose }) {
   const [type, setType] = useState("");
   const [title, setTitle] = useState("");
@@ -4290,7 +4352,7 @@ function MessagePairImpl({ pair, lastUserRef, hideUser, token, activeThreadId, o
             >
               <span className="material-symbols-outlined">delete</span>
             </button>
-            <div className="user-bubble">{pair.user.content}</div>
+            <div className="user-bubble"><UserContent text={pair.user.content} /></div>
           </div>
         </div>
       )}
@@ -7572,7 +7634,7 @@ const deleteThread = async (threadId) => {
               })()}
               {pendingUser ? (
                 <div className="user-row" ref={pendingUserRef}>
-                  <div className="user-bubble">{pendingUser}</div>
+                  <div className="user-bubble"><UserContent text={pendingUser} /></div>
                 </div>
               ) : null}
               {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}
