@@ -2482,6 +2482,25 @@ const VOC_TITLE_MAX = 100;
 const VOC_MAX_IMAGES = 5;
 const VOC_MAX_IMAGE_MB = 5;
 
+// 붙여넣기에서 **이미지로 붙일 파일**만 꺼낸다. 글자가 함께 있으면 글자가 이긴다([] 반환).
+// 엑셀 셀을 복사하면 클립보드에 글자(탭 구분 표)·HTML·**그림(PNG)** 이 한꺼번에 들어간다.
+// 파일만 보고 그림을 붙이면 표가 이미지로 들어가 vision 으로 읽히고, 글자 붙여넣기는 막힌다.
+// 워드·파워포인트·웹 글 복사도 같은 모양이다. 캡처 도구는 그림만 넣으므로 그대로 붙는다.
+// ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
+//    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
+function clipboardImageFiles(cd) {
+  if (!cd) return [];
+  if ((cd.getData?.("text/plain") || "").trim()) return [];
+  const files = Array.from(cd.files || []);
+  if (!files.length && cd.items) {
+    for (let i = 0; i < cd.items.length; i += 1) {
+      const it = cd.items[i];
+      if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+    }
+  }
+  return files;
+}
+
 function VocModal({ token, user, onClose }) {
   const [type, setType] = useState("");
   const [title, setTitle] = useState("");
@@ -2514,18 +2533,9 @@ function VocModal({ token, user, onClose }) {
     });
     return true;
   };
-  // ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
-  //    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
+  // 파일 꺼내기·글자 우선 규칙은 clipboardImageFiles 머리말.
   const onPaste = (e) => {
-    const cd = e.clipboardData;
-    if (!cd) return;
-    let files = Array.from(cd.files || []);
-    if (!files.length && cd.items) {
-      for (let i = 0; i < cd.items.length; i += 1) {
-        const it = cd.items[i];
-        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
-      }
-    }
+    const files = clipboardImageFiles(e.clipboardData);
     if (files.length && addFiles(files)) e.preventDefault();
   };
 
@@ -7198,18 +7208,10 @@ const deleteThread = async (threadId) => {
     });
     return true;
   };
-  // 클립보드는 files 를 먼저 보고, 없으면 items 를 번호로 돈다(VocModal onPaste 와 같은 이유).
-  // 글자만 붙여넣으면 아무것도 막지 않는다 — 평소 붙여넣기는 그대로다.
+  // 글자가 있으면(엑셀 셀 복사 포함) 평소 붙여넣기 그대로 — 표가 탭 구분 글자로 들어간다.
+  // 그림만 있을 때(캡처)만 이미지로 붙인다. 규칙은 clipboardImageFiles 머리말.
   const onComposerPaste = (e) => {
-    const cd = e.clipboardData;
-    if (!cd) return;
-    const files = Array.from(cd.files || []);
-    if (!files.length && cd.items) {
-      for (let i = 0; i < cd.items.length; i += 1) {
-        const it = cd.items[i];
-        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
-      }
-    }
+    const files = clipboardImageFiles(e.clipboardData);
     if (files.length && addComposerImages(files)) e.preventDefault();
   };
 
