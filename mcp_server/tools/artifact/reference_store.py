@@ -382,6 +382,37 @@ async def append_tool_execution(
     return meta_item
 
 
+def register_execution_sync(
+    *,
+    reference_id: str,
+    tool_name: str,
+    result_id: str,
+    tabs: Sequence[Mapping[str, Any]],
+    input_summary: str = "",
+) -> dict[str, Any]:
+    """툴이 아닌 곳에서 만든 결과를 이번 턴 실행 기록에 넣는다(sync — 플러그인 훅용).
+
+    지금은 붙여넣은 엑셀 표(qai_utils.pasted_table.register_for_turn)가 쓴다. 넣고 나면
+    data_ref·find_source_refs·execute_code 스테이징·소유권 판정이 툴 결과와 똑같이 동작한다.
+    tabs 는 data_ref 를 만들 탭 수·제목만 본다(rows 불필요).
+    """
+    outputs = _build_outputs(result_id=result_id, tabs=tabs)
+    meta_item = {
+        "tool_name": tool_name,
+        "result_id": result_id,
+        "source_refs": [],
+        "input_summary": input_summary,
+        "outputs": outputs,
+    }
+    _append_json_items_sync(
+        path=get_reference_meta_path(reference_id),
+        lock_path=_meta_lock_path(reference_id),
+        root_key="executions",
+        items=[meta_item],
+    )
+    return meta_item
+
+
 def _find_source_refs_sync(
     *,
     reference_id: str,

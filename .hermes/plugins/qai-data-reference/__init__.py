@@ -324,6 +324,20 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
           reference_id=reference_id[:24], registered=registered,
           store=not _STORE_IMPORT_ERROR)
 
+    # 질문에 붙여넣은 엑셀 표(표식 [붙여넣은 표 N · … · result_id=…])를 이번 턴 실행 기록에
+    # 넣어 data_ref 를 만든다 — 조회 결과처럼 source_refs·execute_code·analyze_result 로 쓴다.
+    # 표 내용은 질문 글에 없다(qai_utils/pasted_table.py 머리말). 실패해도 턴은 계속한다.
+    pasted_block = ""
+    if registered and "[붙여넣은 표 " in str(user_message or ""):
+        try:
+            from qai_utils.pasted_table import context_block, register_for_turn
+            pasted_block = context_block(register_for_turn(
+                reference_id=reference_id, session_id=str(session_id),
+                user_message=str(user_message or "")))
+        except Exception as e:                                    # noqa: BLE001
+            print(f"[qai-data-reference] 붙여넣은 표 등록 실패(계속 진행): {e!r}",
+                  file=sys.stderr, flush=True)
+
     today = datetime.now().strftime('%Y-%m-%d')
 
     context =  (
@@ -345,6 +359,7 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "필요한 candidates[].data_ref만 source_refs에 전달하세요.\n"
         "source_refs에는 result_id가 아니라 data_ref만 전달합니다.\n"
         "[/QAI_CROSS_TURN_REUSE_POLICY]\n"
+        + pasted_block
         # ⚠️ 두 안내는 서로 독립이다. _execute_code_context 는 저장소(exec_staging)가
         #    없으면 ""를 돌려주는데, 결과를 **내보내는** 길은 저장소와 무관하므로
         #    그 경우에도 살아 있어야 한다. 안에서 이어 붙이면 같이 사라진다.

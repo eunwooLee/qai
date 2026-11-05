@@ -7443,3 +7443,7 @@ tbody tr:last-child td {
   display: grid; place-items: center; cursor: pointer; background: rgba(15, 23, 42, 0.72); color: #fff;
 }
 .composer-table-chip button .material-symbols-outlined { font-size: 14px; }
+.composer-table-chip.uploading > .material-symbols-outlined { color: var(--text-muted, #64748b); animation: composer-spin 1s linear infinite; }
+.composer-table-chip.error { border-color: var(--danger); color: var(--danger); }
+.composer-table-chip.error > .material-symbols-outlined { color: var(--danger); }
+@keyframes composer-spin { to { transform: rotate(360deg); } }

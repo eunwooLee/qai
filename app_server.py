@@ -1768,6 +1768,29 @@ def _json_safe(obj):
     return obj
 
 
+class PastedTableRequest(BaseModel):
+    text: str = ""
+
+
+@app.post("/api/pasted-tables")
+async def create_pasted_table(req: PastedTableRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """입력창에 붙여넣은 엑셀 표(탭 구분)를 결과 파일로 저장한다(qai_utils/pasted_table.py).
+
+    질문 글에는 표식 한 줄만 실리고, 에이전트는 이 result_id 를 ref 로 받아 툴·execute_code 로 읽는다.
+    저장이 무겁다(행마다 dict) — 스레드에서 돈다.
+    """
+    user = current_user(x_session_token)
+    from qai_utils import pasted_table as _paste
+    try:
+        saved = await asyncio.to_thread(_paste.save_pasted_table, req.text,
+                                        user_id=user["id"], loginid=user.get("loginid") or "")
+    except _paste.PasteError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    print(f"[paste] 표 저장 user={user.get('loginid')} result_id={saved['result_id']} "
+          f"{saved['rows']:,}행 × {saved['cols']}열", flush=True)
+    return saved
+
+
 @app.get("/api/result/{result_id}")
 def get_result(result_id: str, x_session_token: Optional[str] = Header(default=None)):
     """탭별 메타데이터 + 상위 N건 미리보기만 반환 (전체 rows는 /rows 페이지네이션 API로 조회)."""

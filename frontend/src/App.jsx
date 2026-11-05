@@ -2503,27 +2503,30 @@ function clipboardImageFiles(cd) {
 
 // ── 엑셀 표 붙여넣기 ─────────────────────────────────────────────────────────────
 // 입력창에 엑셀 셀을 붙이면 글자로 풀지 않고 이미지처럼 **칩**(표 · N행 × M열)으로 붙인다.
-// 보낼 때 질문 뒤에 아래 블록으로 덧붙인다 — 에이전트는 탭 구분 원문을 그대로 받는다.
-//     [붙여넣은 표 1 · 23행 × 5열 · 탭 구분]
-//     <탭 구분 원문>
-//     [/붙여넣은 표]
-// 말풍선은 이 블록(과 예전에 글자로 붙은 탭 표)을 같은 칩으로 접어 보여 준다.
+// 붙이는 순간 서버(POST /api/pasted-tables)가 조회 결과와 같은 형식의 결과 파일로 저장하고,
+// 질문 글에는 **표 내용 없이** 표식 한 줄만 실린다(qai_utils/pasted_table.py build_marker 와 같은 모양):
+//     [붙여넣은 표 1 · 2,300행 × 5열 · result_id=paste_…]
+// 에이전트는 턴 시작에 이 표식으로 data_ref 를 받아 execute_code·analyze_result·다른 툴로 읽는다.
+// 앞 몇 행 미리보기도 싣지 않는다 — 그걸 전체로 알고 답할 수 있다.
 const COMPOSER_MAX_TABLES = 5;
+const PASTED_TABLE_MARKER_RE = /^\[붙여넣은 표 (\d+) · ([\d,]+)행 × (\d+)열 · result_id=(paste_[0-9_a-fA-F-]+)\]$/;
+// 칩 기능 초기(서버 저장 전)에 쓰던 블록 표식 — 예전 대화를 그릴 때만 본다.
 const PASTED_TABLE_OPEN_RE = /^\[붙여넣은 표[^\]]*\]$/;
 const PASTED_TABLE_CLOSE_RE = /^\[\/붙여넣은 표\]$/;
 
+// 클립보드 글자가 엑셀 표 모양인가(탭이 든 줄 2줄 이상). 정확한 행·열은 서버가 다시 센다.
 function parsePastedTable(text) {
   const lines = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
   if (lines.length < 2 || lines.filter((l) => l.includes("\t")).length < 2) return null;
-  const rows = lines.map((l) => l.split("\t"));
-  return { text: lines.join("\n"), rows: rows.length, cols: Math.max(...rows.map((r) => r.length)) };
+  return { text: lines.join("\n"), rows: lines.length - 1, cols: Math.max(...lines.map((l) => l.split("\t").length)) };
 }
 
 function withPastedTables(content, tables) {
-  if (!tables.length) return content;
-  const blocks = tables.map((t, i) =>
-    `[붙여넣은 표 ${i + 1} · ${t.rows.toLocaleString()}행 × ${t.cols}열 · 탭 구분]\n${t.text}\n[/붙여넣은 표]`);
-  return [content, ...blocks].filter(Boolean).join("\n\n");
+  const ready = tables.filter((t) => t.status === "ready");
+  if (!ready.length) return content;
+  const marks = ready.map((t, i) =>
+    `[붙여넣은 표 ${i + 1} · ${t.rows.toLocaleString("en-US")}행 × ${t.cols}열 · result_id=${t.result_id}]`);
+  return [content, marks.join("\n")].filter(Boolean).join("\n\n");
 }
 
 function splitUserContent(text) {
@@ -2543,6 +2546,12 @@ function splitUserContent(text) {
     rows = [];
   };
   for (const line of lines) {
+    const mk = PASTED_TABLE_MARKER_RE.exec(line);
+    if (mk) {
+      flushRows(); flushText();
+      parts.push({ kind: "ref", rows: Number(mk[2].replace(/,/g, "")), cols: Number(mk[3]), resultId: mk[4] });
+      continue;
+    }
     if (PASTED_TABLE_OPEN_RE.test(line) || PASTED_TABLE_CLOSE_RE.test(line)) { flushRows(); continue; }
     if (line.includes("\t")) { rows.push(line.split("\t")); continue; }
     flushRows();
@@ -2556,29 +2565,54 @@ function splitUserContent(text) {
 const PASTED_TABLE_PREVIEW_ROWS = 10;
 
 // 말풍선 안 표 — 기본은 칩 한 줄. 누르면 앞 10행만 작게 펼친다(전체는 길어서 안 그린다).
-function PastedTable({ rows }) {
+// rows(예전에 글자로 실린 표) 또는 resultId(서버에 저장된 표 — 펼칠 때 앞부분만 받아 온다).
+function PastedTable({ rows, resultId, total, width: knownWidth, token }) {
   const [open, setOpen] = useState(false);
-  const width = Math.max(...rows.map((r) => r.length));
-  const [head, ...body] = rows;
+  const [remote, setRemote] = useState(null);   // {columns, rows} | {error}
+  useEffect(() => {
+    if (!open || !resultId || remote) return;
+    api(token, `/api/result/${resultId}`)
+      .then((r) => {
+        const t = (r.tabs || [])[0] || {};
+        const cols = (t.columns || []).map((c) => (typeof c === "string" ? c : c.field));
+        setRemote({ columns: cols, rows: (t.rows || []).map((row) => cols.map((c) => row[c] ?? "")) });
+      })
+      .catch((e) => setRemote({ error: e.message || "표를 불러오지 못했습니다." }));
+  }, [open, resultId, remote, token]);
+
+  let head = [];
+  let body = [];
+  if (resultId) {
+    if (remote?.columns) { head = remote.columns; body = remote.rows; }
+  } else {
+    [head, ...body] = rows;
+  }
+  const width = knownWidth ?? Math.max(...(rows || [[]]).map((r) => r.length));
+  const count = total ?? body.length;
   const shown = body.slice(0, PASTED_TABLE_PREVIEW_ROWS);
-  const cells = (r) => Array.from({ length: width }, (_, i) => r[i] ?? "");
+  const cells = (r) => Array.from({ length: Math.max(width, head.length) }, (_, i) => r[i] ?? "");
+  const fmt = (v) => (v === null || v === undefined ? "" : String(v));
   return (
     <div className="user-paste-table">
       <button type="button" className="user-paste-chip" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <span className="material-symbols-outlined">table_chart</span>
-        붙여넣은 표 · {rows.length.toLocaleString()}행 × {width}열
+        붙여넣은 표 · {count.toLocaleString()}행 × {width}열
         <span className="material-symbols-outlined">{open ? "expand_less" : "expand_more"}</span>
       </button>
       {open ? (
         <div className="user-paste-scroll">
-          <table>
-            <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-            <tbody>
-              {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}
-            </tbody>
-          </table>
-          {body.length > shown.length ? (
-            <div className="user-paste-rest">… 외 {(body.length - shown.length).toLocaleString()}행</div>
+          {resultId && !remote ? <div className="user-paste-rest">불러오는 중…</div> : null}
+          {remote?.error ? <div className="user-paste-rest">{remote.error}</div> : null}
+          {head.length ? (
+            <table>
+              <thead><tr>{cells(head).map((c, i) => <th key={i}>{fmt(c)}</th>)}</tr></thead>
+              <tbody>
+                {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{fmt(c)}</td>)}</tr>)}
+              </tbody>
+            </table>
+          ) : null}
+          {head.length && count > shown.length ? (
+            <div className="user-paste-rest">… 외 {(count - shown.length).toLocaleString()}행</div>
           ) : null}
         </div>
       ) : null}
@@ -2586,10 +2620,14 @@ function PastedTable({ rows }) {
   );
 }
 
-function UserContent({ text }) {
-  return splitUserContent(text).map((p, i) => (p.kind === "table"
-    ? <PastedTable key={i} rows={p.rows} />
-    : <span key={i} className="user-text">{p.text}</span>));
+function UserContent({ text, token }) {
+  return splitUserContent(text).map((p, i) => {
+    if (p.kind === "ref") {
+      return <PastedTable key={i} resultId={p.resultId} total={p.rows} width={p.cols} token={token} />;
+    }
+    if (p.kind === "table") return <PastedTable key={i} rows={p.rows} />;
+    return <span key={i} className="user-text">{p.text}</span>;
+  });
 }
 
 function VocModal({ token, user, onClose }) {
@@ -4381,7 +4419,7 @@ function MessagePairImpl({ pair, lastUserRef, hideUser, token, activeThreadId, o
             >
               <span className="material-symbols-outlined">delete</span>
             </button>
-            <div className="user-bubble"><UserContent text={pair.user.content} /></div>
+            <div className="user-bubble"><UserContent text={pair.user.content} token={token} /></div>
           </div>
         </div>
       )}
@@ -6172,7 +6210,8 @@ export default function App() {
   // Hermes 에 경로로 넘긴다(qai_utils/chat_images.py, 규칙은 VOC 와 같다: 5장 · 장당 5MB).
   const [composerImages, setComposerImages] = useState([]);   // [{name, data_url}]
   const [composerImageError, setComposerImageError] = useState("");
-  const [composerTables, setComposerTables] = useState([]);   // [{text, rows, cols}] — 엑셀 붙여넣기
+  // 엑셀 붙여넣기 칩 — [{key, status: "uploading"|"ready"|"error", rows, cols, result_id?, error?}]
+  const [composerTables, setComposerTables] = useState([]);
   const composerFileRef = useRef(null);
   // [+] 를 누르면 바로 파일 창이 아니라 첨부 메뉴가 먼저 뜬다 — 나중에 항목이 늘어날 자리다.
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -6999,6 +7038,15 @@ const deleteThread = async (threadId) => {
 
   const submitMessage = async (event) => {
     event.preventDefault();
+    // 표가 아직 올라가는 중이면 보내지 않는다 — 표식 없이 질문만 가면 표를 빼먹은 답이 나온다.
+    if (composerTables.some((t) => t.status === "uploading")) {
+      setComposerImageError("표를 올리는 중입니다. 잠시 후 보내 주세요.");
+      return;
+    }
+    if (composerTables.some((t) => t.status === "error")) {
+      setComposerImageError("올리지 못한 표가 있습니다. 그 표를 빼고(X) 다시 붙여 주세요.");
+      return;
+    }
     const content = withPastedTables(composerValue.trim(), composerTables);
     const images = composerImages;
     if ((!content && !images.length) || isStopping) return;
@@ -7313,13 +7361,16 @@ const deleteThread = async (threadId) => {
     if (!table) return;
     e.preventDefault();
     setComposerImageError("");
-    setComposerTables((cur) => {
-      if (cur.length >= COMPOSER_MAX_TABLES) {
-        setComposerImageError(`표는 ${COMPOSER_MAX_TABLES}개까지 붙일 수 있습니다.`);
-        return cur;
-      }
-      return [...cur, table];
-    });
+    if (composerTables.length >= COMPOSER_MAX_TABLES) {
+      setComposerImageError(`표는 ${COMPOSER_MAX_TABLES}개까지 붙일 수 있습니다.`);
+      return;
+    }
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const patch = (fields) => setComposerTables((cur) => cur.map((t) => (t.key === key ? { ...t, ...fields } : t)));
+    setComposerTables((cur) => [...cur, { key, status: "uploading", rows: table.rows, cols: table.cols }]);
+    api(session.token, "/api/pasted-tables", { method: "POST", body: JSON.stringify({ text: table.text }) })
+      .then((r) => patch({ status: "ready", result_id: r.result_id, rows: r.rows, cols: r.cols }))
+      .catch((err) => patch({ status: "error", error: err.message || "표를 올리지 못했습니다." }));
   };
 
   const pickSlash = (it) => {
@@ -7373,10 +7424,13 @@ const deleteThread = async (threadId) => {
               </span>
             ))}
             {composerTables.map((t, i) => (
-              <span className="composer-table-chip" key={`t${i}`}
-                    title={t.text.split("\n").slice(0, 6).join("\n") + (t.rows > 6 ? "\n…" : "")}>
-                <span className="material-symbols-outlined">table_chart</span>
-                <span>표 · {t.rows.toLocaleString()}행 × {t.cols}열</span>
+              <span className={`composer-table-chip ${t.status}`} key={t.key}
+                    title={t.status === "error" ? t.error : t.status === "uploading" ? "올리는 중…"
+                      : "서버에 저장됐습니다. 질문에는 표 내용 대신 표식만 실립니다."}>
+                <span className="material-symbols-outlined">
+                  {t.status === "error" ? "error" : t.status === "uploading" ? "progress_activity" : "table_chart"}
+                </span>
+                <span>{t.status === "error" ? "표 올리기 실패" : `표 · ${t.rows.toLocaleString()}행 × ${t.cols}열`}</span>
                 <button type="button" aria-label="표 빼기"
                         onClick={() => setComposerTables((cur) => cur.filter((_, k) => k !== i))}>
                   <span className="material-symbols-outlined">close</span>
@@ -7690,7 +7744,7 @@ const deleteThread = async (threadId) => {
               })()}
               {pendingUser ? (
                 <div className="user-row" ref={pendingUserRef}>
-                  <div className="user-bubble"><UserContent text={pendingUser} /></div>
+                  <div className="user-bubble"><UserContent text={pendingUser} token={session.token} /></div>
                 </div>
               ) : null}
               {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}
