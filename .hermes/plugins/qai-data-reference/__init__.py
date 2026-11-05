@@ -105,6 +105,10 @@ def _debug_log(event: str, **data: Any) -> None:
         record = {
             "time": datetime.now().isoformat(timespec="milliseconds"),
             "event": event,
+            # 같은 세션의 reference_id 가 번갈아 바뀌는 증상을 가리려면 **어느 프로세스·어느
+            # 플러그인 사본**이 쓴 줄인지 알아야 한다(id(_active…) 는 모듈 사본마다 다르다).
+            "pid": os.getpid(),
+            "plugin_copy": id(_active_reference_by_session),
             **data,
         }
         with path.open("a", encoding="utf-8") as f:
@@ -290,6 +294,8 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     - 과거 QAI raw dataset이 실제로 필요한 경우에만 모델이 qai_find_sources(scope=session)를
       명시적으로 호출하도록 정책만 알려줍니다.
     """
+    # 진단용으로 몇 개만 남기고 버린다(같은 세션에 턴이 겹쳐 들어오는지 가리려면 필요하다).
+    turn_info = {k: str(kwargs.get(k) or "")[:80] for k in ("turn_id", "task_id", "platform")}
     del kwargs
     reference_id = create_reference_id()
     reference_id = str(session_id) +"+"+ reference_id
@@ -300,6 +306,7 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
         "PRE_LLM_ENTER",
         session_id=session_id,
         reference_id=reference_id,
+        **turn_info,
         user_message=user_message,
     )
 
@@ -948,6 +955,7 @@ def on_pre_tool_call(
         tool_name=tool_name,
         session_id=hook_session_id,
         supplied_reference_id=supplied,
+        expected_reference_id=expected,
         args=args,
         kwargs_keys=list(kwargs.keys()),
         kwargs=kwargs,
