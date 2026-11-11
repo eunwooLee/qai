@@ -155,20 +155,47 @@ async def view_handler(args: Any = None, **kwargs: Any) -> str:
     key = str((args or {}).get("skill") or "").strip()
     if not key:
         return _err("skill 이 비었습니다.", retry="목록의 skill_id 나 이름을 넣어 다시 부르세요.")
-    owner, _, why = await asyncio.to_thread(_owner, _session_id(kwargs))
+    owner, root, why = await asyncio.to_thread(_owner, _session_id(kwargs))
     if owner is None:
         return _err(why, retry="재시도하지 마세요. 사용자에게 개인 스킬을 확인하지 못했다고 알리세요.")
-    from qai_store import get_personal_skill
+    from qai_store import get_personal_skill, record_skill_use
     row = await asyncio.to_thread(get_personal_skill, owner["user_id"], key)
     if row is None:
         # 남의 스킬과 없는 스킬을 구분하지 않는다 — 구분하면 남의 id 가 있는지 떠볼 수 있다.
         return _err(f"개인 스킬을 찾지 못했습니다: {key!r}",
                     retry="personal_skills_list 로 목록을 보고 skill_id 를 그대로 쓰세요. "
                           "공용 스킬이면 skill_view 로 여세요.")
+    # 에이전트가 스스로 연 스킬도 "이 대화에서 쓴 스킬" 로 적는다 — `/개인스킬수정` 이 찾는다.
+    if root:
+        await asyncio.to_thread(record_skill_use, root, owner["user_id"], "personal",
+                                row["name"], row["id"])
     return json.dumps({
         "skill_id": row["id"], "name": row["name"], "description": row["description"],
         "updated_at": row["updated_at"], "body": row["body"],
     }, ensure_ascii=False)
+
+
+# 공용 스킬 중 다른 절차가 **도구로** 여는 것 — 사용자가 "쓴 스킬" 로 치지 않는다.
+# (메일 절차가 qai-html-report 를 열 때마다 기록되면 `/개인스킬수정` 이 그걸 고치자고 한다.)
+_HELPER_PUBLIC_SKILLS = frozenset({"qai-html-report", "qai-capabilities"})
+
+
+def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
+    """에이전트가 skill_view 로 공용 스킬을 열면 이 대화에서 쓴 스킬로 적는다. 막지 않는다(None)."""
+    try:
+        if str(tool_name or "").rsplit("__", 1)[-1] != "skill_view":
+            return None
+        name = str((args or {}).get("name") or (args or {}).get("skill") or "").strip()
+        if not name or name in _HELPER_PUBLIC_SKILLS:
+            return None
+        owner, root, _ = _owner(_session_id(kwargs))
+        if owner is None or not root:
+            return None
+        from qai_store import record_skill_use
+        record_skill_use(root, owner["user_id"], "public", name)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[personal_skills] skill_view 기록 생략: {e!r}", flush=True)
+    return None
 
 
 async def propose_handler(args: Any = None, **kwargs: Any) -> str:

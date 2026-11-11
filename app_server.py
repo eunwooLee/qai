@@ -1396,6 +1396,11 @@ async def post_message_stream(
             from qai_utils.slash_skills import expand as _expand_slash
             agent_content, _slash = _expand_slash(content, user_id, thread_id=thread_id)
             print(f"[slash] thread={thread_id} {_slash}", flush=True)
+            # 이 대화에서 쓴 스킬로 적어 둔다 — `/개인스킬수정` 이 이름 없이 고칠 스킬을 찾는다.
+            if _slash and _slash.get("kind") in ("personal", "public"):
+                from qai_store import record_skill_use as _record_skill_use
+                await asyncio.to_thread(_record_skill_use, thread_id, user_id, _slash["kind"],
+                                        _slash.get("name") or "", _slash.get("skill_id") or "")
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)
     if image_paths:

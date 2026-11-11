@@ -200,6 +200,18 @@ def init_db() -> None:
             last_used_at   VARCHAR(64)
         ) CHARACTER SET utf8mb4
         """,
+        # 대화마다 마지막으로 쓴 스킬 — `/개인스킬수정` 이 이름 없이도 "방금 쓴 스킬" 을 찾게 한다.
+        # `/스킬명` 으로 부른 것(app_server)과 에이전트가 스스로 연 것(플러그인)을 같은 자리에 적는다.
+        """
+        CREATE TABLE IF NOT EXISTS thread_skill_use (
+            thread_id      VARCHAR(128) PRIMARY KEY,
+            user_id        VARCHAR(36)  NOT NULL,
+            kind           VARCHAR(16)  NOT NULL,
+            name           VARCHAR(255) NOT NULL,
+            skill_id       VARCHAR(64),
+            used_at        VARCHAR(64)  NOT NULL
+        ) CHARACTER SET utf8mb4
+        """,
         """
         CREATE TABLE IF NOT EXISTS mcp_tool_calls (
             id             VARCHAR(36) PRIMARY KEY,
@@ -1184,6 +1196,48 @@ def upsert_feedback(
                  "reaction": reaction, "comment": comment, "ca": now, "ua": now},
             )
     return get_feedback(message_id, user_id)
+
+
+def record_skill_use(thread_id: str, user_id: str, kind: str, name: str, skill_id: str = "") -> None:
+    """이 대화에서 스킬을 썼다고 적는다(대화당 마지막 하나만). kind = personal | public.
+    기록은 편의 기능이다 — 실패해도 예외를 올리지 않는다(스킬 사용 자체를 막으면 안 된다)."""
+    if not thread_id or not user_id or not name or kind not in ("personal", "public"):
+        return
+    now = utc_now()
+    vals = {"tid": str(thread_id)[:128], "uid": str(user_id)[:36], "k": kind,
+            "n": str(name)[:255], "sid": (str(skill_id)[:64] or None), "now": now}
+    try:
+        with get_conn() as conn:
+            hit = conn.execute(text("SELECT 1 FROM thread_skill_use WHERE thread_id = :tid"),
+                               {"tid": vals["tid"]}).fetchone()
+            if hit:
+                conn.execute(text("""
+                    UPDATE thread_skill_use SET user_id = :uid, kind = :k, name = :n,
+                           skill_id = :sid, used_at = :now
+                     WHERE thread_id = :tid
+                """), vals)
+            else:
+                conn.execute(text("""
+                    INSERT INTO thread_skill_use (thread_id, user_id, kind, name, skill_id, used_at)
+                    VALUES (:tid, :uid, :k, :n, :sid, :now)
+                """), vals)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[skill-use] 기록 실패(무시) thread={thread_id}: {e!r}", flush=True)
+
+
+def get_last_skill_use(user_id: str, thread_id: str) -> dict[str, Any] | None:
+    """이 대화에서 마지막으로 쓴 스킬 {kind, name, skill_id, used_at}. 본인 대화가 아니면 None."""
+    if not user_id or not thread_id:
+        return None
+    try:
+        with get_conn() as conn:
+            row = conn.execute(text("""
+                SELECT kind, name, skill_id, used_at FROM thread_skill_use
+                 WHERE thread_id = :tid AND user_id = :uid
+            """), {"tid": str(thread_id), "uid": str(user_id)}).fetchone()
+    except Exception:                                             # noqa: BLE001
+        return None
+    return dict(row._mapping) if row else None
 
 
 def recent_slash_messages(user_id: str, thread_id: str, limit: int = 100) -> list[str]:

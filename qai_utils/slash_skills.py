@@ -110,9 +110,9 @@ def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple
                 kind = "public"
             body = str(sk.get("body") or "")
             if body:
-                return _skill(name, kind, str(sk.get("description") or ""), body, ask,
-                              skill_id=str(sk.get("id") or "") if kind == "personal" else ""), \
-                    {"kind": kind, "name": name}
+                sid = str(sk.get("id") or "") if kind == "personal" else ""
+                return _skill(name, kind, str(sk.get("description") or ""), body, ask, skill_id=sid), \
+                    {"kind": kind, "name": name, **({"skill_id": sid} if sid else {})}
         token = rest.split(None, 1)[0] if rest.strip() else ""
         return _not_found(token, text), {"kind": "not_found", "name": token}
     except Exception as e:                                        # noqa: BLE001
@@ -165,10 +165,25 @@ REFLECT_RULES = (
 
 def _last_used_skill(user_id: str, thread_id: str | None,
                      personal: list[str], public: list[str]) -> tuple[str, str] | None:
-    """이 대화에서 사용자가 `/` 로 마지막에 부른 스킬 (이름, personal|public). 없으면 None.
-    에이전트가 스스로 연 스킬(personal_skill_view)은 여기 안 잡힌다 — 그때는 에이전트가 대화에서 찾는다."""
+    """이 대화에서 마지막으로 쓴 스킬 (이름, personal|public). 없으면 None.
+    `/스킬명` 으로 부른 것과 에이전트가 스스로 연 것(personal_skill_view·skill_view)을 모두 본다."""
     if not thread_id:
         return None
+    # ① 기록(thread_skill_use) — `/스킬명` 과 에이전트가 스스로 연 스킬이 모두 여기 적힌다.
+    #    개인 스킬은 skill_id 로 현재 이름을 다시 찾는다(그 사이 이름을 바꿨어도 따라간다).
+    try:
+        from qai_store import get_last_skill_use, get_personal_skill
+        last = get_last_skill_use(user_id, thread_id)
+    except Exception:                                             # noqa: BLE001
+        last = None
+    if last:
+        if last.get("kind") == "personal":
+            sk = get_personal_skill(user_id, last.get("skill_id") or last.get("name") or "")
+            if sk and sk.get("name"):
+                return str(sk["name"]), "personal"
+        elif last.get("kind") == "public" and last.get("name") in public:
+            return str(last["name"]), "public"
+    # ② 기록 이전 대화 — 사용자가 친 `/` 메시지에서 찾는다.
     try:
         from qai_store import recent_slash_messages
         msgs = recent_slash_messages(user_id, thread_id)

@@ -191,6 +191,8 @@ def register(ctx: Any) -> None:
     ctx.register_tool(name="personal_skill_propose", toolset="quality",
                       schema=PS.PROPOSE_SCHEMA, handler=PS.propose_handler, is_async=True)
     ctx.register_hook("pre_llm_call", PS.on_pre_llm_call)
+    # 에이전트가 skill_view 로 공용 스킬을 열면 "이 대화에서 쓴 스킬" 로 적는다(/개인스킬수정 용).
+    ctx.register_hook("pre_tool_call", PS.on_pre_tool_call)
 
     # [임시 점검] 개인 스킬 POC 2단계 — 압축 뒤에도 대화 주인을 찾는지 실제 게이트웨이에서 본다.
     # QAI_DEBUG_WHOAMI=1 일 때만 등록한다. 툴셋이 따로라 config.yaml 의

@@ -170,3 +170,16 @@ def test_쓴_스킬을_모르면_대화에서_찾거나_묻는다():
 def test_스킬반영_은_명령이_아니다():
     S = _install_fakes()
     assert S.expand("/스킬반영", "u1")[1]["kind"] == "not_found", "두 이름으로 갈리면 헷갈린다 — 하나만 둔다"
+
+
+def test_기록이_있으면_기록을_먼저_본다():
+    """에이전트가 스스로 연 스킬(`/` 기록 없음)도 찾고, 이름을 바꿨어도 skill_id 로 따라간다."""
+    S = _install_fakes()
+    import qai_store
+    PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
+    renamed = dict(PERSONAL["CD 산포 이상 점검"])
+    qai_store.get_personal_skill = lambda uid, key: renamed if key == "sk_cd01" else PERSONAL.get(key)
+    qai_store.get_last_skill_use = lambda uid, tid: {"kind": "personal", "name": "옛 이름", "skill_id": "sk_cd01"}
+    _with_history(S, ["/qai-capabilities"])             # `/` 기록은 공용인데, 그 뒤에 스스로 연 개인 스킬이 이긴다
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert "`sk_cd01`" in out and "공용 스킬**이라" not in out, out

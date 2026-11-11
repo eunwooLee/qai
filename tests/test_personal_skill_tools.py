@@ -47,6 +47,9 @@ _APP_DDL = [
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending', saved_skill_id TEXT,
         created_at TEXT NOT NULL, decided_at TEXT)""",
+    """CREATE TABLE thread_skill_use (
+        thread_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+        name TEXT NOT NULL, skill_id TEXT, used_at TEXT NOT NULL)""",
 ]
 
 _posted: list[dict] = []
@@ -264,3 +267,25 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_스스로_연_스킬도_이_대화에서_쓴_스킬로_적힌다():
+    """/개인스킬수정 이 이름 없이 고칠 스킬을 찾으려면 에이전트가 연 스킬도 기록돼야 한다."""
+    if _skip():
+        return
+    s, ps = _setup()
+    sk = s.create_personal_skill("u1", name="CD 점검", description="d", body="1. 조회")
+    _call(ps.view_handler, {"skill": "CD 점검"}, "20261014_101010_abcdef")   # 압축된 자식 세션
+    last = s.get_last_skill_use("u1", "t1")
+    assert last and last["kind"] == "personal" and last["skill_id"] == sk["id"], last
+    assert s.get_last_skill_use("u2", "t1") is None, "남의 대화 기록이 보인다"
+
+    # 공용 스킬을 skill_view 로 열면 public 으로 덮어쓴다 — 단, 메일 템플릿 같은 도우미 스킬은 빼고
+    assert ps.on_pre_tool_call("skill_view", {"name": "qai-html-report"}, session_id="t1") is None
+    assert s.get_last_skill_use("u1", "t1")["kind"] == "personal", "도우미 스킬이 기록됐다"
+    ps.on_pre_tool_call("skill_view", {"name": "주간 점검 가이드"}, session_id="t1")
+    last = s.get_last_skill_use("u1", "t1")
+    assert last["kind"] == "public" and last["name"] == "주간 점검 가이드", last
+    # 다른 툴·모르는 세션은 아무 일 없음
+    assert ps.on_pre_tool_call("mcp__qai__x", {"name": "y"}, session_id="t1") is None
+    assert ps.on_pre_tool_call("skill_view", {"name": "z"}, session_id="cli_x") is None
