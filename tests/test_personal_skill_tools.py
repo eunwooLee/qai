@@ -177,6 +177,24 @@ def test_수정_제안은_본인_스킬만():
                                      "skill_id": mine["id"]}, "t1")
     card = _posted[-1]["artifact"]["skill_draft"]
     assert card["mode"] == "update" and card["prev"]["body"] == "v1", card
+    assert card["changes"] == [] and card["skipped"] == []
+
+
+def test_수정_제안에_바뀐점과_넣지않은것이_카드로():
+    """/스킬반영 — 사용자가 직접 적지 않은 수정이라 카드에서 목록으로 확인해야 한다."""
+    if _skip():
+        return
+    s, ps = _setup()
+    mine = s.create_personal_skill("u1", name="내 것", description="d", body="1. 조회")
+    _call(ps.propose_handler, {
+        "name": "내 것", "description": "d", "body": "1. 조회\n2. 설비별 비교",
+        "skill_id": mine["id"],
+        "changes": ["- 1번 뒤에 설비별 비교 추가", "", "결과 표 상위 5개"],
+        "skipped": "LOT ABC123 — 이번에만 쓴 값",
+    }, "t1")
+    card = _posted[-1]["artifact"]["skill_draft"]
+    assert card["changes"] == ["1번 뒤에 설비별 비교 추가", "결과 표 상위 5개"], card["changes"]
+    assert card["skipped"] == ["LOT ABC123 — 이번에만 쓴 값"], card["skipped"]
 
 
 def test_첫_턴에만_목록_본문은_없이():

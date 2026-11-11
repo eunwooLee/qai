@@ -1394,7 +1394,7 @@ async def post_message_stream(
     if content.startswith("/"):
         try:
             from qai_utils.slash_skills import expand as _expand_slash
-            agent_content, _slash = _expand_slash(content, user_id)
+            agent_content, _slash = _expand_slash(content, user_id, thread_id=thread_id)
             print(f"[slash] thread={thread_id} {_slash}", flush=True)
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)

@@ -70,7 +70,11 @@ PROPOSE_SCHEMA = {
         "본문은 이 대화에서 **실제로 한 단계**를 바탕으로 마크다운으로 쓴다: "
         "'## 언제 쓰나' / '## 절차'(번호 단계마다 쓰는 툴과 핵심 인자) / '## 주의'. "
         "특정 LOT ID·날짜 같은 이번 값은 '<LOT ID>' 처럼 일반화한다. "
-        "기존 개인 스킬을 고치는 것이면 skill_id 를 넣는다(personal_skill_view 로 먼저 연다)."
+        "기존 개인 스킬을 고치는 것이면 skill_id 를 넣는다(personal_skill_view 로 먼저 연다). "
+        "스킬을 쓰던 대화에서 '반영해줘'·'스킬에 반영'·'스킬 고쳐줘' 처럼 **고칠 내용을 따로 말하지 않으면**, "
+        "그 대화에서 쓴 개인 스킬(skill_id)에 사용자가 대화 중 바로잡거나 추가로 시킨 것만 반영한다 — "
+        "이번에만 쓴 값·에이전트 혼자 시도한 것은 넣지 않는다. 고칠 때는 changes(바꾼 점)와 "
+        "skipped(일부러 넣지 않은 것)를 채운다 — 사용자는 카드에서 이 목록과 바뀐 줄을 보고 저장한다."
     ),
     "parameters": {
         "type": "object",
@@ -81,6 +85,12 @@ PROPOSE_SCHEMA = {
                                            "어떤 요청에 이 스킬을 열지 판단할 수 있게 쓴다."},
             "body": {"type": "string", "description": "절차 본문(마크다운, 20,000자 이하)."},
             "skill_id": {"type": "string", "description": "기존 개인 스킬을 고칠 때만. 새로 만들면 비운다."},
+            "changes": {"type": "array", "items": {"type": "string"},
+                        "description": "고칠 때: 바꾼 점을 한 줄씩(사용자가 한 말 기준). "
+                                       "예: '3번 뒤에 설비별 비교 단계 추가', '결과 표를 상위 5개로'"},
+            "skipped": {"type": "array", "items": {"type": "string"},
+                        "description": "고칠 때: 대화에 있었지만 일부러 넣지 않은 것과 이유. "
+                                       "예: 'LOT ABC123 — 이번에만 쓴 값'"},
         },
         "required": ["name", "description", "body"],
     },
@@ -110,6 +120,16 @@ def _owner(session_id: str) -> tuple[dict | None, str | None, str]:
     if not owner or not owner.get("user_id"):
         return None, root, "이 대화의 사용자를 확인하지 못했습니다(WAVE 대화가 아님)."
     return owner, root, ""
+
+
+def _str_list(v: Any, limit: int = 20) -> list[str]:
+    """LLM 이 준 목록을 짧은 글자 목록으로(문자열 하나로 줘도 받는다)."""
+    if isinstance(v, str):
+        v = [x for x in v.splitlines()]
+    if not isinstance(v, (list, tuple)):
+        return []
+    out = [str(x).strip().lstrip("-•· ").strip()[:300] for x in v if str(x).strip()]
+    return out[:limit]
 
 
 def _session_id(kwargs: dict) -> str:
@@ -185,6 +205,8 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
             "description": draft["description"],
             "body": draft["body"],
             "prev": prev,
+            "changes": _str_list(args.get("changes")),
+            "skipped": _str_list(args.get("skipped")),
         },
         "summary": f"개인 스킬 초안: {draft['name']}",
     }, artifact_id=f"skill::{draft['id']}")

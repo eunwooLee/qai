@@ -1186,6 +1186,24 @@ def upsert_feedback(
     return get_feedback(message_id, user_id)
 
 
+def recent_slash_messages(user_id: str, thread_id: str, limit: int = 100) -> list[str]:
+    """이 대화에서 사용자가 친 `/` 메시지 원문(최근 것부터). `/스킬반영` 이 "방금 쓴 스킬" 을
+    찾을 때 쓴다(qai_utils/slash_skills.py). 본인 대화가 아니면 빈 목록."""
+    if not user_id or not thread_id:
+        return []
+    with get_conn() as conn:
+        rows = conn.execute(
+            text("""
+                SELECT content FROM chat_messages
+                 WHERE thread_id = :tid AND user_id = :uid AND role = 'user' AND content LIKE '/%'
+                 ORDER BY created_at DESC
+                 LIMIT :n
+            """),
+            {"tid": thread_id, "uid": str(user_id), "n": int(limit)},
+        ).fetchall()
+    return [str(r[0] or "") for r in rows]
+
+
 def get_feedback(message_id: str, user_id: str) -> dict[str, Any] | None:
     with get_conn() as conn:
         row = conn.execute(

@@ -4035,12 +4035,61 @@ const SkillbookNav = createContext(null);
  *  초기 상태는 답변에 저장된 payload 의 "pending" 이라, 저장하고 새로고침하면 버튼이
  *  되살아난다 — 뜰 때 서버에 한 번 물어 실제 상태로 맞춘다(MailCard 와 같은 이유).
  */
+// 줄 단위 비교(LCS). 스킬 본문은 2만 자 이하라 줄 수가 수백 줄 — O(n·m) 로 충분하다.
+// 너무 길면(행렬이 커지면) 비교를 포기하고 null — 카드는 그냥 수정안을 보여 준다.
+function lineDiff(before, after) {
+  const a = String(before ?? "").split("\n");
+  const b = String(after ?? "").split("\n");
+  if (a.length * b.length > 4_000_000) return null;
+  const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ t: "same", s: a[i] }); i += 1; j += 1; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: "del", s: a[i] }); i += 1; }
+    else { out.push({ t: "add", s: b[j] }); j += 1; }
+  }
+  while (i < a.length) { out.push({ t: "del", s: a[i] }); i += 1; }
+  while (j < b.length) { out.push({ t: "add", s: b[j] }); j += 1; }
+  return out;
+}
+
+// 바뀐 줄만 보이게 — 바뀌지 않은 긴 구간은 앞뒤 2줄만 남기고 "… N줄 같음" 으로 접는다.
+function DiffView({ before, after }) {
+  const lines = lineDiff(before, after);
+  if (!lines) return <p className="skill-diff-note">본문이 길어 비교를 생략했습니다. [수정안] 에서 보세요.</p>;
+  if (!lines.some((l) => l.t !== "same")) return <p className="skill-diff-note">절차 본문은 바뀌지 않았습니다.</p>;
+  const keep = lines.map((l, k) => l.t !== "same"
+    || lines.slice(Math.max(0, k - 2), k + 3).some((x) => x.t !== "same"));
+  const rows = [];
+  let hidden = 0;
+  lines.forEach((l, k) => {
+    if (!keep[k]) { hidden += 1; return; }
+    if (hidden) { rows.push(<div key={`h${k}`} className="skill-diff-gap">… {hidden}줄 같음</div>); hidden = 0; }
+    rows.push(
+      <div key={k} className={`skill-diff-line ${l.t}`}>
+        <span className="skill-diff-mark">{l.t === "add" ? "+" : l.t === "del" ? "−" : " "}</span>
+        <span>{l.s || "\u00a0"}</span>
+      </div>,
+    );
+  });
+  if (hidden) rows.push(<div key="hend" className="skill-diff-gap">… {hidden}줄 같음</div>);
+  return <div className="skill-diff">{rows}</div>;
+}
+
 function SkillDraftCard({ draft, token }) {
   const openSkillbook = useContext(SkillbookNav);
   const [status, setStatus] = useState(draft?.status || "pending");
   const [savedId, setSavedId] = useState(null);
   const [editing, setEditing] = useState(false);
-  const [showPrev, setShowPrev] = useState(false);
+  // 고치는 초안이면 "바뀐 부분" 을 먼저 보여 준다 — 사용자가 직접 적지 않은 수정일 수 있다(/스킬반영).
+  const [view, setView] = useState(() => (draft?.mode === "update" && draft?.prev ? "diff" : "new"));
   const [form, setForm] = useState(() => ({
     name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
   }));
@@ -4092,7 +4141,10 @@ function SkillDraftCard({ draft, token }) {
     }
   };
 
-  const shown = showPrev && draft.prev ? draft.prev : form;
+  const shown = view === "prev" && draft.prev ? draft.prev : form;
+  const changes = Array.isArray(draft.changes) ? draft.changes : [];
+  const skipped = Array.isArray(draft.skipped) ? draft.skipped : [];
+  const prevMeta = draft.prev || {};
   return (
     <section className="insight-card card mail-card skill-card">
       <div className="card-top-accent"></div>
@@ -4117,19 +4169,44 @@ function SkillDraftCard({ draft, token }) {
         </div>
       ) : (
         <>
+          {isUpdate && (changes.length || skipped.length) ? (
+            <div className="skill-changes">
+              {changes.length ? (
+                <>
+                  <div className="skill-changes-title">바뀐 점</div>
+                  <ol>{changes.map((c, i) => <li key={i}>{c}</li>)}</ol>
+                </>
+              ) : null}
+              {skipped.length ? (
+                <>
+                  <div className="skill-changes-title muted">넣지 않은 것</div>
+                  <ul className="muted">{skipped.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <dl className="mail-fields">
-            <dt>이름</dt><dd>{shown.name}</dd>
-            <dt>설명</dt><dd>{shown.description}</dd>
+            <dt>이름</dt>
+            <dd>{view === "diff" && prevMeta.name && prevMeta.name !== form.name
+              ? <><s className="skill-old">{prevMeta.name}</s> → {form.name}</> : shown.name}</dd>
+            <dt>설명</dt>
+            <dd>{view === "diff" && prevMeta.description && prevMeta.description !== form.description
+              ? <><s className="skill-old">{prevMeta.description}</s> → {form.description}</> : shown.description}</dd>
           </dl>
           <div className="mail-preview-label skill-body-label">
-            {showPrev ? "변경 전 절차" : "절차"}
+            {view === "prev" ? "변경 전 절차" : view === "diff" ? "바뀐 부분" : "절차"}
             {isUpdate && draft.prev ? (
-              <button type="button" className="skill-link" onClick={() => setShowPrev((v) => !v)}>
-                {showPrev ? "수정안 보기" : "변경 전 보기"}
-              </button>
+              <span className="skill-view-tabs">
+                {[["diff", "바뀐 부분"], ["new", "수정안"], ["prev", "변경 전"]].map(([k, label]) => (
+                  <button key={k} type="button" className={`skill-link${view === k ? " active" : ""}`}
+                          onClick={() => setView(k)}>{label}</button>
+                ))}
+              </span>
             ) : null}
           </div>
-          <div className="skill-body"><MarkdownContent content={shown.body} style={NO_TOP_MARGIN} /></div>
+          {view === "diff" && draft.prev
+            ? <DiffView before={draft.prev.body} after={form.body} />
+            : <div className="skill-body"><MarkdownContent content={shown.body} style={NO_TOP_MARGIN} /></div>}
         </>
       )}
 

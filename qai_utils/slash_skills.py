@@ -14,7 +14,9 @@ Hermes 에는 슬래시 없이 풀어 쓴 메시지를 보낸다. 화면·대화
 
     /스킬명 [질문]       스킬 본문 + "이 절차대로" 안내 + 질문      (개인 스킬 우선, 없으면 공용)
     /개인스킬생성 [힌트] personal_skill_propose 를 부르라는 지시
-    /개인스킬수정 이름 [고칠 내용]  그 스킬의 현재 본문·skill_id 를 붙여 propose(skill_id) 지시
+    /개인스킬수정 [이름] [고칠 내용]  (별칭 /스킬반영) 그 스킬의 현재 본문·skill_id 를 붙여 수정 초안 지시.
+                       이름을 빼면 **이 대화에서 마지막으로 쓴 스킬**, 고칠 내용을 빼면 **이 대화에서
+                       사용자가 바로잡은 것**을 반영한다 — "쓰다 보니 이상해서 고치는" 흐름이 기본이다.
     /첨부메일발송 [힌트] qai-html-report 본문을 붙여 qai_prepare_mail 까지 가라는 지시
     /그밖의것           "그런 스킬이 없다" 는 안내와 함께 원문       (에이전트가 사용자에게 알린다)
     `/` 로 시작 안 함    그대로
@@ -32,8 +34,9 @@ from typing import Any
 COMMANDS: list[dict[str, Any]] = [
     {"name": "개인스킬생성", "aliases": [],
      "description": "지금 대화에서 한 절차로 내 스킬 초안을 만듭니다(카드에서 [저장])."},
-    {"name": "개인스킬수정", "aliases": [],
-     "description": "내 스킬을 고칩니다 — /개인스킬수정 스킬이름 고칠 내용 (카드에서 [저장]하면 바로 반영)."},
+    {"name": "개인스킬수정", "aliases": ["스킬반영"],
+     "description": "방금 쓴 내 스킬에 이 대화에서 바로잡은 내용을 반영합니다. 이름·고칠 내용은 "
+                    "생략해도 됩니다(카드에서 [저장]하면 바로 반영)."},
     {"name": "첨부메일발송", "aliases": [],
      "description": "지금 대화의 결과를 요약 메일로 준비하고 표를 엑셀로 첨부합니다(카드에서 [보내기])."},
 ]
@@ -77,7 +80,7 @@ def _match(rest: str, names: list[str]) -> str | None:
     return None
 
 
-def expand(content: str, user_id: str) -> tuple[str, dict[str, Any] | None]:
+def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple[str, dict[str, Any] | None]:
     """(Hermes 에 보낼 메시지, 무엇을 했나). `/` 로 시작하지 않으면 (원문, None).
     **예외를 밖으로 내지 않는다** — 풀기에 실패하면 원문 앞에 한 줄을 붙여 그대로 보낸다."""
     text = str(content or "")
@@ -86,8 +89,9 @@ def expand(content: str, user_id: str) -> tuple[str, dict[str, Any] | None]:
     rest = text[1:]
     try:
         cmd = _match(rest, sorted(command_names()))
-        if cmd == "개인스킬수정":
-            return _edit_command(rest[len(cmd):].strip(), user_id), {"kind": "command", "name": cmd}
+        if cmd in ("개인스킬수정", "스킬반영"):
+            return (_edit_command(rest[len(cmd):].strip(), user_id, thread_id),
+                    {"kind": "command", "name": "개인스킬수정"})
         if cmd:
             return _command(cmd, rest[len(cmd):].strip()), {"kind": "command", "name": cmd}
 
@@ -106,7 +110,8 @@ def expand(content: str, user_id: str) -> tuple[str, dict[str, Any] | None]:
                 kind = "public"
             body = str(sk.get("body") or "")
             if body:
-                return _skill(name, kind, str(sk.get("description") or ""), body, ask), \
+                return _skill(name, kind, str(sk.get("description") or ""), body, ask,
+                              skill_id=str(sk.get("id") or "") if kind == "personal" else ""), \
                     {"kind": kind, "name": name}
         token = rest.split(None, 1)[0] if rest.strip() else ""
         return _not_found(token, text), {"kind": "not_found", "name": token}
@@ -115,7 +120,7 @@ def expand(content: str, user_id: str) -> tuple[str, dict[str, Any] | None]:
         return "[사용자 입력]\n" + text, {"kind": "error"}
 
 
-def _skill(name: str, kind: str, description: str, body: str, ask: str) -> str:
+def _skill(name: str, kind: str, description: str, body: str, ask: str, *, skill_id: str = "") -> str:
     where = "개인 스킬" if kind == "personal" else "공용 스킬"
     if len(body) > BODY_MAX:
         body = body[:BODY_MAX] + f"\n…(본문 {len(body):,}자 중 앞 {BODY_MAX:,}자)"
@@ -125,7 +130,8 @@ def _skill(name: str, kind: str, description: str, body: str, ask: str) -> str:
         f"skill_view·personal_skill_view 로 다시 열 필요 없다. 절차에 필요한 값(LOT ID·기간 등)이 "
         f"요청에 없으면 지어내지 말고 되묻는다.\n"
         f"--- {where}: {name} ---\n"
-        f"설명: {description}\n\n{body}\n"
+        + (f"skill_id: {skill_id}\n" if skill_id else "")
+        + f"설명: {description}\n\n{body}\n"
         f"--- 끝 ---\n\n"
         f"[사용자 요청]\n{ask or '(따로 적은 요청 없음 — 이 스킬의 절차를 시작한다)'}"
     )
@@ -146,45 +152,106 @@ def _command(name: str, hint: str) -> str:
     return f"{MARK_COMMAND} {name}\n{hint}"
 
 
-def _edit_command(hint: str, user_id: str) -> str:
-    """`/개인스킬수정 이름 고칠내용` — 서버가 그 스킬의 **현재 본문과 skill_id** 를 찾아 붙인다.
+REFLECT_RULES = (
+    "이 대화에서 **사용자가 바로잡거나 추가로 시킨 것**만 반영한다: '아니 ~로', '~도 같이 봐줘', "
+    "결과 형식을 바꾸라는 말, 빠진 단계를 시킨 것. 넣지 않는 것: 이번에만 쓴 값(LOT ID·날짜·특정 "
+    "설비 — 필요하면 '<LOT ID>' 처럼 일반화), 에이전트가 혼자 시도했다 실패한 것, 사용자가 '이번만' "
+    "이라고 한 것. 요청하지 않은 단계는 빼거나 바꾸지 않고 그대로 둔다. "
+    "personal_skill_propose 의 changes 에 바꾼 점을 한 줄씩(사용자가 한 말 기준으로), skipped 에 "
+    "일부러 넣지 않은 것을 적는다 — 사용자는 카드에서 이 목록과 바뀐 줄을 보고 [저장] 한다. "
+    "반영할 것이 대화에 없으면 툴을 부르지 말고 무엇을 고칠지 짧게 묻는다."
+)
 
-    에이전트에게 "고쳐" 라고만 하면 어느 스킬인지 헷갈려 **새 스킬**을 만들기 쉽다. 여기서
-    skill_id 를 정해 주면 propose 가 같은 스킬의 수정 초안이 되고, [저장] 하면 그 스킬이 바뀐다.
-    이름이 안 맞으면 목록을 주고 어느 스킬인지 되묻게 한다(지어내서 고르지 않게).
+
+def _last_used_skill(user_id: str, thread_id: str | None,
+                     personal: list[str], public: list[str]) -> tuple[str, str] | None:
+    """이 대화에서 사용자가 `/` 로 마지막에 부른 스킬 (이름, personal|public). 없으면 None.
+    에이전트가 스스로 연 스킬(personal_skill_view)은 여기 안 잡힌다 — 그때는 에이전트가 대화에서 찾는다."""
+    if not thread_id:
+        return None
+    try:
+        from qai_store import recent_slash_messages
+        msgs = recent_slash_messages(user_id, thread_id)
+    except Exception:                                             # noqa: BLE001
+        return None
+    cmds = sorted(command_names())
+    for m in msgs:
+        rest = m[1:]
+        if _match(rest, cmds):
+            continue
+        name = _match(rest, personal)
+        if name:
+            return name, "personal"
+        name = _match(rest, public)
+        if name:
+            return name, "public"
+    return None
+
+
+def _edit_command(hint: str, user_id: str, thread_id: str | None = None) -> str:
+    """`/개인스킬수정 [이름] [고칠 내용]` (= `/스킬반영`) — 고칠 스킬의 **현재 본문과 skill_id** 를 붙인다.
+
+    쓰는 흐름: 스킬을 불러 쓰다가 → 대화에서 "아니 이렇게" 하고 바로잡고 → `/스킬반영`.
+    그래서 이름을 빼면 이 대화에서 마지막으로 쓴 스킬을, 고칠 내용을 빼면 대화에서 바로잡은 것을
+    반영하게 한다. skill_id 를 서버가 정해 주므로 새 스킬이 생기지 않는다. 마지막에 쓴 것이 공용
+    스킬이면 고칠 수 없으니 그 내용을 바탕으로 **내 스킬을 새로** 만들자고 제안한다.
     """
     from qai_store import get_personal_skill, list_personal_skills
     names = [str(x["name"]) for x in list_personal_skills(user_id)]
+    public = [str(x["name"]) for x in _public_skills()]
     name = _match(hint, names) if hint else None
+    ask = hint[len(name):].strip() if name else hint
+    kind = "personal" if name else ""
+    if not name:
+        last = _last_used_skill(user_id, thread_id, names, public)
+        if last:
+            name, kind = last
+
     if not name:
         listed = "\n".join(f"- {n}" for n in names[:50]) or "(개인 스킬이 아직 없다)"
         return (
             f"{MARK_COMMAND} 개인스킬수정\n"
-            "사용자가 개인 스킬을 고치려 하지만 어느 스킬인지 이름이 맞지 않는다. 툴을 부르지 말고 "
-            "아래 목록에서 어느 스킬을 고칠지 되묻는다(입력 예: `/개인스킬수정 스킬이름 고칠 내용`). "
-            "개인 스킬이 없으면 `/개인스킬생성` 으로 먼저 만들 수 있다고 알린다.\n"
-            f"[내 개인 스킬]\n{listed}\n\n[사용자 입력]\n{hint or '(없음)'}"
+            "사용자가 개인 스킬을 고치려 한다. 이 대화에서 개인 스킬을 열어 썼다면(personal_skill_view 결과나 "
+            "[QAI_SKILL_INVOKED] 블록이 대화에 있다) 그 스킬이 대상이다 — personal_skill_view 로 현재 본문을 "
+            "열고 skill_id 를 넣어 personal_skill_propose 를 부른다. " + REFLECT_RULES + " "
+            "어느 스킬인지 대화로 알 수 없으면 툴을 부르지 말고 아래 목록에서 고를 스킬을 묻는다"
+            "(입력 예: `/스킬반영 스킬이름`). 개인 스킬이 없으면 `/개인스킬생성` 을 안내한다.\n"
+            f"[내 개인 스킬]\n{listed}\n\n[사용자 요청]\n{hint or '(없음 — 이 대화에서 바로잡은 것을 반영)'}"
         )
+
+    if kind == "public":
+        from qai_utils.skillbook import get_public_skill
+        sk = get_public_skill(name) or {}
+        body = str(sk.get("body") or "")[:BODY_MAX]
+        return (
+            f"{MARK_COMMAND} 개인스킬수정\n"
+            f"이 대화에서 쓴 스킬 `{name}` 은 **공용 스킬**이라 고칠 수 없다(관리자만 고친다). 대신 아래 본문에 "
+            "이 대화의 바로잡은 내용을 넣어 **내 스킬로 새로** 만드는 초안을 띄운다 — personal_skill_propose 를 "
+            f"skill_id 없이 부르고, 이름은 공용 스킬과 겹치지 않게(예: '{name} (내 버전)') 짓는다. 답변 첫 줄에 "
+            "공용 스킬은 못 고쳐서 내 스킬로 만든다고 밝힌다. " + REFLECT_RULES + "\n"
+            f"--- 공용 스킬(원본): {name} ---\n설명: {sk.get('description') or ''}\n\n{body}\n--- 끝 ---\n\n"
+            f"[사용자 요청]\n{ask or '(없음 — 이 대화에서 바로잡은 것을 반영)'}"
+        )
+
     sk = get_personal_skill(user_id, name) or {}
-    ask = hint[len(name):].strip()
+    sid = str(sk.get("id") or name)
     body = str(sk.get("body") or "")
     if len(body) > BODY_MAX:
         body = body[:BODY_MAX] + f"\n…(본문 {len(body):,}자 중 앞 {BODY_MAX:,}자)"
-    if not ask:
-        todo = ("사용자가 무엇을 고칠지 아직 말하지 않았다. 툴을 부르지 말고 무엇을 바꾸거나 더할지 "
-                "짧게 묻는다(아래 현재 본문을 참고해 단계 번호로 물어도 좋다).")
-    else:
-        todo = ("personal_skill_propose 를 **지금 호출해** 이 스킬의 수정 초안 카드를 띄운다. "
-                f"skill_id 는 `{sk.get('id') or name}` 를 그대로 넣는다(새 스킬을 만들지 않는다). "
-                "body 는 아래 현재 본문 **전체**에 사용자 요청을 반영한 것이다 — 요청하지 않은 단계는 "
-                "빼거나 바꾸지 말고 그대로 둔다. 이름·설명은 요청이 없으면 그대로 둔다. "
-                "personal_skill_view 로 다시 열 필요 없다. 저장은 사용자가 카드에서 한다.")
+    todo = (
+        "personal_skill_propose 를 **지금 호출해** 이 스킬의 수정 초안 카드를 띄운다. "
+        f"skill_id 는 `{sid}` 를 그대로 넣는다(새 스킬을 만들지 않는다). body 는 아래 현재 본문 **전체**에 "
+        "반영할 내용을 넣은 것이다. 이름·설명은 바꾸라는 말이 없으면 그대로 둔다. "
+        "personal_skill_view 로 다시 열 필요 없다. 저장은 사용자가 카드에서 한다. "
+        + ("사용자가 적은 요청을 반영하고, 이 대화에서 바로잡은 것도 함께 반영한다. " if ask else "")
+        + REFLECT_RULES
+    )
     return (
         f"{MARK_COMMAND} 개인스킬수정\n{todo}\n"
         f"--- 개인 스킬(현재): {name} ---\n"
-        f"skill_id: {sk.get('id') or name}\n설명: {sk.get('description') or ''}\n\n{body}\n"
+        f"skill_id: {sid}\n설명: {sk.get('description') or ''}\n\n{body}\n"
         f"--- 끝 ---\n\n"
-        f"[사용자 요청]\n{ask or '(없음)'}"
+        f"[사용자 요청]\n{ask or '(없음 — 이 대화에서 바로잡은 것을 반영)'}"
     )
 
 
