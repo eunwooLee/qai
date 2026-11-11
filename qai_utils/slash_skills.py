@@ -14,7 +14,7 @@ Hermes 에는 슬래시 없이 풀어 쓴 메시지를 보낸다. 화면·대화
 
     /스킬명 [질문]       스킬 본문 + "이 절차대로" 안내 + 질문      (개인 스킬 우선, 없으면 공용)
     /개인스킬생성 [힌트] personal_skill_propose 를 부르라는 지시
-    /개인스킬수정 [이름] [고칠 내용]  (별칭 /스킬반영) 그 스킬의 현재 본문·skill_id 를 붙여 수정 초안 지시.
+    /개인스킬수정 [이름] [고칠 내용]  그 스킬의 현재 본문·skill_id 를 붙여 수정 초안 지시.
                        이름을 빼면 **이 대화에서 마지막으로 쓴 스킬**, 고칠 내용을 빼면 **이 대화에서
                        사용자가 바로잡은 것**을 반영한다 — "쓰다 보니 이상해서 고치는" 흐름이 기본이다.
     /첨부메일발송 [힌트] qai-html-report 본문을 붙여 qai_prepare_mail 까지 가라는 지시
@@ -34,7 +34,7 @@ from typing import Any
 COMMANDS: list[dict[str, Any]] = [
     {"name": "개인스킬생성", "aliases": [],
      "description": "지금 대화에서 한 절차로 내 스킬 초안을 만듭니다(카드에서 [저장])."},
-    {"name": "개인스킬수정", "aliases": ["스킬반영"],
+    {"name": "개인스킬수정", "aliases": [],
      "description": "방금 쓴 내 스킬에 이 대화에서 바로잡은 내용을 반영합니다. 이름·고칠 내용은 "
                     "생략해도 됩니다(카드에서 [저장]하면 바로 반영)."},
     {"name": "첨부메일발송", "aliases": [],
@@ -89,7 +89,7 @@ def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple
     rest = text[1:]
     try:
         cmd = _match(rest, sorted(command_names()))
-        if cmd in ("개인스킬수정", "스킬반영"):
+        if cmd == "개인스킬수정":
             return (_edit_command(rest[len(cmd):].strip(), user_id, thread_id),
                     {"kind": "command", "name": "개인스킬수정"})
         if cmd:
@@ -189,9 +189,9 @@ def _last_used_skill(user_id: str, thread_id: str | None,
 
 
 def _edit_command(hint: str, user_id: str, thread_id: str | None = None) -> str:
-    """`/개인스킬수정 [이름] [고칠 내용]` (= `/스킬반영`) — 고칠 스킬의 **현재 본문과 skill_id** 를 붙인다.
+    """`/개인스킬수정 [이름] [고칠 내용]` — 고칠 스킬의 **현재 본문과 skill_id** 를 붙인다.
 
-    쓰는 흐름: 스킬을 불러 쓰다가 → 대화에서 "아니 이렇게" 하고 바로잡고 → `/스킬반영`.
+    쓰는 흐름: 스킬을 불러 쓰다가 → 대화에서 "아니 이렇게" 하고 바로잡고 → `/개인스킬수정`.
     그래서 이름을 빼면 이 대화에서 마지막으로 쓴 스킬을, 고칠 내용을 빼면 대화에서 바로잡은 것을
     반영하게 한다. skill_id 를 서버가 정해 주므로 새 스킬이 생기지 않는다. 마지막에 쓴 것이 공용
     스킬이면 고칠 수 없으니 그 내용을 바탕으로 **내 스킬을 새로** 만들자고 제안한다.
@@ -215,7 +215,7 @@ def _edit_command(hint: str, user_id: str, thread_id: str | None = None) -> str:
             "[QAI_SKILL_INVOKED] 블록이 대화에 있다) 그 스킬이 대상이다 — personal_skill_view 로 현재 본문을 "
             "열고 skill_id 를 넣어 personal_skill_propose 를 부른다. " + REFLECT_RULES + " "
             "어느 스킬인지 대화로 알 수 없으면 툴을 부르지 말고 아래 목록에서 고를 스킬을 묻는다"
-            "(입력 예: `/스킬반영 스킬이름`). 개인 스킬이 없으면 `/개인스킬생성` 을 안내한다.\n"
+            "(입력 예: `/개인스킬수정 스킬이름`). 개인 스킬이 없으면 `/개인스킬생성` 을 안내한다.\n"
             f"[내 개인 스킬]\n{listed}\n\n[사용자 요청]\n{hint or '(없음 — 이 대화에서 바로잡은 것을 반영)'}"
         )
 

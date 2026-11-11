@@ -139,29 +139,34 @@ def _with_history(S, msgs):
     qai_store.recent_slash_messages = lambda uid, tid, limit=100: list(msgs)
 
 
-def test_스킬반영_은_이_대화에서_마지막에_쓴_스킬을_고친다():
+def test_개인스킬수정_이름없이_이_대화에서_마지막에_쓴_스킬을_고친다():
     S = _install_fakes()
     PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
-    # 최근 것부터: 방금 친 /스킬반영(명령은 건너뜀) → 마지막에 쓴 스킬
-    _with_history(S, ["/스킬반영", "/CD 산포 이상 점검 이번 주 SNOWMAN", "/qai-capabilities"])
-    out, info = S.expand("/스킬반영", "u1", thread_id="t1")
-    assert info == {"kind": "command", "name": "개인스킬수정"}, "별칭이 안 먹는다"
+    # 최근 것부터: 방금 친 /개인스킬수정(명령은 건너뜀) → 마지막에 쓴 스킬
+    _with_history(S, ["/개인스킬수정", "/CD 산포 이상 점검 이번 주 SNOWMAN", "/qai-capabilities"])
+    out, info = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert info == {"kind": "command", "name": "개인스킬수정"}, info
     assert "`sk_cd01`" in out and "## 절차\n1. 조회" in out, out
     assert "바로잡거나 추가로 시킨 것" in out and "이번에만 쓴 값" in out, out
     # 이름 없이 고칠 내용만 적어도 마지막 스킬에 반영
-    out, _ = S.expand("/스킬반영 표는 상위 5개만", "u1", thread_id="t1")
+    out, _ = S.expand("/개인스킬수정 표는 상위 5개만", "u1", thread_id="t1")
     assert "`sk_cd01`" in out and "[사용자 요청]\n표는 상위 5개만" in out, out
 
 
 def test_마지막에_쓴_게_공용이면_내_스킬로_새로():
     S = _install_fakes()
     _with_history(S, ["/qai-capabilities 뭐 돼?"])
-    out, _ = S.expand("/스킬반영", "u1", thread_id="t1")
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
     assert "공용 스킬**이라 고칠 수 없다" in out and "skill_id 없이" in out and "기능 본문" in out, out
 
 
 def test_쓴_스킬을_모르면_대화에서_찾거나_묻는다():
     S = _install_fakes()
     _with_history(S, [])
-    out, _ = S.expand("/스킬반영", "u1", thread_id="t1")
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
     assert "personal_skill_view" in out and "- CD 산포 이상 점검" in out and "툴을 부르지 말고" in out, out
+
+
+def test_스킬반영_은_명령이_아니다():
+    S = _install_fakes()
+    assert S.expand("/스킬반영", "u1")[1]["kind"] == "not_found", "두 이름으로 갈리면 헷갈린다 — 하나만 둔다"

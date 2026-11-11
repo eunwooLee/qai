@@ -4088,7 +4088,7 @@ function SkillDraftCard({ draft, token }) {
   const [status, setStatus] = useState(draft?.status || "pending");
   const [savedId, setSavedId] = useState(null);
   const [editing, setEditing] = useState(false);
-  // 고치는 초안이면 "바뀐 부분" 을 먼저 보여 준다 — 사용자가 직접 적지 않은 수정일 수 있다(/스킬반영).
+  // 고치는 초안이면 "바뀐 부분" 을 먼저 보여 준다 — 사용자가 직접 적지 않은 수정일 수 있다(/개인스킬수정).
   const [view, setView] = useState(() => (draft?.mode === "update" && draft?.prev ? "diff" : "new"));
   const [form, setForm] = useState(() => ({
     name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
