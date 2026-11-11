@@ -14,6 +14,7 @@ Hermes 에는 슬래시 없이 풀어 쓴 메시지를 보낸다. 화면·대화
 
     /스킬명 [질문]       스킬 본문 + "이 절차대로" 안내 + 질문      (개인 스킬 우선, 없으면 공용)
     /개인스킬생성 [힌트] personal_skill_propose 를 부르라는 지시
+    /개인스킬수정 이름 [고칠 내용]  그 스킬의 현재 본문·skill_id 를 붙여 propose(skill_id) 지시
     /첨부메일발송 [힌트] qai-html-report 본문을 붙여 qai_prepare_mail 까지 가라는 지시
     /그밖의것           "그런 스킬이 없다" 는 안내와 함께 원문       (에이전트가 사용자에게 알린다)
     `/` 로 시작 안 함    그대로
@@ -31,6 +32,8 @@ from typing import Any
 COMMANDS: list[dict[str, Any]] = [
     {"name": "개인스킬생성", "aliases": [],
      "description": "지금 대화에서 한 절차로 내 스킬 초안을 만듭니다(카드에서 [저장])."},
+    {"name": "개인스킬수정", "aliases": [],
+     "description": "내 스킬을 고칩니다 — /개인스킬수정 스킬이름 고칠 내용 (카드에서 [저장]하면 바로 반영)."},
     {"name": "첨부메일발송", "aliases": [],
      "description": "지금 대화의 결과를 요약 메일로 준비하고 표를 엑셀로 첨부합니다(카드에서 [보내기])."},
 ]
@@ -83,6 +86,8 @@ def expand(content: str, user_id: str) -> tuple[str, dict[str, Any] | None]:
     rest = text[1:]
     try:
         cmd = _match(rest, sorted(command_names()))
+        if cmd == "개인스킬수정":
+            return _edit_command(rest[len(cmd):].strip(), user_id), {"kind": "command", "name": cmd}
         if cmd:
             return _command(cmd, rest[len(cmd):].strip()), {"kind": "command", "name": cmd}
 
@@ -139,6 +144,48 @@ def _command(name: str, hint: str) -> str:
     if name == "첨부메일발송":
         return _mail_command(hint)
     return f"{MARK_COMMAND} {name}\n{hint}"
+
+
+def _edit_command(hint: str, user_id: str) -> str:
+    """`/개인스킬수정 이름 고칠내용` — 서버가 그 스킬의 **현재 본문과 skill_id** 를 찾아 붙인다.
+
+    에이전트에게 "고쳐" 라고만 하면 어느 스킬인지 헷갈려 **새 스킬**을 만들기 쉽다. 여기서
+    skill_id 를 정해 주면 propose 가 같은 스킬의 수정 초안이 되고, [저장] 하면 그 스킬이 바뀐다.
+    이름이 안 맞으면 목록을 주고 어느 스킬인지 되묻게 한다(지어내서 고르지 않게).
+    """
+    from qai_store import get_personal_skill, list_personal_skills
+    names = [str(x["name"]) for x in list_personal_skills(user_id)]
+    name = _match(hint, names) if hint else None
+    if not name:
+        listed = "\n".join(f"- {n}" for n in names[:50]) or "(개인 스킬이 아직 없다)"
+        return (
+            f"{MARK_COMMAND} 개인스킬수정\n"
+            "사용자가 개인 스킬을 고치려 하지만 어느 스킬인지 이름이 맞지 않는다. 툴을 부르지 말고 "
+            "아래 목록에서 어느 스킬을 고칠지 되묻는다(입력 예: `/개인스킬수정 스킬이름 고칠 내용`). "
+            "개인 스킬이 없으면 `/개인스킬생성` 으로 먼저 만들 수 있다고 알린다.\n"
+            f"[내 개인 스킬]\n{listed}\n\n[사용자 입력]\n{hint or '(없음)'}"
+        )
+    sk = get_personal_skill(user_id, name) or {}
+    ask = hint[len(name):].strip()
+    body = str(sk.get("body") or "")
+    if len(body) > BODY_MAX:
+        body = body[:BODY_MAX] + f"\n…(본문 {len(body):,}자 중 앞 {BODY_MAX:,}자)"
+    if not ask:
+        todo = ("사용자가 무엇을 고칠지 아직 말하지 않았다. 툴을 부르지 말고 무엇을 바꾸거나 더할지 "
+                "짧게 묻는다(아래 현재 본문을 참고해 단계 번호로 물어도 좋다).")
+    else:
+        todo = ("personal_skill_propose 를 **지금 호출해** 이 스킬의 수정 초안 카드를 띄운다. "
+                f"skill_id 는 `{sk.get('id') or name}` 를 그대로 넣는다(새 스킬을 만들지 않는다). "
+                "body 는 아래 현재 본문 **전체**에 사용자 요청을 반영한 것이다 — 요청하지 않은 단계는 "
+                "빼거나 바꾸지 말고 그대로 둔다. 이름·설명은 요청이 없으면 그대로 둔다. "
+                "personal_skill_view 로 다시 열 필요 없다. 저장은 사용자가 카드에서 한다.")
+    return (
+        f"{MARK_COMMAND} 개인스킬수정\n{todo}\n"
+        f"--- 개인 스킬(현재): {name} ---\n"
+        f"skill_id: {sk.get('id') or name}\n설명: {sk.get('description') or ''}\n\n{body}\n"
+        f"--- 끝 ---\n\n"
+        f"[사용자 요청]\n{ask or '(없음)'}"
+    )
 
 
 def _mail_command(hint: str) -> str:

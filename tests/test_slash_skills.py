@@ -91,7 +91,7 @@ def test_이름이_공용이나_명령과_겹치면_거절():
     except Exception as e:                                        # pragma: no cover — 의존성 없음
         print(f"  skip  qai_store import 불가: {e!r}")
         return
-    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "첨부메일발송", "/주간"):
+    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "개인스킬수정", "첨부메일발송", "/주간"):
         try:
             qai_store.check_reserved_name(bad)
         except qai_store.SkillValidationError:
@@ -121,3 +121,19 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_개인스킬수정_은_그_스킬_본문과_id_를_붙인다():
+    S = _install_fakes()
+    PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
+    out, info = S.expand("/개인스킬수정 CD 산포 이상 점검 설비별 비교 단계 추가", "u1")
+    assert info == {"kind": "command", "name": "개인스킬수정"}, info
+    assert "personal_skill_propose" in out and "`sk_cd01`" in out, out
+    assert "## 절차\n1. 조회" in out and "[사용자 요청]\n설비별 비교 단계 추가" in out, out
+    # 고칠 내용이 없으면 툴을 부르지 말고 묻는다
+    out, _ = S.expand("/개인스킬수정 CD 산포 이상 점검", "u1")
+    assert "툴을 부르지 말고" in out and "## 절차" in out
+    # 이름이 안 맞으면 목록을 주고 되묻는다
+    out, info = S.expand("/개인스킬수정 없는스킬 뭔가", "u1")
+    assert info["name"] == "개인스킬수정" and "- CD 산포 이상 점검" in out and "툴을 부르지 말고" in out
+    assert not S.expand("/개인스킬수정", "u1")[0].startswith("/")
