@@ -624,6 +624,8 @@ def delete_thread(user_id: str, thread_id: str) -> bool:
             params,
         )
         conn.execute(text("DELETE FROM chat_messages WHERE thread_id = :tid"), params)
+        # 이 대화에서 마지막으로 쓴 스킬 기록(/개인스킬수정 용) — 대화가 없으면 쓸 일이 없다.
+        conn.execute(text("DELETE FROM thread_skill_use WHERE thread_id = :tid AND user_id = :uid"), params)
         conn.execute(text("DELETE FROM chat_threads WHERE id = :tid AND user_id = :uid"), params)
     return True
 

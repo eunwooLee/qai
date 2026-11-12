@@ -32,6 +32,14 @@ def test_delete_thread_checks_owner_before_deleting():
     assert i_owner < i_return < i_fb < i_msg < i_thr, "주인 확인 → 피드백 → 메시지 → 대화 순서가 아니다"
 
 
+def test_delete_thread_also_drops_skill_use_record():
+    """대화를 지우면 '이 대화에서 마지막으로 쓴 스킬' 기록(thread_skill_use)도 같이 지운다."""
+    body = _body((ROOT / "qai_store.py").read_text(encoding="utf-8"), "def delete_thread(")
+    i_return = body.index("return False")
+    i_use = body.index("DELETE FROM thread_skill_use WHERE thread_id = :tid AND user_id = :uid")
+    assert i_return < i_use < body.index("DELETE FROM chat_threads"), "주인 확인 뒤, 대화와 같은 트랜잭션에서"
+
+
 def test_endpoint_authorizes_before_cancelling():
     body = _body((ROOT / "app_server.py").read_text(encoding="utf-8"), "async def remove_thread(")
     assert body.index("current_user(") < body.index("thread_owned(") < body.index("_active_sessions.pop(")
