@@ -44,14 +44,17 @@ async def save_service_tabs(*, result_id: str, tabs: Sequence[dict[str, Any]]) -
     return await asyncio.to_thread(save_service_tabs_sync, result_id=result_id, tabs=tabs)
 
 
-def load_service_tabs_sync(result_id: str) -> list[dict[str, Any]]:
-    """실제 service result 구조가 다르면 이 함수만 프로젝트 형식에 맞춥니다."""
+def load_service_tabs_sync(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> list[dict[str, Any]]:
+    """실제 service result 구조가 다르면 이 함수만 프로젝트 형식에 맞춥니다.
+
+    max_rows / max_mb 는 D16 소비자 툴별 로드 예외 상한(None이면 기본 게이트).
+    """
     path = get_service_result_path(result_id)
     if not path.exists():
         raise FileNotFoundError(f"service result 파일을 찾을 수 없습니다: {path}")
     # 통째로 읽기엔 큰 결과는 읽기 전에 거절한다(ResultTooLarge — 메시지가 안내문이다).
     from qai_utils.common import ensure_loadable
-    ensure_loadable(path.stem)
+    ensure_loadable(path.stem, max_rows=max_rows, max_mb=max_mb)
     with path.open("r", encoding="utf-8") as file:
         payload = json.load(file)
     tabs = payload.get("tabs", [])
@@ -60,5 +63,5 @@ def load_service_tabs_sync(result_id: str) -> list[dict[str, Any]]:
     return tabs
 
 
-async def load_service_tabs(result_id: str) -> list[dict[str, Any]]:
-    return await asyncio.to_thread(load_service_tabs_sync, result_id)
+async def load_service_tabs(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> list[dict[str, Any]]:
+    return await asyncio.to_thread(load_service_tabs_sync, result_id, max_rows, max_mb)
