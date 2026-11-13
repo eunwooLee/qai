@@ -325,3 +325,31 @@ def test_load_data_refs_는_호출부가_더_넘기는_인자도_받는다(env, 
     with pytest.raises(ValueError, match="받는 툴: quality_metro_extract_cpk_ppk"):
         asyncio.run(env["rs"].load_data_refs(reference_id=reference_id, data_refs=["DATA::nope::0"],
                                              consumer_tool_name="quality_metro_extract_cpk_ppk"))
+
+
+def test_D16_소비자_툴이면_로드_상한을_넘긴다(env, monkeypatch):
+    """운영 쪽 D16: consumer_tool_name 이 있으면 row_cap_policy.get_load_limit(소비자, 소스툴) 로
+    로드 상한을 정해 load_service_tabs_sync(max_rows=) 로 넘긴다. 없으면 max_rows 를 안 넘긴다."""
+    import qai_utils.row_cap_policy as rcp
+    monkeypatch.setattr(pt, "_thread_owner_id", lambda sid: "7")
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    reference_id = _turn(env, "threadD16")
+    pt.register_for_turn(reference_id=reference_id, session_id="threadD16", user_message=body)
+    ref = f"DATA::{tables[0]['result_id']}::0"
+
+    seen = []
+    real = env["rs"].load_service_tabs_sync
+
+    def fake_load(rid, **kw):
+        seen.append(kw)
+        return real(rid)
+    monkeypatch.setattr(env["rs"], "load_service_tabs_sync", fake_load)
+    monkeypatch.setattr(rcp, "get_load_limit",
+                        lambda consumer, source: 7_000_000 if consumer == "quality_metro_extract_cpk_ppk"
+                        and source == pt.PASTE_TOOL_NAME else None, raising=False)
+
+    env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[ref],
+                                  consumer_tool_name="quality_metro_extract_cpk_ppk")
+    env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[ref])
+    env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[ref], consumer_tool_name="other_tool")
+    assert seen == [{"max_rows": 7_000_000}, {}, {}], seen
