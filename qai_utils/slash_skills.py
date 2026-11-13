@@ -109,6 +109,14 @@ def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple
                 sk = get_public_skill(name) or {}
                 kind = "public"
             body = str(sk.get("body") or "")
+            if body and "```" in body:
+                # ```표 블록은 결과 파일로 저장하고 표식으로 바꾼다 — 에이전트는 data_ref 로
+                # 툴에 넘긴다(qai_utils/pasted_table.py "스킬 표"). 실패하면 원문 그대로.
+                try:
+                    from qai_utils.pasted_table import expand_skill_tables
+                    body, _tables = expand_skill_tables(body, user_id=user_id)
+                except Exception as e:                            # noqa: BLE001
+                    print(f"[slash] 스킬 표 풀기 생략: {e!r}", flush=True)
             if body:
                 sid = str(sk.get("id") or "") if kind == "personal" else ""
                 return _skill(name, kind, str(sk.get("description") or ""), body, ask, skill_id=sid), \
@@ -128,7 +136,8 @@ def _skill(name: str, kind: str, description: str, body: str, ask: str, *, skill
         f"{MARK_SKILL}\n"
         f"사용자가 `/{name}` 으로 아래 {where}을 직접 지정했다. 이 절차를 그대로 따른다 — "
         f"skill_view·personal_skill_view 로 다시 열 필요 없다. 절차에 필요한 값(LOT ID·기간 등)이 "
-        f"요청에 없으면 지어내지 말고 되묻는다.\n"
+        f"요청에 없으면 지어내지 말고 되묻는다. 본문의 [스킬 표 이름 …] 줄은 서버에 저장된 표다 — "
+        f"절차가 그 표를 쓰라고 하면 [QAI_PASTED_TABLES] 의 data_ref 를 source_refs 에 넣는다.\n"
         f"--- {where}: {name} ---\n"
         + (f"skill_id: {skill_id}\n" if skill_id else "")
         + f"설명: {description}\n\n{body}\n"
@@ -144,6 +153,8 @@ def _command(name: str, hint: str) -> str:
             "사용자가 이 대화에서 한 절차를 개인 스킬로 만들어 달라고 했다. personal_skill_propose 를 "
             "**지금 호출해** 초안 카드를 띄운다(저장은 사용자가 카드에서 한다). 이름·설명·본문은 이 대화에서 "
             "실제로 한 단계를 바탕으로 쓰고, 이번 값(LOT ID·날짜 등)은 '<LOT ID>' 처럼 일반화한다. "
+            "기준정보처럼 툴에 데이터로 넘길 표(붙여넣은 표·조회 결과)를 스킬에 넣으라고 하면 값을 옮겨 적지 말고 "
+            "tables 에 그 표의 ref 와 이름을 넣는다(서버가 ```표 블록으로 넣는다). "
             "대화에 정리할 절차가 아직 없으면 툴을 부르지 말고 어떤 절차를 스킬로 만들지 되묻는다.\n\n"
             f"[사용자가 덧붙인 말]\n{hint or '(없음)'}"
         )
@@ -156,7 +167,8 @@ REFLECT_RULES = (
     "이 대화에서 **사용자가 바로잡거나 추가로 시킨 것**만 반영한다: '아니 ~로', '~도 같이 봐줘', "
     "결과 형식을 바꾸라는 말, 빠진 단계를 시킨 것. 넣지 않는 것: 이번에만 쓴 값(LOT ID·날짜·특정 "
     "설비 — 필요하면 '<LOT ID>' 처럼 일반화), 에이전트가 혼자 시도했다 실패한 것, 사용자가 '이번만' "
-    "이라고 한 것. 요청하지 않은 단계는 빼거나 바꾸지 않고 그대로 둔다. "
+    "이라고 한 것. 요청하지 않은 단계는 빼거나 바꾸지 않고 그대로 둔다. ```표 블록(스킬 표)은 "
+    "고치라는 말이 없으면 글자 하나 바꾸지 말고 그대로 둔다. "
     "personal_skill_propose 의 changes 에 바꾼 점을 한 줄씩(사용자가 한 말 기준으로), skipped 에 "
     "일부러 넣지 않은 것을 적는다 — 사용자는 카드에서 이 목록과 바뀐 줄을 보고 [저장] 한다. "
     "반영할 것이 대화에 없으면 툴을 부르지 말고 무엇을 고칠지 짧게 묻는다."

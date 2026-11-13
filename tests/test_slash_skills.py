@@ -183,3 +183,15 @@ def test_기록이_있으면_기록을_먼저_본다():
     _with_history(S, ["/qai-capabilities"])             # `/` 기록은 공용인데, 그 뒤에 스스로 연 개인 스킬이 이긴다
     out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
     assert "`sk_cd01`" in out and "공용 스킬**이라" not in out, out
+
+
+def test_스킬명으로_부르면_스킬_표가_표식으로(tmp_path, monkeypatch):
+    S = _install_fakes()
+    from qai_utils import common
+    monkeypatch.setattr(common, "RESULT_DIR", tmp_path)
+    monkeypatch.setattr(common, "RESULT_HEAD_DIR", tmp_path / "_head")
+    PERSONAL["표 스킬"] = {"name": "표 스킬", "id": "sk_t", "description": "d",
+                         "body": "1. 계산\n\n```표 기준정보\nstep_seq\titem_id\nS1\tA\n```\n"}
+    out, info = S.expand("/표 스킬 이번 주", "u1")
+    assert info["kind"] == "personal" and "[스킬 표 기준정보 · 1행 × 2열 · result_id=paste_" in out, out
+    assert "S1\tA" not in out and "source_refs" in out

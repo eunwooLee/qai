@@ -102,7 +102,7 @@ def test_표식_왕복():
     line = pt.build_marker(1, rid, 2300, 5)
     assert line == f"[붙여넣은 표 1 · 2,300행 × 5열 · result_id={rid}]"
     found = pt.find_markers(f"이 표 봐줘\n\n{line}\n{line}")
-    assert found == [{"n": 1, "result_id": rid, "rows": 2300, "cols": 5}]
+    assert found == [{"n": 1, "label": "표 1", "result_id": rid, "rows": 2300, "cols": 5}]
 
 
 def test_화면과_표식_모양이_같다():
@@ -190,3 +190,80 @@ def test_안내문에_표_값이_없다(env, monkeypatch):
 def test_표식이_없으면_아무것도_안_한다(env):
     reg = pt.register_for_turn(reference_id="x+REF", session_id="x", user_message="그냥 질문")
     assert reg == {"tables": [], "rejected": []} and pt.context_block(reg) == ""
+
+
+# ── 스킬 표 ────────────────────────────────────────────────────────────────────
+
+SKILL_BODY = """## 절차
+1. 아래 기준정보로 CPK 를 계산한다(source_refs = 기준정보)
+
+```표 기준정보
+| step_seq | item_id | grade |
+|----------|---------|-------|
+| 0101     | CD_MAIN | A     |
+| S202     | OVL\\|X  | B     |
+```
+
+```sql
+SELECT step_seq\tFROM t
+```
+
+```
+step_seq\tcpk
+S101\t1.2
+```
+"""
+
+
+def test_표_블록만_저장하고_표식으로_바꾼다(env):
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    assert len(tables) == 1 and tables[0]["name"] == "기준정보", tables
+    t = tables[0]
+    assert t["rows"] == 2 and t["columns"] == ["step_seq", "item_id", "grade"]
+    assert f"[스킬 표 기준정보 · 2행 × 3열 · result_id={t['result_id']}]" in body, body
+    assert "```sql" in body and "S101\t1.2" in body, "표시 없는 블록·코드 블록을 건드렸다"
+    assert "| 0101" not in body, "표 값이 본문에 남았다"
+    rows = json.loads((env["res"] / f"{t['result_id']}.json").read_text(encoding="utf-8"))["tabs"][0]["rows"]
+    assert rows[0]["step_seq"] == "0101", "코드값이 숫자로 바뀌었다(0 이 사라짐)"
+    assert rows[1]["item_id"] == "OVL|X", "\\| 가 칸 안 글자로 안 읽혔다"
+
+
+def test_같은_표는_같은_파일을_다시_쓴다(env):
+    _, a = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    _, b = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    _, c = pt.expand_skill_tables(SKILL_BODY, user_id=8)
+    assert a[0]["result_id"] == b[0]["result_id"], "같은 표인데 새 파일을 만들었다"
+    assert a[0]["result_id"] != c[0]["result_id"], "다른 사용자와 파일을 나눠 쓴다(주인이 갈린다)"
+    assert len(list(env["res"].glob("paste_*.json"))) == 2
+
+
+def test_탭_구분_표도_되고_이름은_선택(env):
+    body, tables = pt.expand_skill_tables("```표\nstep_seq\titem_id\nS1\tA\n```", user_id=7)
+    assert tables[0]["name"] == "표1" and "[스킬 표 표1 · 1행 × 2열" in body
+
+
+def test_못_읽는_표는_그대로_두고_알린다(env):
+    body, tables = pt.expand_skill_tables("```표 빈표\nstep_seq\n```", user_id=7)
+    assert not tables and "읽지 못했다" in body and "```표 빈표" in body
+
+
+def test_스킬_표식도_턴에_등록된다(env, monkeypatch):
+    monkeypatch.setattr(pt, "_thread_owner_id", lambda sid: "7")
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    reference_id = _turn(env, "threadS")
+    reg = pt.register_for_turn(reference_id=reference_id, session_id="threadS", user_message=body)
+    assert not reg["rejected"] and reg["tables"][0]["label"] == "스킬 표 '기준정보'", reg
+    block = pt.context_block(reg)
+    assert "스킬 표 '기준정보': data_ref=" in block and "0101" not in block
+    frames = env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[reg["tables"][0]["data_ref"]])
+    df = list(frames.values())[0]
+    assert list(df["step_seq"]) == ["0101", "S202"]
+
+
+def test_register_tables_는_바로_등록(env):
+    _, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    reference_id = _turn(env, "threadV")
+    out = pt.register_tables(reference_id=reference_id, tables=tables)
+    assert out[0]["data_ref"] == f"DATA::{tables[0]['result_id']}::0" and len(out[0]["ref"]) == 8
+    found = env["rs"].find_source_refs_sync(reference_id=reference_id, scope="current")
+    assert any(f["data_ref"] == out[0]["data_ref"] for f in found)

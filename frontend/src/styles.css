@@ -7465,3 +7465,13 @@ tbody tr:last-child td {
 .skill-diff-mark { width: 12px; flex: none; color: inherit; opacity: 0.8; }
 .skill-diff-gap { padding: 2px 10px; color: var(--text-muted, #64748b); font-size: 12px; background: var(--surface-soft); }
 .skill-diff-note { font-size: 13px; color: var(--text-muted, #64748b); margin: 6px 0; }
+
+/* 스킬 본문의 ```표 블록 — 툴에 데이터로 넘어가는 표. 예시 표와 구분되게 이름표를 단다. */
+.skill-table-block { margin: 10px 0; border: 1px solid var(--outline); border-radius: 10px; padding: 8px 10px; background: var(--surface-soft); }
+.skill-table-label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted, #64748b); margin-bottom: 6px; }
+.skill-table-label b { color: var(--text); }
+.skill-table-label .material-symbols-outlined { font-size: 17px; color: var(--primary); }
+.skill-table-block table { min-width: 0; width: auto; }
+.skill-table-block th, .skill-table-block td { padding: 6px 14px; }
+/* 컬럼 이름은 적힌 그대로 보인다 — 툴은 소문자 이름(step_seq)을 그대로 찾는다. 대문자로 보이면 그렇게 적게 된다. */
+.skill-table-block th { text-transform: none; letter-spacing: normal; }

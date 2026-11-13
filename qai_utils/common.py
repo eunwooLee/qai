@@ -253,9 +253,13 @@ def tune_malloc() -> str:
     return f"malloc tune: {', '.join(done) or '변경 없음(환경변수로 지정됨)'}"
 
 
-def save_result(tabs: list[dict], node: str = "tool") -> str:
-    """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
-    rid = str(uuid.uuid4())
+def save_result(tabs: list[dict], node: str = "tool", rid: str | None = None) -> str:
+    """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환.
+
+    rid 를 주면 uuid 자리에 그 값을 쓴다 — 같은 내용을 같은 이름으로 다시 찾기 위해서다
+    (스킬 표: qai_utils/pasted_table.save_skill_table). 보통은 비워 둔다.
+    """
+    rid = rid or str(uuid.uuid4())
     KST = timezone(timedelta(hours=9))
     ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"

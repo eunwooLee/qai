@@ -140,14 +140,67 @@ function MarkdownCodeBlock({ code, lang }) {
 // 인라인 객체 리터럴을 props 로 주면 렌더마다 새 값이라 memo 가 무의미해진다.
 const NO_TOP_MARGIN = { marginTop: 0 };
 
+// 스킬 본문의 ```표 [이름] 블록 — 스킬을 쓰면 서버가 결과 파일로 저장해 툴에 데이터로 넘긴다
+// (qai_utils/pasted_table.py "스킬 표"). 화면에서는 진짜 표로 그리고 이름표로 예시 표와 구분한다.
+// 칸 나눔은 탭(엑셀 복사) 또는 `|` 마크다운 표. 서버 parse_table_text 와 같은 규칙이다.
+function parseSkillTable(code) {
+  const lines = String(code || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim());
+  if (!lines.length) return null;
+  const pipe = lines[0].trim().startsWith("|") && !lines[0].includes("\t");
+  const rows = lines
+    .filter((l) => !(pipe && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l)))
+    .map((l) => {
+      if (!pipe) return l.split("\t");
+      let t = l.trim();
+      if (t.startsWith("|")) t = t.slice(1);
+      if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
+      return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+    });
+  if (rows.length < 2) return null;
+  return rows;
+}
+
+const SKILL_TABLE_PREVIEW_ROWS = 10;
+
+function SkillTableBlock({ name, code }) {
+  const [open, setOpen] = useState(false);
+  const rows = parseSkillTable(code);
+  if (!rows) return <MarkdownCodeBlock code={code} lang="" />;
+  const width = Math.max(...rows.map((r) => r.length));
+  const [head, ...body] = rows;
+  const shown = open ? body : body.slice(0, SKILL_TABLE_PREVIEW_ROWS);
+  const cells = (r) => Array.from({ length: width }, (_, i) => r[i] ?? "");
+  return (
+    <div className="skill-table-block">
+      <div className="skill-table-label">
+        <span className="material-symbols-outlined">table_chart</span>
+        <b>{name || "스킬 표"}</b>
+        <span>· {body.length.toLocaleString()}행 × {width}열 · 스킬을 쓰면 툴에 데이터로 넘어갑니다</span>
+      </div>
+      <div className="table-scroll-wrap">
+        <table>
+          <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
+          <tbody>{shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+      {body.length > SKILL_TABLE_PREVIEW_ROWS ? (
+        <button type="button" className="skill-link" onClick={() => setOpen((o) => !o)}>
+          {open ? "접기" : `외 ${(body.length - SKILL_TABLE_PREVIEW_ROWS).toLocaleString()}행 더 보기`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function MarkdownContentImpl({ content, style }) {
   const segments = [];
-  const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
+  // ⚠️ 언어 칸을 \w* 로 읽으면 한글(```표 기준정보)을 못 읽어 블록이 통째로 깨진다 — 줄 끝까지 읽는다.
+  const fence = /^```([^\n`]*)\r?\n([\s\S]*?)^```/gm;
   let last = 0;
   let m;
   while ((m = fence.exec(content)) !== null) {
     if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
-    segments.push({ type: "code", lang: m[1], code: m[2].replace(/\n$/, "") });
+    segments.push({ type: "code", lang: m[1].trim(), code: m[2].replace(/\n$/, "") });
     last = m.index + m[0].length;
   }
   if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
@@ -156,7 +209,9 @@ function MarkdownContentImpl({ content, style }) {
   return (
     <div className="insight-markdown" style={style}>
       {segments.map((seg, i) =>
-        seg.type === "code" ? (
+        seg.type === "code" && /^표(\s|$)/.test(seg.lang) ? (
+          <SkillTableBlock key={i} name={seg.lang.replace(/^표\s*/, "")} code={seg.code} />
+        ) : seg.type === "code" ? (
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
