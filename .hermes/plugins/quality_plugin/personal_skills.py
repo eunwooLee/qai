@@ -70,7 +70,13 @@ PROPOSE_SCHEMA = {
         "본문은 이 대화에서 **실제로 한 단계**를 바탕으로 마크다운으로 쓴다: "
         "'## 언제 쓰나' / '## 절차'(번호 단계마다 쓰는 툴과 핵심 인자) / '## 주의'. "
         "특정 LOT ID·날짜 같은 이번 값은 '<LOT ID>' 처럼 일반화한다. "
-        "기존 개인 스킬을 고치는 것이면 skill_id 를 넣는다(personal_skill_view 로 먼저 연다)."
+        "기준정보처럼 **툴에 데이터로 넘길 표**는 tables 에 ref 로 지정한다(서버가 ```표 블록으로 넣는다 — "
+        "값을 직접 옮겨 적지 않는다). 스킬을 쓸 때 그 표는 data_ref 로 바뀌어 source_refs 로 넘길 수 있다. "
+        "기존 개인 스킬을 고치는 것이면 skill_id 를 넣는다(personal_skill_view 로 먼저 연다). "
+        "스킬을 쓰던 대화에서 '반영해줘'·'스킬에 반영'·'스킬 고쳐줘' 처럼 **고칠 내용을 따로 말하지 않으면**, "
+        "그 대화에서 쓴 개인 스킬(skill_id)에 사용자가 대화 중 바로잡거나 추가로 시킨 것만 반영한다 — "
+        "이번에만 쓴 값·에이전트 혼자 시도한 것은 넣지 않는다. 고칠 때는 changes(바꾼 점)와 "
+        "skipped(일부러 넣지 않은 것)를 채운다 — 사용자는 카드에서 이 목록과 바뀐 줄을 보고 저장한다."
     ),
     "parameters": {
         "type": "object",
@@ -81,6 +87,21 @@ PROPOSE_SCHEMA = {
                                            "어떤 요청에 이 스킬을 열지 판단할 수 있게 쓴다."},
             "body": {"type": "string", "description": "절차 본문(마크다운, 20,000자 이하)."},
             "skill_id": {"type": "string", "description": "기존 개인 스킬을 고칠 때만. 새로 만들면 비운다."},
+            "changes": {"type": "array", "items": {"type": "string"},
+                        "description": "고칠 때: 바꾼 점을 한 줄씩(사용자가 한 말 기준). "
+                                       "예: '3번 뒤에 설비별 비교 단계 추가', '결과 표를 상위 5개로'"},
+            "tables": {"type": "array",
+                       "description": "본문에 **표로 넣을 데이터**(기준정보 등). 이 대화의 결과·붙여넣은 표를 ref 로 "
+                                      "지정하면 서버가 그 표를 ```표 이름 블록으로 본문에 넣는다 — 값을 직접 옮겨 "
+                                      "적지 않는다. 넣을 자리에 본문에서 '[[표:이름]]' 한 줄을 두면 그 자리에, "
+                                      "없으면 본문 끝에 넣는다.",
+                       "items": {"type": "object", "properties": {
+                           "ref": {"type": "string", "description": "data_ref(DATA::…), ref(8자리) 또는 result_id"},
+                           "name": {"type": "string", "description": "표 이름. 예: '기준정보'"}},
+                           "required": ["ref", "name"]}},
+            "skipped": {"type": "array", "items": {"type": "string"},
+                        "description": "고칠 때: 대화에 있었지만 일부러 넣지 않은 것과 이유. "
+                                       "예: 'LOT ABC123 — 이번에만 쓴 값'"},
         },
         "required": ["name", "description", "body"],
     },
@@ -112,6 +133,71 @@ def _owner(session_id: str) -> tuple[dict | None, str | None, str]:
     return owner, root, ""
 
 
+TABLE_MAX_ROWS = 300          # 스킬 본문(2만 자)에 넣을 수 있는 표 크기 — 넘으면 거절하고 알린다
+
+
+def _insert_tables(body: str, tables: Any, user_id: str, session_id: str) -> tuple[str, str]:
+    """tables=[{ref, name}] 의 표를 결과 파일에서 꺼내 ```표 이름 블록(`|` 표)으로 본문에 넣는다.
+
+    값을 LLM 이 옮겨 적지 않는다 — 서버가 파일에서 그대로 쓴다(옮겨 적다 틀리는 일이 없다).
+    이 대화(세션)의 결과만 넣는다: 남의 결과는 소유권 판정(foreign)으로, 남이 붙여넣은 표는 올린
+    사람으로 막는다. 반환 (본문, 거절 사유 — 없으면 "").
+    """
+    import sys as _sys
+    from mcp_server._shared import resolve_ref
+    from mcp_server.tools.artifact.reference_store import check_result_ownership_sync
+    from mcp_server.tools.artifact.service_result_adapter import load_service_tabs_sync
+
+    if not isinstance(tables, list):
+        return body, "tables 는 [{ref, name}] 목록이어야 합니다."
+    state = _sys.modules.get("_qai_data_reference_state")
+    reference_id = (getattr(state, "active", {}) or {}).get(str(session_id), "") if state else ""
+    for t in tables[:5]:
+        ref = str((t or {}).get("ref") or "").strip()
+        name = " ".join(str((t or {}).get("name") or "표").split())[:60] or "표"
+        tab_index = 0
+        if ref.startswith("DATA::"):
+            parts = ref.split("::")
+            ref, tab_index = parts[1], int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        rid = resolve_ref(ref)
+        if not rid:
+            return body, f"표 '{name}' 를 찾지 못했습니다(ref={ref!r}). 이 대화의 결과 ref 를 넣으세요."
+        if reference_id:
+            verdict = check_result_ownership_sync(reference_id=reference_id, result_id=rid)
+            if verdict.get("verdict") == "foreign":
+                return body, f"표 '{name}' 는 이 대화의 결과가 아닙니다."
+        tabs = load_service_tabs_sync(rid)
+        if tab_index >= len(tabs):
+            return body, f"표 '{name}' 의 탭 {tab_index} 이 없습니다."
+        tab = tabs[tab_index]
+        if tab.get("pasted_by_user_id") and str(tab["pasted_by_user_id"]) != str(user_id):
+            return body, f"표 '{name}' 는 이 사용자가 올린 표가 아닙니다."
+        cols = [c.get("field") if isinstance(c, dict) else str(c) for c in tab.get("columns") or []]
+        rows = tab.get("rows") or []
+        if len(rows) > TABLE_MAX_ROWS:
+            return body, (f"표 '{name}' 가 {len(rows):,}행이라 스킬에 넣기엔 큽니다({TABLE_MAX_ROWS}행까지). "
+                          "필요한 행만 남긴 결과로 다시 지정하세요.")
+
+        def cell(v: Any) -> str:
+            return "" if v is None else str(v).replace("|", "\\|").replace("\n", " ")
+        block = "\n".join(
+            [f"```표 {name}", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+            + ["| " + " | ".join(cell(r.get(c)) for c in cols) + " |" for r in rows] + ["```"])
+        placeholder = f"[[표:{name}]]"
+        body = body.replace(placeholder, block, 1) if placeholder in body else body.rstrip() + "\n\n" + block + "\n"
+    return body, ""
+
+
+def _str_list(v: Any, limit: int = 20) -> list[str]:
+    """LLM 이 준 목록을 짧은 글자 목록으로(문자열 하나로 줘도 받는다)."""
+    if isinstance(v, str):
+        v = [x for x in v.splitlines()]
+    if not isinstance(v, (list, tuple)):
+        return []
+    out = [str(x).strip().lstrip("-•· ").strip()[:300] for x in v if str(x).strip()]
+    return out[:limit]
+
+
 def _session_id(kwargs: dict) -> str:
     return str(kwargs.get("session_id") or "").strip()
 
@@ -135,20 +221,83 @@ async def view_handler(args: Any = None, **kwargs: Any) -> str:
     key = str((args or {}).get("skill") or "").strip()
     if not key:
         return _err("skill 이 비었습니다.", retry="목록의 skill_id 나 이름을 넣어 다시 부르세요.")
-    owner, _, why = await asyncio.to_thread(_owner, _session_id(kwargs))
+    owner, root, why = await asyncio.to_thread(_owner, _session_id(kwargs))
     if owner is None:
         return _err(why, retry="재시도하지 마세요. 사용자에게 개인 스킬을 확인하지 못했다고 알리세요.")
-    from qai_store import get_personal_skill
+    from qai_store import get_personal_skill, record_skill_use
     row = await asyncio.to_thread(get_personal_skill, owner["user_id"], key)
     if row is None:
         # 남의 스킬과 없는 스킬을 구분하지 않는다 — 구분하면 남의 id 가 있는지 떠볼 수 있다.
         return _err(f"개인 스킬을 찾지 못했습니다: {key!r}",
                     retry="personal_skills_list 로 목록을 보고 skill_id 를 그대로 쓰세요. "
                           "공용 스킬이면 skill_view 로 여세요.")
-    return json.dumps({
+    # 에이전트가 스스로 연 스킬도 "이 대화에서 쓴 스킬" 로 적는다 — `/개인스킬수정` 이 찾는다.
+    if root:
+        await asyncio.to_thread(record_skill_use, root, owner["user_id"], "personal",
+                                row["name"], row["id"])
+    body, tables = row["body"], []
+    if "```" in body:
+        body, tables = await asyncio.to_thread(_skill_tables_for_turn, body, owner["user_id"],
+                                               _session_id(kwargs))
+    out = {
         "skill_id": row["id"], "name": row["name"], "description": row["description"],
-        "updated_at": row["updated_at"], "body": row["body"],
-    }, ensure_ascii=False)
+        "updated_at": row["updated_at"], "body": body,
+    }
+    if tables:
+        out["skill_tables"] = [{k: t.get(k) for k in ("name", "data_ref", "ref", "rows", "cols", "columns")}
+                               for t in tables]
+        out["skill_tables_note"] = (
+            "본문의 [스킬 표 이름 …] 줄은 서버에 저장된 표다(표 내용은 본문에 없다). 절차가 그 표를 "
+            "툴 입력으로 쓰라고 하면 skill_tables 의 data_ref 를 source_refs 에 넣는다. 값을 보거나 "
+            "계산하려면 execute_code(/input 에 들어간다)나 analyze_result(ref) 로 읽는다.")
+    return json.dumps(out, ensure_ascii=False)
+
+
+def _skill_tables_for_turn(body: str, user_id: str, session_id: str) -> tuple[str, list[dict]]:
+    """본문의 ```표 블록을 저장·표식으로 바꾸고 **이번 턴에 바로 등록**한다(data_ref 가 생긴다).
+
+    이번 턴의 reference_id 는 qai-data-reference 플러그인이 턴 시작에 정해 sys.modules 의 공용 상태에
+    둔다(그 플러그인 _STATE 머리말). 못 찾으면 표식만 남기고 등록은 건너뛴다(본문은 그대로 쓸 수 있다).
+    """
+    import sys as _sys
+    try:
+        from qai_utils.pasted_table import expand_skill_tables, register_tables
+        new_body, tables = expand_skill_tables(body, user_id=user_id)
+        if not tables:
+            return new_body, []
+        state = _sys.modules.get("_qai_data_reference_state")
+        reference_id = (getattr(state, "active", {}) or {}).get(str(session_id), "") if state else ""
+        if not reference_id:
+            print(f"[personal_skills] 스킬 표 등록 생략 — 이번 턴 reference_id 없음 session={session_id!r}",
+                  flush=True)
+            return new_body, [{**t, "data_ref": None, "ref": None} for t in tables]
+        return new_body, register_tables(reference_id=reference_id, tables=tables)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[personal_skills] 스킬 표 처리 생략(원문 유지): {e!r}", flush=True)
+        return body, []
+
+
+# 공용 스킬 중 다른 절차가 **도구로** 여는 것 — 사용자가 "쓴 스킬" 로 치지 않는다.
+# (메일 절차가 qai-html-report 를 열 때마다 기록되면 `/개인스킬수정` 이 그걸 고치자고 한다.)
+_HELPER_PUBLIC_SKILLS = frozenset({"qai-html-report", "qai-capabilities"})
+
+
+def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
+    """에이전트가 skill_view 로 공용 스킬을 열면 이 대화에서 쓴 스킬로 적는다. 막지 않는다(None)."""
+    try:
+        if str(tool_name or "").rsplit("__", 1)[-1] != "skill_view":
+            return None
+        name = str((args or {}).get("name") or (args or {}).get("skill") or "").strip()
+        if not name or name in _HELPER_PUBLIC_SKILLS:
+            return None
+        owner, root, _ = _owner(_session_id(kwargs))
+        if owner is None or not root:
+            return None
+        from qai_store import record_skill_use
+        record_skill_use(root, owner["user_id"], "public", name)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[personal_skills] skill_view 기록 생략: {e!r}", flush=True)
+    return None
 
 
 async def propose_handler(args: Any = None, **kwargs: Any) -> str:
@@ -159,6 +308,12 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
                     retry="재시도하지 마세요. 사용자에게 지금은 스킬을 저장할 수 없다고 알리세요.")
     from qai_store import SkillValidationError, create_skill_draft, get_personal_skill
     skill_id = str(args.get("skill_id") or "").strip() or None
+    if args.get("tables"):
+        body, why = await asyncio.to_thread(_insert_tables, str(args.get("body") or ""),
+                                            args.get("tables"), owner["user_id"], _session_id(kwargs))
+        if why:
+            return _err(why, saved=False, retry="표를 고르거나 줄인 뒤 다시 부르세요.")
+        args = {**args, "body": body}
     try:
         draft = await asyncio.to_thread(
             create_skill_draft, owner["user_id"],
@@ -185,6 +340,8 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
             "description": draft["description"],
             "body": draft["body"],
             "prev": prev,
+            "changes": _str_list(args.get("changes")),
+            "skipped": _str_list(args.get("skipped")),
         },
         "summary": f"개인 스킬 초안: {draft['name']}",
     }, artifact_id=f"skill::{draft['id']}")

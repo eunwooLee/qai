@@ -1265,6 +1265,97 @@ button {
   box-shadow: 0 4px 10px rgba(30, 64, 175, 0.12);
   line-height: 1.6;
   font-weight: 500;
+  min-width: 0;                 /* 넓은 붙여넣기 표가 말풍선을 밀어내지 않고 안에서 스크롤 */
+  overflow-wrap: anywhere;
+}
+
+/* 여러 줄 질문의 줄바꿈을 지킨다(없으면 한 줄로 뭉개진다). */
+.user-bubble .user-text {
+  white-space: pre-wrap;
+}
+
+/* 엑셀에서 붙여넣은 표 — 말풍선에서는 칩 한 줄로 접어 둔다(누르면 앞 10행만). 파란 말풍선 위라 흰 글자. */
+.user-paste-table {
+  margin: 8px 0;
+}
+
+.user-paste-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.user-paste-chip:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.user-paste-chip .material-symbols-outlined {
+  font-size: 17px;
+}
+
+.user-paste-scroll {
+  margin-top: 8px;
+  max-width: 100%;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.user-paste-rest {
+  padding: 4px 12px 6px;
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
+/* ⚠️ 전역 table/th/td 규칙(min-width 720px · 줄무늬 흰 배경 · 대문자 머리글 · hover 색)을
+   전부 덮어쓴다. 안 그러면 파란 말풍선 위에 흰 줄이 깔려 흰 글자가 안 보인다. */
+.user-paste-table table {
+  width: auto;
+  min-width: 0;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.user-paste-table th,
+.user-paste-table td {
+  padding: 3px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18);
+  color: #fff;
+  font-size: 12.5px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.user-paste-table th {
+  position: sticky;
+  top: 0;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
+  background: var(--primary-strong);
+}
+
+.user-paste-table tbody tr:nth-child(odd) td,
+.user-paste-table tbody tr:nth-child(even) td,
+.user-paste-table tbody tr:hover td {
+  background: transparent;
+}
+
+.user-paste-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 /* 드래그 색. 브라우저 기본 선택색은 파란 계열이라 이 말풍선(파란 그라데이션)
@@ -7340,3 +7431,46 @@ tbody tr:last-child td {
 }
 .composer-thumb button .material-symbols-outlined { font-size: 14px; }
 .composer-thumb-error { font-size: 12px; color: var(--danger); }
+/* 엑셀 표 붙여넣기 칩 — 이미지 썸네일과 같은 줄에 선다(높이를 썸네일과 맞춤). */
+.composer-table-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 56px; padding: 0 8px 0 12px;
+  border: 1px solid var(--outline); border-radius: 10px; background: var(--surface-soft);
+  font-size: 13px; color: var(--text); cursor: default;
+}
+.composer-table-chip > .material-symbols-outlined { font-size: 22px; color: var(--primary); }
+.composer-table-chip button {
+  width: 20px; height: 20px; padding: 0; border: none; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer; background: rgba(15, 23, 42, 0.72); color: #fff;
+}
+.composer-table-chip button .material-symbols-outlined { font-size: 14px; }
+.composer-table-chip.uploading > .material-symbols-outlined { color: var(--text-muted, #64748b); animation: composer-spin 1s linear infinite; }
+.composer-table-chip.error { border-color: var(--danger); color: var(--danger); }
+.composer-table-chip.error > .material-symbols-outlined { color: var(--danger); }
+@keyframes composer-spin { to { transform: rotate(360deg); } }
+
+/* ── 스킬 수정안 카드: 바뀐 점 목록 + 줄 비교 ─────────────────────────────── */
+.skill-changes { margin: 10px 0 12px; padding: 10px 14px; border: 1px solid var(--outline);
+  border-radius: 10px; background: var(--surface-soft); font-size: 13.5px; }
+.skill-changes-title { font-weight: 700; margin: 2px 0 4px; }
+.skill-changes ol, .skill-changes ul { margin: 0 0 4px; padding-left: 20px; }
+.skill-changes .muted { color: var(--text-muted, #64748b); }
+.skill-old { color: var(--text-muted, #64748b); }
+.skill-view-tabs { display: inline-flex; gap: 10px; margin-left: 12px; }
+.skill-view-tabs .skill-link.active { font-weight: 700; text-decoration: underline; }
+.skill-diff { max-height: 360px; overflow: auto; border: 1px solid var(--outline); border-radius: 10px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
+.skill-diff-line { display: flex; gap: 8px; padding: 0 10px; white-space: pre-wrap; word-break: break-word; }
+.skill-diff-line.add { background: #e7f7ec; color: #14532d; }
+.skill-diff-line.del { background: #fdecec; color: #7f1d1d; text-decoration: line-through; text-decoration-color: rgba(127, 29, 29, 0.45); }
+.skill-diff-mark { width: 12px; flex: none; color: inherit; opacity: 0.8; }
+.skill-diff-gap { padding: 2px 10px; color: var(--text-muted, #64748b); font-size: 12px; background: var(--surface-soft); }
+.skill-diff-note { font-size: 13px; color: var(--text-muted, #64748b); margin: 6px 0; }
+
+/* 스킬 본문의 ```표 블록 — 표 모양은 본문의 다른 표(마크다운 표)와 **똑같이** 둔다(박스·여백 덧씌우기 없음).
+   다른 점은 위의 이름표 한 줄과, 컬럼 이름을 대문자로 바꾸지 않는 것뿐이다 — 툴은 소문자 이름(step_seq)을
+   그대로 찾는데, 대문자로 보이면 그렇게 적게 된다. */
+.skill-table-block { margin: 10px 0; }
+.skill-table-label { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-muted, #64748b); margin-bottom: 2px; }
+.skill-table-label b { color: var(--text); }
+.skill-table-label .material-symbols-outlined { font-size: 17px; color: var(--primary); }
+.insight-markdown .skill-table-block th { text-transform: none; letter-spacing: normal; }

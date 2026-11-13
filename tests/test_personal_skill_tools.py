@@ -47,6 +47,9 @@ _APP_DDL = [
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending', saved_skill_id TEXT,
         created_at TEXT NOT NULL, decided_at TEXT)""",
+    """CREATE TABLE thread_skill_use (
+        thread_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL,
+        name TEXT NOT NULL, skill_id TEXT, used_at TEXT NOT NULL)""",
 ]
 
 _posted: list[dict] = []
@@ -177,6 +180,24 @@ def test_수정_제안은_본인_스킬만():
                                      "skill_id": mine["id"]}, "t1")
     card = _posted[-1]["artifact"]["skill_draft"]
     assert card["mode"] == "update" and card["prev"]["body"] == "v1", card
+    assert card["changes"] == [] and card["skipped"] == []
+
+
+def test_수정_제안에_바뀐점과_넣지않은것이_카드로():
+    """/스킬반영 — 사용자가 직접 적지 않은 수정이라 카드에서 목록으로 확인해야 한다."""
+    if _skip():
+        return
+    s, ps = _setup()
+    mine = s.create_personal_skill("u1", name="내 것", description="d", body="1. 조회")
+    _call(ps.propose_handler, {
+        "name": "내 것", "description": "d", "body": "1. 조회\n2. 설비별 비교",
+        "skill_id": mine["id"],
+        "changes": ["- 1번 뒤에 설비별 비교 추가", "", "결과 표 상위 5개"],
+        "skipped": "LOT ABC123 — 이번에만 쓴 값",
+    }, "t1")
+    card = _posted[-1]["artifact"]["skill_draft"]
+    assert card["changes"] == ["1번 뒤에 설비별 비교 추가", "결과 표 상위 5개"], card["changes"]
+    assert card["skipped"] == ["LOT ABC123 — 이번에만 쓴 값"], card["skipped"]
 
 
 def test_첫_턴에만_목록_본문은_없이():
@@ -246,3 +267,93 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_스스로_연_스킬도_이_대화에서_쓴_스킬로_적힌다():
+    """/개인스킬수정 이 이름 없이 고칠 스킬을 찾으려면 에이전트가 연 스킬도 기록돼야 한다."""
+    if _skip():
+        return
+    s, ps = _setup()
+    sk = s.create_personal_skill("u1", name="CD 점검", description="d", body="1. 조회")
+    _call(ps.view_handler, {"skill": "CD 점검"}, "20261014_101010_abcdef")   # 압축된 자식 세션
+    last = s.get_last_skill_use("u1", "t1")
+    assert last and last["kind"] == "personal" and last["skill_id"] == sk["id"], last
+    assert s.get_last_skill_use("u2", "t1") is None, "남의 대화 기록이 보인다"
+
+    # 공용 스킬을 skill_view 로 열면 public 으로 덮어쓴다 — 단, 메일 템플릿 같은 도우미 스킬은 빼고
+    assert ps.on_pre_tool_call("skill_view", {"name": "qai-html-report"}, session_id="t1") is None
+    assert s.get_last_skill_use("u1", "t1")["kind"] == "personal", "도우미 스킬이 기록됐다"
+    ps.on_pre_tool_call("skill_view", {"name": "주간 점검 가이드"}, session_id="t1")
+    last = s.get_last_skill_use("u1", "t1")
+    assert last["kind"] == "public" and last["name"] == "주간 점검 가이드", last
+    # 다른 툴·모르는 세션은 아무 일 없음
+    assert ps.on_pre_tool_call("mcp__qai__x", {"name": "y"}, session_id="t1") is None
+    assert ps.on_pre_tool_call("skill_view", {"name": "z"}, session_id="cli_x") is None
+
+
+def _tmp_result_dirs():
+    """결과 파일·reference 저장소를 임시 폴더로(레포의 qai_result/qai_reference 를 건드리지 않게)."""
+    from qai_utils import common
+    import mcp_server.tools.artifact.reference_store as rs
+    import mcp_server.tools.artifact.service_result_adapter as adapter
+    tmp = Path(tempfile.mkdtemp(prefix="ps_tbl_"))
+    (tmp / "res").mkdir()
+    (tmp / "ref").mkdir()
+    saved = (common.RESULT_DIR, common.RESULT_HEAD_DIR, rs.get_reference_root, adapter.get_service_result_path)
+    common.RESULT_DIR, common.RESULT_HEAD_DIR = tmp / "res", tmp / "res" / "_head"
+    rs.get_reference_root = lambda: tmp / "ref"
+    adapter.get_service_result_path = lambda rid: tmp / "res" / f"{rid}.json"
+
+    def restore():
+        common.RESULT_DIR, common.RESULT_HEAD_DIR, rs.get_reference_root, adapter.get_service_result_path = saved
+    return tmp, rs, restore
+
+
+def test_스킬을_열면_표가_data_ref_로_바뀌고_이번_턴에_등록된다():
+    if _skip():
+        return
+    s, ps = _setup()
+    tmp, rs, restore = _tmp_result_dirs()
+    try:
+        s.create_personal_skill("u1", name="CPK 기준", description="d", body=(
+            "1. 기준정보로 CPK\n\n```표 기준정보\nstep_seq\titem_id\n0101\tCD_MAIN\nS202\tOVL\n```\n"))
+        state = sys.modules.setdefault("_qai_data_reference_state", types.ModuleType("_qai_data_reference_state"))
+        if not hasattr(state, "active"):
+            state.active = {}
+        state.active["t1"] = "t1+REF_20261113_000001_x"
+        got = _call(ps.view_handler, {"skill": "CPK 기준"}, "t1")
+        assert "[스킬 표 기준정보 · 2행 × 2열" in got["body"] and "0101" not in got["body"], got["body"]
+        t = got["skill_tables"][0]
+        assert t["name"] == "기준정보" and t["data_ref"].startswith("DATA::paste_"), t
+        found = rs.find_source_refs_sync(reference_id="t1+REF_20261113_000001_x", scope="current")
+        assert any(f["data_ref"] == t["data_ref"] for f in found), "이번 턴에 등록되지 않았다"
+    finally:
+        restore()
+
+
+def test_스킬_만들때_표를_ref_로_넣으면_서버가_블록으로_넣는다():
+    if _skip():
+        return
+    s, ps = _setup()
+    tmp, rs, restore = _tmp_result_dirs()
+    try:
+        from qai_utils import pasted_table as pt
+        saved = pt.save_pasted_table("step_seq\titem_id\n0101\tCD|MAIN\nS202\tOVL\n", user_id="u1")
+        got = _call(ps.propose_handler, {
+            "name": "CPK 기준", "description": "d",
+            "body": "## 절차\n1. 기준정보로 CPK\n\n[[표:기준정보]]\n\n## 주의\n- 끝",
+            "tables": [{"ref": saved["result_id"], "name": "기준정보"}]}, "t1")
+        assert got.get("status") == "pending", got
+        body = _posted[-1]["artifact"]["skill_draft"]["body"]
+        assert "```표 기준정보\n| step_seq | item_id |" in body and "| 0101 | CD\\|MAIN |" in body, body
+        assert body.index("```표") < body.index("## 주의"), "자리 표시([[표:…]]) 위치에 안 들어갔다"
+        # 다시 풀면 같은 값으로 돌아온다(왕복)
+        _, tables = pt.expand_skill_tables(body, user_id="u1")
+        assert tables and tables[0]["rows"] == 2
+        # 남이 올린 표는 못 넣는다
+        other = pt.save_pasted_table("a\tb\n1\t2\n", user_id="u2")
+        got = _call(ps.propose_handler, {"name": "x", "description": "d", "body": "b",
+                                         "tables": [{"ref": other["result_id"], "name": "t"}]}, "t1")
+        assert "error" in got and "올린 표가 아닙니다" in got["error"], got
+    finally:
+        restore()

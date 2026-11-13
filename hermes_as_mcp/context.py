@@ -82,6 +82,16 @@ async def context(*, session_id: str, limit: int = 500,
     warnings: list[str] = []
     if not session_id:
         return _result("error", "", [], [], [], ["session_id가 비어 있다"])
+    # 남의 세션(웹 대화 포함)을 읽지 못하게 — 형식과 주인을 본다(owner.py).
+    from .owner import access_problem, bad_session_id
+    problem = bad_session_id(session_id)
+    if not problem:
+        try:
+            problem = await asyncio.to_thread(access_problem, session_id, claim=False)
+        except Exception as e:                                    # noqa: BLE001
+            problem = f"세션 주인 확인 실패({type(e).__name__}: {e}) — 잠시 뒤 다시 시도"
+    if problem:
+        return _result("error", session_id, [], [], [], [problem])
     try:
         limit = max(1, min(500, int(limit)))
     except (TypeError, ValueError):

@@ -91,7 +91,7 @@ def test_이름이_공용이나_명령과_겹치면_거절():
     except Exception as e:                                        # pragma: no cover — 의존성 없음
         print(f"  skip  qai_store import 불가: {e!r}")
         return
-    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "첨부메일발송", "/주간"):
+    for bad in ("qai-capabilities", "QAI-HTML-REPORT", "개인스킬생성", "개인스킬수정", "첨부메일발송", "/주간"):
         try:
             qai_store.check_reserved_name(bad)
         except qai_store.SkillValidationError:
@@ -121,3 +121,77 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def test_개인스킬수정_은_그_스킬_본문과_id_를_붙인다():
+    S = _install_fakes()
+    PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
+    out, info = S.expand("/개인스킬수정 CD 산포 이상 점검 설비별 비교 단계 추가", "u1")
+    assert info == {"kind": "command", "name": "개인스킬수정"}, info
+    assert "personal_skill_propose" in out and "`sk_cd01`" in out, out
+    assert "## 절차\n1. 조회" in out and "[사용자 요청]\n설비별 비교 단계 추가" in out, out
+    assert "changes" in out and "skipped" in out, "바뀐 점·넣지 않은 것을 적으라는 안내가 없다"
+    assert not S.expand("/개인스킬수정", "u1")[0].startswith("/")
+
+
+def _with_history(S, msgs):
+    import qai_store
+    qai_store.recent_slash_messages = lambda uid, tid, limit=100: list(msgs)
+
+
+def test_개인스킬수정_이름없이_이_대화에서_마지막에_쓴_스킬을_고친다():
+    S = _install_fakes()
+    PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
+    # 최근 것부터: 방금 친 /개인스킬수정(명령은 건너뜀) → 마지막에 쓴 스킬
+    _with_history(S, ["/개인스킬수정", "/CD 산포 이상 점검 이번 주 SNOWMAN", "/qai-capabilities"])
+    out, info = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert info == {"kind": "command", "name": "개인스킬수정"}, info
+    assert "`sk_cd01`" in out and "## 절차\n1. 조회" in out, out
+    assert "바로잡거나 추가로 시킨 것" in out and "이번에만 쓴 값" in out, out
+    # 이름 없이 고칠 내용만 적어도 마지막 스킬에 반영
+    out, _ = S.expand("/개인스킬수정 표는 상위 5개만", "u1", thread_id="t1")
+    assert "`sk_cd01`" in out and "[사용자 요청]\n표는 상위 5개만" in out, out
+
+
+def test_마지막에_쓴_게_공용이면_내_스킬로_새로():
+    S = _install_fakes()
+    _with_history(S, ["/qai-capabilities 뭐 돼?"])
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert "공용 스킬**이라 고칠 수 없다" in out and "skill_id 없이" in out and "기능 본문" in out, out
+
+
+def test_쓴_스킬을_모르면_대화에서_찾거나_묻는다():
+    S = _install_fakes()
+    _with_history(S, [])
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert "personal_skill_view" in out and "- CD 산포 이상 점검" in out and "툴을 부르지 말고" in out, out
+
+
+def test_스킬반영_은_명령이_아니다():
+    S = _install_fakes()
+    assert S.expand("/스킬반영", "u1")[1]["kind"] == "not_found", "두 이름으로 갈리면 헷갈린다 — 하나만 둔다"
+
+
+def test_기록이_있으면_기록을_먼저_본다():
+    """에이전트가 스스로 연 스킬(`/` 기록 없음)도 찾고, 이름을 바꿨어도 skill_id 로 따라간다."""
+    S = _install_fakes()
+    import qai_store
+    PERSONAL["CD 산포 이상 점검"]["id"] = "sk_cd01"
+    renamed = dict(PERSONAL["CD 산포 이상 점검"])
+    qai_store.get_personal_skill = lambda uid, key: renamed if key == "sk_cd01" else PERSONAL.get(key)
+    qai_store.get_last_skill_use = lambda uid, tid: {"kind": "personal", "name": "옛 이름", "skill_id": "sk_cd01"}
+    _with_history(S, ["/qai-capabilities"])             # `/` 기록은 공용인데, 그 뒤에 스스로 연 개인 스킬이 이긴다
+    out, _ = S.expand("/개인스킬수정", "u1", thread_id="t1")
+    assert "`sk_cd01`" in out and "공용 스킬**이라" not in out, out
+
+
+def test_스킬명으로_부르면_스킬_표가_표식으로(tmp_path, monkeypatch):
+    S = _install_fakes()
+    from qai_utils import common
+    monkeypatch.setattr(common, "RESULT_DIR", tmp_path)
+    monkeypatch.setattr(common, "RESULT_HEAD_DIR", tmp_path / "_head")
+    PERSONAL["표 스킬"] = {"name": "표 스킬", "id": "sk_t", "description": "d",
+                         "body": "1. 계산\n\n```표 기준정보\nstep_seq\titem_id\nS1\tA\n```\n"}
+    out, info = S.expand("/표 스킬 이번 주", "u1")
+    assert info["kind"] == "personal" and "[스킬 표 기준정보 · 1행 × 2열 · result_id=paste_" in out, out
+    assert "S1\tA" not in out and "source_refs" in out

@@ -131,33 +131,42 @@ class ResultTooLarge(Exception):
     """통째로 읽기엔 큰 결과. 메시지는 사람·LLM 이 읽을 안내문이다."""
 
 
-def result_load_block(result_id: str) -> str | None:
+def result_load_block(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> str | None:
     """통째로 읽으면 안 되는 결과면 안내문, 괜찮으면 None. **읽기 전에** 부른다(가볍다).
 
     앞부분 파일의 total_rows 로 행 수를 보고, 없으면(예전 결과) 파일 크기로 본다.
+
+    max_rows / max_mb 를 주면 기본 상한(RESULT_MAX_LOAD_ROWS / RESULT_MAX_LOAD_MB) 대신
+    그 값을 쓴다 — D16 소비자 툴별 로드 예외(row_cap_policy.yaml result_load_exceptions).
+    예외 소비자는 소스 툴의 row_cap 값을 상한으로 받는다("조회가 됐으면 로드도 된다").
     """
+    limit_rows = max(1, int(max_rows)) if max_rows else RESULT_MAX_LOAD_ROWS
+    limit_mb = max(1, int(max_mb)) if max_mb else RESULT_MAX_LOAD_MB
     head = load_result_head(result_id)
     if head:
         total = 0
         for t in head:
             n = t.get("total_rows")
             total += n if isinstance(n, int) else len(t.get("rows") or [])
-        if total > RESULT_MAX_LOAD_ROWS:
-            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {RESULT_MAX_LOAD_ROWS:,}행). "
+        if total > limit_rows:
+            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {limit_rows:,}행). "
                     "집계(GROUP BY)나 조건을 좁혀 다시 조회해 주세요.")
     try:
         size = (RESULT_DIR / f"{result_id}.json").stat().st_size
     except (OSError, ValueError):
         return None
-    if size > RESULT_MAX_LOAD_MB * 1024 * 1024:
+    if size > limit_mb * 1024 * 1024:
         return (f"결과 파일이 {size / 1024 / 1024:,.0f}MB 로 커서 전체를 열 수 없습니다"
-                f"(상한 {RESULT_MAX_LOAD_MB:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
+                f"(상한 {limit_mb:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
     return None
 
 
-def ensure_loadable(result_id: str) -> None:
-    """통째로 읽기엔 크면 ResultTooLarge."""
-    msg = result_load_block(result_id)
+def ensure_loadable(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> None:
+    """통째로 읽기엔 크면 ResultTooLarge.
+
+    max_rows / max_mb 는 D16 소비자 툴별 로드 예외 상한(None이면 기본 게이트).
+    """
+    msg = result_load_block(result_id, max_rows=max_rows, max_mb=max_mb)
     if msg:
         print(f"[result] 통째 읽기 거절 result_id={result_id}: {msg}", flush=True)
         raise ResultTooLarge(msg)
@@ -253,9 +262,13 @@ def tune_malloc() -> str:
     return f"malloc tune: {', '.join(done) or '변경 없음(환경변수로 지정됨)'}"
 
 
-def save_result(tabs: list[dict], node: str = "tool") -> str:
-    """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환."""
-    rid = str(uuid.uuid4())
+def save_result(tabs: list[dict], node: str = "tool", rid: str | None = None) -> str:
+    """tabs를 qai_result/{node}_{timestamp}_{uuid}.json에 저장하고 파일명(확장자 제외) 반환.
+
+    rid 를 주면 uuid 자리에 그 값을 쓴다 — 같은 내용을 같은 이름으로 다시 찾기 위해서다
+    (스킬 표: qai_utils/pasted_table.save_skill_table). 보통은 비워 둔다.
+    """
+    rid = rid or str(uuid.uuid4())
     KST = timezone(timedelta(hours=9))
     ts  = datetime.now(KST).strftime("%Y%m%d_%H%M%S")
     filename = f"{node}_{ts}_{rid}"
@@ -409,12 +422,21 @@ def full_prp_check(sabun):
 
 
 def _caller_sabun(thread_id: str) -> str:
-    """이 호출을 한 사람의 사번. 못 찾으면 "". DB 오류는 그대로 올린다."""
-    from qai_store import get_thread_owner, get_user_by_loginid
+    """이 호출을 한 사람의 사번. 못 찾으면 "". DB 오류는 그대로 올린다.
+
+        외부(개인 토큰)로 직접 호출      토큰 이름(loginid) → app_users.sabun
+        웹 대화                          대화 주인(chat_threads) → sabun
+        외부 CLI 위임(hermes_ask, ext-…)  게이트웨이가 부르므로 호출자는 '게이트웨이' 다 —
+                                         세션 주인(ext_sessions, hermes_ask 를 부른 토큰)의 sabun
+    """
+    from qai_store import (EXT_SESSION_PREFIX, get_ext_session_owner, get_thread_owner,
+                           get_user_by_loginid)
     from qai_utils import mcp_caller
     caller = mcp_caller.get_caller()
     if caller.kind == "external":
         row = get_user_by_loginid(caller.name) if caller.name else None
+    elif thread_id and thread_id.startswith(EXT_SESSION_PREFIX):
+        row = get_ext_session_owner(thread_id)
     else:
         row = get_thread_owner(thread_id) if thread_id else None
     return str((row or {}).get("sabun") or "").strip()

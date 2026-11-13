@@ -140,14 +140,67 @@ function MarkdownCodeBlock({ code, lang }) {
 // 인라인 객체 리터럴을 props 로 주면 렌더마다 새 값이라 memo 가 무의미해진다.
 const NO_TOP_MARGIN = { marginTop: 0 };
 
+// 스킬 본문의 ```표 [이름] 블록 — 스킬을 쓰면 서버가 결과 파일로 저장해 툴에 데이터로 넘긴다
+// (qai_utils/pasted_table.py "스킬 표"). 화면에서는 진짜 표로 그리고 이름표로 예시 표와 구분한다.
+// 칸 나눔은 탭(엑셀 복사) 또는 `|` 마크다운 표. 서버 parse_table_text 와 같은 규칙이다.
+function parseSkillTable(code) {
+  const lines = String(code || "").replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim());
+  if (!lines.length) return null;
+  const pipe = lines[0].trim().startsWith("|") && !lines[0].includes("\t");
+  const rows = lines
+    .filter((l) => !(pipe && /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l)))
+    .map((l) => {
+      if (!pipe) return l.split("\t");
+      let t = l.trim();
+      if (t.startsWith("|")) t = t.slice(1);
+      if (t.endsWith("|") && !t.endsWith("\\|")) t = t.slice(0, -1);
+      return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
+    });
+  if (rows.length < 2) return null;
+  return rows;
+}
+
+const SKILL_TABLE_PREVIEW_ROWS = 10;
+
+function SkillTableBlock({ name, code }) {
+  const [open, setOpen] = useState(false);
+  const rows = parseSkillTable(code);
+  if (!rows) return <MarkdownCodeBlock code={code} lang="" />;
+  const width = Math.max(...rows.map((r) => r.length));
+  const [head, ...body] = rows;
+  const shown = open ? body : body.slice(0, SKILL_TABLE_PREVIEW_ROWS);
+  const cells = (r) => Array.from({ length: width }, (_, i) => r[i] ?? "");
+  return (
+    <div className="skill-table-block">
+      <div className="skill-table-label">
+        <span className="material-symbols-outlined">table_chart</span>
+        <b>{name || "스킬 표"}</b>
+        <span>· {body.length.toLocaleString()}행 × {width}열 · 스킬을 쓰면 툴에 데이터로 넘어갑니다</span>
+      </div>
+      <div className="table-scroll-wrap">
+        <table>
+          <thead><tr>{cells(head).map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
+          <tbody>{shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{c}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+      {body.length > SKILL_TABLE_PREVIEW_ROWS ? (
+        <button type="button" className="skill-link" onClick={() => setOpen((o) => !o)}>
+          {open ? "접기" : `외 ${(body.length - SKILL_TABLE_PREVIEW_ROWS).toLocaleString()}행 더 보기`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function MarkdownContentImpl({ content, style }) {
   const segments = [];
-  const fence = /^```(\w*)\r?\n([\s\S]*?)^```/gm;
+  // ⚠️ 언어 칸을 \w* 로 읽으면 한글(```표 기준정보)을 못 읽어 블록이 통째로 깨진다 — 줄 끝까지 읽는다.
+  const fence = /^```([^\n`]*)\r?\n([\s\S]*?)^```/gm;
   let last = 0;
   let m;
   while ((m = fence.exec(content)) !== null) {
     if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
-    segments.push({ type: "code", lang: m[1], code: m[2].replace(/\n$/, "") });
+    segments.push({ type: "code", lang: m[1].trim(), code: m[2].replace(/\n$/, "") });
     last = m.index + m[0].length;
   }
   if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
@@ -156,7 +209,9 @@ function MarkdownContentImpl({ content, style }) {
   return (
     <div className="insight-markdown" style={style}>
       {segments.map((seg, i) =>
-        seg.type === "code" ? (
+        seg.type === "code" && /^표(\s|$)/.test(seg.lang) ? (
+          <SkillTableBlock key={i} name={seg.lang.replace(/^표\s*/, "")} code={seg.code} />
+        ) : seg.type === "code" ? (
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
@@ -2482,6 +2537,154 @@ const VOC_TITLE_MAX = 100;
 const VOC_MAX_IMAGES = 5;
 const VOC_MAX_IMAGE_MB = 5;
 
+// 붙여넣기에서 **이미지로 붙일 파일**만 꺼낸다. 글자가 함께 있으면 글자가 이긴다([] 반환).
+// 엑셀 셀을 복사하면 클립보드에 글자(탭 구분 표)·HTML·**그림(PNG)** 이 한꺼번에 들어간다.
+// 파일만 보고 그림을 붙이면 표가 이미지로 들어가 vision 으로 읽히고, 글자 붙여넣기는 막힌다.
+// 워드·파워포인트·웹 글 복사도 같은 모양이다. 캡처 도구는 그림만 넣으므로 그대로 붙는다.
+// ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
+//    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
+function clipboardImageFiles(cd) {
+  if (!cd) return [];
+  if ((cd.getData?.("text/plain") || "").trim()) return [];
+  const files = Array.from(cd.files || []);
+  if (!files.length && cd.items) {
+    for (let i = 0; i < cd.items.length; i += 1) {
+      const it = cd.items[i];
+      if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
+    }
+  }
+  return files;
+}
+
+// ── 엑셀 표 붙여넣기 ─────────────────────────────────────────────────────────────
+// 입력창에 엑셀 셀을 붙이면 글자로 풀지 않고 이미지처럼 **칩**(표 · N행 × M열)으로 붙인다.
+// 붙이는 순간 서버(POST /api/pasted-tables)가 조회 결과와 같은 형식의 결과 파일로 저장하고,
+// 질문 글에는 **표 내용 없이** 표식 한 줄만 실린다(qai_utils/pasted_table.py build_marker 와 같은 모양):
+//     [붙여넣은 표 1 · 2,300행 × 5열 · result_id=paste_…]
+// 에이전트는 턴 시작에 이 표식으로 data_ref 를 받아 execute_code·analyze_result·다른 툴로 읽는다.
+// 앞 몇 행 미리보기도 싣지 않는다 — 그걸 전체로 알고 답할 수 있다.
+const COMPOSER_MAX_TABLES = 5;
+const PASTED_TABLE_MARKER_RE = /^\[붙여넣은 표 (\d+) · ([\d,]+)행 × (\d+)열 · result_id=(paste_[0-9_a-fA-F-]+)\]$/;
+// 칩 기능 초기(서버 저장 전)에 쓰던 블록 표식 — 예전 대화를 그릴 때만 본다.
+const PASTED_TABLE_OPEN_RE = /^\[붙여넣은 표[^\]]*\]$/;
+const PASTED_TABLE_CLOSE_RE = /^\[\/붙여넣은 표\]$/;
+
+// 클립보드 글자가 엑셀 표 모양인가(탭이 든 줄 2줄 이상). 정확한 행·열은 서버가 다시 센다.
+function parsePastedTable(text) {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\n+$/, "").split("\n");
+  if (lines.length < 2 || lines.filter((l) => l.includes("\t")).length < 2) return null;
+  return { text: lines.join("\n"), rows: lines.length - 1, cols: Math.max(...lines.map((l) => l.split("\t").length)) };
+}
+
+function withPastedTables(content, tables) {
+  const ready = tables.filter((t) => t.status === "ready");
+  if (!ready.length) return content;
+  const marks = ready.map((t, i) =>
+    `[붙여넣은 표 ${i + 1} · ${t.rows.toLocaleString("en-US")}행 × ${t.cols}열 · result_id=${t.result_id}]`);
+  return [content, marks.join("\n")].filter(Boolean).join("\n\n");
+}
+
+function splitUserContent(text) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const parts = [];
+  let buf = [];
+  let rows = [];
+  // 표 앞뒤의 빈 줄은 버린다(칩 여백과 겹쳐 큰 공백이 된다). 글자 사이 빈 줄은 그대로.
+  const flushText = () => {
+    const t = buf.join("\n").replace(/^\n+|\n+$/g, "");
+    if (t) parts.push({ kind: "text", text: t });
+    buf = [];
+  };
+  const flushRows = () => {
+    if (rows.length >= 2) { flushText(); parts.push({ kind: "table", rows }); }
+    else buf.push(...rows.map((r) => r.join("\t")));
+    rows = [];
+  };
+  for (const line of lines) {
+    const mk = PASTED_TABLE_MARKER_RE.exec(line);
+    if (mk) {
+      flushRows(); flushText();
+      parts.push({ kind: "ref", rows: Number(mk[2].replace(/,/g, "")), cols: Number(mk[3]), resultId: mk[4] });
+      continue;
+    }
+    if (PASTED_TABLE_OPEN_RE.test(line) || PASTED_TABLE_CLOSE_RE.test(line)) { flushRows(); continue; }
+    if (line.includes("\t")) { rows.push(line.split("\t")); continue; }
+    flushRows();
+    buf.push(line);
+  }
+  flushRows();
+  flushText();
+  return parts;
+}
+
+const PASTED_TABLE_PREVIEW_ROWS = 10;
+
+// 말풍선 안 표 — 기본은 칩 한 줄. 누르면 앞 10행만 작게 펼친다(전체는 길어서 안 그린다).
+// rows(예전에 글자로 실린 표) 또는 resultId(서버에 저장된 표 — 펼칠 때 앞부분만 받아 온다).
+function PastedTable({ rows, resultId, total, width: knownWidth, token }) {
+  const [open, setOpen] = useState(false);
+  const [remote, setRemote] = useState(null);   // {columns, rows} | {error}
+  useEffect(() => {
+    if (!open || !resultId || remote) return;
+    api(token, `/api/result/${resultId}`)
+      .then((r) => {
+        const t = (r.tabs || [])[0] || {};
+        const cols = (t.columns || []).map((c) => (typeof c === "string" ? c : c.field));
+        setRemote({ columns: cols, rows: (t.rows || []).map((row) => cols.map((c) => row[c] ?? "")) });
+      })
+      .catch((e) => setRemote({ error: e.message || "표를 불러오지 못했습니다." }));
+  }, [open, resultId, remote, token]);
+
+  let head = [];
+  let body = [];
+  if (resultId) {
+    if (remote?.columns) { head = remote.columns; body = remote.rows; }
+  } else {
+    [head, ...body] = rows;
+  }
+  const width = knownWidth ?? Math.max(...(rows || [[]]).map((r) => r.length));
+  const count = total ?? body.length;
+  const shown = body.slice(0, PASTED_TABLE_PREVIEW_ROWS);
+  const cells = (r) => Array.from({ length: Math.max(width, head.length) }, (_, i) => r[i] ?? "");
+  const fmt = (v) => (v === null || v === undefined ? "" : String(v));
+  return (
+    <div className="user-paste-table">
+      <button type="button" className="user-paste-chip" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        <span className="material-symbols-outlined">table_chart</span>
+        붙여넣은 표 · {count.toLocaleString()}행 × {width}열
+        <span className="material-symbols-outlined">{open ? "expand_less" : "expand_more"}</span>
+      </button>
+      {open ? (
+        <div className="user-paste-scroll">
+          {resultId && !remote ? <div className="user-paste-rest">불러오는 중…</div> : null}
+          {remote?.error ? <div className="user-paste-rest">{remote.error}</div> : null}
+          {head.length ? (
+            <table>
+              <thead><tr>{cells(head).map((c, i) => <th key={i}>{fmt(c)}</th>)}</tr></thead>
+              <tbody>
+                {shown.map((r, ri) => <tr key={ri}>{cells(r).map((c, i) => <td key={i}>{fmt(c)}</td>)}</tr>)}
+              </tbody>
+            </table>
+          ) : null}
+          {head.length && count > shown.length ? (
+            <div className="user-paste-rest">… 외 {(count - shown.length).toLocaleString()}행</div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function UserContent({ text, token }) {
+  return splitUserContent(text).map((p, i) => {
+    if (p.kind === "ref") {
+      return <PastedTable key={i} resultId={p.resultId} total={p.rows} width={p.cols} token={token} />;
+    }
+    if (p.kind === "table") return <PastedTable key={i} rows={p.rows} />;
+    return <span key={i} className="user-text">{p.text}</span>;
+  });
+}
+
 function VocModal({ token, user, onClose }) {
   const [type, setType] = useState("");
   const [title, setTitle] = useState("");
@@ -2514,18 +2717,9 @@ function VocModal({ token, user, onClose }) {
     });
     return true;
   };
-  // ⚠️ clipboardData.items 를 [...] 로 펼치면 브라우저에 따라 빈 배열이 돼(이터러블이 아니다)
-  //    캡처가 조용히 안 붙었다 — files 를 먼저 보고, 없으면 items 를 번호로 돈다.
+  // 파일 꺼내기·글자 우선 규칙은 clipboardImageFiles 머리말.
   const onPaste = (e) => {
-    const cd = e.clipboardData;
-    if (!cd) return;
-    let files = Array.from(cd.files || []);
-    if (!files.length && cd.items) {
-      for (let i = 0; i < cd.items.length; i += 1) {
-        const it = cd.items[i];
-        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
-      }
-    }
+    const files = clipboardImageFiles(e.clipboardData);
     if (files.length && addFiles(files)) e.preventDefault();
   };
 
@@ -3896,12 +4090,61 @@ const SkillbookNav = createContext(null);
  *  초기 상태는 답변에 저장된 payload 의 "pending" 이라, 저장하고 새로고침하면 버튼이
  *  되살아난다 — 뜰 때 서버에 한 번 물어 실제 상태로 맞춘다(MailCard 와 같은 이유).
  */
+// 줄 단위 비교(LCS). 스킬 본문은 2만 자 이하라 줄 수가 수백 줄 — O(n·m) 로 충분하다.
+// 너무 길면(행렬이 커지면) 비교를 포기하고 null — 카드는 그냥 수정안을 보여 준다.
+function lineDiff(before, after) {
+  const a = String(before ?? "").split("\n");
+  const b = String(after ?? "").split("\n");
+  if (a.length * b.length > 4_000_000) return null;
+  const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    for (let j = b.length - 1; j >= 0; j -= 1) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ t: "same", s: a[i] }); i += 1; j += 1; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: "del", s: a[i] }); i += 1; }
+    else { out.push({ t: "add", s: b[j] }); j += 1; }
+  }
+  while (i < a.length) { out.push({ t: "del", s: a[i] }); i += 1; }
+  while (j < b.length) { out.push({ t: "add", s: b[j] }); j += 1; }
+  return out;
+}
+
+// 바뀐 줄만 보이게 — 바뀌지 않은 긴 구간은 앞뒤 2줄만 남기고 "… N줄 같음" 으로 접는다.
+function DiffView({ before, after }) {
+  const lines = lineDiff(before, after);
+  if (!lines) return <p className="skill-diff-note">본문이 길어 비교를 생략했습니다. [수정안] 에서 보세요.</p>;
+  if (!lines.some((l) => l.t !== "same")) return <p className="skill-diff-note">절차 본문은 바뀌지 않았습니다.</p>;
+  const keep = lines.map((l, k) => l.t !== "same"
+    || lines.slice(Math.max(0, k - 2), k + 3).some((x) => x.t !== "same"));
+  const rows = [];
+  let hidden = 0;
+  lines.forEach((l, k) => {
+    if (!keep[k]) { hidden += 1; return; }
+    if (hidden) { rows.push(<div key={`h${k}`} className="skill-diff-gap">… {hidden}줄 같음</div>); hidden = 0; }
+    rows.push(
+      <div key={k} className={`skill-diff-line ${l.t}`}>
+        <span className="skill-diff-mark">{l.t === "add" ? "+" : l.t === "del" ? "−" : " "}</span>
+        <span>{l.s || "\u00a0"}</span>
+      </div>,
+    );
+  });
+  if (hidden) rows.push(<div key="hend" className="skill-diff-gap">… {hidden}줄 같음</div>);
+  return <div className="skill-diff">{rows}</div>;
+}
+
 function SkillDraftCard({ draft, token }) {
   const openSkillbook = useContext(SkillbookNav);
   const [status, setStatus] = useState(draft?.status || "pending");
   const [savedId, setSavedId] = useState(null);
   const [editing, setEditing] = useState(false);
-  const [showPrev, setShowPrev] = useState(false);
+  // 고치는 초안이면 "바뀐 부분" 을 먼저 보여 준다 — 사용자가 직접 적지 않은 수정일 수 있다(/개인스킬수정).
+  const [view, setView] = useState(() => (draft?.mode === "update" && draft?.prev ? "diff" : "new"));
   const [form, setForm] = useState(() => ({
     name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
   }));
@@ -3953,7 +4196,10 @@ function SkillDraftCard({ draft, token }) {
     }
   };
 
-  const shown = showPrev && draft.prev ? draft.prev : form;
+  const shown = view === "prev" && draft.prev ? draft.prev : form;
+  const changes = Array.isArray(draft.changes) ? draft.changes : [];
+  const skipped = Array.isArray(draft.skipped) ? draft.skipped : [];
+  const prevMeta = draft.prev || {};
   return (
     <section className="insight-card card mail-card skill-card">
       <div className="card-top-accent"></div>
@@ -3978,19 +4224,44 @@ function SkillDraftCard({ draft, token }) {
         </div>
       ) : (
         <>
+          {isUpdate && (changes.length || skipped.length) ? (
+            <div className="skill-changes">
+              {changes.length ? (
+                <>
+                  <div className="skill-changes-title">바뀐 점</div>
+                  <ol>{changes.map((c, i) => <li key={i}>{c}</li>)}</ol>
+                </>
+              ) : null}
+              {skipped.length ? (
+                <>
+                  <div className="skill-changes-title muted">넣지 않은 것</div>
+                  <ul className="muted">{skipped.map((c, i) => <li key={i}>{c}</li>)}</ul>
+                </>
+              ) : null}
+            </div>
+          ) : null}
           <dl className="mail-fields">
-            <dt>이름</dt><dd>{shown.name}</dd>
-            <dt>설명</dt><dd>{shown.description}</dd>
+            <dt>이름</dt>
+            <dd>{view === "diff" && prevMeta.name && prevMeta.name !== form.name
+              ? <><s className="skill-old">{prevMeta.name}</s> → {form.name}</> : shown.name}</dd>
+            <dt>설명</dt>
+            <dd>{view === "diff" && prevMeta.description && prevMeta.description !== form.description
+              ? <><s className="skill-old">{prevMeta.description}</s> → {form.description}</> : shown.description}</dd>
           </dl>
           <div className="mail-preview-label skill-body-label">
-            {showPrev ? "변경 전 절차" : "절차"}
+            {view === "prev" ? "변경 전 절차" : view === "diff" ? "바뀐 부분" : "절차"}
             {isUpdate && draft.prev ? (
-              <button type="button" className="skill-link" onClick={() => setShowPrev((v) => !v)}>
-                {showPrev ? "수정안 보기" : "변경 전 보기"}
-              </button>
+              <span className="skill-view-tabs">
+                {[["diff", "바뀐 부분"], ["new", "수정안"], ["prev", "변경 전"]].map(([k, label]) => (
+                  <button key={k} type="button" className={`skill-link${view === k ? " active" : ""}`}
+                          onClick={() => setView(k)}>{label}</button>
+                ))}
+              </span>
             ) : null}
           </div>
-          <div className="skill-body"><MarkdownContent content={shown.body} style={NO_TOP_MARGIN} /></div>
+          {view === "diff" && draft.prev
+            ? <DiffView before={draft.prev.body} after={form.body} />
+            : <div className="skill-body"><MarkdownContent content={shown.body} style={NO_TOP_MARGIN} /></div>}
         </>
       )}
 
@@ -4280,7 +4551,7 @@ function MessagePairImpl({ pair, lastUserRef, hideUser, token, activeThreadId, o
             >
               <span className="material-symbols-outlined">delete</span>
             </button>
-            <div className="user-bubble">{pair.user.content}</div>
+            <div className="user-bubble"><UserContent text={pair.user.content} token={token} /></div>
           </div>
         </div>
       )}
@@ -6071,6 +6342,8 @@ export default function App() {
   // Hermes 에 경로로 넘긴다(qai_utils/chat_images.py, 규칙은 VOC 와 같다: 5장 · 장당 5MB).
   const [composerImages, setComposerImages] = useState([]);   // [{name, data_url}]
   const [composerImageError, setComposerImageError] = useState("");
+  // 엑셀 붙여넣기 칩 — [{key, status: "uploading"|"ready"|"error", rows, cols, result_id?, error?}]
+  const [composerTables, setComposerTables] = useState([]);
   const composerFileRef = useRef(null);
   // [+] 를 누르면 바로 파일 창이 아니라 첨부 메뉴가 먼저 뜬다 — 나중에 항목이 늘어날 자리다.
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -6897,7 +7170,16 @@ const deleteThread = async (threadId) => {
 
   const submitMessage = async (event) => {
     event.preventDefault();
-    const content = composerValue.trim();
+    // 표가 아직 올라가는 중이면 보내지 않는다 — 표식 없이 질문만 가면 표를 빼먹은 답이 나온다.
+    if (composerTables.some((t) => t.status === "uploading")) {
+      setComposerImageError("표를 올리는 중입니다. 잠시 후 보내 주세요.");
+      return;
+    }
+    if (composerTables.some((t) => t.status === "error")) {
+      setComposerImageError("올리지 못한 표가 있습니다. 그 표를 빼고(X) 다시 붙여 주세요.");
+      return;
+    }
+    const content = withPastedTables(composerValue.trim(), composerTables);
     const images = composerImages;
     if ((!content && !images.length) || isStopping) return;
 
@@ -6907,6 +7189,7 @@ const deleteThread = async (threadId) => {
       if (pendingClarify) {
         if (!content) return;
         setComposerValue("");
+        setComposerTables([]);
         try {
           await answerClarify(activeThreadId, pendingClarify.id, content);
         } catch (error) {
@@ -6917,6 +7200,7 @@ const deleteThread = async (threadId) => {
       }
       // 아니면 → 지금 실행을 멈추고 이어서 묻는다.
       setComposerImages([]);
+      setComposerTables([]);
       setComposerImageError("");
       await interruptAndSend(content, images);
       return;
@@ -6924,6 +7208,7 @@ const deleteThread = async (threadId) => {
 
     setComposerValue(""); // guard 통과 즉시 클리어 (await 전)
     setComposerImages([]);
+    setComposerTables([]);
     setComposerImageError("");
     await sendContent(content, images);
   };
@@ -7198,19 +7483,26 @@ const deleteThread = async (threadId) => {
     });
     return true;
   };
-  // 클립보드는 files 를 먼저 보고, 없으면 items 를 번호로 돈다(VocModal onPaste 와 같은 이유).
-  // 글자만 붙여넣으면 아무것도 막지 않는다 — 평소 붙여넣기는 그대로다.
+  // 글자가 있으면(엑셀 셀 복사 포함) 평소 붙여넣기 그대로 — 표가 탭 구분 글자로 들어간다.
+  // 그림만 있을 때(캡처)만 이미지로 붙인다. 규칙은 clipboardImageFiles 머리말.
+  // 엑셀 셀(탭이 든 줄 2줄 이상)은 글자로 풀지 않고 표 칩으로 붙인다(withPastedTables 머리말).
   const onComposerPaste = (e) => {
-    const cd = e.clipboardData;
-    if (!cd) return;
-    const files = Array.from(cd.files || []);
-    if (!files.length && cd.items) {
-      for (let i = 0; i < cd.items.length; i += 1) {
-        const it = cd.items[i];
-        if (it.kind === "file") { const f = it.getAsFile(); if (f) files.push(f); }
-      }
+    const files = clipboardImageFiles(e.clipboardData);
+    if (files.length && addComposerImages(files)) { e.preventDefault(); return; }
+    const table = parsePastedTable(e.clipboardData?.getData?.("text/plain"));
+    if (!table) return;
+    e.preventDefault();
+    setComposerImageError("");
+    if (composerTables.length >= COMPOSER_MAX_TABLES) {
+      setComposerImageError(`표는 ${COMPOSER_MAX_TABLES}개까지 붙일 수 있습니다.`);
+      return;
     }
-    if (files.length && addComposerImages(files)) e.preventDefault();
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const patch = (fields) => setComposerTables((cur) => cur.map((t) => (t.key === key ? { ...t, ...fields } : t)));
+    setComposerTables((cur) => [...cur, { key, status: "uploading", rows: table.rows, cols: table.cols }]);
+    api(session.token, "/api/pasted-tables", { method: "POST", body: JSON.stringify({ text: table.text }) })
+      .then((r) => patch({ status: "ready", result_id: r.result_id, rows: r.rows, cols: r.cols }))
+      .catch((err) => patch({ status: "error", error: err.message || "표를 올리지 못했습니다." }));
   };
 
   const pickSlash = (it) => {
@@ -7252,13 +7544,27 @@ const deleteThread = async (threadId) => {
       <input ref={composerFileRef} type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
              onChange={(e) => { addComposerImages(e.target.files || []); e.target.value = ""; }} />
       <div className="composer-input-wrap">
-        {composerImages.length || composerImageError ? (
+        {composerImages.length || composerTables.length || composerImageError ? (
           <div className="composer-thumbs">
             {composerImages.map((img, i) => (
               <span className="composer-thumb" key={i} title={img.name}>
                 <img src={img.data_url} alt={`첨부 이미지 ${i + 1}`} />
                 <button type="button" aria-label="이미지 빼기"
                         onClick={() => setComposerImages((cur) => cur.filter((_, k) => k !== i))}>
+                  <span className="material-symbols-outlined">close</span>
+                </button>
+              </span>
+            ))}
+            {composerTables.map((t, i) => (
+              <span className={`composer-table-chip ${t.status}`} key={t.key}
+                    title={t.status === "error" ? t.error : t.status === "uploading" ? "올리는 중…"
+                      : "서버에 저장됐습니다. 질문에는 표 내용 대신 표식만 실립니다."}>
+                <span className="material-symbols-outlined">
+                  {t.status === "error" ? "error" : t.status === "uploading" ? "progress_activity" : "table_chart"}
+                </span>
+                <span>{t.status === "error" ? "표 올리기 실패" : `표 · ${t.rows.toLocaleString()}행 × ${t.cols}열`}</span>
+                <button type="button" aria-label="표 빼기"
+                        onClick={() => setComposerTables((cur) => cur.filter((_, k) => k !== i))}>
                   <span className="material-symbols-outlined">close</span>
                 </button>
               </span>
@@ -7312,7 +7618,7 @@ const deleteThread = async (threadId) => {
 <div className="composer-actions">
         {/* 실행 중이라도 입력이 있으면 보내기 — 되묻기의 답이거나, 지금 실행을 멈추고
             이어서 묻는 끼어들기다(submitMessage). 입력이 비어 있을 때만 정지 버튼. */}
-        {isStreaming && !composerValue.trim() && !composerImages.length ? (
+        {isStreaming && !composerValue.trim() && !composerImages.length && !composerTables.length ? (
           <button type="button" className="send-action stop-action" onClick={stopStreaming} aria-label="중지">
             <span className="material-symbols-outlined">stop</span>
           </button>
@@ -7324,7 +7630,7 @@ const deleteThread = async (threadId) => {
             className="send-action"
             aria-label={pendingClarify ? "답변 보내기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
             title={pendingClarify ? "질문에 답하기" : isStreaming ? "지금 답변을 멈추고 이어서 묻기" : undefined}
-            disabled={isStopping || (!composerValue.trim() && !composerImages.length)}
+            disabled={isStopping || (!composerValue.trim() && !composerImages.length && !composerTables.length)}
           >
             <span className="material-symbols-outlined">send</span>
           </button>
@@ -7570,7 +7876,7 @@ const deleteThread = async (threadId) => {
               })()}
               {pendingUser ? (
                 <div className="user-row" ref={pendingUserRef}>
-                  <div className="user-bubble">{pendingUser}</div>
+                  <div className="user-bubble"><UserContent text={pendingUser} token={session.token} /></div>
                 </div>
               ) : null}
               {/* 순서: 진행 pill → 추론 패널 → 결과(코드/테이블) → 해석 스트리밍 */}

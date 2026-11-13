@@ -97,6 +97,8 @@ _TOOL_STAGE = {
     "quality_metro_distinct_count":         ("numbers",      "계측 WF 수 집계 중"),
     "quality_metro_metro_rate":             ("donut_small",  "계측률 조회 중"),
     "quality_metro_yms_fab_trend":          ("trending_up",  "YMS FAB 추이 조회 중"),
+    # TMR-IL — 설비(Tool) 간 계측 산포 지수
+    "quality_metro_tmr_il":                 ("scatter_plot", "TMR-IL 계산 중"),
     # ── 이상/인터락(abnormal) ─────────────────────────────────────────────
     "quality_abnormal_fmea_info":           ("checklist",    "FMEA 정보 조회 중"),
     "quality_abnormal_interlock":           ("block",        "인터락 조회 중"),

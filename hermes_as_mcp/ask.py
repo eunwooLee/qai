@@ -635,6 +635,19 @@ async def ask(*, question: str, session_id: Optional[str] = None,
         empty = _context("", model, request_id, parent_task_id, [], [], [], {}, 0)
         return _result("error", session_id, "", [], ["question이 비어 있다"], empty)
 
+    # ── 세션 주인(owner.py) — 형식 확인 후, 개인 토큰이면 주인으로 적고 남의 세션은 막는다.
+    #    여기서 적은 주인으로 품질 툴이 PRP 권한을 판정한다(qai_utils.common._caller_sabun).
+    from .owner import access_problem, bad_session_id
+    problem = bad_session_id(session_id)
+    if not problem:
+        try:
+            problem = await asyncio.to_thread(access_problem, session_id, claim=True)
+        except Exception as e:                                    # noqa: BLE001
+            problem = f"세션 주인 확인 실패({type(e).__name__}: {e}) — 잠시 뒤 다시 시도"
+    if problem:
+        empty = _context(question, model, request_id, parent_task_id, [], [], [], {}, 0)
+        return _result("error", session_id, "", [], [problem], empty)
+
     # ── 세션별 락(3원칙) ──
     # setdefault 은 asyncio 단일 스레드라 원자적 — 두 호출이 같은 새 세션을 동시에
     # 잡아도 반드시 같은 락 객체를 얻는다.

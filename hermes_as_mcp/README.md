@@ -39,15 +39,18 @@ Hermes 게이트웨이의 canonical 세션 API를 래핑해 **외부 CLI 에이�
   "mcp": {
     "wave-hermes": {
       "type": "remote",
-      "url": "http://127.0.0.1:8001/mcp-hermes",
+      "url": "http://<서버>:8001/mcp-hermes",
+      "headers": { "Authorization": "Bearer wave_..." },
       "enabled": true
     }
   }
 }
 ```
 
-- Authorization 헤더 없음 — 루프백 127.0.0.1은 trusted-host 판정으로 통과한다.
-- 토큰 감사 구분이 필요해지면(평문 노출 없는 방식으로만) 그때 추가한다.
+- **개인 MCP 토큰을 붙인다**(웹 'MCP 가이드' 에서 발급, `wave_` 로 시작). 토큰 주인이
+  세션 주인이 되고, 그 사람의 **PRP 권한**으로 공정흐름도·공정 설명 컬럼이 판정된다.
+- 토큰 없이 루프백(127.0.0.1)으로 붙으면 trusted-host 로 통과하지만 **신원이 없어**
+  PRP 권한은 항상 '없음'(공정흐름도 차단, 공정 설명 `********`)이다.
 - **클라이언트 타임아웃**: 무거운 SQL 집계는 게이트웨이 qaisql 한계(1000s)까지 소요될 수
   있다. 서버 기본 `timeout_s=600`보다 오래 걸릴 질의는 호출자가 `timeout_s`를 명시
   상향한다. OpenCode 1.19의 remote MCP 설정에는 클라이언트 측 타임아웃 필드가 없으므로
@@ -117,6 +120,13 @@ $env:QAI_HERMES_MCP = "0"   # 또는 시스템 환경변수 설정
 - **mount() 금지** — 반드시 `attach_routes` 라우트 merge. mount 하면 POST /mcp-hermes가
   307 리다이렉트되고 MCP 클라이언트가 따라가지 못한다.
 - 로컬(127.0.0.1) 접속은 trusted-host 판정으로 internal 취급된다.
+- **세션 주인**(`owner.py`, `qai_store.ext_sessions`): 처음 hermes_ask 를 부른 토큰이 세션
+  주인이 된다. 다른 토큰은 그 session_id 를 이어 쓰거나(hermes_ask) 읽지(hermes_context)
+  못한다. 토큰 없는 접속은 주인 있는 세션을 쓰지 못한다. session_id 는 `ext-` 로 시작하는
+  값만 받는다(웹 대화 ID 로 남의 대화를 잇는 것을 막는다).
+- 게이트웨이가 품질 툴을 부를 때는 호출자가 '게이트웨이' 라, 사번은 세션 ID 로 이 주인을
+  찾아 정한다(`qai_utils.common._caller_sabun`).
 - 테스트 스크립트: `qai/tests/smoke_hermes_as_mcp.py`(순수 로직 10건),
   `qai/tests/live_ask.py`·`live_context.py`(게이트웨이 라이브),
-  `qai/tests/live_mcp_hermes.py`(HTTP MCP 엔드투엔드).
+  `qai/tests/live_mcp_hermes.py`(HTTP MCP 엔드투엔드),
+  `qai/tests/test_ext_session_owner.py`(세션 주인·PRP 판정).

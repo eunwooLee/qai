@@ -382,6 +382,37 @@ async def append_tool_execution(
     return meta_item
 
 
+def register_execution_sync(
+    *,
+    reference_id: str,
+    tool_name: str,
+    result_id: str,
+    tabs: Sequence[Mapping[str, Any]],
+    input_summary: str = "",
+) -> dict[str, Any]:
+    """툴이 아닌 곳에서 만든 결과를 이번 턴 실행 기록에 넣는다(sync — 플러그인 훅용).
+
+    지금은 붙여넣은 엑셀 표(qai_utils.pasted_table.register_for_turn)가 쓴다. 넣고 나면
+    data_ref·find_source_refs·execute_code 스테이징·소유권 판정이 툴 결과와 똑같이 동작한다.
+    tabs 는 data_ref 를 만들 탭 수·제목만 본다(rows 불필요).
+    """
+    outputs = _build_outputs(result_id=result_id, tabs=tabs)
+    meta_item = {
+        "tool_name": tool_name,
+        "result_id": result_id,
+        "source_refs": [],
+        "input_summary": input_summary,
+        "outputs": outputs,
+    }
+    _append_json_items_sync(
+        path=get_reference_meta_path(reference_id),
+        lock_path=_meta_lock_path(reference_id),
+        root_key="executions",
+        items=[meta_item],
+    )
+    return meta_item
+
+
 def _find_source_refs_sync(
     *,
     reference_id: str,
@@ -548,6 +579,7 @@ def _load_data_refs_sync(
     reference_id: str,
     data_refs: Sequence[str] | None,
     skipped: dict[str, str] | None = None,
+    consumer_tool_name: str | None = None,
 ) -> dict[str, pd.DataFrame]:
     """
     모든 QAI Tool의 공통 선행 데이터 loader.
@@ -579,7 +611,8 @@ def _load_data_refs_sync(
         ref for ref in reversed(candidate_reference_ids) if ref != str(reference_id)
     ]
 
-    locator: dict[str, tuple[str, int, str]] = {}
+    # (result_id, tab_index, origin_reference_id, tool_name) — tool_name은 D16 소스 cap 자동 유도용
+    locator: dict[str, tuple[str, int, str, str]] = {}
     for origin_reference_id in search_order:
         executions = _read_json_list_sync(
             path=get_reference_meta_path(origin_reference_id),
@@ -589,12 +622,21 @@ def _load_data_refs_sync(
         for execution in executions:
             for output in execution.get("outputs", []):
                 data_ref = str(output.get("data_ref", ""))
-                if data_ref in ordered_refs and data_ref not in locator:
-                    locator[data_ref] = (
-                        str(output["result_id"]),
-                        int(output["tab_index"]),
-                        origin_reference_id,
-                    )
+                # 에이전트가 data_ref(DATA::…::0) 대신 result_id 나 8자리 ref 를 넣는 일이 있다
+                # (스킬 표·붙여넣은 표의 표식 줄에는 result_id 만 보인다). 이 세션에 **등록된**
+                # 결과의 첫 탭이면 같은 것으로 본다 — 등록되지 않은 결과는 여전히 못 찾는다.
+                keys = [data_ref]
+                if int(output.get("tab_index") or 0) == 0:
+                    rid = str(output.get("result_id", ""))
+                    keys += [rid, rid.rsplit("_", 1)[-1].split("-", 1)[0].lower()]
+                for key in keys:
+                    if key and key in ordered_refs and key not in locator:
+                        locator[key] = (
+                            str(output["result_id"]),
+                            int(output["tab_index"]),
+                            origin_reference_id,
+                            str(execution.get("tool_name") or ""),
+                        )
         if len(locator) == len(ordered_refs):
             break
 
@@ -602,16 +644,30 @@ def _load_data_refs_sync(
     if missing:
         raise ValueError(
             f"reference_id={reference_id}와 같은 session에서 찾지 못한 source_refs: {missing}"
+            + (f" (받는 툴: {consumer_tool_name})" if consumer_tool_name else "")
         )
 
     result_cache: dict[str, list[dict[str, Any]]] = {}
     source_data: dict[str, pd.DataFrame] = {}
 
     for data_ref in ordered_refs:
-        result_id, tab_index, _origin_reference_id = locator[data_ref]
+        result_id, tab_index, _origin_reference_id, source_tool_name = locator[data_ref]
+        # D16 소비자 툴별 로드 예외: 예외 소비자는 소스 툴의 row_cap에서 로드 상한을 유도한다
+        # ("조회가 됐으면 로드도 된다"). 예외 미등록 소비자는 consumer_tool_name이 None이라
+        # 기본 게이트(RESULT_MAX_LOAD_ROWS)를 그대로 쓴다.
+        load_max_rows = None
+        if consumer_tool_name:
+            try:
+                from qai_utils.row_cap_policy import get_load_limit
+                load_max_rows = get_load_limit(consumer_tool_name, source_tool_name)
+            except Exception as _e:                                   # noqa: BLE001
+                print(f"[ref] load 예외 정책 조회 실패(기본 게이트 사용): {_e}", flush=True)
         if result_id not in result_cache:
             try:
-                result_cache[result_id] = load_service_tabs_sync(result_id)
+                # max_rows 는 예외 상한이 있을 때만 넘긴다 — 상한 인자를 모르는 adapter 와도 맞는다.
+                result_cache[result_id] = (
+                    load_service_tabs_sync(result_id, max_rows=load_max_rows)
+                    if load_max_rows is not None else load_service_tabs_sync(result_id))
             except Exception as e:                                # noqa: BLE001
                 # 통째로 읽기엔 큰 결과(ResultTooLarge) — skipped 를 받은 호출부(스테이징)는
                 # 그 표만 빼고 나머지를 넣는다. 받지 않은 호출부엔 그대로 올린다.
@@ -639,6 +695,7 @@ def load_data_refs_sync(
     reference_id: str,
     data_refs: Sequence[str] | None,
     skipped: dict[str, str] | None = None,
+    consumer_tool_name: str | None = None,
 ) -> dict[str, pd.DataFrame]:
     """sync 경로용 loader — Hermes 플러그인 훅(on_pre_tool_call)이 sync 라서 필요하다.
 
@@ -647,17 +704,29 @@ def load_data_refs_sync(
 
     skipped 를 주면 통째로 읽기엔 큰 결과는 예외 대신 {data_ref: 사유} 로 남기고 건너뛴다.
     """
-    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs, skipped=skipped)
+    return _load_data_refs_sync(reference_id=reference_id, data_refs=data_refs, skipped=skipped,
+                                consumer_tool_name=consumer_tool_name)
 
 
 async def load_data_refs(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
+    consumer_tool_name: str | None = None,
+    **_ignored: Any,
 ) -> dict[str, pd.DataFrame]:
-    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다."""
+    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다.
+
+    consumer_tool_name 을 주면 D16 로드 예외 정책(row_cap_policy.yaml
+    result_load_exceptions)이 적용된다 — 예외 소비자는 소스 툴의 row_cap 값을
+    로드 상한으로 쓴다.
+
+    모르는 인자(**_ignored)는 받아서 버린다 — 호출부와 이 파일의 버전이 갈려도 툴 호출이
+    TypeError 로 죽지 않게(운영 실측: consumer_tool_name 이 빠진 판으로 덮어써져 CPK 툴이 죽었다).
+    """
     return await asyncio.to_thread(
-        _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs
+        _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs,
+        consumer_tool_name=consumer_tool_name
     )
 
 
