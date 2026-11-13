@@ -620,12 +620,20 @@ def _load_data_refs_sync(
         for execution in executions:
             for output in execution.get("outputs", []):
                 data_ref = str(output.get("data_ref", ""))
-                if data_ref in ordered_refs and data_ref not in locator:
-                    locator[data_ref] = (
-                        str(output["result_id"]),
-                        int(output["tab_index"]),
-                        origin_reference_id,
-                    )
+                # 에이전트가 data_ref(DATA::…::0) 대신 result_id 나 8자리 ref 를 넣는 일이 있다
+                # (표식 줄에는 result_id 만 보인다). 이 세션에 **등록된** 결과의 첫 탭이면 같은 것으로
+                # 본다 — 등록되지 않은 결과는 여전히 못 찾는다(남의 결과가 들어오지 않는다).
+                keys = [data_ref]
+                if int(output.get("tab_index") or 0) == 0:
+                    rid = str(output.get("result_id", ""))
+                    keys += [rid, rid.rsplit("_", 1)[-1].split("-", 1)[0].lower()]
+                for key in keys:
+                    if key and key in ordered_refs and key not in locator:
+                        locator[key] = (
+                            str(output["result_id"]),
+                            int(output["tab_index"]),
+                            origin_reference_id,
+                        )
         if len(locator) == len(ordered_refs):
             break
 

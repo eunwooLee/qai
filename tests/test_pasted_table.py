@@ -267,3 +267,44 @@ def test_register_tables_는_바로_등록(env):
     assert out[0]["data_ref"] == f"DATA::{tables[0]['result_id']}::0" and len(out[0]["ref"]) == 8
     found = env["rs"].find_source_refs_sync(reference_id=reference_id, scope="current")
     assert any(f["data_ref"] == out[0]["data_ref"] for f in found)
+
+
+def _plugin():
+    import importlib.util
+    path = ROOT / ".hermes" / "plugins" / "qai-data-reference" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("qdr_for_paste_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    mod._ping = lambda *a, **k: None
+    return mod
+
+
+def test_플러그인_턴시작에서_스킬_표식도_등록한다(env, monkeypatch):
+    """회귀: 플러그인 입구가 '[붙여넣은 표 ' 만 보고 '[스킬 표 ' 를 건너뛰어 /스킬명 의 표가 등록되지 않았다
+    (운영: source_refs 가 '같은 session 에서 찾지 못함' 으로 실패)."""
+    monkeypatch.setattr(pt, "_thread_owner_id", lambda sid: "7")
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    plugin = _plugin()
+    out = plugin.on_pre_llm_call(session_id="threadP", user_message="스킬 실행\n" + body, turn_id="T-p1")
+    ctx = out["context"]
+    data_ref = f"DATA::{tables[0]['result_id']}::0"
+    assert "[QAI_PASTED_TABLES]" in ctx and data_ref in ctx, ctx[:400]
+    ref_id = plugin._active_reference_by_session["threadP"]
+    frames = env["rs"].load_data_refs_sync(reference_id=ref_id, data_refs=[data_ref])
+    assert len(frames[data_ref]) == 2
+
+
+def test_data_ref_대신_result_id_나_ref_를_넣어도_찾는다(env, monkeypatch):
+    monkeypatch.setattr(pt, "_thread_owner_id", lambda sid: "7")
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    rid = tables[0]["result_id"]
+    reference_id = _turn(env, "threadR")
+    pt.register_for_turn(reference_id=reference_id, session_id="threadR", user_message=body)
+    ref8 = rid.rsplit("_", 1)[-1].split("-", 1)[0]
+    for key in (rid, ref8):
+        frames = env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[key])
+        assert len(frames[key]) == 2, key
+    # 등록되지 않은 결과는 여전히 못 찾는다
+    other = pt.save_pasted_table("a\tb\n1\t2\n", user_id=7)["result_id"]
+    with pytest.raises(ValueError):
+        env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[other])

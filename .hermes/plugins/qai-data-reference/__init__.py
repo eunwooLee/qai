@@ -377,7 +377,11 @@ def on_pre_llm_call(session_id: str, user_message: str, **kwargs: Any):
     # 넣어 data_ref 를 만든다 — 조회 결과처럼 source_refs·execute_code·analyze_result 로 쓴다.
     # 표 내용은 질문 글에 없다(qai_utils/pasted_table.py 머리말). 실패해도 턴은 계속한다.
     pasted_block = ""
-    if registered and "[붙여넣은 표 " in str(user_message or ""):
+    # ⚠️ 표식은 두 가지다 — 입력창에 붙여넣은 표([붙여넣은 표 N …])와 스킬 본문의 표([스킬 표 이름 …]).
+    #    예전엔 앞의 것만 봐서 /스킬명 으로 부른 스킬 표가 등록되지 않았다(source_refs 가 "세션에서
+    #    찾지 못함" 으로 실패). 정확한 판정은 register_for_turn 의 정규식이 한다 — 여기는 빠른 거름망.
+    _msg = str(user_message or "")
+    if registered and ("[붙여넣은 표 " in _msg or "[스킬 표 " in _msg):
         try:
             from qai_utils.pasted_table import context_block, register_for_turn
             pasted_block = context_block(register_for_turn(
