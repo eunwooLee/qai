@@ -693,11 +693,23 @@ async def load_data_refs(
     *,
     reference_id: str,
     data_refs: Sequence[str] | None,
+    consumer_tool_name: str | None = None,
+    **_ignored: Any,
 ) -> dict[str, pd.DataFrame]:
-    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다."""
-    return await asyncio.to_thread(
-        _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs
-    )
+    """MCP 툴(async)용 loader. 파일 IO 라 스레드로 내린다 — 이벤트 루프를 막지 않는다.
+
+    consumer_tool_name — 이 데이터를 받아 쓰는 툴 이름. 운영 쪽 `_common.prepare_source_data` 가
+    넘긴다. 지금은 못 찾았을 때 오류 문구에만 쓴다. 모르는 인자(**_ignored)도 받아서 버린다 —
+    호출부와 이 파일이 버전이 갈려도 툴 호출 자체가 TypeError 로 죽지 않게(운영 실측).
+    """
+    try:
+        return await asyncio.to_thread(
+            _load_data_refs_sync, reference_id=reference_id, data_refs=data_refs
+        )
+    except ValueError as e:
+        if consumer_tool_name:
+            raise ValueError(f"{e} (받는 툴: {consumer_tool_name})") from e
+        raise
 
 
 def _restore_numeric(df: pd.DataFrame) -> pd.DataFrame:

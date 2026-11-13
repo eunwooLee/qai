@@ -308,3 +308,20 @@ def test_data_ref_대신_result_id_나_ref_를_넣어도_찾는다(env, monkeypa
     other = pt.save_pasted_table("a\tb\n1\t2\n", user_id=7)["result_id"]
     with pytest.raises(ValueError):
         env["rs"].load_data_refs_sync(reference_id=reference_id, data_refs=[other])
+
+
+def test_load_data_refs_는_호출부가_더_넘기는_인자도_받는다(env, monkeypatch):
+    """운영 실측: _common.prepare_source_data 가 consumer_tool_name 을 넘겨 TypeError 로 툴이 죽었다."""
+    import asyncio
+    monkeypatch.setattr(pt, "_thread_owner_id", lambda sid: "7")
+    body, tables = pt.expand_skill_tables(SKILL_BODY, user_id=7)
+    reference_id = _turn(env, "threadK")
+    pt.register_for_turn(reference_id=reference_id, session_id="threadK", user_message=body)
+    ref = f"DATA::{tables[0]['result_id']}::0"
+    frames = asyncio.run(env["rs"].load_data_refs(reference_id=reference_id, data_refs=[ref],
+                                                  consumer_tool_name="quality_metro_extract_cpk_ppk",
+                                                  something_new=1))
+    assert len(frames[ref]) == 2
+    with pytest.raises(ValueError, match="받는 툴: quality_metro_extract_cpk_ppk"):
+        asyncio.run(env["rs"].load_data_refs(reference_id=reference_id, data_refs=["DATA::nope::0"],
+                                             consumer_tool_name="quality_metro_extract_cpk_ppk"))
