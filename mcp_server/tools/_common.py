@@ -28,9 +28,23 @@ def args_summary(args: Union[BaseModel, Mapping[str, Any]]) -> str:
                       default=str)[:500]
 
 
-async def prepare_source_data(*, reference_id: str, source_refs: list[str] | None):
-    """모든 QAI Tool에서 동일하게 사용하는 선행 결과 loader."""
-    return await load_data_refs(reference_id=reference_id, data_refs=source_refs)
+async def prepare_source_data(
+    *,
+    reference_id: str,
+    source_refs: list[str] | None,
+    consumer_tool_name: str | None = None,
+):
+    """모든 WAVE Tool에서 동일하게 사용하는 선행 결과 loader.
+
+    consumer_tool_name 을 주면 D16 로드 예외 정책(row_cap_policy.yaml
+    result_load_exceptions)이 적용된다 — 예외 소비자 툴은 소스 툴의 row_cap 값을
+    로드 상한으로 쓴다("조회가 됐으면 로드도 된다").
+    """
+    return await load_data_refs(
+        reference_id=reference_id,
+        data_refs=source_refs,
+        consumer_tool_name=consumer_tool_name,
+    )
 
 
 async def finish_tool_execution(
