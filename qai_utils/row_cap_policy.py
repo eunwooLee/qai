@@ -83,6 +83,42 @@ def tool_names() -> set[str]:
     return {t["name"] for t in _load().get("tools") or []}
 
 
+def get_load_limit(consumer_tool_name: str, source_tool_name: str) -> Optional[int]:
+    """소비자 툴이 source_refs 결과를 읽을 때의 행수 상한 (D16 — 로드 예외 정책).
+
+    row_cap_policy.yaml 의 result_load_exceptions 섹션을 본다:
+
+      result_load_exceptions:
+        - name: quality_metro_yms_fab_trend
+          max_rows: auto      # 소스 툴의 row_cap(max_rows)에서 자동 유도
+
+    - 예외 섹션에 소비자가 없으면 None (호출부가 기본 RESULT_MAX_LOAD_ROWS 게이트 사용)
+    - max_rows: auto → 소스 툴의 get_cap(source_tool_name) 값 반환 (조회 상한과 로드 상한 통일)
+    - max_rows: N → N 고정
+    - 소스 툴 이름을 모르거나 소스 cap이 없으면 auto라도 None (기본 게이트 사용)
+    """
+    if not _is_enabled():
+        return None
+    data = _load()
+    exceptions = data.get("result_load_exceptions") or []
+    if not isinstance(exceptions, list):
+        return None
+    for e in exceptions:
+        if str(e.get("name") or "").strip() != consumer_tool_name:
+            continue
+        mr = e.get("max_rows")
+        if isinstance(mr, str) and mr.strip().lower() == "auto":
+            if not source_tool_name:
+                return None
+            src_cap = get_cap(str(source_tool_name).strip())
+            return src_cap  # 소스 cap이 없으면 None (기본 게이트)
+        try:
+            return int(mr)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def reload() -> None:
     """캐시 무시 강제 재로딩 (테스트용)."""
     _cache.pop("mtime", None)
