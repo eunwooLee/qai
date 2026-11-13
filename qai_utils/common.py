@@ -131,33 +131,42 @@ class ResultTooLarge(Exception):
     """통째로 읽기엔 큰 결과. 메시지는 사람·LLM 이 읽을 안내문이다."""
 
 
-def result_load_block(result_id: str) -> str | None:
+def result_load_block(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> str | None:
     """통째로 읽으면 안 되는 결과면 안내문, 괜찮으면 None. **읽기 전에** 부른다(가볍다).
 
     앞부분 파일의 total_rows 로 행 수를 보고, 없으면(예전 결과) 파일 크기로 본다.
+
+    max_rows / max_mb 를 주면 기본 상한(RESULT_MAX_LOAD_ROWS / RESULT_MAX_LOAD_MB) 대신
+    그 값을 쓴다 — D16 소비자 툴별 로드 예외(row_cap_policy.yaml result_load_exceptions).
+    예외 소비자는 소스 툴의 row_cap 값을 상한으로 받는다("조회가 됐으면 로드도 된다").
     """
+    limit_rows = max(1, int(max_rows)) if max_rows else RESULT_MAX_LOAD_ROWS
+    limit_mb = max(1, int(max_mb)) if max_mb else RESULT_MAX_LOAD_MB
     head = load_result_head(result_id)
     if head:
         total = 0
         for t in head:
             n = t.get("total_rows")
             total += n if isinstance(n, int) else len(t.get("rows") or [])
-        if total > RESULT_MAX_LOAD_ROWS:
-            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {RESULT_MAX_LOAD_ROWS:,}행). "
+        if total > limit_rows:
+            return (f"결과가 {total:,}행으로 커서 전체를 열 수 없습니다(상한 {limit_rows:,}행). "
                     "집계(GROUP BY)나 조건을 좁혀 다시 조회해 주세요.")
     try:
         size = (RESULT_DIR / f"{result_id}.json").stat().st_size
     except (OSError, ValueError):
         return None
-    if size > RESULT_MAX_LOAD_MB * 1024 * 1024:
+    if size > limit_mb * 1024 * 1024:
         return (f"결과 파일이 {size / 1024 / 1024:,.0f}MB 로 커서 전체를 열 수 없습니다"
-                f"(상한 {RESULT_MAX_LOAD_MB:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
+                f"(상한 {limit_mb:,}MB). 집계나 조건을 좁혀 다시 조회해 주세요.")
     return None
 
 
-def ensure_loadable(result_id: str) -> None:
-    """통째로 읽기엔 크면 ResultTooLarge."""
-    msg = result_load_block(result_id)
+def ensure_loadable(result_id: str, max_rows: int | None = None, max_mb: int | None = None) -> None:
+    """통째로 읽기엔 크면 ResultTooLarge.
+
+    max_rows / max_mb 는 D16 소비자 툴별 로드 예외 상한(None이면 기본 게이트).
+    """
+    msg = result_load_block(result_id, max_rows=max_rows, max_mb=max_mb)
     if msg:
         print(f"[result] 통째 읽기 거절 result_id={result_id}: {msg}", flush=True)
         raise ResultTooLarge(msg)
