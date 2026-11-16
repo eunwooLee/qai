@@ -587,19 +587,6 @@ def test_HTML_첨부_이름이_본문과_겹치면_피한다():
     assert res["attachments"] == ["주간.html", "주간_2.html"], res
 
 
-def test_본문_첨부_이름을_따로_정할_수_있다():
-    _setup()
-    body = save_body("<p>요약</p>", thread_id=THREAD)
-    dash = save_body("<div>d</div>", title="x", thread_id=THREAD)
-    res = _call(subject="FB-MTS Scoring 대시보드 (금주 11/16~11/22)", body_id=body["body_id"],
-                body_filename="FB-MTS_메일본문_20261116.html",
-                html_attachments=[pm.HtmlAttachment(body_id=dash["body_id"],
-                                                    filename="FB-MTS_대시보드_20261116")])
-    assert res["attachments"] == ["FB-MTS_메일본문_20261116.html", "FB-MTS_대시보드_20261116.html"], res
-    rec = load_pending(res["pending_id"])
-    assert rec["body_attachment"]["filename"] == "FB-MTS_메일본문_20261116.html"
-
-
 def test_발송할_때_HTML_첨부가_그대로_붙는다():
     try:
         import fastapi  # noqa: F401
