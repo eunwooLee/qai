@@ -1674,7 +1674,10 @@ def list_tool_calls(
 
 PERSONAL_SKILL_NAME_MAX = 64
 PERSONAL_SKILL_DESC_MAX = 300
-PERSONAL_SKILL_BODY_MAX = 20000
+# 본문은 스킬을 쓸 때마다 통째로 에이전트 컨텍스트에 실린다 — 무제한으로 두지 않는다.
+# 20,000 은 짧은 절차 메모 기준이라 코드 블록이 든 스킬(FB-MTS 2만2천 자)이 걸려 40,000 으로 올렸다.
+# 운영에서 바꾸려면 env QAI_PERSONAL_SKILL_BODY_MAX.
+PERSONAL_SKILL_BODY_MAX = max(1000, int(os.environ.get("QAI_PERSONAL_SKILL_BODY_MAX", "40000") or "40000"))
 PERSONAL_SKILL_LIMIT = 50          # 사용자당 개수 — 목록이 매 대화 첫 턴에 실린다
 PERSONAL_SKILL_FOLDER_MAX = 30     # 폴더 이름 한 마디 길이. "계측/공정능력" 처럼 두 단계까지
 

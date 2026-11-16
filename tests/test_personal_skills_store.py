@@ -107,7 +107,7 @@ def test_검증():
         (dict(name="B", description="", body="b"), "빈 설명"),
         (dict(name="B", description="d", body="  "), "빈 본문"),
         (dict(name="x" * 65, description="d", body="b"), "긴 이름"),
-        (dict(name="C", description="d", body="b" * 20001), "긴 본문"),
+        (dict(name="C", description="d", body="b" * (s.PERSONAL_SKILL_BODY_MAX + 1)), "긴 본문"),
     ]:
         try:
             s.create_personal_skill("u1", **kw)
@@ -115,6 +115,9 @@ def test_검증():
             pass
         else:
             raise AssertionError(f"{why} 가 통과했다")
+    assert s.PERSONAL_SKILL_BODY_MAX == 40000
+    long_ok = s.create_personal_skill("u1", name="코드 든 스킬", description="d", body="가" * 21903)
+    assert len(long_ok["body"]) == 21903, "2만 자를 넘는 스킬(FB-MTS 실측 21,903자)이 저장돼야 한다"
     got = s.create_personal_skill("u1", name="  여러   칸  ", description="d\n둘째줄", body="b\r\n")
     assert got["name"] == "여러 칸" and got["description"] == "d 둘째줄" and got["body"] == "b"
 

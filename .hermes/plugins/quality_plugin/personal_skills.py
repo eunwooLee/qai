@@ -85,7 +85,7 @@ PROPOSE_SCHEMA = {
             "description": {"type": "string",
                             "description": "언제 쓰는 스킬인지 한 줄(300자 이하). 목록에 이 문장만 보이므로 "
                                            "어떤 요청에 이 스킬을 열지 판단할 수 있게 쓴다."},
-            "body": {"type": "string", "description": "절차 본문(마크다운, 20,000자 이하)."},
+            "body": {"type": "string", "description": "절차 본문(마크다운, 40,000자 이하)."},
             "skill_id": {"type": "string", "description": "기존 개인 스킬을 고칠 때만. 새로 만들면 비운다."},
             "changes": {"type": "array", "items": {"type": "string"},
                         "description": "고칠 때: 바꾼 점을 한 줄씩(사용자가 한 말 기준). "
