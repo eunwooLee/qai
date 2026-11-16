@@ -2514,6 +2514,20 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
             body_file = _Path(tmp) / _Path(body_name).name
             body_file.write_bytes(body_as_attachment(body_html, title=str(record.get("subject") or "")))
             paths: list[str] = [str(body_file)]
+            # 본문과 별도로 붙이는 HTML 파일(대시보드 등) — 변환 없이 그대로.
+            # 준비 단계(qai_prepare_mail)에서 이 대화 것인지·크기를 이미 확인했다.
+            for att in record.get("html_attachments") or []:
+                try:
+                    html_doc = load_body(str(att.get("body_id") or ""))
+                except (FileNotFoundError, ValueError):
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"첨부할 HTML 을 찾을 수 없습니다: {att.get('filename') or att.get('body_id')}",
+                    )
+                html_name = _Path(str(att.get("filename") or "첨부.html")).name
+                html_file = _Path(tmp) / html_name
+                html_file.write_bytes(body_as_attachment(html_doc, title=_Path(html_name).stem))
+                paths.append(str(html_file))
             for att in record.get("attachments") or []:
                 rid = str(att.get("result_id") or "")
                 src = _result_path(rid)                     # 형식 검증 + 존재 확인

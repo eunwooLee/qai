@@ -80,6 +80,9 @@ TOOL_DESCRIPTION = (
     "(본문 HTML 을 인자로 다시 적지 말 것). "
     "첨부는 조회 결과의 result_id 로 지정하면 엑셀로 변환해 붙는다. "
     "본문 HTML 은 따로 지정하지 않아도 **항상 .html 파일로도 첨부된다.** "
+    "본문과 **다른 HTML**(예: 대시보드 — 메일 본문으로 넣으면 깨진다)을 파일로 붙이려면 "
+    "html_attachments 에 그 HTML 의 body_id 를 넣는다(execute_code 로 저장할 때 나온 값). "
+    "변환 없이 .html 그대로 붙는다. "
     "⚠️ 지금은 **로그인한 본인에게만** 보낼 수 있다. 발신자도 수신자도 로그인 계정으로 "
     "자동 지정되므로 받는 사람을 묻거나 지정하지 않는다. 사용자가 다른 사람에게 "
     "보내달라고 하면, 지금은 본인에게만 보낼 수 있다고 알리고 받은 메일을 "
@@ -94,6 +97,9 @@ _INTERNAL_DOMAIN = "samsung.com"
 
 MAX_SUBJECT_BYTES = 300
 MAX_ATTACHMENTS = 10
+# HTML 파일 첨부 하나의 상한. 본문(MAIL_BODY_LIMIT 1MB)은 메일 화면에 그대로 실리지만
+# 첨부는 파일이라 그 제한을 받지 않는다. 미리보기 수거 상한(exec_output.MAX_HTML_BYTES)과 같게.
+HTML_ATTACHMENT_LIMIT = 2 * 1024 * 1024
 
 
 class Attachment(BaseModel):
@@ -106,6 +112,18 @@ class Attachment(BaseModel):
         default="",
         description="첨부 파일명(확장자 제외). 비우면 표 제목에서 자동 생성한다. "
                     "예: '8월_부적합_현황'",
+    )
+
+
+class HtmlAttachment(BaseModel):
+    body_id: str = Field(
+        ...,
+        description="파일로 붙일 HTML 의 body_id. execute_code 로 /output 에 .html 을 "
+                    "저장했을 때 결과에 나온 값을 그대로 쓴다(이 대화에서 만든 것만).",
+    )
+    filename: str = Field(
+        default="",
+        description="첨부 파일명(확장자 제외). 비우면 저장할 때의 파일 이름을 쓴다.",
     )
 
 
@@ -122,6 +140,12 @@ class PrepareMailArgs(BaseModel):
         default_factory=list,
         description=f"첨부할 조회 결과 목록. 최대 {MAX_ATTACHMENTS}개. "
                     "각 result_id 는 엑셀 파일 하나가 된다.",
+    )
+    html_attachments: list[HtmlAttachment] = Field(
+        default_factory=list,
+        description="본문과 별도로 **HTML 파일 그대로** 붙일 것(예: 대시보드). 메일 본문으로 "
+                    "넣으면 레이아웃이 깨지는 HTML 은 본문 대신 여기에 넣고, 본문은 짧은 요약으로 "
+                    "따로 만든다. 본문 HTML 은 자동으로 첨부되므로 여기에 넣지 않는다.",
     )
     doc_secu_type: str = Field(
         default="PERSONAL",
@@ -280,8 +304,8 @@ async def prepare_mail_mcp(
 
     # ── 첨부: result_id 가 실제로 있는지 지금 확인한다 ──────────────────────
     # 발송 시점에 없는 걸 알면 사용자는 [보내기] 를 누른 뒤에야 실패를 본다.
-    if len(args.attachments) > MAX_ATTACHMENTS:
-        return _err(f"첨부는 {MAX_ATTACHMENTS}개까지입니다.")
+    if len(args.attachments) + len(args.html_attachments) > MAX_ATTACHMENTS:
+        return _err(f"첨부는 표·HTML 합쳐 {MAX_ATTACHMENTS}개까지입니다.")
 
     from qai_utils.common import RESULT_DIR, load_result_head
 
@@ -324,6 +348,48 @@ async def prepare_mail_mcp(
     # 정해 카드에 보여 준다 — 무엇이 붙는지 사용자가 누르기 전에 알아야 한다.
     body_attachment = {"filename": body_attachment_name(subject), "kind": "body"}
 
+    # ── HTML 파일 첨부(대시보드 등) ──────────────────────────────────────
+    # 본문과 달리 **되찾기(resolve_body_id)를 하지 않는다** — 본문 후보 중 하나로 잘못
+    # 이으면 요약 본문이 "대시보드" 라는 이름으로 붙어 나간다. 정확한 id 만 받는다.
+    # 이 대화에서 만든 것만 붙인다(남의 대화 HTML 을 id 로 끌어오지 못하게).
+    from qai_utils.mail_store import body_thread, recent_bodies
+    html_attachments: list[dict[str, Any]] = []
+    used_names = {body_attachment["filename"].lower()}
+    for att in args.html_attachments:
+        bid = str(att.body_id or "").strip()
+        if bid == args.body_id:
+            continue                      # 본문은 이미 첨부된다 — 두 번 붙이지 않는다
+        try:
+            html = load_body(bid)
+            owner_thread = body_thread(bid)
+        except (FileNotFoundError, ValueError):
+            html, owner_thread = None, ""
+        if html is None or owner_thread != thread_id:
+            listing = "\n".join(
+                f"- body_id={c['body_id']}  ({c['title'] or '제목 없음'}, {c['age_min']}분 전)"
+                for c in recent_bodies(thread_id))
+            return _err(
+                f"첨부할 HTML 을 찾지 못했습니다: {bid!r}",
+                retry=("이 대화에서 저장한 HTML 들입니다(최신순). 붙이려는 것의 body_id 를 그대로 "
+                       "복사해 다시 호출하세요. HTML 을 다시 만들 필요는 없습니다.\n" + listing)
+                if listing else
+                "이 대화에서 저장한 HTML 이 없습니다. execute_code 로 QAI_OUTPUT_DIR 에 저장하면 "
+                "결과에 body_id 가 나옵니다.",
+            )
+        size = len(html.encode("utf-8"))
+        if size > HTML_ATTACHMENT_LIMIT:
+            return _err(f"첨부 HTML 이 너무 큽니다({size:,}바이트 > {HTML_ATTACHMENT_LIMIT:,}바이트): {bid}")
+        name = str(att.filename or "").strip() or body_title(bid) or "첨부"
+        if name.lower().endswith((".html", ".htm")):
+            name = name.rsplit(".", 1)[0]
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip(" .")[:80] or "첨부"
+        filename, n = f"{name}.html", 2
+        while filename.lower() in used_names:
+            filename, n = f"{name}_{n}.html", n + 1
+        used_names.add(filename.lower())
+        html_attachments.append({"body_id": bid, "filename": filename, "bytes": size,
+                                 "kind": "html"})
+
     # ── 발송 대기 등록 ────────────────────────────────────────────────────
     recipients = (
         [{"emailAddress": a, "recipientType": "TO"} for a in to]
@@ -342,6 +408,7 @@ async def prepare_mail_mcp(
         "body_id": args.body_id,
         "body_bytes": body_bytes,
         "attachments": attachments,
+        "html_attachments": html_attachments,
         "body_attachment": body_attachment,
         "doc_secu_type": args.doc_secu_type,
     })
@@ -361,7 +428,7 @@ async def prepare_mail_mcp(
             "cc": cc,
             "bcc": bcc,
             "external": external,
-            "attachments": [body_attachment, *attachments],
+            "attachments": [body_attachment, *html_attachments, *attachments],
             "body_html": body_html,
             "body_bytes": body_bytes,
             "doc_secu_type": args.doc_secu_type,
@@ -377,7 +444,8 @@ async def prepare_mail_mcp(
         "subject": subject,
         "to": to, "cc": cc, "bcc": bcc,
         "external_recipients": external,
-        "attachments": [body_attachment["filename"]] + [a["filename"] for a in attachments],
+        "attachments": ([body_attachment["filename"]] + [a["filename"] for a in html_attachments]
+                        + [a["filename"] for a in attachments]),
         "body_attached_as_file": True,
         "body_bytes": body_bytes,
         **({"body_note": body_note} if body_note else {}),

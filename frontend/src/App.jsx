@@ -3588,13 +3588,16 @@ function MailCard({ mail, token }) {
             <dd>
               {attachments.map((f, i) => (
                 <span className="mail-attach" key={i}>
-                  <span className="material-symbols-outlined">{f.kind === "body" ? "html" : "description"}</span>
+                  <span className="material-symbols-outlined">{f.kind === "body" || f.kind === "html" ? "html" : "description"}</span>
                   {f.filename}
-                  {/* 본문 HTML 은 항상 파일로도 붙는다 — 표가 아니라 행 수가 없다. */}
+                  {/* 본문 HTML 은 항상 파일로도 붙는다 — 표가 아니라 행 수가 없다.
+                      html = 본문과 별도로 붙인 HTML 파일(대시보드 등). */}
                   <em>
                     {f.kind === "body"
                       ? "메일 본문"
-                      : `${f.tables}개 표 · ${Number(f.rows || 0).toLocaleString()}행`}
+                      : f.kind === "html"
+                        ? `HTML 파일 · ${Math.max(1, Math.round(Number(f.bytes || 0) / 1024)).toLocaleString()}KB`
+                        : `${f.tables}개 표 · ${Number(f.rows || 0).toLocaleString()}행`}
                   </em>
                 </span>
               ))}
