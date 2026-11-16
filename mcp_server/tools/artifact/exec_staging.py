@@ -56,7 +56,9 @@ from .reference_store import (
 # 결과 파일은 실측 최대 0.57GB 다. 무제한으로 두면 게이트웨이 메모리를 그대로 먹고,
 # 샌드박스에 넣을 파일도 그만큼 커진다. 넘치면 **자르고 manifest 에 표시**한다 —
 # 조용히 자르면 LLM 이 전수 계산인 줄 알고 틀린 답을 낸다(15행 문제의 재발).
-MAX_DATASETS = 10
+# 16: 툴 결과 한 번이 탭 2개(result+rawdata)인 툴이 많다 — 주차별 5회 호출이면 그것만 10개라
+#     10 으로는 기준정보 표가 늘 잘려 나갔다(FB-MTS 스킬 실측).
+MAX_DATASETS = 16
 MAX_ROWS_PER_DATASET = 200_000
 MAX_TOTAL_BYTES = 200 * 1024 * 1024
 
@@ -200,6 +202,15 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
                     "tool_name": str(item.get("tool_name", "")),
                     "question": str(item.get("question", ""))[:200],
                 }
+
+        # 사용자가 붙여넣은 표·스킬 표는 **앞으로 당긴다**(상한에 걸려도 남게). 스킬 절차의
+        # 기준정보처럼 질문 맨 처음에 등록돼 "가장 오래된 것" 이 되는데, 그게 계산의 뼈대다 —
+        # 최근 것부터 자르면 늘 그것부터 빠졌다.
+        try:
+            from qai_utils.pasted_table import PASTE_TOOL_NAME as _PASTE
+        except Exception:                                         # noqa: BLE001
+            _PASTE = "user_pasted_table"
+        refs.sort(key=lambda r: 0 if (labels.get(r) or {}).get("tool_name") == _PASTE else 1)
 
         if not refs:
             manifest["reason"] = (

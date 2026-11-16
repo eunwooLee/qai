@@ -233,6 +233,30 @@ def test_dataset_cap_marks_truncated():
         assert manifest["truncated"] is True and manifest.get("truncated_reason"), manifest
 
 
+def test_pasted_table_survives_dataset_cap():
+    """붙여넣은 표·스킬 표는 가장 오래돼도 상한에서 살아남는다(FB-MTS 기준정보 실측)."""
+    with _Env() as env:
+        root = st.get_reference_root()
+        meta_path = root / f"{REF_A}_meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        rid = "paste_20260825_0000_cccccccc-3333"
+        meta["executions"].insert(0, {          # 맨 앞 = 가장 오래된 것
+            "tool_name": "user_pasted_table", "result_id": rid, "input_summary": "{}",
+            "outputs": [{"data_ref": rs.make_data_ref(result_id=rid, tab_index=0),
+                         "result_id": rid, "tab_index": 0, "title": "스킬 표 기준정보",
+                         "meaning": "결과"}]})
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        rows = _rows(13, "ref")
+        (env.result_dir / f"{rid}.json").write_text(json.dumps({"tabs": [{
+            "title": "스킬 표 기준정보", "columns": [{"field": c} for c in rows[0]],
+            "rows": rows}]}), encoding="utf-8")
+        with mock.patch.object(st, "MAX_DATASETS", 1):
+            manifest = st.stage_current_turn(reference_id=REF_A)
+        assert [a["data_ref"] for a in manifest["artifacts"]] == [
+            rs.make_data_ref(result_id=rid, tab_index=0)], manifest
+        assert manifest["truncated"] is True
+
+
 def test_byte_cap_marks_truncated():
     with _Env(), mock.patch.object(st, "MAX_TOTAL_BYTES", 500):
         manifest = st.stage_current_turn(reference_id=REF_A)
