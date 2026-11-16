@@ -147,6 +147,11 @@ class PrepareMailArgs(BaseModel):
                     "넣으면 레이아웃이 깨지는 HTML 은 본문 대신 여기에 넣고, 본문은 짧은 요약으로 "
                     "따로 만든다. 본문 HTML 은 자동으로 첨부되므로 여기에 넣지 않는다.",
     )
+    body_filename: str = Field(
+        default="",
+        description="본문 HTML 첨부 파일명(확장자 제외). 비우면 제목으로 만든다. html_attachments 를 "
+                    "함께 붙일 때는 구분되게 지정한다 — 예: 'FB-MTS_메일본문_20261116'.",
+    )
     doc_secu_type: str = Field(
         default="PERSONAL",
         description="문서 등급 — 'PERSONAL'(개인) 또는 'OFFICIAL'(공문). "
@@ -346,7 +351,12 @@ async def prepare_mail_mcp(
     # 사용자 요청과 무관하게 **항상** 붙인다(mail_store "본문을 첨부로도 붙이기").
     # 실제 파일은 발송할 때 app_server 가 같은 본문으로 만든다. 여기서는 이름만
     # 정해 카드에 보여 준다 — 무엇이 붙는지 사용자가 누르기 전에 알아야 한다.
-    body_attachment = {"filename": body_attachment_name(subject), "kind": "body"}
+    # 파일명을 직접 주면 그것을, 아니면 제목으로 만든다. 같은 함수를 지나게 해서
+    # 금지 문자·길이 처리를 한곳에서 한다(body_attachment_name 이 .html 을 붙인다).
+    custom = str(args.body_filename or "").strip()
+    if custom.lower().endswith((".html", ".htm")):
+        custom = custom.rsplit(".", 1)[0]
+    body_attachment = {"filename": body_attachment_name(custom or subject), "kind": "body"}
 
     # ── HTML 파일 첨부(대시보드 등) ──────────────────────────────────────
     # 본문과 달리 **되찾기(resolve_body_id)를 하지 않는다** — 본문 후보 중 하나로 잘못
