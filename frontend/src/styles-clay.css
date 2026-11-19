@@ -10,12 +10,14 @@
    다크는 html[data-theme="dark"] 와 함께 쓰는 값을 아래에 따로 둔다. */
 
 :root[data-clay] {
-  --clay-bg: #eceff4;
-  --clay-surface: #f7f8fb;
+  /* 바탕은 기존처럼 흰색. 회색 바탕은 누렇게 보인다는 의견이 있었다 —
+     입체감은 그림자로만 내고, 답변 묶음만 아주 옅은 청회색(slate-50)으로 구분한다. */
+  --clay-bg: #ffffff;
+  --clay-surface: #f8fafc;
   --clay-raise: #ffffff;
   --clay-chip: #e3e8f1;
   --clay-brand: #1e40af;
-  --clay-out-lg: 8px 10px 22px rgba(15, 23, 42, .10);
+  --clay-out-lg: 6px 8px 22px rgba(15, 23, 42, .09), 0 1px 3px rgba(15, 23, 42, .05);
   --clay-out-md: 3px 4px 10px rgba(15, 23, 42, .07);
   --clay-out-sm: 3px 3px 8px rgba(15, 23, 42, .12);
   --clay-in-lg: inset -4px -4px 10px rgba(15, 23, 42, .05), inset 4px 4px 10px rgba(255, 255, 255, .9);
