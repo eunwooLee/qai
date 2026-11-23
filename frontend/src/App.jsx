@@ -241,7 +241,7 @@ const initialState = {
 const FALLBACK_MODELS = ["GaussO3.7"];
 const FALLBACK_DEFAULT_MODEL = "GaussO3.7";
 // 이 브라우저가 기본값 표시를 한 번도 안 남긴(=기본값 옮기기 도입 전) 경우의 옛 기본값.
-const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
+const PREVIOUS_DEFAULT_MODELS = ["GaussO3.7"];
 
 // 처음 열 때 고를 모델.
 // ⚠️ 저장 effect 는 처음 열 때도 현재 값을 써서, 브라우저에 남은 옛 기본값은 "일부러
