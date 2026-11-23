@@ -64,7 +64,8 @@ def _db_guide() -> str:
     parts = []
     for k, v in cfg.items():
         name = v.get("name", k)
-        desc = v.get("desc", "")
+        # 설정의 여러 줄 설명("""…""")은 줄바꿈·들여쓰기가 그대로 실려 매번 토큰만 쓴다 — 한 칸으로.
+        desc = " ".join(str(v.get("desc") or "").split())
         if desc:
             parts.append(f"{k}={name}({desc})")
         else:
@@ -73,11 +74,14 @@ def _db_guide() -> str:
 
 
 def _description() -> str:
+    # ⚠️ DB 이름·키를 여기에 손으로 적지 않는다(rag_config 상단 원칙) — 어느 DB 를 언제 쓰는지는
+    #    각 DB 의 desc 가 말한다. 예전 문구는 "용어집·DSDN·ds qna·manual" 을 직접 적어서,
+    #    키가 바뀌면 설명만 옛 이름으로 남았다(뉴스 DB 키는 처음부터 빠져 있었다).
     return (
-        "사용자 질문에서 사용 된 반도체 용어를 모를때는 (용어집),"
-        "사내 IT 인프라 시스템관련해서 일반적인 질문은 DSDN을 사용하며,"
-        "사내 IT 인프라 시스템 (One-Q, COPQ, YMS, DS Cloud, DS Data Catalog 등) 등 명확히 제시된 시스템에 대한 답변이 필요할 때는 ds qna나 manual  "
-        "최신 뉴스등이 근거로 필요할 때 사용한다. 질문에 맞는 문서 DB 를 db_key 로 고른다. "
+        "사내 문서 DB 를 검색한다(RAG). 표준·절차, 시스템 매뉴얼, 용어 뜻, 사내 IT 질의응답, "
+        "반도체 도서·뉴스처럼 **문서 근거**가 필요할 때 사용한다. "
+        "아래 목록에서 각 DB 의 설명을 보고 질문 주제에 가장 맞는 DB 하나를 db_key 로 고른다 "
+        "(모르는 용어의 뜻은 용어 설명 DB, 특정 시스템 사용법은 매뉴얼·Q&A DB 처럼). "
         f"사용 가능한 DB: {_db_guide()}. "
         "이 도구가 실패하면 다른 수단(파일 접근 등)으로 우회하지 말고 실패를 "
         "사용자에게 그대로 알린다."

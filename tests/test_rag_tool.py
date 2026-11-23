@@ -213,6 +213,12 @@ def test_DB를_추가하면_설명도_따라온다():
         assert entry["name"] in desc, f"{entry['name']} 이 설명에 없다"
 
 
+def test_여러_줄_설명은_한_줄로_실린다():
+    _patch_cfg({"m": {"index": "i", "name": "매뉴얼", "desc": """시스템 A
+                    시스템 B"""}})
+    assert "m=매뉴얼(시스템 A 시스템 B)" in sd._description()
+
+
 # ── 패키지가 자립하는가 ──────────────────────────────────────────────────────
 
 def test_RAG_클라이언트가_패키지_안에_있다():
