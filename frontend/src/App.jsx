@@ -4529,12 +4529,16 @@ function EvidenceButton({ evidences, answer, token }) {
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
   if (!docs.length) return null;
   const pageCount = docs.reduce((n, d) => n + d.files.length, 0);
+  // 숫자만 적으면 무엇이 근거인지 안 보인다 — 맨 앞 문서(답변이 인용한 것) 이름을 적는다.
+  const lead = docs[0].title;
   return (
     <>
-      <button type="button" className="evidence-chip" onClick={() => setOpen(true)}>
+      <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
+        title={docs.map((d) => d.title).join("\n")}>
         <span className="material-symbols-outlined">menu_book</span>
-        근거자료
-        <em>· 문서 {docs.length}개 · {pageCount}쪽</em>
+        <span className="evidence-chip-label">근거자료</span>
+        <span className="evidence-chip-doc">{lead}</span>
+        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount}쪽</em>
       </button>
       {open ? createPortal(
         <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
@@ -4554,6 +4558,7 @@ function EvidenceViewer({ docs, token, onClose }) {
   const [urls, setUrls] = useState({});
   const [failed, setFailed] = useState({});
   const [error, setError] = useState("");
+  const [zoom, setZoom] = useState(false);     // 폭 맞춤 확대 — 작은 글씨를 읽을 때
   const doc = docs[di];
   const file = doc?.files[fi];
 
@@ -4570,9 +4575,14 @@ function EvidenceViewer({ docs, token, onClose }) {
   }, [di]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = useCallback((step) => {
+    setZoom(false);
     setFi((i) => Math.min(Math.max(i + step, 0), (doc?.files.length || 1) - 1));
   }, [doc]);
-  const pickDoc = (i) => { setDi(i); setFi(0); };
+  const pickDoc = (i) => {
+    setDi(i); setZoom(false);
+    const first = docs[i].files.findIndex((f) => docs[i].citedPages.has(f.page));
+    setFi(first > 0 ? first : 0);
+  };
 
   useEffect(() => {
     const onKey = (e) => {
@@ -4599,7 +4609,8 @@ function EvidenceViewer({ docs, token, onClose }) {
           <span className="material-symbols-outlined">description</span>
           <h3>{doc.title}</h3>
           <span className="evidence-pos">
-            {file.page != null ? `${file.page}쪽 · ` : ""}{fi + 1} / {doc.files.length}
+            {file.page != null ? <strong>{file.page}쪽</strong> : null}
+            <span>{fi + 1} / {doc.files.length}</span>
           </span>
           <button type="button" className="evidence-close" onClick={onClose} aria-label="닫기">
             <span className="material-symbols-outlined">close</span>
@@ -4616,16 +4627,17 @@ function EvidenceViewer({ docs, token, onClose }) {
             ))}
           </div>
         ) : null}
-        <div className="evidence-stage">
+        <div className={`evidence-stage ${zoom ? "zoom" : ""}`}>
           <button type="button" className="evidence-nav" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 쪽">
             <span className="material-symbols-outlined">chevron_left</span>
           </button>
           <div className="evidence-page">
             {error ? <p className="evidence-msg">{error}</p>
-              : failed[file.name] ? <p className="evidence-msg">이 쪽 이미지를 찾지 못했습니다.<br /><small>{file.name}</small></p>
-              : src ? <img src={src} alt={`${doc.title} ${file.page ?? ""}쪽`}
+              : failed[file.name] ? <p className="evidence-msg">이 쪽 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
+              : src ? <img src={src} alt={`${doc.title} ${file.page ?? ""}쪽`} title={zoom ? "눌러서 한 쪽 보기" : "눌러서 확대"}
+                  onClick={() => setZoom((z) => !z)}
                   onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
-              : <p className="evidence-msg">불러오는 중…</p>}
+              : <div className="evidence-skeleton" aria-label="불러오는 중" />}
           </div>
           <button type="button" className="evidence-nav" onClick={() => go(1)}
             disabled={fi >= doc.files.length - 1} aria-label="다음 쪽">
@@ -4641,6 +4653,9 @@ function EvidenceViewer({ docs, token, onClose }) {
               <span>{f.page != null ? `${f.page}쪽` : i + 1}</span>
             </button>
           ))}
+          {doc.citedPages.size ? (
+            <span className="evidence-legend"><i />답변이 인용한 쪽</span>
+          ) : null}
         </div>
       </div>
     </div>
