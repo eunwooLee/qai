@@ -1773,6 +1773,37 @@ def _json_safe(obj):
     return obj
 
 
+class RagImagesRequest(BaseModel):
+    names: list[str] = []
+
+
+@app.post("/api/rag-images")
+def rag_image_urls(req: RagImagesRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """근거 페이지 이미지 파일명들 → 화면 표시용 presigned 주소들(qai_utils/rag_images.py).
+
+    이미지는 서버가 받지 않는다 — 주소만 만들어 주고 브라우저가 S3 에서 직접 받는다.
+    <img> 는 X-Session-Token 헤더를 못 보내서, 화면이 이 API 로 주소를 먼저 받아 간다.
+    주소는 짧게 살고(QAI_RAG_IMAGE_URL_TTL, 기본 600초) 대화 기록에 저장하지 않는다 —
+    뷰어를 열 때마다 새로 받는다.
+    """
+    current_user(x_session_token)
+    from qai_utils import rag_images, s3_export
+
+    if not s3_export.enabled():
+        raise HTTPException(status_code=503, detail="이미지 저장소(S3) 설정이 없습니다: "
+                                                    + ", ".join(s3_export.missing_config()))
+    names = [n for n in dict.fromkeys(str(x or "").strip() for x in (req.names or [])) if n][:200]
+    urls: dict[str, str] = {}
+    rejected: list[str] = []
+    for name in names:
+        if not rag_images.is_safe(name):
+            rejected.append(name)
+            continue
+        urls[name] = s3_export.presign_get(rag_images.image_key(name),
+                                           content_type=rag_images.content_type(name))
+    return {"urls": urls, "rejected": rejected}
+
+
 class PastedTableRequest(BaseModel):
     text: str = ""
 

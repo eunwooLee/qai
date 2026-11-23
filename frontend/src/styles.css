@@ -7474,3 +7474,67 @@ tbody tr:last-child td {
 .skill-table-label b { color: var(--text); }
 .skill-table-label .material-symbols-outlined { font-size: 17px; color: var(--primary); }
 .insight-markdown .skill-table-block th { text-transform: none; letter-spacing: normal; }
+
+/* ── 근거자료(문서 검색 근거 페이지) — App.jsx EvidenceButton / EvidenceViewer ── */
+.evidence-chip {
+  align-self: flex-start;
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-top: 12px; padding: 8px 14px;
+  border: 1px solid var(--outline); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+  font: 600 14px var(--font-sans); cursor: pointer;
+}
+.evidence-chip:hover { border-color: var(--primary); }
+.evidence-chip .material-symbols-outlined { font-size: 18px; color: var(--primary); }
+.evidence-chip em { font-style: normal; font-weight: 500; color: var(--text-soft); }
+
+.evidence-backdrop { z-index: 80; }
+.evidence-modal {
+  width: min(1080px, 94vw); height: min(900px, 90vh);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+}
+.evidence-head { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--outline); }
+.evidence-head > .material-symbols-outlined { color: var(--primary); }
+.evidence-head h3 { margin: 0; font: 700 16px var(--font-sans); color: var(--text); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evidence-pos { margin-left: auto; font: 600 13px var(--font-sans); color: var(--text-soft); white-space: nowrap; }
+.evidence-close { border: none; background: none; color: var(--text-soft); cursor: pointer; display: flex; padding: 4px; }
+.evidence-tabs { display: flex; gap: 6px; padding: 10px 18px 0; overflow-x: auto; }
+.evidence-tab {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 320px;
+  padding: 6px 12px; border: none; border-radius: var(--radius-sm);
+  background: var(--surface-soft); color: var(--text-soft);
+  font: 600 13px var(--font-sans); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.evidence-tab.on { background: var(--primary-soft); color: var(--primary); }
+.evidence-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.evidence-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 16px;
+  padding: 14px 18px; background: var(--surface-soft);
+}
+.evidence-nav {
+  width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1px solid var(--outline);
+  background: var(--surface); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center;
+}
+.evidence-nav:disabled { opacity: .35; cursor: default; }
+.evidence-page { height: 100%; flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.evidence-page img { max-width: 100%; max-height: 100%; object-fit: contain; background: #fff; box-shadow: var(--shadow-md); }
+.evidence-msg { color: var(--text-soft); text-align: center; font: 500 14px var(--font-sans); }
+.evidence-msg small { color: var(--text-muted); }
+.evidence-thumbs { display: flex; gap: 10px; padding: 12px 18px 14px; border-top: 1px solid var(--outline); overflow-x: auto; }
+.evidence-thumb {
+  position: relative; flex: none; width: 56px; aspect-ratio: 1 / 1.414; padding: 0; overflow: visible;
+  border: 2px solid var(--outline); border-radius: 6px; background: var(--surface-soft); cursor: pointer;
+}
+.evidence-thumb img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; display: block; }
+.evidence-thumb.on { border-color: var(--primary); }
+.evidence-thumb span {
+  position: absolute; left: 0; right: 0; bottom: 2px; text-align: center;
+  font: 600 10px var(--font-sans); color: var(--text-soft); text-shadow: 0 0 3px var(--surface);
+}
+.evidence-thumb.cited::after {
+  content: "근거"; position: absolute; top: -8px; right: -8px;
+  padding: 1px 4px; border-radius: 4px; background: var(--accent); color: #fff; font: 700 9px var(--font-sans);
+}

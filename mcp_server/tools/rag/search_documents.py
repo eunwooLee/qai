@@ -45,12 +45,32 @@ def _clean_query(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-_URLS_NOTE = (
-    "urls 는 원문 링크가 아니라 근거 문서의 **페이지 이미지 파일명**이다(문서명_페이지번호.png). "
-    "답변에서 실제로 근거로 쓴 문서만, 맨 끝에 한 줄로 '근거: I52 Defect 등록 규칙 1·2·4~7쪽' "
-    "처럼 문서명과 쪽수로 적는다. 파일명·확장자를 그대로 늘어놓거나 링크처럼 쓰지 않고, "
-    "이 필드가 무엇인지 사용자에게 설명하지 않는다."
+_PAGES_NOTE = (
+    "pages[i] 는 documents[i] 의 근거 쪽 번호다. 답변에서 실제로 근거로 쓴 문서만, 맨 끝에 한 줄로 "
+    "'근거: 문서명 2·4쪽, 다른 문서명 7쪽' 처럼 적는다. 쪽 번호가 없는 문서는 문서명만 적는다. "
+    "근거 페이지 이미지는 화면의 [근거자료] 버튼으로 따로 보이므로 이미지·파일 이야기는 하지 않는다."
 )
+
+
+async def _post_evidence(reference_id: str, db_key: str, urls: list[Any]) -> None:
+    """근거 페이지 카드를 화면으로 보낸다(모델은 거치지 않는다). **절대 안 터진다.**
+
+    reference_id 가 없으면(외부 호출·모델이 안 넣음) 보낼 대화를 몰라 건너뛴다 — 검색 결과는 그대로.
+    """
+    try:
+        thread_id = str(reference_id or "").split("+")[0].strip()
+        if not thread_id:
+            return
+        from qai_utils import rag_images
+        docs = rag_images.evidence_docs(urls)
+        if not docs:
+            return
+        import uuid
+        from ..._shared import post_artifact
+        await post_artifact(thread_id, f"evidence-{uuid.uuid4().hex[:8]}",
+                            {"evidence": {"db_key": db_key, "docs": docs}})
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[rag] 근거 페이지 카드 전송 실패(무시): {type(e).__name__}: {e}", flush=True)
 
 
 def _urls_for(ranked: list[str], pairs: list[tuple[str, Any]]) -> list[Any]:
@@ -153,6 +173,11 @@ async def search_quality_documents(
         Field(description="검색할 문서 DB 키. 질문에 맞게 고른다."),
     ] = "",
     n: Annotated[int, Field(description="반환 문서 수(기본 5).")] = 5,
+    reference_id: Annotated[
+        str,
+        Field(description="QAI_REFERENCE_CONTEXT 의 reference_id 를 그대로 넣는다. "
+                          "근거 페이지(이미지)를 화면에 띄우는 데 쓴다 — 없어도 검색은 된다."),
+    ] = "",
 ) -> str:
     """RAG 검색. 반환은 JSON 문자열이다(fastmcp 가 애노테이션으로 스키마를 만든다)."""
     query = str(query or "").strip()
@@ -242,21 +267,22 @@ async def search_quality_documents(
     docs, rank_info = await rerank(query, docs, n)
     urls = _urls_for(docs, pairs)
     # 확인용 한 줄 — url 이 실제로 오는지(필드 이름이 맞는지) 콘솔에서 바로 본다.
-    # 값이 길 수 있어 앞 2개만, 각 120자까지.
     have = [u for u in urls if u not in (None, "", [])]
     print(f"[rag] 최종 문서 {len(docs)}개 · url 있음 {len(have)}개"
           + (f" · 예: {[str(u)[:120] for u in have[:2]]}" if have else ""), flush=True)
+
+    # 근거 페이지 — 모델에는 **쪽 번호만**, 파일명(이미지)은 화면 카드로만 보낸다.
+    # 파일명을 모델에 주면 "URL 이라고 돼 있지만…" 식으로 필드를 해설하거나 링크처럼 쓴다.
+    from qai_utils import rag_images
+    pages = [rag_images.pages_of(u) or None for u in urls]
+    await _post_evidence(reference_id, key, urls)
 
     return json.dumps({
         "query": query,
         "db_key": key,
         "document_db": entry.get("name", key),
         "documents": docs,
-        # urls[i] 는 documents[i] 의 url(파싱된 이미지 이름). 없으면 null.
-        "urls": urls,
-        # 이름은 url 이지만 링크가 아니라 **근거 페이지 이미지 파일명**이다(예: "I52: Defect 등록 규칙_01.png").
-        # 에이전트가 필드 설명을 늘어놓거나 링크처럼 쓰지 않게, 답변에 쓰는 법을 같이 싣는다.
-        **({"urls_note": _URLS_NOTE} if any(u not in (None, "", []) for u in urls) else {}),
+        **({"pages": pages, "pages_note": _PAGES_NOTE} if any(pages) else {}),
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,

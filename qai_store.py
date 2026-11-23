@@ -971,7 +971,7 @@ def slim_payload_for_storage(payload: dict[str, Any] | None) -> dict[str, Any] |
 
 # 저장하는 카드 칸 — 화면이 읽는 것만. 화면에서 새 칸을 쓰게 되면 여기에도 넣는다.
 _ARTIFACT_KEEP = frozenset({"id", "result_id", "sql", "tabs", "html", "mail", "clarify", "skill_draft",
-                            "notice", "title", "removed"})
+                            "notice", "title", "removed", "evidence"})
 
 STORE_TAB_ROWS = 200        # result_id 없는 표를 저장할 때 남기는 행 수(카드 미리보기용)
 
@@ -1034,7 +1034,7 @@ def _fit_payload(payload: dict[str, Any]) -> str:
         out = _dump_payload(p)
 
     if len(out.encode("utf-8", "surrogatepass")) > PAYLOAD_MAX_BYTES:
-        keep = ("id", "result_id", "sql", "title", "body_id", "mail", "clarify", "html")
+        keep = ("id", "result_id", "sql", "title", "body_id", "mail", "clarify", "html", "evidence")
         slim_arts = [{k: v for k, v in a.items() if k in keep} if isinstance(a, dict) else a
                      for a in (p.get("artifacts") or [])]
         p = {"status": p.get("status"), "insights": p.get("insights"), "artifacts": slim_arts,
