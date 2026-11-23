@@ -245,7 +245,7 @@ def test_근거_페이지는_모델엔_쪽수만_화면엔_파일명():
     assert out["documents"] == ["C 문서", "B 문서", "A 문서"], out
     assert out["pages"] == [None, [7], [2, 4]], out
     assert "png" not in json.dumps(out, ensure_ascii=False), "파일명이 모델 응답에 들어갔다"
-    assert "근거 쪽 번호" in out["pages_note"]
+    assert "근거 페이지 번호" in out["pages_note"]
     (tid, aid, art), = posted
     assert tid == "thr-1" and aid.startswith("evidence-")
     docs = art["evidence"]["docs"]

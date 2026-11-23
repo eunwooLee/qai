@@ -4492,7 +4492,7 @@ function citedIn(answer, title) {
   const pages = new Set();
   for (const seg of String(answer || "").split(/[,，\n]/)) {
     if (!evidenceKey(seg).includes(key)) continue;
-    const m = seg.match(/([\d\s·・,~\-]+)\s*(쪽|페이지|p\b)/i);
+    const m = seg.match(/([\d\s·・,~\-]+)\s*(쪽|페이지|pages?\b|p\b)/i);
     if (!m) continue;
     for (const part of m[1].split(/[·・\s,]+/)) {
       const r = part.match(/^(\d+)\s*[~\-]\s*(\d+)$/);
@@ -4538,7 +4538,7 @@ function EvidenceButton({ evidences, answer, token }) {
         <span className="material-symbols-outlined">menu_book</span>
         <span className="evidence-chip-label">근거자료</span>
         <span className="evidence-chip-doc">{lead}</span>
-        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount}쪽</em>
+        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount} {pageCount === 1 ? "page" : "pages"}</em>
       </button>
       {open ? createPortal(
         <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
@@ -4547,6 +4547,9 @@ function EvidenceButton({ evidences, answer, token }) {
     </>
   );
 }
+
+const EVIDENCE_ZOOMS = [1, 1.5, 2, 3, 4];     // 1 = 화면에 맞춤
+const EVIDENCE_ZOOM_MAX = 5;
 
 function EvidenceViewer({ docs, token, onClose }) {
   const [di, setDi] = useState(0);
@@ -4558,11 +4561,21 @@ function EvidenceViewer({ docs, token, onClose }) {
   const [urls, setUrls] = useState({});
   const [failed, setFailed] = useState({});
   const [error, setError] = useState("");
-  const [zoom, setZoom] = useState(false);     // 폭 맞춤 확대 — 작은 글씨를 읽을 때
+  // 부분 확대 — z 는 "화면에 맞춘 크기" 의 배수다. 1 이면 한 페이지가 다 보인다.
+  const [z, setZ] = useState(1);
+  const [nat, setNat] = useState(null);          // 이미지 원래 크기
+  const [box, setBox] = useState(null);          // 보는 영역 크기
+  const [full, setFull] = useState(false);       // 전체화면
+  const [dragging, setDragging] = useState(false);
+  const modalRef = useRef(null);
+  const stageRef = useRef(null);
+  const imgRef = useRef(null);
+  const anchor = useRef(null);                   // 확대 기준점(누른 곳이 제자리에 남게)
+  const drag = useRef(null);
   const doc = docs[di];
   const file = doc?.files[fi];
 
-  // 문서를 열 때 그 문서의 쪽 주소를 한 번에 받는다(장마다 왕복하지 않게).
+  // 문서를 열 때 그 문서의 페이지 주소를 한 번에 받는다(장마다 왕복하지 않게).
   useEffect(() => {
     if (!doc) return;
     const names = doc.files.map((f) => f.name).filter((n) => !urls[n]);
@@ -4574,25 +4587,113 @@ function EvidenceViewer({ docs, token, onClose }) {
     return () => { alive = false; };
   }, [di]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 보는 영역 크기 — 창 크기·전체화면이 바뀌면 맞춤 배율도 바뀐다.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const cs = getComputedStyle(el);
+      setBox({
+        w: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+        h: el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const resetView = () => { setZ(1); setNat(null); anchor.current = null; };
   const go = useCallback((step) => {
-    setZoom(false);
+    resetView();
     setFi((i) => Math.min(Math.max(i + step, 0), (doc?.files.length || 1) - 1));
   }, [doc]);
+  const pick = (i) => { if (i !== fi) { resetView(); setFi(i); } };
   const pickDoc = (i) => {
-    setDi(i); setZoom(false);
+    resetView(); setDi(i);
     const first = docs[i].files.findIndex((f) => docs[i].citedPages.has(f.page));
     setFi(first > 0 ? first : 0);
   };
 
+  // 누른 곳(없으면 가운데)을 기준으로 배율을 바꾼다.
+  const zoomTo = useCallback((next, clientX, clientY) => {
+    const nz = Math.min(Math.max(next, 1), EVIDENCE_ZOOM_MAX);
+    const st = stageRef.current;
+    const img = imgRef.current;
+    if (st && img) {
+      const sr = st.getBoundingClientRect();
+      const ir = img.getBoundingClientRect();
+      const cx = clientX ?? sr.left + sr.width / 2;
+      const cy = clientY ?? sr.top + sr.height / 2;
+      anchor.current = {
+        fx: Math.min(Math.max((cx - ir.left) / ir.width, 0), 1),
+        fy: Math.min(Math.max((cy - ir.top) / ir.height, 0), 1),
+        ox: cx - sr.left, oy: cy - sr.top,
+      };
+    }
+    setZ(nz);
+  }, []);
+  const zoomStep = useCallback((dir) => {
+    const list = dir > 0 ? EVIDENCE_ZOOMS.filter((v) => v > z + 0.01) : EVIDENCE_ZOOMS.filter((v) => v < z - 0.01).reverse();
+    if (list.length) zoomTo(list[0]);
+    else if (dir > 0 && z < EVIDENCE_ZOOM_MAX) zoomTo(EVIDENCE_ZOOM_MAX);
+  }, [z, zoomTo]);
+
+  // 배율이 바뀐 뒤 기준점이 같은 자리에 오게 스크롤을 맞춘다.
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const st = stageRef.current;
+    const img = imgRef.current;
+    anchor.current = null;
+    if (!a || !st || !img) return;
+    const sr = st.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    st.scrollLeft += (ir.left + a.fx * ir.width) - (sr.left + a.ox);
+    st.scrollTop += (ir.top + a.fy * ir.height) - (sr.top + a.oy);
+  }, [z]);
+
+  // Ctrl + 휠 로 확대·축소(브라우저 확대 대신). passive 가 아니어야 막을 수 있다.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomTo(z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [z, zoomTo]);
+
+  // 전체화면 — 브라우저 전체화면을 먼저 쓰고, 막히면(앱 화면 등) 창 안에서 꽉 채운다.
+  const toggleFull = useCallback(() => {
+    const el = modalRef.current;
+    if (document.fullscreenElement) { document.exitFullscreen?.().catch(() => {}); return; }
+    if (full) { setFull(false); return; }
+    setFull(true);
+    el?.requestFullscreen?.().catch(() => {});
+  }, [full]);
+  useEffect(() => {
+    const onChange = () => { if (!document.fullscreenElement) setFull(false); };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    };
+  }, []);
+
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") { if (!document.fullscreenElement) { if (full) setFull(false); else onClose(); } }
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "+" || e.key === "=") zoomStep(1);
+      else if (e.key === "-") zoomStep(-1);
+      else if (e.key === "0") zoomTo(1);
+      else if (e.key === "f" || e.key === "F") toggleFull();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, go]);
+  }, [onClose, go, zoomStep, zoomTo, toggleFull, full]);
 
   // 다음 장을 미리 받아 둔다 — 넘길 때 기다리지 않게.
   const next = doc?.files[fi + 1];
@@ -4600,19 +4701,47 @@ function EvidenceViewer({ docs, token, onClose }) {
     if (next && urls[next.name]) { const img = new Image(); img.src = urls[next.name]; }
   }, [next, urls]);
 
+  // 확대 중에는 끌어서 옮긴다. 조금이라도 움직였으면 클릭(확대)으로 치지 않는다.
+  const onPointerDown = (e) => {
+    if (z <= 1 || e.button !== 0) return;
+    const st = stageRef.current;
+    drag.current = { x: e.clientX, y: e.clientY, sl: st.scrollLeft, stp: st.scrollTop, moved: false };
+    setDragging(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
+    stageRef.current.scrollLeft = d.sl - dx;
+    stageRef.current.scrollTop = d.stp - dy;
+  };
+  const onPointerUp = () => { setDragging(false); setTimeout(() => { drag.current = null; }, 0); };
+  const onImgClick = (e) => {
+    if (drag.current?.moved) return;
+    if (z === 1) zoomTo(2, e.clientX, e.clientY);
+  };
+
   if (!doc || !file) return null;
   const src = urls[file.name];
+  const fit = nat && box && box.w > 0 && box.h > 0 ? Math.min(box.w / nat.w, box.h / nat.h) : null;
+  const imgStyle = fit && z > 1 ? { width: Math.round(nat.w * fit * z), maxWidth: "none", maxHeight: "none" } : undefined;
   return (
     <div className="modal-backdrop evidence-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="evidence-modal" role="dialog" aria-label={`근거자료 ${doc.title}`}>
+      <div ref={modalRef} className={`evidence-modal ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
         <header className="evidence-head">
           <span className="material-symbols-outlined">description</span>
           <h3>{doc.title}</h3>
           <span className="evidence-pos">
-            {file.page != null ? <strong>{file.page}쪽</strong> : null}
+            {file.page != null ? <strong>{file.page}p</strong> : null}
             <span>{fi + 1} / {doc.files.length}</span>
           </span>
-          <button type="button" className="evidence-close" onClick={onClose} aria-label="닫기">
+          <button type="button" className="evidence-icon-btn" onClick={toggleFull}
+            aria-label={full ? "전체화면 끄기" : "전체화면"} title={full ? "전체화면 끄기 (F)" : "전체화면 (F)"}>
+            <span className="material-symbols-outlined">{full ? "close_fullscreen" : "open_in_full"}</span>
+          </button>
+          <button type="button" className="evidence-icon-btn" onClick={onClose} aria-label="닫기" title="닫기 (Esc)">
             <span className="material-symbols-outlined">close</span>
           </button>
         </header>
@@ -4622,39 +4751,58 @@ function EvidenceViewer({ docs, token, onClose }) {
               <button key={d.title} type="button" className={`evidence-tab ${i === di ? "on" : ""}`}
                 onClick={() => pickDoc(i)} title={d.title}>
                 {d.cited ? <span className="evidence-dot" /> : null}
-                {d.title} · {d.files.length}쪽
+                {d.title} · {d.files.length} {d.files.length === 1 ? "page" : "pages"}
               </button>
             ))}
           </div>
         ) : null}
-        <div className={`evidence-stage ${zoom ? "zoom" : ""}`}>
-          <button type="button" className="evidence-nav" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 쪽">
+        <div className="evidence-stage-wrap">
+          <div ref={stageRef}
+            className={`evidence-stage ${z > 1 ? "zoomed" : ""} ${dragging ? "dragging" : ""}`}
+            onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+            <div className={`evidence-page ${z > 1 ? "" : "fit"}`}>
+              {error ? <p className="evidence-msg">{error}</p>
+                : failed[file.name] ? <p className="evidence-msg">이 페이지 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
+                : src ? <img ref={imgRef} src={src} alt={`${doc.title} ${file.page ?? ""}p`} draggable={false}
+                    style={imgStyle} title={z > 1 ? "끌어서 이동 · 두 번 눌러 맞춤" : "눌러서 확대"}
+                    onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                    onClick={onImgClick} onDoubleClick={() => z > 1 && zoomTo(1)}
+                    onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
+                : <div className="evidence-skeleton" aria-label="불러오는 중" />}
+            </div>
+          </div>
+          <button type="button" className="evidence-nav prev" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 페이지">
             <span className="material-symbols-outlined">chevron_left</span>
           </button>
-          <div className="evidence-page">
-            {error ? <p className="evidence-msg">{error}</p>
-              : failed[file.name] ? <p className="evidence-msg">이 쪽 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
-              : src ? <img src={src} alt={`${doc.title} ${file.page ?? ""}쪽`} title={zoom ? "눌러서 한 쪽 보기" : "눌러서 확대"}
-                  onClick={() => setZoom((z) => !z)}
-                  onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
-              : <div className="evidence-skeleton" aria-label="불러오는 중" />}
-          </div>
-          <button type="button" className="evidence-nav" onClick={() => go(1)}
-            disabled={fi >= doc.files.length - 1} aria-label="다음 쪽">
+          <button type="button" className="evidence-nav next" onClick={() => go(1)}
+            disabled={fi >= doc.files.length - 1} aria-label="다음 페이지">
             <span className="material-symbols-outlined">chevron_right</span>
           </button>
+          <div className="evidence-zoombar" role="group" aria-label="확대">
+            <button type="button" onClick={() => zoomStep(-1)} disabled={z <= 1} aria-label="축소" title="축소 (-)">
+              <span className="material-symbols-outlined">remove</span>
+            </button>
+            <button type="button" className="evidence-zoom-level" onClick={() => zoomTo(1)} disabled={z === 1}
+              title="화면에 맞춤 (0)">{z === 1 ? "맞춤" : `${Math.round(z * 100)}%`}</button>
+            <button type="button" onClick={() => zoomStep(1)} disabled={z >= EVIDENCE_ZOOM_MAX} aria-label="확대" title="확대 (+)">
+              <span className="material-symbols-outlined">add</span>
+            </button>
+          </div>
         </div>
         <div className="evidence-thumbs">
           {doc.files.map((f, i) => (
             <button key={f.name} type="button"
               className={`evidence-thumb ${i === fi ? "on" : ""} ${doc.citedPages.has(f.page) ? "cited" : ""}`}
-              onClick={() => setFi(i)}>
-              {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
-              <span>{f.page != null ? `${f.page}쪽` : i + 1}</span>
+              onClick={() => pick(i)}>
+              <span className="evidence-thumb-img">
+                {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
+              </span>
+              <span className="evidence-thumb-label">{f.page != null ? `${f.page}p` : i + 1}</span>
             </button>
           ))}
           {doc.citedPages.size ? (
-            <span className="evidence-legend"><i />답변이 인용한 쪽</span>
+            <span className="evidence-legend"><i />답변이 인용한 페이지</span>
           ) : null}
         </div>
       </div>
