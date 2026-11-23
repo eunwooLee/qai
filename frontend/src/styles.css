@@ -7474,3 +7474,110 @@ tbody tr:last-child td {
 .skill-table-label b { color: var(--text); }
 .skill-table-label .material-symbols-outlined { font-size: 17px; color: var(--primary); }
 .insight-markdown .skill-table-block th { text-transform: none; letter-spacing: normal; }
+
+/* ── 근거자료(문서 검색 근거 페이지) — App.jsx EvidenceButton / EvidenceViewer ──
+   기존 카드·모달 토큰만 쓴다(색·모서리·그림자). 새 색은 만들지 않는다 — 인용 표시는 --accent. */
+.evidence-chip {
+  align-self: flex-start; max-width: 100%;
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-top: 12px; padding: 7px 12px 7px 10px;
+  border: 1px solid var(--outline); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text);
+  font: 500 13px var(--font-sans); cursor: pointer;
+  transition: border-color .15s, background-color .15s;
+}
+.evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
+.evidence-chip .material-symbols-outlined { font-size: 18px; color: var(--primary); }
+.evidence-chip-label { font-weight: 700; }
+.evidence-chip-doc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.evidence-chip em { font-style: normal; color: var(--text-muted); white-space: nowrap; }
+
+.evidence-backdrop { z-index: 80; }
+.evidence-modal {
+  width: min(1040px, 94vw); height: min(900px, 92vh);
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+}
+.evidence-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 18px; border-bottom: 1px solid var(--outline); }
+.evidence-head > .material-symbols-outlined { color: var(--primary); font-size: 20px; }
+.evidence-head h3 { margin: 0; font: 700 15px var(--font-sans); color: var(--text); min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evidence-pos { margin-left: auto; display: inline-flex; gap: 8px; align-items: baseline;
+  font: 500 13px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
+.evidence-pos strong { color: var(--text); font-weight: 700; }
+.evidence-close { border: none; background: none; color: var(--text-soft); cursor: pointer; display: flex;
+  padding: 6px; border-radius: var(--radius-sm); }
+.evidence-close:hover { background: var(--surface-soft); color: var(--text); }
+
+.evidence-tabs { display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid var(--outline); overflow-x: auto; }
+.evidence-tab {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 300px;
+  padding: 10px 10px 9px; border: none; border-bottom: 2px solid transparent; background: none;
+  color: var(--text-soft); font: 600 13px var(--font-sans); cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.evidence-tab:hover { color: var(--text); }
+.evidence-tab.on { color: var(--primary); border-bottom-color: var(--primary); }
+.evidence-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+
+/* 화살표는 페이지 바로 옆 — 양 끝에 두면 시선이 멀리 오간다 */
+.evidence-stage {
+  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 14px;
+  padding: 16px; background: var(--surface-soft);
+}
+.evidence-page { height: 100%; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.evidence-page img {
+  max-width: 100%; max-height: 100%; object-fit: contain; display: block;
+  background: #fff; border-radius: 2px; box-shadow: var(--shadow-md); cursor: zoom-in;
+}
+.evidence-stage.zoom { align-items: flex-start; overflow-y: auto; }
+.evidence-stage.zoom .evidence-page { height: auto; flex: 1; align-items: flex-start; }
+.evidence-stage.zoom .evidence-page img { width: 100%; max-height: none; cursor: zoom-out; }
+.evidence-skeleton {
+  height: 100%; aspect-ratio: 1 / 1.414; border-radius: 2px;
+  background: linear-gradient(90deg, var(--surface) 25%, var(--surface-mid) 50%, var(--surface) 75%);
+  background-size: 200% 100%; animation: evidence-shimmer 1.2s linear infinite;
+}
+@keyframes evidence-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .evidence-skeleton { animation: none; } }
+.evidence-nav {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; border: 1px solid var(--outline);
+  background: var(--surface); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  box-shadow: var(--shadow-sm);
+}
+.evidence-nav:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.evidence-nav:disabled { opacity: .3; cursor: default; }
+.evidence-msg { color: var(--text-soft); text-align: center; font: 500 14px var(--font-sans); }
+.evidence-msg small { color: var(--text-muted); }
+
+/* 썸네일 — 인용된 쪽은 윗줄과 쪽 번호만 --accent 로. 떠 있는 딱지는 쓰지 않는다 */
+.evidence-thumbs { display: flex; align-items: flex-end; gap: 8px; padding: 10px 18px 12px;
+  border-top: 1px solid var(--outline); overflow-x: auto; }
+.evidence-thumb {
+  position: relative; flex: none; width: 48px; padding: 0; border: none; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.evidence-thumb::before {
+  content: ""; display: block; width: 48px; aspect-ratio: 1 / 1.414; border-radius: 3px;
+  border: 1px solid var(--outline); background: var(--surface-soft);
+}
+.evidence-thumb img {
+  position: absolute; top: 0; left: 0; width: 48px; aspect-ratio: 1 / 1.414; object-fit: cover;
+  border-radius: 3px; border: 1px solid var(--outline); opacity: .85;
+}
+.evidence-thumb:hover img { opacity: 1; }
+.evidence-thumb.on img, .evidence-thumb.on::before { outline: 2px solid var(--primary); outline-offset: 1px; opacity: 1; }
+.evidence-thumb span { display: inline-flex; align-items: center; gap: 3px;
+  font: 600 11px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.evidence-thumb.cited span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.evidence-thumb.on span { color: var(--primary); }
+.evidence-thumb.cited span { color: var(--accent); }
+.evidence-legend { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 6px;
+  font: 500 12px var(--font-sans); color: var(--text-muted); white-space: nowrap; }
+.evidence-legend i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+/* 키보드로도 쓸 수 있게 — 포커스가 보여야 한다 */
+.evidence-chip:focus-visible, .evidence-tab:focus-visible, .evidence-nav:focus-visible,
+.evidence-close:focus-visible, .evidence-thumb:focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 2px;
+}

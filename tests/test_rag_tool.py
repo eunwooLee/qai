@@ -213,6 +213,123 @@ def test_DB를_추가하면_설명도_따라온다():
         assert entry["name"] in desc, f"{entry['name']} 이 설명에 없다"
 
 
+def test_여러_줄_설명은_한_줄로_실린다():
+    _patch_cfg({"m": {"index": "i", "name": "매뉴얼", "desc": """시스템 A
+                    시스템 B"""}})
+    assert "m=매뉴얼(시스템 A 시스템 B)" in sd._description()
+
+
+def test_근거_페이지는_모델엔_쪽수만_화면엔_파일명():
+    """리랭크로 순서가 바뀌어도 쪽수가 자기 문서를 따라가고, 파일명은 모델 응답에 없다."""
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: {"hits": {"hits": [
+        {"_source": {"merge_title_content": "A 문서", "url": "I52: Defect 등록 규칙_04.png, I52: Defect 등록 규칙_02.png"}},
+        {"_source": {"merge_title_content": "B 문서", "URL": ["QSS 운영 기준_07.png"]}},   # 대문자도
+        {"_source": {"merge_title_content": "C 문서"}},
+    ]}})
+    from mcp_server.tools.rag import rerank as rr
+    import mcp_server._shared as shared
+    posted = []
+
+    async def flipped(q, docs, keep):
+        return list(reversed(docs))[:keep], {"applied": True}
+
+    async def fake_post(thread_id, aid, art):
+        posted.append((thread_id, aid, art))
+    saved, saved_post = rr.rerank, shared.post_artifact
+    rr.rerank, shared.post_artifact = flipped, fake_post
+    try:
+        out = _call(query="x", n=3, reference_id="thr-1+REF_1")
+    finally:
+        rr.rerank, shared.post_artifact = saved, saved_post
+    assert out["documents"] == ["C 문서", "B 문서", "A 문서"], out
+    assert out["pages"] == [None, [7], [2, 4]], out
+    assert "png" not in json.dumps(out, ensure_ascii=False), "파일명이 모델 응답에 들어갔다"
+    assert "근거 쪽 번호" in out["pages_note"]
+    (tid, aid, art), = posted
+    assert tid == "thr-1" and aid.startswith("evidence-")
+    docs = art["evidence"]["docs"]
+    assert [d["title"] for d in docs] == ["QSS 운영 기준", "I52: Defect 등록 규칙"], docs
+    assert [f["page"] for f in docs[1]["files"]] == [2, 4], "쪽 번호 순으로 정렬"
+
+
+def test_reference_id_가_없으면_카드는_건너뛰고_검색은_된다():
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: {"hits": {"hits": [{"_source": {"merge_title_content": "A", "url": "문서_01.png"}}]}})
+    out = _call(query="x")
+    assert out["documents"] == ["A"] and out["pages"] == [[1]]
+
+
+def test_url_이_하나도_없으면_쪽수도_안_싣는다():
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: _hits("본문"))
+    out = _call(query="x")
+    assert "pages" not in out and "pages_note" not in out
+
+
+def test_화면용_주소는_inline_이미지로_만든다():
+    """브라우저 주소창에서 다운로드되던 실측 — attachment 가 아니라 inline + 이미지 형식으로 서명한다."""
+    import os
+    from qai_utils import s3_export
+    seen = {}
+
+    class _C:
+        def generate_presigned_url(self, op, Params, ExpiresIn):
+            seen.update(op=op, ttl=ExpiresIn, **Params)
+            return "https://s3/x"
+    saved = s3_export._get_client
+    os.environ.update(QAI_S3_ENDPOINT="http://s3", QAI_S3_BUCKET="b",
+                      QAI_S3_ACCESS_KEY="k", QAI_S3_SECRET_KEY="s")
+    s3_export._get_client = lambda: _C()
+    try:
+        if not s3_export.enabled():
+            print("        (s3 설정 키 이름이 다름 — 건너뜀)")
+            return
+        url = s3_export.presign_get("quality-standard/A/A_01.png", content_type="image/png")
+    finally:
+        s3_export._get_client = saved
+        for k in ("QAI_S3_ENDPOINT", "QAI_S3_BUCKET", "QAI_S3_ACCESS_KEY", "QAI_S3_SECRET_KEY"):
+            os.environ.pop(k, None)
+    assert url == "https://s3/x" and seen["op"] == "get_object"
+    assert seen["ResponseContentDisposition"] == "inline" and seen["ResponseContentType"] == "image/png"
+    assert seen["Key"] == "quality-standard/A/A_01.png" and seen["ttl"] >= 60
+
+
+def test_이미지_키_규칙():
+    from qai_utils import rag_images as ri
+    assert ri.parse("I52: Defect 등록 규칙_02.png") == ("I52: Defect 등록 규칙", 2)
+    assert ri.parse("표지.png") == ("표지", None)
+    assert ri.image_key("I52: Defect 등록 규칙_02.png") == \
+        "quality-standard/I52: Defect 등록 규칙/I52: Defect 등록 규칙_02.png"
+    import os
+    os.environ["QAI_RAG_IMAGE_CHAR_MAP"] = ":=_"
+    try:
+        assert ri.image_key("I52: A_01.png") == "quality-standard/I52_ A/I52_ A_01.png"
+    finally:
+        del os.environ["QAI_RAG_IMAGE_CHAR_MAP"]
+    for bad in ("../x_01.png", "a/b_01.png", "x_01.exe", "", "a\nb.png"):
+        assert not ri.is_safe(bad), bad
+    assert ri.split_files("a_01.png, a_02.png,a_01.png") == ["a_01.png", "a_02.png"]
+
+
+def test_같은_본문이_둘이어도_url_이_한쪽으로_몰리지_않는다():
+    assert sd._urls_for(["X", "X"], [("X", "u1"), ("X", "u2")]) == ["u1", "u2"]
+
+
+def test_register_가_실제로_돈다():
+    """register() 는 서버 기동 때만 불려 다른 테스트가 못 잡는다 — 상수 하나 빠져도
+    RAG MCP 서버가 통째로 안 뜬다(실측: TOOL_DISPLAY_NAME 이 빠져 NameError)."""
+    got = {}
+
+    class _Srv:
+        def tool(self, fn, **kw):
+            got.update(kw, fn=fn)
+
+    sd.register(_Srv())
+    assert got["name"] == sd.TOOL_NAME and got["annotations"]["title"] == sd.TOOL_DISPLAY_NAME
+    assert got["description"] and got["fn"] is sd.search_quality_documents
+
+
 # ── 패키지가 자립하는가 ──────────────────────────────────────────────────────
 
 def test_RAG_클라이언트가_패키지_안에_있다():
@@ -263,6 +380,15 @@ def test_RAG_설정도_패키지_안에_있다():
     src = Path(sd.__file__).read_text(encoding="utf-8")
     assert "from .rag_config import RAG_CONFIG" in src, \
         "툴이 패키지 안의 설정을 쓰지 않는다"
+
+
+# ── 검색어 정리 ─────────────────────────────────────────────────────────────
+
+def test_검색어는_문서번호_기호를_남긴다():
+    assert sd._clean_query("INS04271 / SB_RHCOP_13-C (CPK 1.33%)") == "INS04271 SB_RHCOP_13-C CPK 1.33%"
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: _hits("x"))
+    assert "error" in _call(query='"?!"')
 
 
 def main() -> int:

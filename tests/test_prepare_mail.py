@@ -539,6 +539,73 @@ def test_예전에_준비된_건도_본문이_붙는다():
     assert [n for n, _ in files] == ["예전_건.html"], files
 
 
+# ── HTML 파일 첨부(대시보드 등) ───────────────────────────────────────────────
+
+THREAD = REFERENCE_ID.split("+")[0]
+
+
+def test_대시보드_HTML_을_본문과_따로_첨부한다():
+    """본문은 짧은 요약, 대시보드는 HTML 파일 그대로 — 카드·대기건·응답에 다 실린다."""
+    posted = _setup()
+    body = save_body("<p>요약</p>", title="요약", thread_id=THREAD)
+    dash = save_body("<html><body><div class=grid>대시보드</div></body></html>",
+                     title="FB_MTS_Scoring_대시보드_20261116", thread_id=THREAD)
+    res = _call(subject="FB-MTS 주간", body_id=body["body_id"],
+                html_attachments=[pm.HtmlAttachment(body_id=dash["body_id"])])
+    assert res.get("status") == "pending", res
+    assert res["attachments"] == ["FB-MTS 주간.html", "FB_MTS_Scoring_대시보드_20261116.html"], res
+    card = posted[-1][2]["mail"]["attachments"]
+    assert [c.get("kind") for c in card] == ["body", "html"], card
+    rec = load_pending(res["pending_id"])
+    assert rec["html_attachments"][0]["body_id"] == dash["body_id"]
+    assert rec["attachments"] == [], "표 첨부 목록에 HTML 이 섞이면 발송 경로가 result_id 로 읽다 터진다"
+
+
+def test_다른_대화의_HTML_은_첨부하지_않는다():
+    _setup()
+    body = save_body("<p>요약</p>", thread_id=THREAD)
+    other = save_body("<p>남의 것</p>", title="남의", thread_id="thread-other")
+    res = _call(body_id=body["body_id"],
+                html_attachments=[pm.HtmlAttachment(body_id=other["body_id"])])
+    assert res.get("error") and "찾지 못했습니다" in res["error"], res
+
+
+def test_본문을_HTML_첨부에_또_넣으면_한_번만_붙는다():
+    _setup()
+    body = save_body("<p>요약</p>", title="요약", thread_id=THREAD)
+    res = _call(subject="주간", body_id=body["body_id"],
+                html_attachments=[pm.HtmlAttachment(body_id=body["body_id"])])
+    assert res["attachments"] == ["주간.html"], res
+
+
+def test_HTML_첨부_이름이_본문과_겹치면_피한다():
+    _setup()
+    body = save_body("<p>요약</p>", thread_id=THREAD)
+    dash = save_body("<div>d</div>", title="주간", thread_id=THREAD)
+    res = _call(subject="주간", body_id=body["body_id"],
+                html_attachments=[pm.HtmlAttachment(body_id=dash["body_id"])])
+    assert res["attachments"] == ["주간.html", "주간_2.html"], res
+
+
+def test_발송할_때_HTML_첨부가_그대로_붙는다():
+    try:
+        import fastapi  # noqa: F401
+    except ImportError:
+        print("        (fastapi 없음 — 건너뜀)")
+        return
+    body = save_body("<p>요약</p>")
+    dash = save_body("<html><head><style>.g{display:grid}</style></head><body>대시</body></html>")
+    files = _run_send({
+        "subject": "주간", "body_id": body["body_id"],
+        "body_attachment": {"filename": "주간.html", "kind": "body"},
+        "html_attachments": [{"body_id": dash["body_id"], "filename": "대시보드.html", "kind": "html"}],
+        "attachments": [],
+    })
+    assert [n for n, _ in files] == ["주간.html", "대시보드.html"], files
+    out = files[1][1].decode("utf-8")
+    assert ".g{display:grid}" in out and "대시" in out and 'charset="utf-8"' in out
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0

@@ -320,6 +320,30 @@ def export_url(result_id: str, fmt: str = "xlsx", *, strict: bool = True,
     )
 
 
+def presign_get(key: str, *, content_type: str, ttl: int | None = None) -> str:
+    """이미 올라가 있는 객체의 **화면 표시용** presigned GET 주소.
+
+    export_url 과 달리 올리지 않고, attachment 가 아니라 inline 으로 내보낸다 — 브라우저가
+    받아 저장하지 않고 <img> 로 그린다. 형식도 덮어써서, 올릴 때 Content-Type 을 안 줬어도
+    이미지로 나간다. 객체가 없어도 주소는 만들어진다(받을 때 404) — 장마다 head_object 로
+    확인하면 한 문서 20쪽에 왕복 20번이라 하지 않는다.
+    """
+    if not enabled():
+        raise RuntimeError(f"오브젝트 스토리지 설정이 없습니다: {', '.join(missing_config())}")
+    if ttl is None:
+        try:
+            ttl = max(60, int(_env("QAI_RAG_IMAGE_URL_TTL", "600")))
+        except ValueError:
+            ttl = 600
+    return _get_client().generate_presigned_url(
+        "get_object",
+        Params={"Bucket": _env("QAI_S3_BUCKET"), "Key": key,
+                "ResponseContentType": content_type,
+                "ResponseContentDisposition": "inline"},
+        ExpiresIn=ttl,
+    )
+
+
 # ── 정리(버킷에 라이프사이클 규칙이 없어 우리가 지운다) ─────────────────────────
 
 DEFAULT_KEEP_HOURS = 24.0

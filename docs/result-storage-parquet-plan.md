@@ -5,7 +5,7 @@
 ## 한 줄 요약
 
 조회는 200만(이력)·700만(정책) 행까지 허용하지만, 그 결과를 **다시 여는 곳은 100만 행**, `execute_code` 는
-**20만 행(앞부분)** 에서 잘린다. 원인은 결과 저장 형식(행마다 dict 인 JSON)이 읽고 쓸 때 메모리를 순간적으로
+**표당 100만 행·전체 2GB**(2026-11-16 상향, 이전 20만 행·200MB)에서 잘린다. 원인은 결과 저장 형식(행마다 dict 인 JSON)이 읽고 쓸 때 메모리를 순간적으로
 크게 먹기 때문이다. 결과 저장을 parquet 으로 바꾸면 세 문제(상한 불일치, execute_code 잘림, 메모리 최고점)가
 같이 풀린다.
 
@@ -19,7 +19,7 @@
 | 조회(이력, CPK) | 200만 | `qai_utils/row_cap.py` `QAI_HISTORY_SQL_MAX_ROWS` |
 | 조회(툴별 정책) | 700만 | `row_cap_policy.yaml` |
 | **결과 통째 읽기** | **100만 행 / 1GB** | `qai_utils/common.py:126~127` `QAI_RESULT_MAX_LOAD_ROWS` / `QAI_RESULT_MAX_LOAD_MB` |
-| **execute_code `/input`** | **표당 20만 행, 전체 200MB, 10개** | `mcp_server/tools/artifact/exec_staging.py:59~61` (코드 상수) |
+| **execute_code `/input`** | **표당 100만 행, 전체 2GB, 20개** (2026-11-16 상향 — 이전 20만·200MB·10개. 표를 한 개씩 읽어 게이트웨이 최고점은 표 1개 수준) | `mcp_server/tools/artifact/exec_staging.py` `MAX_*` (코드 상수) |
 | execute_code 출력 파일 | 256MB | `qai_utils/sandbox_exec.py` `QAI_SANDBOX_MAX_FSIZE` (`/input` 에는 안 걸림) |
 | 엑셀 시트 | 5만 행 넘으면 CSV 로 분리 | `qai_utils/excel.py` `QAI_XLSX_MAX_ROWS` |
 
@@ -55,7 +55,7 @@ QAI_RESULT_MAX_LOAD_MB=2048
 
 - 1GB 크기 상한도 같이 올려야 한다(200만 행이면 넘을 수 있음).
 - 전체 공통 값이지만 일반 툴은 조회부터 100만이라 사실상 200만 예외 결과만 덕을 본다.
-- execute_code(20만)와 700만 정책 결과는 이걸로 안 바뀐다.
+- execute_code(표당 100만·전체 2GB)와 700만 정책 결과는 이걸로 안 바뀐다.
 - 올린 뒤 며칠 `/status` 의 app_server RSS 를 지켜본다.
 
 ---
@@ -69,7 +69,8 @@ QAI_RESULT_MAX_LOAD_MB=2048
 | 크기 | 394MB | 32MB | 24MB |
 | 쓰기 | 3.8초 | 0.8초 | 1.1초 |
 
-→ JSON 이면 100만 행 하나가 `/input` 200MB 상한에 혼자 걸린다.
+→ JSON 이면 100만 행 하나가 330~400MB 라 `/input` 2GB 에 큰 표는 5~6개만 들어간다(parquet 이면 60개 이상).
+→ ⚠️ 샌드박스에는 메모리 상한(prlimit --as)이 없다. `/input` 을 더 키우려면 그것부터.
 
 ### 읽기 메모리
 

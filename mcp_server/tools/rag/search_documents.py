@@ -28,8 +28,68 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+import re
+
 TOOL_NAME = "search_quality_documents"
 TOOL_DISPLAY_NAME = "문서 검색"
+
+# RAGaaS 는 검색어의 특수문자·제어문자를 빼 달라고 한다(API 유의사항). 문서번호·코드에 쓰는
+# 밑줄·하이픈·점·%는 남긴다(INS04271, SB_RHCOP_13_C, 1.33). \w 는 한글을 포함한다.
+_QUERY_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_QUERY_SPECIAL_RE = re.compile(r"[^\w\s.\-%]")
+
+
+def _clean_query(text: str) -> str:
+    """검색 요청에 실을 검색어. 리랭크에는 원문 질문을 그대로 쓴다(뜻이 덜 깎인다)."""
+    t = _QUERY_SPECIAL_RE.sub(" ", _QUERY_CTRL_RE.sub(" ", str(text or "")))
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_PAGES_NOTE = (
+    "pages[i] 는 documents[i] 의 근거 쪽 번호다. 답변에서 실제로 근거로 쓴 문서만, 맨 끝에 한 줄로 "
+    "'근거: 문서명 2·4쪽, 다른 문서명 7쪽' 처럼 적는다. 쪽 번호가 없는 문서는 문서명만 적는다. "
+    "근거 페이지 이미지는 화면의 [근거자료] 버튼으로 따로 보이므로 이미지·파일 이야기는 하지 않는다."
+)
+
+
+async def _post_evidence(reference_id: str, db_key: str, urls: list[Any]) -> None:
+    """근거 페이지 카드를 화면으로 보낸다(모델은 거치지 않는다). **절대 안 터진다.**
+
+    reference_id 가 없으면(외부 호출·모델이 안 넣음) 보낼 대화를 몰라 건너뛴다 — 검색 결과는 그대로.
+    """
+    try:
+        thread_id = str(reference_id or "").split("+")[0].strip()
+        if not thread_id:
+            return
+        from qai_utils import rag_images
+        docs = rag_images.evidence_docs(urls)
+        if not docs:
+            return
+        import uuid
+        from ..._shared import post_artifact
+        await post_artifact(thread_id, f"evidence-{uuid.uuid4().hex[:8]}",
+                            {"evidence": {"db_key": db_key, "docs": docs}})
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[rag] 근거 페이지 카드 전송 실패(무시): {type(e).__name__}: {e}", flush=True)
+
+
+def _urls_for(ranked: list[str], pairs: list[tuple[str, Any]]) -> list[Any]:
+    """리랭크로 순서가 바뀐 본문 목록에 맞춰 url 을 다시 줄 세운다.
+
+    리랭커는 본문(문자열)만 돌려준다. 같은 본문이 둘 이상일 수 있어서 **앞에서부터 아직
+    안 쓴 것**과 짝짓는다 — 같은 본문의 url 이 한쪽으로 몰리지 않게.
+    """
+    used: set[int] = set()
+    out: list[Any] = []
+    for text in ranked:
+        for i, (t, url) in enumerate(pairs):
+            if i not in used and t == text:
+                used.add(i)
+                out.append(url)
+                break
+        else:
+            out.append(None)
+    return out
 
 
 def _rag_config() -> dict[str, Any]:
@@ -46,16 +106,30 @@ def _rag_config() -> dict[str, Any]:
 
 
 def _db_guide() -> str:
-    """LLM 에게 보여줄 'key = 이름' 목록. 설명을 손으로 적지 않는다 —
-    RAG_CONFIG 에 DB 를 추가하면 설명도 저절로 따라오게 한다."""
+    """LLM 에게 보여줄 'key = 이름(설명)' 목록. 설명을 손으로 적지 않는다 —
+    RAG_CONFIG 에 DB 와 desc 를 추가하면 이 목록에 저절로 따라온다."""
     cfg = _rag_config()
-    return ", ".join(f"{k}={v.get('name', k)}" for k, v in cfg.items()) or "(설정 없음)"
+    parts = []
+    for k, v in cfg.items():
+        name = v.get("name", k)
+        # 설정의 여러 줄 설명("""…""")은 줄바꿈·들여쓰기가 그대로 실려 매번 토큰만 쓴다 — 한 칸으로.
+        desc = " ".join(str(v.get("desc") or "").split())
+        if desc:
+            parts.append(f"{k}={name}({desc})")
+        else:
+            parts.append(f"{k}={name}")
+    return ", ".join(parts) or "(설정 없음)"
 
 
 def _description() -> str:
+    # ⚠️ DB 이름·키를 여기에 손으로 적지 않는다(rag_config 상단 원칙) — 어느 DB 를 언제 쓰는지는
+    #    각 DB 의 desc 가 말한다. 예전 문구는 "용어집·DSDN·ds qna·manual" 을 직접 적어서,
+    #    키가 바뀌면 설명만 옛 이름으로 남았다(뉴스 DB 키는 처음부터 빠져 있었다).
     return (
-        "품질 표준/절차 문서를 검색한다(RAG). OCAP·기준·프로세스 등 문서 근거가 "
-        "필요할 때 사용한다. 질문에 맞는 문서 DB 를 db_key 로 고른다. "
+        "사내 문서 DB 를 검색한다(RAG). 표준·절차, 시스템 매뉴얼, 용어 뜻, 사내 IT 질의응답, "
+        "반도체 도서·뉴스처럼 **문서 근거**가 필요할 때 사용한다. "
+        "아래 목록에서 각 DB 의 설명을 보고 질문 주제에 가장 맞는 DB 하나를 db_key 로 고른다 "
+        "(모르는 용어의 뜻은 용어 설명 DB, 특정 시스템 사용법은 매뉴얼·Q&A DB 처럼). "
         f"사용 가능한 DB: {_db_guide()}. "
         "이 도구가 실패하면 다른 수단(파일 접근 등)으로 우회하지 말고 실패를 "
         "사용자에게 그대로 알린다."
@@ -99,6 +173,11 @@ async def search_quality_documents(
         Field(description="검색할 문서 DB 키. 질문에 맞게 고른다."),
     ] = "",
     n: Annotated[int, Field(description="반환 문서 수(기본 5).")] = 5,
+    reference_id: Annotated[
+        str,
+        Field(description="QAI_REFERENCE_CONTEXT 의 reference_id 를 그대로 넣는다. "
+                          "근거 페이지(이미지)를 화면에 띄우는 데 쓴다 — 없어도 검색은 된다."),
+    ] = "",
 ) -> str:
     """RAG 검색. 반환은 JSON 문자열이다(fastmcp 가 애노테이션으로 스키마를 만든다)."""
     query = str(query or "").strip()
@@ -117,6 +196,12 @@ async def search_quality_documents(
     except (TypeError, ValueError):
         n = 5
 
+    search_query = _clean_query(query)
+    print(f"[rag] 검색 요청 db={key} n={n} query={search_query[:80]!r}", flush=True)
+    if not search_query:
+        return _err("검색어에 찾을 단어가 없습니다(특수문자만 있음).",
+                    retry="찾을 내용을 글자로 적어 다시 호출하세요.")
+
     try:
         from .ragaas_api import Config, search_ragaas_docs
 
@@ -134,7 +219,7 @@ async def search_quality_documents(
         #    키워드로 부르면 어떤 환경에서 TypeError 가 난다(기존 핸들러와 동일).
         # ⚠️ 동기 HTTP 다 — 스레드로 넘기지 않으면 이벤트 루프가 막힌다.
         raw = await asyncio.to_thread(
-            search_ragaas_docs, entry["index"], dep_ticket, api_key, query, fetch_n
+            search_ragaas_docs, entry["index"], dep_ticket, api_key, search_query, fetch_n
         )
     except Exception as e:                                        # noqa: BLE001
         return _err(
@@ -147,8 +232,22 @@ async def search_quality_documents(
         )
 
     hits = ((raw or {}).get("hits", {}) or {}).get("hits", []) or []
-    docs = [h.get("_source", {}).get("merge_title_content", "") for h in hits]
-    docs = [d for d in docs if d]
+    # 본문과 url 을 **같이** 꺼낸다. url 에는 문서를 파싱할 때 나온 이미지 이름이 들어 있다
+    # (RAGaaS 인덱스 필드). 값 모양(문자열·목록)은 손대지 않고 그대로 넘긴다.
+    # 필드 이름은 **대소문자를 가리지 않는다**(url·URL·Url). DB 마다 이름 자체가 다르면
+    # rag_config 항목에 "url_field" 를 적는다(기본 "url").
+    url_field = str(entry.get("url_field") or "url").lower()
+    pairs = []
+    for h in hits:
+        src = h.get("_source", {}) or {}
+        text = src.get("merge_title_content", "")
+        if text:
+            url = next((v for k, v in src.items() if str(k).lower() == url_field), None)
+            pairs.append((text, url))
+    docs = [t for t, _ in pairs]
+    print(f"[rag] 1차 검색 결과 {len(hits)}건(본문 있는 것 {len(docs)}건)"
+          + (f" · _source 키: {sorted((hits[0].get('_source') or {}).keys())[:20]}" if hits else ""),
+          flush=True)
 
     if not docs:
         return json.dumps({
@@ -161,17 +260,29 @@ async def search_quality_documents(
         }, ensure_ascii=False)
 
     # ── 2차 정렬 ──────────────────────────────────────────────────────────
-    # 1차 검색(BM25/벡터)은 "단어가 겹치는가"를 볼 뿐 **답이 여기 있는가**를 못 본다.
+    # 1차 검색(RRF = BM25+KNN 하이브리드)은 "단어·의미가 가까운가"를 볼 뿐 **답이 여기 있는가**를 못 본다.
     # 질문에 맞게 다시 줄 세우고 상위 n개만 남긴다. 실패하면 1차 순서 그대로 간다
     # (rerank.py 상단 fail-open 설명) — 리랭킹은 개선이지 전제가 아니다.
     from .rerank import rerank
     docs, rank_info = await rerank(query, docs, n)
+    urls = _urls_for(docs, pairs)
+    # 확인용 한 줄 — url 이 실제로 오는지(필드 이름이 맞는지) 콘솔에서 바로 본다.
+    have = [u for u in urls if u not in (None, "", [])]
+    print(f"[rag] 최종 문서 {len(docs)}개 · url 있음 {len(have)}개"
+          + (f" · 예: {[str(u)[:120] for u in have[:2]]}" if have else ""), flush=True)
+
+    # 근거 페이지 — 모델에는 **쪽 번호만**, 파일명(이미지)은 화면 카드로만 보낸다.
+    # 파일명을 모델에 주면 "URL 이라고 돼 있지만…" 식으로 필드를 해설하거나 링크처럼 쓴다.
+    from qai_utils import rag_images
+    pages = [rag_images.pages_of(u) or None for u in urls]
+    await _post_evidence(reference_id, key, urls)
 
     return json.dumps({
         "query": query,
         "db_key": key,
         "document_db": entry.get("name", key),
         "documents": docs,
+        **({"pages": pages, "pages_note": _PAGES_NOTE} if any(pages) else {}),
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,

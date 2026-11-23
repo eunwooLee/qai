@@ -2,7 +2,7 @@
 
 왜 필요한가
 ───────────────────────────────────────────────────────────────────────────────
-RAGaaS 는 1차 검색(BM25/벡터)만 한다. 1차 검색은 "단어가 겹치는가 / 의미가 가까운가"
+RAGaaS 는 1차 검색(RRF — BM25+KNN 하이브리드, retrieve-rrf)만 한다. 1차 검색은 "단어가 겹치는가 / 의미가 가까운가"
 를 볼 뿐, **이 질문의 답이 여기 있는가**를 보지 못한다. 그래서 상위 5개 중 정작
 답이 든 문서가 3등이고 1·2등은 "관련은 있지만 답은 아닌" 문서인 경우가 흔하다.
 
@@ -31,6 +31,7 @@ LLM 을 부르는 건 지연도 비용도 몇 배다). 없으면 LLM 으로 돈�
     QAI_RAG_RERANK_MODEL     모델 이름(요구하는 API 만)
     QAI_RAG_RERANK_DOC_KEY   문서 필드 이름. 기본 documents (TEI 계열은 texts)
     QAI_RAG_RERANK_TOKEN     Authorization: Bearer 값(선택)
+    QAI_RAG_RERANK_TICKET    x-dep-ticket 값(선택). 없으면 CREDENTIAL_KEY
     QAI_RAG_RERANK_TIMEOUT   초. 기본 10
     QAI_RAG_RERANK_BACKEND   api|llm 강제(진단용). 보통은 안 쓴다 — URL 유무로 갈린다
 
@@ -287,18 +288,21 @@ def _call_api(query: str, snippets: list[str], keep: int) -> Any:
         body["model"] = model
 
     headers = {"Content-Type": "application/json"}
+    # 리랭커 전용 키가 있으면 그것을 우선 쓰고, 없으면 RAG 와 같은 CREDENTIAL_KEY.
+    ticket = os.getenv("QAI_RAG_RERANK_TICKET", "").strip() or os.getenv("CREDENTIAL_KEY", "").strip()
+    if ticket:
+        headers["x-dep-ticket"] = ticket
     token = os.getenv("QAI_RAG_RERANK_TOKEN", "").strip()
     if token:
         headers["Authorization"] = token if token.startswith("Bearer ") else f"Bearer {token}"
     # RAG 와 같은 사내 인증을 기본으로 함께 보낸다(무해하고, 대개 이게 필요하다).
-    if os.getenv("CREDENTIAL_KEY"):
-        headers["x-dep-ticket"] = os.environ["CREDENTIAL_KEY"]
     if os.getenv("SEND_SYSTEM_NAME"):
         headers["Send-System-Name"] = os.environ["SEND_SYSTEM_NAME"]
     if os.getenv("USER_ID"):
         headers["User-Id"] = os.environ["USER_ID"]
 
-    r = requests.post(api_url(), json=body, headers=headers, timeout=RERANK_TIMEOUT)
+    r = requests.post(api_url(), json=body, headers=headers, timeout=RERANK_TIMEOUT,
+                      proxies={"http": None, "https": None})
     r.raise_for_status()
     return r.json()
 

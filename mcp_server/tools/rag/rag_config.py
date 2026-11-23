@@ -17,7 +17,44 @@
 
 RAG_CONFIG = {
     "standard": {
-        "index": "fdry_qa_standard_m3_v20250729",
+        "index": "rp-qa-standard-wave",
         "name": "Foundry 표준문서",
+        "desc": "Foundry 표준문서로, 실제 표준 내용에 대한 검색 및 질의 응답",
+    },
+    "manual": {
+        "index": "ds-manual",
+        "name": "DS 매뉴얼",
+        "desc": """IT 인프라 시스템 (DS Cloud, DS Data Catalog등)
+                과제관리 시스템 (시스템 WP, 과제관리 매뉴얼 등)
+                데이터 품질 분석 시스템 (One-Q, COPQ, YMS, 통합 PCS 모니터링 등)
+                개발 소프트웨어 시스템 (iMOS, DevOps 포탈 등)
+                생산 설비 운영 관리 시스템 (CPMS, IQMS, SSCS, SSPS, TPSS 등)""",
+    },
+    "glossary": {
+        "index": "ds-glossary",
+        "name": "DS 용어사전",
+        "desc": "DS 용어사전 내 등재 된 용어 및 용어 뜻",
+    },
+    "qna": {
+        "index": "ds-qna",
+        "name": "DS Q&A",
+        "desc": """사내 IT 인프라 시스템 (Data Catalog, Confluence, DBaaS, DS LLM API, RAG Portal 등)
+                기타 서비스 (Image Link, Spotfire, Medix, Flow 등)
+                과제 심의""",
+    },
+    "DSDN": {
+        "index": "ds-dsdn",
+        "name": "DS DSDN",
+        "desc": "사내 IT 인프라 사용 방법 또는 사내 환경에서 프로그래밍/SW 개발 관련 질의응답",
+    },
+    "semiconductor-book": {
+        "index": "ds-semiconductor-book",
+        "name": "반도체 도서",
+        "desc": "반도체/기초과학 도서의 데이터 (이미지 제외)",
+    },
+    "semiconductor-news": {
+        "index": "ds-semiconductor-news",
+        "name": "반도체 뉴스",
+        "desc": "반도체/기초과학 뉴스 데이터 (이미지 제외)",
     },
 }

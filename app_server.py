@@ -1773,6 +1773,37 @@ def _json_safe(obj):
     return obj
 
 
+class RagImagesRequest(BaseModel):
+    names: list[str] = []
+
+
+@app.post("/api/rag-images")
+def rag_image_urls(req: RagImagesRequest, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """근거 페이지 이미지 파일명들 → 화면 표시용 presigned 주소들(qai_utils/rag_images.py).
+
+    이미지는 서버가 받지 않는다 — 주소만 만들어 주고 브라우저가 S3 에서 직접 받는다.
+    <img> 는 X-Session-Token 헤더를 못 보내서, 화면이 이 API 로 주소를 먼저 받아 간다.
+    주소는 짧게 살고(QAI_RAG_IMAGE_URL_TTL, 기본 600초) 대화 기록에 저장하지 않는다 —
+    뷰어를 열 때마다 새로 받는다.
+    """
+    current_user(x_session_token)
+    from qai_utils import rag_images, s3_export
+
+    if not s3_export.enabled():
+        raise HTTPException(status_code=503, detail="이미지 저장소(S3) 설정이 없습니다: "
+                                                    + ", ".join(s3_export.missing_config()))
+    names = [n for n in dict.fromkeys(str(x or "").strip() for x in (req.names or [])) if n][:200]
+    urls: dict[str, str] = {}
+    rejected: list[str] = []
+    for name in names:
+        if not rag_images.is_safe(name):
+            rejected.append(name)
+            continue
+        urls[name] = s3_export.presign_get(rag_images.image_key(name),
+                                           content_type=rag_images.content_type(name))
+    return {"urls": urls, "rejected": rejected}
+
+
 class PastedTableRequest(BaseModel):
     text: str = ""
 
@@ -2514,6 +2545,20 @@ def send_pending_mail(pending_id: str, x_session_token: Optional[str] = Header(d
             body_file = _Path(tmp) / _Path(body_name).name
             body_file.write_bytes(body_as_attachment(body_html, title=str(record.get("subject") or "")))
             paths: list[str] = [str(body_file)]
+            # 본문과 별도로 붙이는 HTML 파일(대시보드 등) — 변환 없이 그대로.
+            # 준비 단계(qai_prepare_mail)에서 이 대화 것인지·크기를 이미 확인했다.
+            for att in record.get("html_attachments") or []:
+                try:
+                    html_doc = load_body(str(att.get("body_id") or ""))
+                except (FileNotFoundError, ValueError):
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"첨부할 HTML 을 찾을 수 없습니다: {att.get('filename') or att.get('body_id')}",
+                    )
+                html_name = _Path(str(att.get("filename") or "첨부.html")).name
+                html_file = _Path(tmp) / html_name
+                html_file.write_bytes(body_as_attachment(html_doc, title=_Path(html_name).stem))
+                paths.append(str(html_file))
             for att in record.get("attachments") or []:
                 rid = str(att.get("result_id") or "")
                 src = _result_path(rid)                     # 형식 검증 + 존재 확인

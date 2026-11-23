@@ -241,7 +241,7 @@ const initialState = {
 const FALLBACK_MODELS = ["GaussO3.7"];
 const FALLBACK_DEFAULT_MODEL = "GaussO3.7";
 // 이 브라우저가 기본값 표시를 한 번도 안 남긴(=기본값 옮기기 도입 전) 경우의 옛 기본값.
-const PREVIOUS_DEFAULT_MODELS = ["GaussO4.1"];
+const PREVIOUS_DEFAULT_MODELS = ["GaussO3.7"];
 
 // 처음 열 때 고를 모델.
 // ⚠️ 저장 effect 는 처음 열 때도 현재 값을 써서, 브라우저에 남은 옛 기본값은 "일부러
@@ -3588,13 +3588,16 @@ function MailCard({ mail, token }) {
             <dd>
               {attachments.map((f, i) => (
                 <span className="mail-attach" key={i}>
-                  <span className="material-symbols-outlined">{f.kind === "body" ? "html" : "description"}</span>
+                  <span className="material-symbols-outlined">{f.kind === "body" || f.kind === "html" ? "html" : "description"}</span>
                   {f.filename}
-                  {/* 본문 HTML 은 항상 파일로도 붙는다 — 표가 아니라 행 수가 없다. */}
+                  {/* 본문 HTML 은 항상 파일로도 붙는다 — 표가 아니라 행 수가 없다.
+                      html = 본문과 별도로 붙인 HTML 파일(대시보드 등). */}
                   <em>
                     {f.kind === "body"
                       ? "메일 본문"
-                      : `${f.tables}개 표 · ${Number(f.rows || 0).toLocaleString()}행`}
+                      : f.kind === "html"
+                        ? `HTML 파일 · ${Math.max(1, Math.round(Number(f.bytes || 0) / 1024)).toLocaleString()}KB`
+                        : `${f.tables}개 표 · ${Number(f.rows || 0).toLocaleString()}행`}
                   </em>
                 </span>
               ))}
@@ -3972,7 +3975,7 @@ function ReasoningPanel({ parts, live = false, autoCollapse = false }) {
 
 function hasArtifactContent(a) {
   return !!(a && (a.sql || a.result_id || a.tabs?.length || a.html?.length || a.mail || a.clarify || a.skill_draft
-    || a.notice?.text));
+    || a.notice?.text || a.evidence?.docs?.length));
 }
 
 /** payload → 아티팩트 배열. 옛 형식(최상위 sql/result_id/tabs)도 읽는다.
@@ -4471,6 +4474,194 @@ function ResultsDownloadButton({ artifacts, token }) {
   );
 }
 
+// ── 근거자료(문서 검색 근거 페이지) ─────────────────────────────────────────
+// 문서 검색 툴이 화면으로만 보낸 카드(evidence: 문서별 페이지 이미지 파일명)를 답변 아래 버튼과
+// 페이지 뷰어로 보여준다. 이미지는 서버가 받지 않는다 — /api/rag-images 로 presigned 주소를
+// 받아 브라우저가 S3 에서 직접 그린다(<img> 는 세션 헤더를 못 보내서 주소를 먼저 받는다).
+// 모델에는 쪽 번호만 가므로, 답변 끝 "근거: 문서명 2·4쪽" 으로 인용된 문서·쪽을 앞에 둔다.
+
+function evidenceKey(s) {
+  return String(s || "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+}
+
+/** 답변 글에서 이 문서가 인용됐는지, 인용된 쪽은 어디인지. "I52 Defect 등록 규칙 2·4~6쪽" 형태를 읽는다. */
+function citedIn(answer, title) {
+  const key = evidenceKey(title);
+  const at = key ? evidenceKey(answer).indexOf(key) : -1;
+  if (at < 0) return { cited: false, pages: new Set(), at: Infinity };
+  const pages = new Set();
+  for (const seg of String(answer || "").split(/[,，\n]/)) {
+    if (!evidenceKey(seg).includes(key)) continue;
+    const m = seg.match(/([\d\s·・,~\-]+)\s*(쪽|페이지|p\b)/i);
+    if (!m) continue;
+    for (const part of m[1].split(/[·・\s,]+/)) {
+      const r = part.match(/^(\d+)\s*[~\-]\s*(\d+)$/);
+      if (r) { for (let n = +r[1]; n <= +r[2] && n - +r[1] < 200; n++) pages.add(n); }
+      else if (/^\d+$/.test(part)) pages.add(+part);
+    }
+  }
+  return { cited: true, pages, at };
+}
+
+/** 여러 카드(검색을 여러 번 했을 수 있다)를 문서 하나로 합치고, 답변에 인용된 문서를 앞으로. */
+function evidenceDocs(evidences, answer) {
+  const byTitle = new Map();
+  for (const ev of evidences) {
+    for (const d of ev?.docs || []) {
+      const cur = byTitle.get(d.title) || { title: d.title, files: [] };
+      for (const f of d.files || []) {
+        if (!cur.files.some((x) => x.name === f.name)) cur.files.push(f);
+      }
+      byTitle.set(d.title, cur);
+    }
+  }
+  const docs = [...byTitle.values()].map((d, i) => {
+    const c = citedIn(answer, d.title);
+    const files = [...d.files].sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9));
+    return { ...d, files, cited: c.cited, citedPages: c.pages, at: c.at, order: i };
+  });
+  // 인용된 문서는 답변에 적힌 순서대로 앞에, 나머지는 검색 순서대로 뒤에.
+  return docs.sort((a, b) => (b.cited - a.cited) || (a.at - b.at) || (a.order - b.order));
+}
+
+function EvidenceButton({ evidences, answer, token }) {
+  const [open, setOpen] = useState(false);
+  const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
+  if (!docs.length) return null;
+  const pageCount = docs.reduce((n, d) => n + d.files.length, 0);
+  // 숫자만 적으면 무엇이 근거인지 안 보인다 — 맨 앞 문서(답변이 인용한 것) 이름을 적는다.
+  const lead = docs[0].title;
+  return (
+    <>
+      <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
+        title={docs.map((d) => d.title).join("\n")}>
+        <span className="material-symbols-outlined">menu_book</span>
+        <span className="evidence-chip-label">근거자료</span>
+        <span className="evidence-chip-doc">{lead}</span>
+        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount}쪽</em>
+      </button>
+      {open ? createPortal(
+        <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
+        document.body,
+      ) : null}
+    </>
+  );
+}
+
+function EvidenceViewer({ docs, token, onClose }) {
+  const [di, setDi] = useState(0);
+  const [fi, setFi] = useState(() => {
+    const d = docs[0];
+    const first = d?.files.findIndex((f) => d.citedPages.has(f.page));
+    return first > 0 ? first : 0;
+  });
+  const [urls, setUrls] = useState({});
+  const [failed, setFailed] = useState({});
+  const [error, setError] = useState("");
+  const [zoom, setZoom] = useState(false);     // 폭 맞춤 확대 — 작은 글씨를 읽을 때
+  const doc = docs[di];
+  const file = doc?.files[fi];
+
+  // 문서를 열 때 그 문서의 쪽 주소를 한 번에 받는다(장마다 왕복하지 않게).
+  useEffect(() => {
+    if (!doc) return;
+    const names = doc.files.map((f) => f.name).filter((n) => !urls[n]);
+    if (!names.length) return;
+    let alive = true;
+    api(token, "/api/rag-images", { method: "POST", body: JSON.stringify({ names }) })
+      .then((r) => { if (alive) setUrls((u) => ({ ...u, ...(r.urls || {}) })); })
+      .catch((e) => { if (alive) setError(e.message || "이미지 주소를 받지 못했습니다."); });
+    return () => { alive = false; };
+  }, [di]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const go = useCallback((step) => {
+    setZoom(false);
+    setFi((i) => Math.min(Math.max(i + step, 0), (doc?.files.length || 1) - 1));
+  }, [doc]);
+  const pickDoc = (i) => {
+    setDi(i); setZoom(false);
+    const first = docs[i].files.findIndex((f) => docs[i].citedPages.has(f.page));
+    setFi(first > 0 ? first : 0);
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose, go]);
+
+  // 다음 장을 미리 받아 둔다 — 넘길 때 기다리지 않게.
+  const next = doc?.files[fi + 1];
+  useEffect(() => {
+    if (next && urls[next.name]) { const img = new Image(); img.src = urls[next.name]; }
+  }, [next, urls]);
+
+  if (!doc || !file) return null;
+  const src = urls[file.name];
+  return (
+    <div className="modal-backdrop evidence-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="evidence-modal" role="dialog" aria-label={`근거자료 ${doc.title}`}>
+        <header className="evidence-head">
+          <span className="material-symbols-outlined">description</span>
+          <h3>{doc.title}</h3>
+          <span className="evidence-pos">
+            {file.page != null ? <strong>{file.page}쪽</strong> : null}
+            <span>{fi + 1} / {doc.files.length}</span>
+          </span>
+          <button type="button" className="evidence-close" onClick={onClose} aria-label="닫기">
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </header>
+        {docs.length > 1 ? (
+          <div className="evidence-tabs">
+            {docs.map((d, i) => (
+              <button key={d.title} type="button" className={`evidence-tab ${i === di ? "on" : ""}`}
+                onClick={() => pickDoc(i)} title={d.title}>
+                {d.cited ? <span className="evidence-dot" /> : null}
+                {d.title} · {d.files.length}쪽
+              </button>
+            ))}
+          </div>
+        ) : null}
+        <div className={`evidence-stage ${zoom ? "zoom" : ""}`}>
+          <button type="button" className="evidence-nav" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 쪽">
+            <span className="material-symbols-outlined">chevron_left</span>
+          </button>
+          <div className="evidence-page">
+            {error ? <p className="evidence-msg">{error}</p>
+              : failed[file.name] ? <p className="evidence-msg">이 쪽 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
+              : src ? <img src={src} alt={`${doc.title} ${file.page ?? ""}쪽`} title={zoom ? "눌러서 한 쪽 보기" : "눌러서 확대"}
+                  onClick={() => setZoom((z) => !z)}
+                  onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
+              : <div className="evidence-skeleton" aria-label="불러오는 중" />}
+          </div>
+          <button type="button" className="evidence-nav" onClick={() => go(1)}
+            disabled={fi >= doc.files.length - 1} aria-label="다음 쪽">
+            <span className="material-symbols-outlined">chevron_right</span>
+          </button>
+        </div>
+        <div className="evidence-thumbs">
+          {doc.files.map((f, i) => (
+            <button key={f.name} type="button"
+              className={`evidence-thumb ${i === fi ? "on" : ""} ${doc.citedPages.has(f.page) ? "cited" : ""}`}
+              onClick={() => setFi(i)}>
+              {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
+              <span>{f.page != null ? `${f.page}쪽` : i + 1}</span>
+            </button>
+          ))}
+          {doc.citedPages.size ? (
+            <span className="evidence-legend"><i />답변이 인용한 쪽</span>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AssistantMessageImpl({ message, token }) {
   const payload = message.payload || {};
   const artifacts = normalizeArtifacts(payload);
@@ -4485,11 +4676,13 @@ function AssistantMessageImpl({ message, token }) {
     : (payload.insights_in_content && message.content ? [message.content] : null);
   // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
   const notices = artifacts.map((a) => a.notice).filter(Boolean);
-  const cards = artifacts.filter((a) => !a.notice);
+  // 근거자료는 카드가 아니라 답변 아래 버튼이다(EvidenceButton).
+  const evidences = artifacts.map((a) => a.evidence).filter((e) => e?.docs?.length);
+  const cards = artifacts.filter((a) => !a.notice && !a.evidence);
   const hasGroupContent = cards.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
-  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length;
+  const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length || evidences.length;
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
@@ -4507,6 +4700,10 @@ function AssistantMessageImpl({ message, token }) {
               <ArtifactCards artifacts={cards} token={token} />
               <InsightCard insights={insights} />
             </>
+          ) : null}
+          {evidences.length ? (
+            <EvidenceButton evidences={evidences} token={token}
+              answer={(insights || []).join("\n") || message.content || ""} />
           ) : null}
         </div>
       ) : null}

@@ -56,9 +56,16 @@ from .reference_store import (
 # 결과 파일은 실측 최대 0.57GB 다. 무제한으로 두면 게이트웨이 메모리를 그대로 먹고,
 # 샌드박스에 넣을 파일도 그만큼 커진다. 넘치면 **자르고 manifest 에 표시**한다 —
 # 조용히 자르면 LLM 이 전수 계산인 줄 알고 틀린 답을 낸다(15행 문제의 재발).
-MAX_DATASETS = 10
-MAX_ROWS_PER_DATASET = 200_000
-MAX_TOTAL_BYTES = 200 * 1024 * 1024
+# 20개: 툴 결과 한 번이 탭 2개(result+rawdata)인 툴이 많다 — 주차별 5회 호출이면 그것만 10개라
+#       10 으로는 기준정보 표가 늘 잘려 나갔다(FB-MTS 스킬 실측).
+# 100만 행: 로드 상한(RESULT_MAX_LOAD_ROWS)과 맞춘다 — 조회·전달은 되는데 계산만 20만에서
+#       잘리면 "전수 계산"이라 믿는 오답이 난다.
+# 2GB: 실질 상한은 이것이다. 20열 표 100만 행 ≈ 330MB(orient=table 실측) → 큰 표는 6개 안팎.
+#       게이트웨이 메모리는 표를 **한 개씩** 읽고 쓰고 버려서 최고점이 "가장 큰 표 하나" 수준이다.
+#       ⚠️ 샌드박스 쪽은 메모리 상한이 없다 — 이 값을 더 올리기 전에 그것부터.
+MAX_DATASETS = 20
+MAX_ROWS_PER_DATASET = 1_000_000
+MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 
 # 오래된 스테이징은 다음 실행 때 함께 지운다(턴 종료 훅이 없다).
 TTL_SECONDS = 6 * 3600
@@ -117,8 +124,11 @@ def cleanup_expired(*, now: float | None = None) -> int:
     return removed
 
 
-def _write_atomically(target: Path, files: dict[str, str], manifest: dict[str, Any]) -> None:
+def _write_atomically(target: Path, files: dict[str, Any], manifest: dict[str, Any]) -> None:
     """임시 디렉터리에 다 쓴 뒤 통째로 바꿔치기한다.
+
+    files 의 값은 본문(str) 이거나, 이미 써 둔 파일(Path — 옮기기만 한다)이다.
+    큰 표를 문자열로 다 들고 있다가 한꺼번에 쓰면 그만큼 메모리를 먹어서 후자를 쓴다.
 
     병렬 execute_code 가 같은 디렉터리를 쓰므로, 한쪽이 쓰는 중간을 다른 쪽이 읽으면
     안 된다. 디렉터리 단위로 교체하면 반쯤 쓰인 상태가 노출되지 않는다.
@@ -127,7 +137,10 @@ def _write_atomically(target: Path, files: dict[str, str], manifest: dict[str, A
     staged = Path(tempfile.mkdtemp(prefix=".staging-", dir=str(target.parent)))
     try:
         for name, body in files.items():
-            (staged / name).write_text(body, encoding="utf-8")
+            if isinstance(body, Path):
+                shutil.move(str(body), str(staged / name))
+            else:
+                (staged / name).write_text(body, encoding="utf-8")
         (staged / "manifest.json").write_text(
             json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -201,6 +214,15 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
                     "question": str(item.get("question", ""))[:200],
                 }
 
+        # 사용자가 붙여넣은 표·스킬 표는 **앞으로 당긴다**(상한에 걸려도 남게). 스킬 절차의
+        # 기준정보처럼 질문 맨 처음에 등록돼 "가장 오래된 것" 이 되는데, 그게 계산의 뼈대다 —
+        # 최근 것부터 자르면 늘 그것부터 빠졌다.
+        try:
+            from qai_utils.pasted_table import PASTE_TOOL_NAME as _PASTE
+        except Exception:                                         # noqa: BLE001
+            _PASTE = "user_pasted_table"
+        refs.sort(key=lambda r: 0 if (labels.get(r) or {}).get("tool_name") == _PASTE else 1)
+
         if not refs:
             manifest["reason"] = (
                 "이 세션에서 만들어진 QAI 결과가 아직 없습니다. 데이터 조회 툴을 먼저 "
@@ -214,56 +236,83 @@ def stage_current_turn(*, reference_id: str, data_refs: list[str] | None = None)
             manifest["truncated_reason"] = f"데이터셋이 {len(refs)}개라 {MAX_DATASETS}개만 넣었습니다."
             refs = refs[:MAX_DATASETS]
 
-        # 통째로 읽기엔 큰 결과는 그 표만 빼고 넣는다 — 사유를 manifest 에 남겨 LLM 이 안다.
+        # ⚠️ 표를 **한 개씩** 읽고 → 파일로 쓰고 → 버린다. 예전엔 전부 메모리에 올린 뒤에
+        #    총량을 셌다 — 총량 상한이 디스크만 막고 읽는 동안의 메모리는 못 막았다.
+        #    같은 결과 파일의 탭들(result·rawdata)은 한 번에 읽는다(파일을 두 번 파싱하지 않게).
+        groups: list[list[str]] = []
+        by_rid: dict[str, list[str]] = {}
+        for ref in refs:
+            rid = ref.split("::")[1] if ref.count("::") >= 2 else ref
+            if rid not in by_rid:
+                by_rid[rid] = []
+                groups.append(by_rid[rid])
+            by_rid[rid].append(ref)
+        order = {ref: n for n, ref in enumerate(refs)}
+
         skipped: dict[str, str] = {}
-        frames = load_data_refs_sync(reference_id=reference_id, data_refs=refs, skipped=skipped)
-        if skipped:
-            manifest["truncated"] = True
-            manifest["skipped"] = [{"data_ref": r, "reason": why, **(labels.get(r) or {})}
-                                   for r, why in skipped.items()]
-
-        files: dict[str, str] = {}
+        files: dict[str, Any] = {}
+        entries: list[dict[str, Any]] = []
         total_bytes = 0
-        for index, ref in enumerate(refs):
-            frame = frames.get(ref)
-            if frame is None:
-                continue
-            rows = len(frame)
-            clipped = rows > MAX_ROWS_PER_DATASET
-            if clipped:
-                frame = frame.head(MAX_ROWS_PER_DATASET)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        spool = Path(tempfile.mkdtemp(prefix=".spool-", dir=str(target.parent)))
+        try:
+            for group in groups:
+                # 통째로 읽기엔 큰 결과는 그 표만 빼고 넣는다 — 사유를 manifest 에 남겨 LLM 이 안다.
+                frames = load_data_refs_sync(reference_id=reference_id, data_refs=group,
+                                             skipped=skipped)
+                for ref in group:
+                    frame = frames.pop(ref, None)
+                    if frame is None:
+                        continue
+                    index = order[ref]
+                    rows = len(frame)
+                    clipped = rows > MAX_ROWS_PER_DATASET
+                    if clipped:
+                        frame = frame.head(MAX_ROWS_PER_DATASET)
+                        manifest["truncated"] = True
+                    name = f"dataset_{index}.json"
+                    path = spool / name
+                    frame.to_json(path, orient="table")
+                    size = path.stat().st_size
+                    if total_bytes + size > MAX_TOTAL_BYTES:
+                        path.unlink(missing_ok=True)
+                        skipped[ref] = (f"총 크기 상한({MAX_TOTAL_BYTES // 1024 // 1024}MB)을 넘어 "
+                                        f"넣지 않았습니다({size // 1024 // 1024}MB).")
+                        continue
+                    total_bytes += size
+                    files[name] = path
+                    entry = {
+                        "data_ref": ref,
+                        "path": name,      # manifest 기준 상대 경로 — 5단계에서 /input 으로 바뀐다
+                        "rows": int(len(frame)),
+                        "total_rows": int(rows),
+                        "clipped": bool(clipped),
+                        "columns": [str(c) for c in frame.columns],
+                    }
+                    # 세션 범위라 여러 질문의 결과가 함께 올라간다 — LLM 이 **어느 표인지**
+                    # 골라야 하므로 제목과 그때의 질문을 같이 싣는다. 컬럼 목록만으로는
+                    # "LOT A 조회" 와 "LOT B 조회" 를 구분할 수 없다.
+                    entry.update({k: v for k, v in (labels.get(ref) or {}).items() if v})
+                    entries.append(entry)
+                    del frame
+                del frames
+            entries.sort(key=lambda e: order[e["data_ref"]])
+            manifest["artifacts"].extend(entries)
+            if skipped:
                 manifest["truncated"] = True
+                manifest["skipped"] = [{"data_ref": r, "reason": why, **(labels.get(r) or {})}
+                                       for r, why in skipped.items()]
+                if any("총 크기 상한" in why for why in skipped.values()):
+                    manifest["truncated_reason"] = (
+                        f"총 크기 상한({MAX_TOTAL_BYTES // 1024 // 1024}MB)에 걸려 일부 표를 넣지 "
+                        "않았습니다 — skipped 참고.")
 
-            body = frame.to_json(orient="table")
-            size = len(body.encode("utf-8"))
-            if total_bytes + size > MAX_TOTAL_BYTES:
-                manifest["truncated"] = True
-                manifest["truncated_reason"] = (
-                    f"총 크기 상한({MAX_TOTAL_BYTES // 1024 // 1024}MB)에 걸려 "
-                    f"{index}개까지만 넣었습니다.")
-                break
-            total_bytes += size
-
-            name = f"dataset_{index}.json"
-            files[name] = body
-            entry = {
-                "data_ref": ref,
-                "path": name,          # manifest 기준 상대 경로 — 5단계에서 /input 으로 바뀐다
-                "rows": int(len(frame)),
-                "total_rows": int(rows),
-                "clipped": bool(clipped),
-                "columns": [str(c) for c in frame.columns],
-            }
-            # 세션 범위라 여러 질문의 결과가 함께 올라간다 — LLM 이 **어느 표인지**
-            # 골라야 하므로 제목과 그때의 질문을 같이 싣는다. 컬럼 목록만으로는
-            # "LOT A 조회" 와 "LOT B 조회" 를 구분할 수 없다.
-            entry.update({k: v for k, v in (labels.get(ref) or {}).items() if v})
-            manifest["artifacts"].append(entry)
-
-        manifest["bytes"] = total_bytes
-        manifest["elapsed_ms"] = int((time.time() - started) * 1000)
-        _write_atomically(target, files, manifest)
-        return manifest
+            manifest["bytes"] = total_bytes
+            manifest["elapsed_ms"] = int((time.time() - started) * 1000)
+            _write_atomically(target, files, manifest)
+            return manifest
+        finally:
+            shutil.rmtree(spool, ignore_errors=True)
 
     except Exception as e:
         manifest["error"] = f"{type(e).__name__}: {e}"
