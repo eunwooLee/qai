@@ -15,9 +15,16 @@
 클라이언트(ragaas_api)와 함께 이 폴더로 모았다.
 """
 
+# search — 1차 검색 방식(DB 마다). 빠뜨리면 "bm25"(예전 그대로).
+#   "rrf"  : BM25(단어 일치) + KNN(의미) 결과를 순위로 합친 하이브리드(RAGaaS retrieve-rrf).
+#            정확한 용어(문서번호·OCAP)와 풀어 쓴 질문을 둘 다 잡는다. 가중치 조정이 필요 없다.
+#   "bm25" : 단어 일치만.
+#   rrf 는 문서가 벡터로 색인돼 있어야 한다(인덱스의 v_merge_* 필드). rrf 가 실패하면 그 호출만
+#   bm25 로 한 번 더 시도한다(search_documents._retrieve) — 검색 자체가 사라지지 않게.
 RAG_CONFIG = {
     "standard": {
         "index": "fdry_qa_standard_m3_v20250729",
         "name": "Foundry 표준문서",
+        "search": "rrf",
     },
 }

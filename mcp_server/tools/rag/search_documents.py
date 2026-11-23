@@ -28,7 +28,43 @@ from typing import Annotated, Any
 
 from pydantic import Field
 
+import re
+
 TOOL_NAME = "search_quality_documents"
+
+# RAGaaS 는 검색어의 특수문자·제어문자를 빼 달라고 한다(API 유의사항). 문서번호·코드에 쓰는
+# 밑줄·하이픈·점·%는 남긴다(INS04271, SB_RHCOP_13_C, 1.33). \w 는 한글을 포함한다.
+_QUERY_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_QUERY_SPECIAL_RE = re.compile(r"[^\w\s.\-%]")
+
+
+def _clean_query(text: str) -> str:
+    """검색 요청에 실을 검색어. 리랭크에는 원문 질문을 그대로 쓴다(뜻이 덜 깎인다)."""
+    t = _QUERY_SPECIAL_RE.sub(" ", _QUERY_CTRL_RE.sub(" ", str(text or "")))
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _retrieve(entry: dict[str, Any], dep_ticket: str, api_key: str, query: str, n: int) -> tuple[dict, str]:
+    """1차 검색 — (원본 응답, 실제로 쓴 방식). **동기**다(호출부가 to_thread 로 부른다).
+
+    rrf 로 지정된 DB 면 하이브리드 함수를 먼저 쓰고, 운영 파일에 그 함수가 없거나 실패하면
+    bm25 로 한 번 더 한다. bm25 까지 실패하면 예외를 올린다(호출부가 실패로 알린다).
+    ⚠️ 위치 인자로 부른다 — 운영 RAG 함수의 파라미터 이름이 환경마다 달라서.
+    """
+    from . import ragaas_api as api
+
+    mode = str(entry.get("search") or "bm25").strip().lower()
+    if mode == "rrf":
+        fn = getattr(api, "search_ragaas_docs_rrf", None)
+        if fn is None:
+            print("[rag] search=rrf 인데 search_ragaas_docs_rrf 가 없다 — bm25 로 검색", flush=True)
+        else:
+            try:
+                return fn(entry["index"], dep_ticket, api_key, query, n), "rrf"
+            except Exception as e:                                # noqa: BLE001
+                print(f"[rag] rrf 검색 실패 → bm25 로 다시: {type(e).__name__}: {e}", flush=True)
+                return api.search_ragaas_docs(entry["index"], dep_ticket, api_key, query, n), "bm25(rrf 실패)"
+    return api.search_ragaas_docs(entry["index"], dep_ticket, api_key, query, n), "bm25"
 TOOL_DISPLAY_NAME = "문서 검색"
 
 
@@ -117,8 +153,13 @@ async def search_quality_documents(
     except (TypeError, ValueError):
         n = 5
 
+    search_query = _clean_query(query)
+    if not search_query:
+        return _err("검색어에 찾을 단어가 없습니다(특수문자만 있음).",
+                    retry="찾을 내용을 글자로 적어 다시 호출하세요.")
+
     try:
-        from .ragaas_api import Config, search_ragaas_docs
+        from .ragaas_api import Config
 
         # dep-ticket = 사내 CREDENTIAL_KEY (게이트웨이 .env 의 값 하나로 LLM 인증·RAG 공용).
         dep_ticket = os.getenv("CREDENTIAL_KEY") or getattr(Config, "X_DEP_TICKET", "")
@@ -133,8 +174,8 @@ async def search_quality_documents(
         # ⚠️ 위치 인자로 부른다 — 운영 RAG 함수의 파라미터 이름이 환경마다 달라서,
         #    키워드로 부르면 어떤 환경에서 TypeError 가 난다(기존 핸들러와 동일).
         # ⚠️ 동기 HTTP 다 — 스레드로 넘기지 않으면 이벤트 루프가 막힌다.
-        raw = await asyncio.to_thread(
-            search_ragaas_docs, entry["index"], dep_ticket, api_key, query, fetch_n
+        raw, search_mode = await asyncio.to_thread(
+            _retrieve, entry, dep_ticket, api_key, search_query, fetch_n
         )
     except Exception as e:                                        # noqa: BLE001
         return _err(
@@ -175,6 +216,8 @@ async def search_quality_documents(
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,
+        # 1차 검색이 실제로 어떤 방식이었는지 — rrf 가 조용히 bm25 로 떨어졌는지 알 수 있게.
+        "search": search_mode,
     }, ensure_ascii=False)
 
 

@@ -61,6 +61,22 @@ def search_ragaas_docs(index: str, dep_ticket: str, api_key: str, query: str, n:
     return {"hits": {"hits": hits}}
 
 
+def search_ragaas_docs_rrf(index: str, dep_ticket: str, api_key: str, query: str, n: int = 5) -> dict:
+    """하이브리드(BM25+KNN, RRF) 검색 — 더미. **인자 순서·반환 구조는 search_ragaas_docs 와 같다.**
+
+    운영 구현(RAGaaS):
+        POST http://apigw.samsungds.net:8000/ds_llm_rag/2/dsllmrag/elastic/v2/retrieve-rrf
+        headers: x-dep-ticket=<dep_ticket>, api-key=<api_key>, Content-Type: application/json
+        body:    {"index_name": index, "permission_groups": ["rag-public"], "query_text": query,
+                  "num_result_doc": n, "fields_exclude": [<기존 함수와 같은 값>]}
+    filter 는 보내지 않는다(빈 값이면 생략) — 쓰게 되면 rag_config 항목으로 올린다.
+
+    운영 파일에 이 함수가 **없으면** 툴이 알아서 bm25(search_ragaas_docs)로 돈다 — 그래서
+    기존 함수는 건드리지 않고 이 함수를 **추가**하는 방식이다(위치 인자 계약을 안 깬다).
+    """
+    return search_ragaas_docs(index, dep_ticket, api_key, query, n)
+
+
 class Config:
     """테스트용 설정 클래스 — 실제 운영 시 환경변수 또는 config 파일로 대체"""
     X_DEP_TICKET  = "test-dep-ticket"

@@ -265,6 +265,72 @@ def test_RAG_설정도_패키지_안에_있다():
         "툴이 패키지 안의 설정을 쓰지 않는다"
 
 
+# ── 하이브리드(RRF) ─────────────────────────────────────────────────────────
+
+_RRF = {"standard": {"index": "idx_std", "name": "Foundry 표준문서", "search": "rrf"}}
+
+
+def _patch_rrf(fn):
+    from mcp_server.tools.rag import ragaas_api as m
+    if fn is None:
+        if hasattr(m, "search_ragaas_docs_rrf"):
+            m._saved_rrf = m.search_ragaas_docs_rrf
+            del m.search_ragaas_docs_rrf
+    else:
+        m.search_ragaas_docs_rrf = fn
+
+
+def _restore_rrf():
+    from mcp_server.tools.rag import ragaas_api as m
+    if hasattr(m, "_saved_rrf"):
+        m.search_ragaas_docs_rrf = m._saved_rrf
+        del m._saved_rrf
+
+
+def test_rrf_로_지정하면_하이브리드_함수로_검색한다():
+    _patch_cfg(_RRF)
+    used = []
+    _patch_rag(lambda *a, **k: used.append("bm25") or _hits("bm25 문서"))
+    _patch_rrf(lambda i, d, a, q, n: used.append(("rrf", q)) or _hits("rrf 문서"))
+    out = _call(query='OCAP "장비 정지" 절차?\n')
+    assert out["search"] == "rrf" and used[0][0] == "rrf", (out, used)
+    assert used[0][1] == "OCAP 장비 정지 절차", f"특수문자·제어문자가 남았다: {used[0][1]!r}"
+    assert "rrf 문서" in out["documents"]
+
+
+def test_rrf_가_실패하면_bm25_로_한번_더():
+    _patch_cfg(_RRF)
+    _patch_rag(lambda *a, **k: _hits("bm25 문서"))
+    _patch_rrf(lambda *a, **k: (_ for _ in ()).throw(ConnectionError("rrf 다운")))
+    out = _call(query="표준")
+    assert out["search"] == "bm25(rrf 실패)" and "bm25 문서" in out["documents"], out
+
+
+def test_운영에_rrf_함수가_없으면_bm25():
+    _patch_cfg(_RRF)
+    _patch_rag(lambda *a, **k: _hits("bm25 문서"))
+    _patch_rrf(None)
+    try:
+        out = _call(query="표준")
+    finally:
+        _restore_rrf()
+    assert out["search"] == "bm25", out
+
+
+def test_search_를_안_적은_DB_는_예전처럼_bm25():
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: _hits("x"))
+    _patch_rrf(lambda *a, **k: (_ for _ in ()).throw(AssertionError("rrf 를 부르면 안 된다")))
+    assert _call(query="표준")["search"] == "bm25"
+
+
+def test_검색어는_문서번호_기호를_남긴다():
+    assert sd._clean_query("INS04271 / SB_RHCOP_13-C (CPK 1.33%)") == "INS04271 SB_RHCOP_13-C CPK 1.33%"
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: _hits("x"))
+    assert "error" in _call(query='"?!"')
+
+
 def main() -> int:
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     failed = 0
