@@ -219,6 +219,20 @@ def test_여러_줄_설명은_한_줄로_실린다():
     assert "m=매뉴얼(시스템 A 시스템 B)" in sd._description()
 
 
+def test_register_가_실제로_돈다():
+    """register() 는 서버 기동 때만 불려 다른 테스트가 못 잡는다 — 상수 하나 빠져도
+    RAG MCP 서버가 통째로 안 뜬다(실측: TOOL_DISPLAY_NAME 이 빠져 NameError)."""
+    got = {}
+
+    class _Srv:
+        def tool(self, fn, **kw):
+            got.update(kw, fn=fn)
+
+    sd.register(_Srv())
+    assert got["name"] == sd.TOOL_NAME and got["annotations"]["title"] == sd.TOOL_DISPLAY_NAME
+    assert got["description"] and got["fn"] is sd.search_quality_documents
+
+
 # ── 패키지가 자립하는가 ──────────────────────────────────────────────────────
 
 def test_RAG_클라이언트가_패키지_안에_있다():

@@ -31,6 +31,7 @@ from pydantic import Field
 import re
 
 TOOL_NAME = "search_quality_documents"
+TOOL_DISPLAY_NAME = "문서 검색"
 
 # RAGaaS 는 검색어의 특수문자·제어문자를 빼 달라고 한다(API 유의사항). 문서번호·코드에 쓰는
 # 밑줄·하이픈·점·%는 남긴다(INS04271, SB_RHCOP_13_C, 1.33). \w 는 한글을 포함한다.
