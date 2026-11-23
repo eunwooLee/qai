@@ -4480,25 +4480,73 @@ function ResultsDownloadButton({ artifacts, token }) {
 // 받아 브라우저가 S3 에서 직접 그린다(<img> 는 세션 헤더를 못 보내서 주소를 먼저 받는다).
 // 모델에는 쪽 번호만 가므로, 답변 끝 "근거: 문서명 2·4쪽" 으로 인용된 문서·쪽을 앞에 둔다.
 
-function evidenceKey(s) {
-  return String(s || "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+/** 답변 글에서 이 문서가 처음 나오는 위치(글자 위치). 없으면 -1.
+ *  문서명 전체 → 문서 코드(I52·QSS-12 등) → 문서명 낱말 전부 순으로 본다 — 모델이 문서명을
+ *  "QSS Defect 등록 규칙(I52)" 처럼 조금 다르게 적어도 같은 문서로 알아보게. */
+function findTitle(text, title) {
+  const raw = String(text || "");
+  const low = raw.toLowerCase();
+  const t = String(title || "").trim();
+  if (!t) return -1;
+  const exact = low.indexOf(t.toLowerCase());
+  if (exact >= 0) return exact;
+  // 문서명에서 ':' 같은 기호를 뺀 형태(I52 Defect 등록 규칙)
+  const loose = t.replace(/[:：]/g, "").replace(/\s+/g, " ").toLowerCase();
+  const li = low.indexOf(loose);
+  if (li >= 0) return li;
+  const code = t.match(/^[A-Za-z]{1,6}[-_ ]?\d{1,5}/);
+  if (code) {
+    const re = new RegExp(`(^|[^A-Za-z0-9])${code[0].replace(/[-_ ]/g, "[-_ ]?")}(?![0-9])`, "i");
+    const m = re.exec(raw);
+    if (m) return m.index + m[1].length;
+  }
+  const words = t.split(/[\s:：·\-_/()]+/).filter((w) => w.length >= 2);
+  if (words.length >= 2 && words.every((w) => low.includes(w.toLowerCase()))) {
+    return low.indexOf(words[0].toLowerCase());
+  }
+  return -1;
 }
 
-/** 답변 글에서 이 문서가 인용됐는지, 인용된 쪽은 어디인지. "I52 Defect 등록 규칙 2·4~6쪽" 형태를 읽는다. */
-function citedIn(answer, title) {
-  const key = evidenceKey(title);
-  const at = key ? evidenceKey(answer).indexOf(key) : -1;
+/** "2p·4p", "2·4p", "2, 4쪽", "p.2", "page 2-4", "2~4페이지" → 숫자 집합 */
+function pagesIn(seg) {
+  const out = new Set();
+  const add = (list) => {
+    for (const part of String(list).split(/[·・,\s]+|(?:p|쪽|페이지)(?=\s*[·・,]|\s*$)/i)) {
+      const r = part.match(/^(\d{1,4})\s*[~\-–]\s*(\d{1,4})$/);
+      if (r) { for (let n = +r[1]; n <= +r[2] && n - +r[1] < 200; n++) out.add(n); }
+      else if (/^\d{1,4}$/.test(part)) out.add(+part);
+    }
+  };
+  const num = String.raw`\d{1,4}(?:\s*[~\-–]\s*\d{1,4})?`;
+  const list = String.raw`${num}(?:\s*(?:p|쪽|페이지)?\s*[·・,]\s*${num})*`;
+  // 뒤에 단위: 2p·4p / 2·4쪽 / 2, 4 페이지 / 3-5 pages
+  for (const m of seg.matchAll(new RegExp(String.raw`(${list})\s*(?:쪽|페이지|pages?\b|p\b)`, "gi"))) add(m[1]);
+  // 앞에 단위: p.2 / p2 / page 2-4 / 페이지 7
+  for (const m of seg.matchAll(new RegExp(String.raw`(?:\bp\.?|\bpages?|페이지)\s*(${list})`, "gi"))) add(m[1]);
+  return out;
+}
+
+/** 답변 글에서 이 문서가 인용됐는지, 인용된 쪽은 어디인지. 다른 문서명이 나오기 전까지를 이 문서 몫으로 본다. */
+function citedIn(answer, title, allTitles = []) {
+  const text = String(answer || "");
+  const at = findTitle(text, title);
   if (at < 0) return { cited: false, pages: new Set(), at: Infinity };
   const pages = new Set();
-  for (const seg of String(answer || "").split(/[,，\n]/)) {
-    if (!evidenceKey(seg).includes(key)) continue;
-    const m = seg.match(/([\d\s·・,~\-]+)\s*(쪽|페이지|pages?\b|p\b)/i);
-    if (!m) continue;
-    for (const part of m[1].split(/[·・\s,]+/)) {
-      const r = part.match(/^(\d+)\s*[~\-]\s*(\d+)$/);
-      if (r) { for (let n = +r[1]; n <= +r[2] && n - +r[1] < 200; n++) pages.add(n); }
-      else if (/^\d+$/.test(part)) pages.add(+part);
+  for (const line of text.split("\n")) {
+    const start = findTitle(line, title);
+    if (start < 0) continue;
+    // 이 문서명 뒤 ~ 같은 줄의 다음 문서명 앞까지
+    let end = line.length;
+    for (const other of allTitles) {
+      if (other === title) continue;
+      const k = findTitle(line.slice(start + 1), other);
+      if (k >= 0) end = Math.min(end, start + 1 + k);
     }
+    // 문서명 자체의 숫자(I52 의 52)는 쪽이 아니다 — 문서명 부분을 떼고 본다.
+    const code = String(title).match(/^[A-Za-z]{1,6}[-_ ]?\d{1,5}/);
+    let seg = line.slice(start, end);
+    if (code) seg = seg.replace(new RegExp(code[0].replace(/[-_ ]/g, "[-_ ]?"), "ig"), " ");
+    for (const n of pagesIn(seg)) pages.add(n);
   }
   return { cited: true, pages, at };
 }
@@ -4515,8 +4563,9 @@ function evidenceDocs(evidences, answer) {
       byTitle.set(d.title, cur);
     }
   }
+  const titles = [...byTitle.keys()];
   const docs = [...byTitle.values()].map((d, i) => {
-    const c = citedIn(answer, d.title);
+    const c = citedIn(answer, d.title, titles);
     const files = [...d.files].sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9));
     return { ...d, files, cited: c.cited, citedPages: c.pages, at: c.at, order: i };
   });
