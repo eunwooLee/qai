@@ -164,6 +164,7 @@ async def search_quality_documents(
         n = 5
 
     search_query = _clean_query(query)
+    print(f"[rag] 검색 요청 db={key} n={n} query={search_query[:80]!r}", flush=True)
     if not search_query:
         return _err("검색어에 찾을 단어가 없습니다(특수문자만 있음).",
                     retry="찾을 내용을 글자로 적어 다시 호출하세요.")
@@ -211,6 +212,9 @@ async def search_quality_documents(
             url = next((v for k, v in src.items() if str(k).lower() == url_field), None)
             pairs.append((text, url))
     docs = [t for t, _ in pairs]
+    print(f"[rag] 1차 검색 결과 {len(hits)}건(본문 있는 것 {len(docs)}건)"
+          + (f" · _source 키: {sorted((hits[0].get('_source') or {}).keys())[:20]}" if hits else ""),
+          flush=True)
 
     if not docs:
         return json.dumps({
@@ -232,10 +236,8 @@ async def search_quality_documents(
     # 확인용 한 줄 — url 이 실제로 오는지(필드 이름이 맞는지) 콘솔에서 바로 본다.
     # 값이 길 수 있어 앞 2개만, 각 120자까지.
     have = [u for u in urls if u not in (None, "", [])]
-    print(f"[rag] db={key} 문서 {len(docs)}개 · url 있음 {len(have)}개"
-          + (f" · 예: {[str(u)[:120] for u in have[:2]]}" if have else
-             f" · _source 키: {sorted((hits[0].get('_source') or {}).keys())[:20] if hits else []}"),
-          flush=True)
+    print(f"[rag] 최종 문서 {len(docs)}개 · url 있음 {len(have)}개"
+          + (f" · 예: {[str(u)[:120] for u in have[:2]]}" if have else ""), flush=True)
 
     return json.dumps({
         "query": query,
