@@ -229,6 +229,13 @@ async def search_quality_documents(
     from .rerank import rerank
     docs, rank_info = await rerank(query, docs, n)
     urls = _urls_for(docs, pairs)
+    # 확인용 한 줄 — url 이 실제로 오는지(필드 이름이 맞는지) 콘솔에서 바로 본다.
+    # 값이 길 수 있어 앞 2개만, 각 120자까지.
+    have = [u for u in urls if u not in (None, "", [])]
+    print(f"[rag] db={key} 문서 {len(docs)}개 · url 있음 {len(have)}개"
+          + (f" · 예: {[str(u)[:120] for u in have[:2]]}" if have else
+             f" · _source 키: {sorted((hits[0].get('_source') or {}).keys())[:20] if hits else []}"),
+          flush=True)
 
     return json.dumps({
         "query": query,
