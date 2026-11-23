@@ -58,16 +58,26 @@ def _rag_config() -> dict[str, Any]:
 
 
 def _db_guide() -> str:
-    """LLM 에게 보여줄 'key = 이름' 목록. 설명을 손으로 적지 않는다 —
-    RAG_CONFIG 에 DB 를 추가하면 설명도 저절로 따라오게 한다."""
+    """LLM 에게 보여줄 'key = 이름(설명)' 목록. 설명을 손으로 적지 않는다 —
+    RAG_CONFIG 에 DB 와 desc 를 추가하면 이 목록에 저절로 따라온다."""
     cfg = _rag_config()
-    return ", ".join(f"{k}={v.get('name', k)}" for k, v in cfg.items()) or "(설정 없음)"
+    parts = []
+    for k, v in cfg.items():
+        name = v.get("name", k)
+        desc = v.get("desc", "")
+        if desc:
+            parts.append(f"{k}={name}({desc})")
+        else:
+            parts.append(f"{k}={name}")
+    return ", ".join(parts) or "(설정 없음)"
 
 
 def _description() -> str:
     return (
-        "품질 표준/절차 문서를 검색한다(RAG). OCAP·기준·프로세스 등 문서 근거가 "
-        "필요할 때 사용한다. 질문에 맞는 문서 DB 를 db_key 로 고른다. "
+        "사용자 질문에서 사용 된 반도체 용어를 모를때는 (용어집),"
+        "사내 IT 인프라 시스템관련해서 일반적인 질문은 DSDN을 사용하며,"
+        "사내 IT 인프라 시스템 (One-Q, COPQ, YMS, DS Cloud, DS Data Catalog 등) 등 명확히 제시된 시스템에 대한 답변이 필요할 때는 ds qna나 manual  "
+        "최신 뉴스등이 근거로 필요할 때 사용한다. 질문에 맞는 문서 DB 를 db_key 로 고른다. "
         f"사용 가능한 DB: {_db_guide()}. "
         "이 도구가 실패하면 다른 수단(파일 접근 등)으로 우회하지 말고 실패를 "
         "사용자에게 그대로 알린다."
