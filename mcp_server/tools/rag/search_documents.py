@@ -45,6 +45,14 @@ def _clean_query(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+_URLS_NOTE = (
+    "urls 는 원문 링크가 아니라 근거 문서의 **페이지 이미지 파일명**이다(문서명_페이지번호.png). "
+    "답변에서 실제로 근거로 쓴 문서만, 맨 끝에 한 줄로 '근거: I52 Defect 등록 규칙 1·2·4~7쪽' "
+    "처럼 문서명과 쪽수로 적는다. 파일명·확장자를 그대로 늘어놓거나 링크처럼 쓰지 않고, "
+    "이 필드가 무엇인지 사용자에게 설명하지 않는다."
+)
+
+
 def _urls_for(ranked: list[str], pairs: list[tuple[str, Any]]) -> list[Any]:
     """리랭크로 순서가 바뀐 본문 목록에 맞춰 url 을 다시 줄 세운다.
 
@@ -246,6 +254,9 @@ async def search_quality_documents(
         "documents": docs,
         # urls[i] 는 documents[i] 의 url(파싱된 이미지 이름). 없으면 null.
         "urls": urls,
+        # 이름은 url 이지만 링크가 아니라 **근거 페이지 이미지 파일명**이다(예: "I52: Defect 등록 규칙_01.png").
+        # 에이전트가 필드 설명을 늘어놓거나 링크처럼 쓰지 않게, 답변에 쓰는 법을 같이 싣는다.
+        **({"urls_note": _URLS_NOTE} if any(u not in (None, "", []) for u in urls) else {}),
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,

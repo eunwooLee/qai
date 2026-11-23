@@ -239,6 +239,13 @@ def test_url_이_본문과_같이_따라온다():
         rr.rerank = saved
     assert out["documents"] == ["C 문서", "B 문서", "A 문서"], out
     assert out["urls"] == [None, ["img_b.png"], "img_a1.png,img_a2.png"], out
+    assert "페이지 이미지 파일명" in out.get("urls_note", ""), "url 이 있으면 쓰는 법을 같이 싣는다"
+
+
+def test_url_이_하나도_없으면_안내도_안_싣는다():
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: _hits("본문"))
+    assert "urls_note" not in _call(query="x")
 
 
 def test_같은_본문이_둘이어도_url_이_한쪽으로_몰리지_않는다():
