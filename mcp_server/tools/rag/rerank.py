@@ -31,6 +31,7 @@ LLM 을 부르는 건 지연도 비용도 몇 배다). 없으면 LLM 으로 돈�
     QAI_RAG_RERANK_MODEL     모델 이름(요구하는 API 만)
     QAI_RAG_RERANK_DOC_KEY   문서 필드 이름. 기본 documents (TEI 계열은 texts)
     QAI_RAG_RERANK_TOKEN     Authorization: Bearer 값(선택)
+    QAI_RAG_RERANK_TICKET    x-dep-ticket 값(선택). 없으면 CREDENTIAL_KEY
     QAI_RAG_RERANK_TIMEOUT   초. 기본 10
     QAI_RAG_RERANK_BACKEND   api|llm 강제(진단용). 보통은 안 쓴다 — URL 유무로 갈린다
 
@@ -287,18 +288,21 @@ def _call_api(query: str, snippets: list[str], keep: int) -> Any:
         body["model"] = model
 
     headers = {"Content-Type": "application/json"}
+    # 리랭커 전용 키가 있으면 그것을 우선 쓰고, 없으면 RAG 와 같은 CREDENTIAL_KEY.
+    ticket = os.getenv("QAI_RAG_RERANK_TICKET", "").strip() or os.getenv("CREDENTIAL_KEY", "").strip()
+    if ticket:
+        headers["x-dep-ticket"] = ticket
     token = os.getenv("QAI_RAG_RERANK_TOKEN", "").strip()
     if token:
         headers["Authorization"] = token if token.startswith("Bearer ") else f"Bearer {token}"
     # RAG 와 같은 사내 인증을 기본으로 함께 보낸다(무해하고, 대개 이게 필요하다).
-    if os.getenv("CREDENTIAL_KEY"):
-        headers["x-dep-ticket"] = os.environ["CREDENTIAL_KEY"]
     if os.getenv("SEND_SYSTEM_NAME"):
         headers["Send-System-Name"] = os.environ["SEND_SYSTEM_NAME"]
     if os.getenv("USER_ID"):
         headers["User-Id"] = os.environ["USER_ID"]
 
-    r = requests.post(api_url(), json=body, headers=headers, timeout=RERANK_TIMEOUT)
+    r = requests.post(api_url(), json=body, headers=headers, timeout=RERANK_TIMEOUT,
+                      proxies={"http": None, "https": None})
     r.raise_for_status()
     return r.json()
 
