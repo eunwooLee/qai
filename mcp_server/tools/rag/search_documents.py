@@ -45,6 +45,25 @@ def _clean_query(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+def _urls_for(ranked: list[str], pairs: list[tuple[str, Any]]) -> list[Any]:
+    """리랭크로 순서가 바뀐 본문 목록에 맞춰 url 을 다시 줄 세운다.
+
+    리랭커는 본문(문자열)만 돌려준다. 같은 본문이 둘 이상일 수 있어서 **앞에서부터 아직
+    안 쓴 것**과 짝짓는다 — 같은 본문의 url 이 한쪽으로 몰리지 않게.
+    """
+    used: set[int] = set()
+    out: list[Any] = []
+    for text in ranked:
+        for i, (t, url) in enumerate(pairs):
+            if i not in used and t == text:
+                used.add(i)
+                out.append(url)
+                break
+        else:
+            out.append(None)
+    return out
+
+
 def _rag_config() -> dict[str, Any]:
     """문서 DB 설정. 없으면 빈 dict.
 
@@ -179,8 +198,19 @@ async def search_quality_documents(
         )
 
     hits = ((raw or {}).get("hits", {}) or {}).get("hits", []) or []
-    docs = [h.get("_source", {}).get("merge_title_content", "") for h in hits]
-    docs = [d for d in docs if d]
+    # 본문과 url 을 **같이** 꺼낸다. url 에는 문서를 파싱할 때 나온 이미지 이름이 들어 있다
+    # (RAGaaS 인덱스 필드). 값 모양(문자열·목록)은 손대지 않고 그대로 넘긴다.
+    # 필드 이름은 **대소문자를 가리지 않는다**(url·URL·Url). DB 마다 이름 자체가 다르면
+    # rag_config 항목에 "url_field" 를 적는다(기본 "url").
+    url_field = str(entry.get("url_field") or "url").lower()
+    pairs = []
+    for h in hits:
+        src = h.get("_source", {}) or {}
+        text = src.get("merge_title_content", "")
+        if text:
+            url = next((v for k, v in src.items() if str(k).lower() == url_field), None)
+            pairs.append((text, url))
+    docs = [t for t, _ in pairs]
 
     if not docs:
         return json.dumps({
@@ -198,12 +228,15 @@ async def search_quality_documents(
     # (rerank.py 상단 fail-open 설명) — 리랭킹은 개선이지 전제가 아니다.
     from .rerank import rerank
     docs, rank_info = await rerank(query, docs, n)
+    urls = _urls_for(docs, pairs)
 
     return json.dumps({
         "query": query,
         "db_key": key,
         "document_db": entry.get("name", key),
         "documents": docs,
+        # urls[i] 는 documents[i] 의 url(파싱된 이미지 이름). 없으면 null.
+        "urls": urls,
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,

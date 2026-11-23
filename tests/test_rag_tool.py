@@ -219,6 +219,32 @@ def test_여러_줄_설명은_한_줄로_실린다():
     assert "m=매뉴얼(시스템 A 시스템 B)" in sd._description()
 
 
+def test_url_이_본문과_같이_따라온다():
+    """리랭크로 순서가 바뀌어도 각 문서의 url 이 자기 본문을 따라간다."""
+    _patch_cfg(_ONE)
+    _patch_rag(lambda *a, **k: {"hits": {"hits": [
+        {"_source": {"merge_title_content": "A 문서", "url": "img_a1.png,img_a2.png"}},
+        {"_source": {"merge_title_content": "B 문서", "URL": ["img_b.png"]}},   # 대문자도
+        {"_source": {"merge_title_content": "C 문서"}},
+    ]}})
+    from mcp_server.tools.rag import rerank as rr
+
+    async def flipped(q, docs, keep):
+        return list(reversed(docs))[:keep], {"applied": True}
+    saved = rr.rerank
+    rr.rerank = flipped
+    try:
+        out = _call(query="x", n=3)
+    finally:
+        rr.rerank = saved
+    assert out["documents"] == ["C 문서", "B 문서", "A 문서"], out
+    assert out["urls"] == [None, ["img_b.png"], "img_a1.png,img_a2.png"], out
+
+
+def test_같은_본문이_둘이어도_url_이_한쪽으로_몰리지_않는다():
+    assert sd._urls_for(["X", "X"], [("X", "u1"), ("X", "u2")]) == ["u1", "u2"]
+
+
 def test_register_가_실제로_돈다():
     """register() 는 서버 기동 때만 불려 다른 테스트가 못 잡는다 — 상수 하나 빠져도
     RAG MCP 서버가 통째로 안 뜬다(실측: TOOL_DISPLAY_NAME 이 빠져 NameError)."""
