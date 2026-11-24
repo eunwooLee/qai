@@ -4584,7 +4584,7 @@ function EvidenceButton({ evidences, answer, token }) {
     <>
       <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
         title={docs.map((d) => d.title).join("\n")}>
-        <span className="material-symbols-outlined">menu_book</span>
+        <span className="evidence-chip-mark" aria-hidden="true" />
         <span className="evidence-chip-label">근거자료</span>
         <em>{docs.length}건 · {pageCount}p</em>
         <span className="material-symbols-outlined evidence-chip-go">chevron_right</span>

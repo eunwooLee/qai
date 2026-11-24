@@ -7480,14 +7480,15 @@ tbody tr:last-child td {
 .evidence-chip {
   align-self: flex-start; max-width: 100%;
   display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 12px; padding: 7px 8px 7px 10px;
+  margin-top: 12px; padding: 7px 8px 7px 12px;
   border: 1px solid var(--outline); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--text);
   font: 500 13px var(--font-sans); cursor: pointer;
   transition: border-color .15s, background-color .15s;
 }
 .evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
-.evidence-chip .material-symbols-outlined { font-size: 18px; color: var(--primary); }
+/* 앞 표시는 브랜드색 작은 점 — 주황 점(답변이 인용)과 색으로 구분된다 */
+.evidence-chip-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; margin: 0 2px 0 2px; }
 .evidence-chip-label { font-weight: 700; }
 .evidence-chip em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text-soft); white-space: nowrap; }
 .evidence-chip .evidence-chip-go { font-size: 18px; margin-left: -2px; color: var(--text-muted); }
