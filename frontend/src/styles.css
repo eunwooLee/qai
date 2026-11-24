@@ -7521,6 +7521,8 @@ tbody tr:last-child td {
 .evidence-pos strong { color: var(--text); font-weight: 700; }
 
 .evidence-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+/* 추가 문서(검색만 됨) — 인용 점과 같은 자리에 회색 점 */
+.evidence-dot.muted { background: var(--text-muted); opacity: .55; }
 .evidence-icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 
 /* 몸통: (왼쪽 문서 목록) + 보는 영역 */

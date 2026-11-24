@@ -4619,7 +4619,9 @@ function EvidenceButton({ evidences, answer, token }) {
             <li key={d.title}>
               <button type="button" className={`evidence-fold-doc ${d.cited ? "cited" : ""}`}
                 onClick={() => setOpenAt(i)} title={d.title}>
-                <span className="evidence-fold-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
+                <span className="evidence-fold-mark">
+                  {d.cited ? <span className="evidence-dot" /> : nCited ? <span className="evidence-dot muted" /> : null}
+                </span>
                 <span className="evidence-fold-title">{d.title}</span>
                 {d.citedPages.size ? <span className="evidence-fold-pages">{citedText(d)}</span> : null}
               </button>
@@ -4923,7 +4925,9 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
                   <li className={i === di ? "on" : ""}>
                     <button type="button" className={`evidence-doc ${i === di ? "on" : ""} ${grouped && !d.cited ? "extra" : ""}`}
                       onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
-                      <span className="evidence-doc-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
+                      <span className="evidence-doc-mark">
+                        {d.cited ? <span className="evidence-dot" /> : grouped ? <span className="evidence-dot muted" /> : null}
+                      </span>
                       <span className="evidence-doc-text">
                         <span className="evidence-doc-title">{d.title}</span>
                         {docMeta(d)}
