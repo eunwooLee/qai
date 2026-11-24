@@ -52,6 +52,15 @@ _PAGES_NOTE = (
 )
 
 
+# 문서 답변이 한 문단으로 몰려 읽기 어렵다는 의견 — 문서를 막 읽은 이 순간에 형식을 같이 건넨다.
+# (AGENTS.md 에 두면 데이터 분석 답변까지 바뀌고, 문서를 읽을 때쯤엔 잊힌다.)
+_ANSWER_NOTE = (
+    "답변은 한 문단으로 몰아 쓰지 않는다. 첫 줄에 질문의 답을 한 문장으로 쓰고 줄을 바꾼다. "
+    "기준·조건·예외는 '- ' 글머리표로 한 줄에 하나씩, 순서가 있는 절차는 '1. ' 번호로 한 줄에 하나씩 쓴다. "
+    "설명이 길면 두세 문장마다 빈 줄을 넣어 문단을 나눈다. 수치·기한·판정 기준은 **굵게** 쓴다. "
+    "문서 문장을 길게 옮겨 적지 않고 요점만 쓴다."
+)
+
 async def _post_evidence(reference_id: str, db_key: str, urls: list[Any]) -> None:
     """근거 페이지 카드를 화면으로 보낸다(모델은 거치지 않는다). **절대 안 터진다.**
 
@@ -283,6 +292,7 @@ async def search_quality_documents(
         "document_db": entry.get("name", key),
         "documents": docs,
         **({"pages": pages, "pages_note": _PAGES_NOTE} if any(pages) else {}),
+        "answer_note": _ANSWER_NOTE,
         # 재정렬이 실제로 걸렸는지 답변 품질을 따질 때 알아야 한다. 조용히 꺼져 있으면
         # "왜 예전과 똑같지"를 추적할 수가 없다(패치가 조용히 빠지던 것과 같은 종류).
         "rerank": rank_info,

@@ -265,6 +265,8 @@ def test_url_이_하나도_없으면_쪽수도_안_싣는다():
     _patch_rag(lambda *a, **k: _hits("본문"))
     out = _call(query="x")
     assert "pages" not in out and "pages_note" not in out
+    # 답변 형식 안내(줄바꿈·글머리표)는 쪽수와 상관없이 늘 실린다 — 문서 답변이 한 문단으로 몰리지 않게
+    assert "줄을 바꾼다" in out["answer_note"] and "글머리표" in out["answer_note"]
 
 
 def test_화면용_주소는_inline_이미지로_만든다():
@@ -415,3 +417,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
