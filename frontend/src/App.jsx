@@ -2148,7 +2148,7 @@ return (
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              닫기
+              Exit View
             </button>
           </div>
         </header>
@@ -2445,7 +2445,7 @@ function DocumentModal({ onClose }) {
           <div className="explorer-actions">
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              닫기
+              Exit View
             </button>
           </div>
         </header>
