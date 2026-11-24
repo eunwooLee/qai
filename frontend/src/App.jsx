@@ -4904,7 +4904,7 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
               <div className="evidence-side-head">
                 {/* 맨 위 줄이 곧 첫 묶음 이름 — "근거 문서 N건" 과 "인용 문서 N건" 이 두 줄로 겹치지 않게 */}
                 <span className="evidence-group-title">
-                  {grouped ? <><span className="evidence-dot" />인용 문서 <em>{citedCount}건</em></>
+                  {grouped ? <>인용 문서 <em>{citedCount}건</em></>
                     : <>근거 문서 <em>{docs.length}건</em></>}
                 </span>
                 <button type="button" className="evidence-icon-btn" onClick={() => setSide(false)}
@@ -4917,7 +4917,7 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
                   <Fragment key={d.title}>
                   {grouped && i === citedCount ? (
                     <li className="evidence-group-label">
-                      <span className="evidence-group-title"><span className="evidence-dot-ph" />추가 문서 <em>{docs.length - citedCount}건</em></span>
+                      <span className="evidence-group-title">추가 문서 <em>{docs.length - citedCount}건</em></span>
                     </li>
                   ) : null}
                   <li className={i === di ? "on" : ""}>
