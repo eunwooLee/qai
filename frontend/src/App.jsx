@@ -4829,10 +4829,15 @@ function EvidenceViewer({ docs, token, onClose }) {
       <span className="evidence-thumb-label">{f.page != null ? `${f.page}p` : i + 1}</span>
     </button>
   );
+  // 인용한 문서와 함께 검색만 된 문서를 나눠 보인다(docs 는 인용한 것이 앞에 온다).
+  // 인용이 하나도 없거나 전부 인용이면 나누지 않는다.
+  const citedCount = docs.filter((d) => d.cited).length;
+  const grouped = citedCount > 0 && citedCount < docs.length;
   const docMeta = (d) => (
     <span className="evidence-doc-meta">
       <span>{d.files.length} {pageWord(d.files.length)}</span>
-      {d.citedPages.size ? <span className="evidence-doc-cited">인용 {citedText(d)}</span> : null}
+      {d.citedPages.size ? <span className="evidence-doc-cited">인용 {citedText(d)}</span>
+        : d.cited ? <span className="evidence-doc-cited">인용 (쪽 표시 없음)</span> : null}
     </span>
   );
   return (
@@ -4863,7 +4868,7 @@ function EvidenceViewer({ docs, token, onClose }) {
             <aside className="evidence-side" ref={sideRef} aria-label="근거 문서">
               <div className="evidence-side-head">
                 <span className="evidence-side-count">근거 문서 {docs.length}건</span>
-                {docs.some((d) => d.cited) ? <span className="evidence-legend"><i />답변이 인용</span> : null}
+                {citedCount && !grouped ? <span className="evidence-legend"><i />답변이 인용</span> : null}
                 <button type="button" className="evidence-icon-btn" onClick={() => setSide(false)}
                   aria-label="문서 목록 접기" title="문서 목록 접기">
                   <span className="material-symbols-outlined">left_panel_close</span>
@@ -4871,8 +4876,11 @@ function EvidenceViewer({ docs, token, onClose }) {
               </div>
               <ul className="evidence-doc-list">
                 {docs.map((d, i) => (
-                  <li key={d.title} className={i === di ? "on" : ""}>
-                    <button type="button" className={`evidence-doc ${i === di ? "on" : ""}`}
+                  <Fragment key={d.title}>
+                  {grouped && i === 0 ? <li className="evidence-group-label">답변이 인용한 문서 {citedCount}건</li> : null}
+                  {grouped && i === citedCount ? <li className="evidence-group-label">함께 검색된 문서 {docs.length - citedCount}건</li> : null}
+                  <li className={i === di ? "on" : ""}>
+                    <button type="button" className={`evidence-doc ${i === di ? "on" : ""} ${grouped && !d.cited ? "extra" : ""}`}
                       onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
                       <span className="evidence-doc-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
                       <span className="evidence-doc-text">
@@ -4881,6 +4889,7 @@ function EvidenceViewer({ docs, token, onClose }) {
                       </span>
                     </button>
                   </li>
+                  </Fragment>
                 ))}
               </ul>
             </aside>
