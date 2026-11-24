@@ -4590,25 +4590,50 @@ function evidenceDocs(evidences, answer) {
   return docs.sort((a, b) => (b.cited - a.cited) || (a.at - b.at) || (a.order - b.order));
 }
 
+const EVIDENCE_FOLD_TOP = 5;   // 펼쳤을 때 먼저 보이는 문서 수 — 넘으면 "더보기"
+
+/** 답변 글 아래 "› 근거 문서 N건" — 누르면 문서명 목록이 펼쳐지고, 문서를 누르면 그 문서로 창이 열린다. */
 function EvidenceButton({ evidences, answer, token }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [more, setMore] = useState(false);
+  const [openAt, setOpenAt] = useState(null);      // 연 문서 번호(null = 닫힘)
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
   if (!docs.length) return null;
-  const pageCount = docs.reduce((n, d) => n + d.files.length, 0);
-  // 문서명은 적지 않는다 — 답변의 '근거:' 줄에 이미 있고, 표준 이름은 길어서 칩이 무거워진다.
-  // 이름은 마우스를 올리면(title) 보이고, 창 왼쪽 목록에 다 나온다.
+  const shown = more ? docs : docs.slice(0, EVIDENCE_FOLD_TOP);
+  const hidden = docs.length - shown.length;
   return (
-    <>
-      <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
-        title={docs.map((d) => d.title).join("\n")}>
-        <span className="evidence-chip-mark" aria-hidden="true" />
-        <span className="evidence-chip-label">근거 문서 {docs.length}건 보기</span>
+    <div className="evidence-fold">
+      <button type="button" className="evidence-toggle" aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}>
+        <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+        근거 문서 {docs.length}건
       </button>
-      {open ? createPortal(
-        <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
+      {expanded ? (
+        <ul className="evidence-fold-list">
+          {shown.map((d, i) => (
+            <li key={d.title}>
+              <button type="button" className={`evidence-fold-doc ${d.cited ? "cited" : ""}`}
+                onClick={() => setOpenAt(i)} title={d.title}>
+                <span className="evidence-fold-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
+                <span className="evidence-fold-title">{d.title}</span>
+                {d.citedPages.size ? <span className="evidence-fold-pages">{citedText(d)}</span> : null}
+              </button>
+            </li>
+          ))}
+          {hidden > 0 ? (
+            <li>
+              <button type="button" className="evidence-fold-more" onClick={() => setMore(true)}>
+                더보기 ({hidden}건)
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {openAt != null ? createPortal(
+        <EvidenceViewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
         document.body,
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -4617,10 +4642,10 @@ const EVIDENCE_ZOOM_MAX = 5;
 const pageWord = (n) => (n === 1 ? "page" : "pages");
 const citedText = (d) => (d.citedPages.size ? [...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join(", ") : "");
 
-function EvidenceViewer({ docs, token, onClose }) {
-  const [di, setDi] = useState(0);
+function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
+  const [di, setDi] = useState(() => Math.min(Math.max(initialDoc, 0), docs.length - 1));
   const [fi, setFi] = useState(() => {
-    const d = docs[0];
+    const d = docs[Math.min(Math.max(initialDoc, 0), docs.length - 1)];
     const first = d?.files.findIndex((f) => d.citedPages.has(f.page));
     return first > 0 ? first : 0;
   });
@@ -4846,6 +4871,10 @@ function EvidenceViewer({ docs, token, onClose }) {
         {/* 머리줄은 표 크게 보기(Explorer)와 같은 양식 — 작은 머리말 + 큰 제목 + 오른쪽 버튼 */}
         <header className="explorer-header evidence-head">
           <div className="evidence-title">
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>근거자료</span>
+            </div>
             <h1 title={doc.title}>{doc.title}</h1>
           </div>
           <div className="explorer-actions">
@@ -4964,7 +4993,7 @@ function AssistantMessageImpl({ message, token }) {
     : (payload.insights_in_content && message.content ? [message.content] : null);
   // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
   const notices = artifacts.map((a) => a.notice).filter(Boolean);
-  // 근거자료는 카드가 아니라 답변 글 아래 버튼이다(EvidenceButton).
+  // 근거자료는 카드가 아니라 답변 글 아래 접힌 목록이다(EvidenceButton).
   const evidences = artifacts.map((a) => a.evidence).filter((e) => e?.docs?.length);
   const cards = artifacts.filter((a) => !a.notice && !a.evidence);
   const hasGroupContent = cards.length || insights?.length;

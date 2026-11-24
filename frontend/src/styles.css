@@ -7477,28 +7477,39 @@ tbody tr:last-child td {
 
 /* ── 근거자료(문서 검색 근거 페이지) — App.jsx EvidenceButton / EvidenceViewer ──
    기존 카드·모달 토큰만 쓴다(색·모서리·그림자). 새 색은 만들지 않는다 — 인용 표시는 --accent. */
-.evidence-chip {
-  align-self: flex-start; max-width: 100%;
-  display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 4px; padding: 6px 12px 6px 12px;
-  border: 1px solid var(--outline); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text);
-  font: 500 13px var(--font-sans); cursor: pointer;
-  transition: border-color .15s, background-color .15s;
+/* 답변 글 아래 접힌 목록 — 상자 없이 글줄처럼. 펼치면 문서명, 누르면 그 문서로 창이 열린다 */
+.evidence-fold { margin-top: 6px; }
+.evidence-toggle {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; padding: 3px 8px 3px 2px;
+  border: none; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--text-soft); font: 600 13px var(--font-sans);
 }
-.evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
-/* 앞 표시는 브랜드색 작은 점 — 주황 점(답변이 인용)과 색으로 구분된다 */
-.evidence-chip-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; margin: 0 2px 0 2px; }
-.evidence-chip-label { font-weight: 600; }
-.evidence-chip em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text-soft); white-space: nowrap; }
-.evidence-chip .evidence-chip-go { font-size: 18px; margin-left: -2px; color: var(--text-muted); }
-.evidence-chip:hover .evidence-chip-go { color: var(--primary); }
+.evidence-toggle:hover { color: var(--primary); background: var(--surface-soft); }
+.evidence-toggle .material-symbols-outlined { font-size: 20px; transition: transform .15s; }
+.evidence-toggle[aria-expanded="true"] .material-symbols-outlined { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .evidence-toggle .material-symbols-outlined { transition: none; } }
+.evidence-fold-list { list-style: none; margin: 2px 0 0; padding: 0 0 0 14px; display: flex; flex-direction: column; gap: 1px; }
+.evidence-fold-doc {
+  width: 100%; max-width: 640px; display: flex; align-items: center; gap: 8px; padding: 4px 8px;
+  border: none; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left;
+  color: var(--text-soft); font: 500 13px var(--font-sans);
+}
+.evidence-fold-doc.cited { color: var(--text); }
+.evidence-fold-doc:hover { background: var(--surface-soft); color: var(--primary); }
+.evidence-fold-mark { flex: none; width: 6px; display: flex; justify-content: center; }
+.evidence-fold-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evidence-fold-pages { flex: none; font: 600 12px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--accent); }
+.evidence-fold-more {
+  margin-left: 14px; padding: 4px 8px; border: none; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--text-muted); font: 500 12px var(--font-sans);
+}
+.evidence-fold-more:hover { color: var(--primary); background: var(--surface-soft); }
 
 .evidence-backdrop { z-index: 80; }
 /* 이미지가 주인공이다 — 모달은 화면을 넓게 쓰고, 머리·탭·썸네일 줄은 얇게 */
 /* 창 크기·모서리·바탕·머리줄은 explorer-modal / explorer-header 를 그대로 쓴다(표 크게 보기와 같은 양식).
    여기서는 근거자료에만 필요한 것만 덧붙인다. */
-.evidence-head { flex: none; align-items: center; gap: 24px; padding: 18px 28px; border-bottom: 1px solid var(--outline); }
+.evidence-head { flex: none; align-items: center; gap: 24px; padding: 20px 28px 14px; border-bottom: 1px solid var(--outline); }
 .evidence-title { min-width: 0; }
 .evidence-head .explorer-eyebrow { margin-bottom: 8px; }
 .evidence-head h1 { font-size: 20px; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
@@ -7626,7 +7637,7 @@ tbody tr:last-child td {
 .evidence-legend i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
 /* 키보드로도 쓸 수 있게 — 포커스가 보여야 한다 */
-.evidence-chip:focus-visible, .evidence-doc:focus-visible, .evidence-nav:focus-visible,
+.evidence-toggle:focus-visible, .evidence-fold-doc:focus-visible, .evidence-fold-more:focus-visible, .evidence-doc:focus-visible, .evidence-nav:focus-visible,
 .evidence-icon-btn:focus-visible, .evidence-zoombar button:focus-visible, .evidence-thumb:focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px;
 }
