@@ -4594,7 +4594,7 @@ const EVIDENCE_FOLD_TOP = 5;   // 펼쳤을 때 먼저 보이는 문서 수 — 
 
 /** 답변 글 아래 "› 근거 문서 N건" — 누르면 문서명 목록이 펼쳐지고, 문서를 누르면 그 문서로 창이 열린다. */
 function EvidenceButton({ evidences, answer, token }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(true);     // 처음부터 펼쳐 둔다(문서명 5건까지)
   const [more, setMore] = useState(false);
   const [openAt, setOpenAt] = useState(null);      // 연 문서 번호(null = 닫힘)
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
