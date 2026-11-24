@@ -4912,7 +4912,7 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
                   <span className="material-symbols-outlined">left_panel_close</span>
                 </button>
               </div>
-              <ul className="evidence-doc-list">
+              <ul className={`evidence-doc-list ${grouped ? "grouped" : ""}`}>
                 {docs.map((d, i) => (
                   <Fragment key={d.title}>
                   {grouped && i === citedCount ? (

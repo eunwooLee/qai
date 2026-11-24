@@ -7530,9 +7530,9 @@ tbody tr:last-child td {
 /* 왼쪽 문서 목록 — 긴 이름은 접어서 다 보이게(세 줄까지), 선택은 옅은 바탕으로만 */
 .evidence-side { flex: none; width: 264px; overflow-y: auto; border-right: 1px solid var(--outline); background: var(--surface); }
 .evidence-side-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
-  padding: 10px 6px 6px 28px; background: var(--surface); }
+  padding: 10px 6px 6px 14px; background: var(--surface); }
 .evidence-side-head .evidence-icon-btn { margin-left: auto; }
-/* 묶음 이름 — 문서명보다 작지만 글자색은 진하게(회색 안내문과 구분). 점 없이 문서명과 같은 줄에서 시작 */
+/* 묶음 이름 — 진한 글자로 왼쪽 끝에, 그 아래 문서는 한 칸 들여 쓴다(계층) */
 .evidence-group-title { display: inline-flex; align-items: center; gap: 8px; font: 700 12px var(--font-sans); color: var(--text); }
 .evidence-group-title em { font-style: normal; font-weight: 500; color: var(--text-muted); margin-left: -4px; font-variant-numeric: tabular-nums; }
 /* 접었을 때: 얇은 띠에 펼치기 버튼과 몇 번째 문서인지 */
@@ -7558,7 +7558,8 @@ tbody tr:last-child td {
   font-variant-numeric: tabular-nums; color: var(--text-muted); }
 .evidence-doc-cited { color: var(--accent); }
 /* 인용한 문서 / 함께 검색된 문서 — 아래 묶음은 한 단계 흐리게 */
-.evidence-group-label { margin-top: 10px; padding: 10px 6px 6px 20px; border-top: 1px solid var(--outline); }
+.evidence-group-label { margin-top: 10px; padding: 10px 6px 6px 6px; border-top: 1px solid var(--outline); }
+.evidence-doc-list.grouped .evidence-doc { padding-left: 18px; }
 .evidence-doc.extra .evidence-doc-title { color: var(--text-muted); font-weight: 500; }
 .evidence-doc.extra:hover .evidence-doc-title { color: var(--text-soft); }
 .evidence-doc.extra.on .evidence-doc-title { color: var(--primary); font-weight: 700; }
