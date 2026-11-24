@@ -4902,7 +4902,11 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
           {showSide ? (
             <aside className="evidence-side" ref={sideRef} aria-label="근거 문서">
               <div className="evidence-side-head">
-                <span className="evidence-side-count">근거 문서 {docs.length}건</span>
+                {/* 맨 위 줄이 곧 첫 묶음 이름 — "근거 문서 N건" 과 "인용 문서 N건" 이 두 줄로 겹치지 않게 */}
+                <span className="evidence-group-title">
+                  {grouped ? <><span className="evidence-dot" />인용 문서 <em>{citedCount}건</em></>
+                    : <>근거 문서 <em>{docs.length}건</em></>}
+                </span>
                 <button type="button" className="evidence-icon-btn" onClick={() => setSide(false)}
                   aria-label="문서 목록 접기" title="문서 목록 접기">
                   <span className="material-symbols-outlined">left_panel_close</span>
@@ -4911,8 +4915,11 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
               <ul className="evidence-doc-list">
                 {docs.map((d, i) => (
                   <Fragment key={d.title}>
-                  {grouped && i === 0 ? <li className="evidence-group-label">인용 문서 {citedCount}건</li> : null}
-                  {grouped && i === citedCount && i < docs.length ? <li className="evidence-group-label">추가 문서 {docs.length - citedCount}건</li> : null}
+                  {grouped && i === citedCount ? (
+                    <li className="evidence-group-label">
+                      <span className="evidence-group-title"><span className="evidence-dot-ph" />추가 문서 <em>{docs.length - citedCount}건</em></span>
+                    </li>
+                  ) : null}
                   <li className={i === di ? "on" : ""}>
                     <button type="button" className={`evidence-doc ${i === di ? "on" : ""} ${grouped && !d.cited ? "extra" : ""}`}
                       onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
