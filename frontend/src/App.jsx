@@ -2148,7 +2148,7 @@ return (
             <div className="explorer-divider"></div>
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              Exit View
+              닫기
             </button>
           </div>
         </header>
@@ -2445,7 +2445,7 @@ function DocumentModal({ onClose }) {
           <div className="explorer-actions">
             <button type="button" className="explorer-btn primary" onClick={onClose}>
               <span className="material-symbols-outlined">close</span>
-              Exit View
+              닫기
             </button>
           </div>
         </header>
@@ -4578,16 +4578,16 @@ function EvidenceButton({ evidences, answer, token }) {
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
   if (!docs.length) return null;
   const pageCount = docs.reduce((n, d) => n + d.files.length, 0);
-  // 숫자만 적으면 무엇이 근거인지 안 보인다 — 맨 앞 문서(답변이 인용한 것) 이름을 적는다.
-  const lead = docs[0].title;
+  // 문서명은 적지 않는다 — 답변의 '근거:' 줄에 이미 있고, 표준 이름은 길어서 칩이 무거워진다.
+  // 이름은 마우스를 올리면(title) 보이고, 창 왼쪽 목록에 다 나온다.
   return (
     <>
       <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
         title={docs.map((d) => d.title).join("\n")}>
         <span className="material-symbols-outlined">menu_book</span>
         <span className="evidence-chip-label">근거자료</span>
-        <span className="evidence-chip-doc">{lead}</span>
-        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount} {pageCount === 1 ? "page" : "pages"}</em>
+        <em>{docs.length}건 · {pageCount}p</em>
+        <span className="material-symbols-outlined evidence-chip-go">chevron_right</span>
       </button>
       {open ? createPortal(
         <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
@@ -4828,7 +4828,7 @@ function EvidenceViewer({ docs, token, onClose }) {
           <div className="evidence-title">
             <div className="explorer-eyebrow">
               <span className="material-symbols-outlined">menu_book</span>
-              <span>Evidence</span>
+              <span>근거자료</span>
             </div>
             <h1 title={doc.title}>{doc.title}</h1>
           </div>
@@ -4839,12 +4839,11 @@ function EvidenceViewer({ docs, token, onClose }) {
             </span>
             <button type="button" className="explorer-btn" onClick={toggleFull} title={full ? "전체화면 끄기 (F)" : "전체화면 (F)"}>
               <span className="material-symbols-outlined">{full ? "close_fullscreen" : "open_in_full"}</span>
-              {full ? "Exit Full" : "Full Screen"}
+              {full ? "전체화면 끄기" : "전체화면"}
             </button>
-            <div className="explorer-divider"></div>
-            <button type="button" className="explorer-btn primary" onClick={onClose} title="닫기 (Esc)">
+            <button type="button" className="explorer-btn" onClick={onClose} title="닫기 (Esc)">
               <span className="material-symbols-outlined">close</span>
-              Exit View
+              닫기
             </button>
           </div>
         </header>

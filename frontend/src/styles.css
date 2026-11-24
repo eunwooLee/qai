@@ -7480,7 +7480,7 @@ tbody tr:last-child td {
 .evidence-chip {
   align-self: flex-start; max-width: 100%;
   display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 12px; padding: 7px 12px 7px 10px;
+  margin-top: 12px; padding: 7px 8px 7px 10px;
   border: 1px solid var(--outline); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--text);
   font: 500 13px var(--font-sans); cursor: pointer;
@@ -7489,8 +7489,9 @@ tbody tr:last-child td {
 .evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
 .evidence-chip .material-symbols-outlined { font-size: 18px; color: var(--primary); }
 .evidence-chip-label { font-weight: 700; }
-.evidence-chip-doc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.evidence-chip em { font-style: normal; color: var(--text-muted); white-space: nowrap; }
+.evidence-chip em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text-soft); white-space: nowrap; }
+.evidence-chip .evidence-chip-go { font-size: 18px; margin-left: -2px; color: var(--text-muted); }
+.evidence-chip:hover .evidence-chip-go { color: var(--primary); }
 
 .evidence-backdrop { z-index: 80; }
 /* 이미지가 주인공이다 — 모달은 화면을 넓게 쓰고, 머리·탭·썸네일 줄은 얇게 */
