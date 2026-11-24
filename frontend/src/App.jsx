@@ -4747,6 +4747,13 @@ function EvidenceViewer({ docs, token, onClose }) {
 
   useEffect(() => {
     const onKey = (e) => {
+      // 마우스로 누른 문서·썸네일 버튼에 포커스가 남아 있으면, 방향키를 누르는 순간 브라우저가
+      // 키보드 포커스 테두리를 그 버튼에 그린다(이미 다른 문서로 넘어갔는데도 남아 보인다).
+      // 방향키로 넘길 때는 그 포커스를 놓는다 — Tab 으로 옮길 때의 테두리는 그대로 둔다.
+      if (e.key.startsWith("Arrow")) {
+        const a = document.activeElement;
+        if (a?.tagName === "BUTTON" && modalRef.current?.contains(a)) a.blur();
+      }
       if (e.key === "Escape") { if (!document.fullscreenElement) { if (full) setFull(false); else onClose(); } }
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
@@ -4815,34 +4822,43 @@ function EvidenceViewer({ docs, token, onClose }) {
   );
   return (
     <div className="modal-backdrop evidence-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={modalRef} className={`evidence-modal ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
-        <header className="evidence-head">
-          {multi ? (
-            <button type="button" className="evidence-icon-btn" onClick={() => setSide((v) => !v)}
-              aria-label={side ? "문서 목록 접기" : "문서 목록 펼치기"} title={side ? "문서 목록 접기" : "문서 목록 펼치기"}>
-              <span className="material-symbols-outlined">{side ? "left_panel_close" : "left_panel_open"}</span>
+      <div ref={modalRef} className={`explorer-modal evidence-modal ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
+        {/* 머리줄은 표 크게 보기(Explorer)와 같은 양식 — 작은 머리말 + 큰 제목 + 오른쪽 버튼 */}
+        <header className="explorer-header evidence-head">
+          <div className="evidence-title">
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>Evidence</span>
+            </div>
+            <h1 title={doc.title}>{doc.title}</h1>
+          </div>
+          <div className="explorer-actions">
+            <span className="evidence-pos">
+              {file.page != null ? <strong>{file.page}p</strong> : null}
+              <span>{fi + 1} / {doc.files.length}</span>
+            </span>
+            <button type="button" className="explorer-btn" onClick={toggleFull} title={full ? "전체화면 끄기 (F)" : "전체화면 (F)"}>
+              <span className="material-symbols-outlined">{full ? "close_fullscreen" : "open_in_full"}</span>
+              {full ? "Exit Full" : "Full Screen"}
             </button>
-          ) : <span className="material-symbols-outlined evidence-head-icon">description</span>}
-          <h3 title={doc.title}>{doc.title}</h3>
-          <span className="evidence-pos">
-            {file.page != null ? <strong>{file.page}p</strong> : null}
-            <span>{fi + 1} / {doc.files.length}</span>
-          </span>
-          <button type="button" className="evidence-icon-btn" onClick={toggleFull}
-            aria-label={full ? "전체화면 끄기" : "전체화면"} title={full ? "전체화면 끄기 (F)" : "전체화면 (F)"}>
-            <span className="material-symbols-outlined">{full ? "close_fullscreen" : "open_in_full"}</span>
-          </button>
-          <button type="button" className="evidence-icon-btn" onClick={onClose} aria-label="닫기" title="닫기 (Esc)">
-            <span className="material-symbols-outlined">close</span>
-          </button>
+            <div className="explorer-divider"></div>
+            <button type="button" className="explorer-btn primary" onClick={onClose} title="닫기 (Esc)">
+              <span className="material-symbols-outlined">close</span>
+              Exit View
+            </button>
+          </div>
         </header>
         <div className="evidence-body">
           {showSide ? (
             <aside className="evidence-side" ref={sideRef} aria-label="근거 문서">
-              <p className="evidence-side-head">
-                <span>근거 문서 {docs.length}건</span>
+              <div className="evidence-side-head">
+                <span className="evidence-side-count">근거 문서 {docs.length}건</span>
                 {docs.some((d) => d.cited) ? <span className="evidence-legend"><i />답변이 인용</span> : null}
-              </p>
+                <button type="button" className="evidence-icon-btn" onClick={() => setSide(false)}
+                  aria-label="문서 목록 접기" title="문서 목록 접기">
+                  <span className="material-symbols-outlined">left_panel_close</span>
+                </button>
+              </div>
               <ul className="evidence-doc-list">
                 {docs.map((d, i) => (
                   <li key={d.title} className={i === di ? "on" : ""}>
@@ -4858,6 +4874,14 @@ function EvidenceViewer({ docs, token, onClose }) {
                 ))}
               </ul>
             </aside>
+          ) : multi ? (
+            <div className="evidence-rail">
+              <button type="button" className="evidence-icon-btn" onClick={() => setSide(true)}
+                aria-label="문서 목록 펼치기" title={`문서 목록 펼치기 (${docs.length}건)`}>
+                <span className="material-symbols-outlined">left_panel_open</span>
+              </button>
+              <span className="evidence-rail-count">{di + 1}<i />{docs.length}</span>
+            </div>
           ) : null}
           <div className="evidence-main">
             <div className="evidence-stage-wrap">
