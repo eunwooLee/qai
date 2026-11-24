@@ -4600,13 +4600,18 @@ function EvidenceButton({ evidences, answer, token }) {
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
   if (!docs.length) return null;
   const shown = more ? docs : docs.slice(0, EVIDENCE_FOLD_TOP);
+  const nCited = docs.filter((d) => d.cited).length;
+  const nExtra = docs.length - nCited;
+  // 인용이 있으면 "인용 문서 N건, 추가 문서 M건". 인용이 하나도 없으면 나눌 게 없어 "근거 문서 N건".
+  const label = !nCited ? `근거 문서 ${docs.length}건`
+    : nExtra ? `인용 문서 ${nCited}건, 추가 문서 ${nExtra}건` : `인용 문서 ${nCited}건`;
   const hidden = docs.length - shown.length;
   return (
     <div className="evidence-fold">
       <button type="button" className="evidence-toggle" aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}>
         <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
-        근거 문서 {docs.length}건
+        {label}
       </button>
       {expanded ? (
         <ul className="evidence-fold-list">
@@ -4906,8 +4911,8 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
               <ul className="evidence-doc-list">
                 {docs.map((d, i) => (
                   <Fragment key={d.title}>
-                  {grouped && i === 0 ? <li className="evidence-group-label">답변이 인용한 문서 {citedCount}건</li> : null}
-                  {grouped && i === citedCount ? <li className="evidence-group-label">함께 검색된 문서 {docs.length - citedCount}건</li> : null}
+                  {grouped && i === 0 ? <li className="evidence-group-label">인용 문서 {citedCount}건</li> : null}
+                  {grouped && i === citedCount ? <li className="evidence-group-label">추가 문서 {docs.length - citedCount}건</li> : null}
                   <li className={i === di ? "on" : ""}>
                     <button type="button" className={`evidence-doc ${i === di ? "on" : ""} ${grouped && !d.cited ? "extra" : ""}`}
                       onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
