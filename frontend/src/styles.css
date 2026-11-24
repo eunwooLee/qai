@@ -7559,7 +7559,7 @@ tbody tr:last-child td {
 .evidence-doc-cited { color: var(--accent); }
 /* 인용한 문서 / 함께 검색된 문서 — 아래 묶음은 한 단계 흐리게 */
 .evidence-group-label { margin-top: 10px; padding: 10px 6px 6px 6px; border-top: 1px solid var(--outline); }
-.evidence-doc-list.grouped .evidence-doc { padding-left: 18px; }
+.evidence-doc-list.grouped .evidence-doc { padding-left: 12px; }
 .evidence-doc.extra .evidence-doc-title { color: var(--text-muted); font-weight: 500; }
 .evidence-doc.extra:hover .evidence-doc-title { color: var(--text-soft); }
 .evidence-doc.extra.on .evidence-doc-title { color: var(--primary); font-weight: 700; }
