@@ -4625,10 +4625,10 @@ function EvidenceButton({ evidences, answer, token }) {
               </button>
             </li>
           ))}
-          {hidden > 0 ? (
+          {docs.length > EVIDENCE_FOLD_TOP ? (
             <li>
-              <button type="button" className="evidence-fold-more" onClick={() => setMore(true)}>
-                더보기 ({hidden}건)
+              <button type="button" className="evidence-fold-more" onClick={() => setMore((v) => !v)}>
+                {more ? "접기" : `더보기 (${hidden}건)`}
               </button>
             </li>
           ) : null}

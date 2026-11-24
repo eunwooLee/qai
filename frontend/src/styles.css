@@ -7478,11 +7478,12 @@ tbody tr:last-child td {
 /* ── 근거자료(문서 검색 근거 페이지) — App.jsx EvidenceButton / EvidenceViewer ──
    기존 카드·모달 토큰만 쓴다(색·모서리·그림자). 새 색은 만들지 않는다 — 인용 표시는 --accent. */
 /* 답변 글 아래 접힌 목록 — 상자 없이 글줄처럼. 펼치면 문서명, 누르면 그 문서로 창이 열린다 */
-.evidence-fold { margin-top: 6px; }
+/* 답변 글과 구분: 가는 선으로 카드의 '꼬리' 칸을 만들고, 글자를 한 단계 작게 */
+.evidence-fold { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--outline); }
 .evidence-toggle {
   display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; padding: 3px 8px 3px 2px;
   border: none; border-radius: var(--radius-sm); background: none; cursor: pointer;
-  color: var(--text-soft); font: 600 13px var(--font-sans);
+  color: var(--text-soft); font: 600 12.5px var(--font-sans);
 }
 .evidence-toggle:hover { color: var(--primary); background: var(--surface-soft); }
 .evidence-toggle .material-symbols-outlined { font-size: 20px; transition: transform .15s; }
@@ -7492,7 +7493,7 @@ tbody tr:last-child td {
 .evidence-fold-doc {
   width: 100%; max-width: 640px; display: flex; align-items: center; gap: 8px; padding: 4px 8px;
   border: none; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left;
-  color: var(--text-soft); font: 500 13px var(--font-sans);
+  color: var(--text-soft); font: 500 12.5px var(--font-sans);
 }
 .evidence-fold-doc.cited { color: var(--text); }
 .evidence-fold-doc:hover { background: var(--surface-soft); color: var(--primary); }
