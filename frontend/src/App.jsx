@@ -4484,6 +4484,18 @@ function ResultsDownloadButton({ artifacts, token }) {
 /** 답변 글에서 이 문서가 처음 나오는 위치(글자 위치). 없으면 -1.
  *  문서명 전체 → 문서 코드(I52·QSS-12 등) → 문서명 낱말 전부 순으로 본다 — 모델이 문서명을
  *  "QSS Defect 등록 규칙(I52)" 처럼 조금 다르게 적어도 같은 문서로 알아보게. */
+/** 문서명에서 찾을 열쇠 두 개 — 문서번호(INS04854·I52·ETCH-031)와 꺾쇠·괄호 머리를 뗀 본 이름.
+ *  "[INS04854][규칙] (제조) QSS 관리 및 운영 규칙" → code "INS04854", core "QSS 관리 및 운영 규칙".
+ *  모델은 이름을 줄여 쓰기 일쑤다(번호만, 본 이름만) — 둘 중 하나만 나와도 같은 문서로 본다. */
+function titleKeys(title) {
+  const t = String(title || "").trim();
+  const code = (t.match(/[A-Za-z]{1,6}[-_ ]?\d{2,6}(?![0-9])/) || [])[0] || "";
+  const core = t.replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】))+\s*/, "").replace(/[:：]/g, "").replace(/\s+/g, " ").trim();
+  return { code, core: core && core !== t ? core : "" };
+}
+const codeRe = (code, flags = "i") =>
+  new RegExp(`(^|[^A-Za-z0-9])${code.replace(/[-_ ]/g, "[-_ ]?")}(?![0-9])`, flags);
+
 function findTitle(text, title) {
   const raw = String(text || "");
   const low = raw.toLowerCase();
@@ -4495,13 +4507,17 @@ function findTitle(text, title) {
   const loose = t.replace(/[:：]/g, "").replace(/\s+/g, " ").toLowerCase();
   const li = low.indexOf(loose);
   if (li >= 0) return li;
-  const code = t.match(/^[A-Za-z]{1,6}[-_ ]?\d{1,5}/);
+  const { code, core } = titleKeys(t);
+  // 본 이름(꺾쇠 머리 뗀 것) — 너무 짧으면 다른 말과 겹치니 4자 이상만
+  if (core.length >= 4) {
+    const ci = low.indexOf(core.toLowerCase());
+    if (ci >= 0) return ci;
+  }
   if (code) {
-    const re = new RegExp(`(^|[^A-Za-z0-9])${code[0].replace(/[-_ ]/g, "[-_ ]?")}(?![0-9])`, "i");
-    const m = re.exec(raw);
+    const m = codeRe(code).exec(raw);
     if (m) return m.index + m[1].length;
   }
-  const words = t.split(/[\s:：·\-_/()]+/).filter((w) => w.length >= 2);
+  const words = (core || t).split(/[\s:：·\-_/()\[\]]+/).filter((w) => w.length >= 2);
   if (words.length >= 2 && words.every((w) => low.includes(w.toLowerCase()))) {
     return low.indexOf(words[0].toLowerCase());
   }
@@ -4543,10 +4559,10 @@ function citedIn(answer, title, allTitles = []) {
       const k = findTitle(line.slice(start + 1), other);
       if (k >= 0) end = Math.min(end, start + 1 + k);
     }
-    // 문서명 자체의 숫자(I52 의 52)는 쪽이 아니다 — 문서명 부분을 떼고 본다.
-    const code = String(title).match(/^[A-Za-z]{1,6}[-_ ]?\d{1,5}/);
+    // 문서명 자체의 숫자(I52 의 52, INS04854)는 쪽이 아니다 — 문서번호를 떼고 본다.
+    const { code } = titleKeys(title);
     let seg = line.slice(start, end);
-    if (code) seg = seg.replace(new RegExp(code[0].replace(/[-_ ]/g, "[-_ ]?"), "ig"), " ");
+    if (code) seg = seg.replace(codeRe(code, "ig"), "$1 ");
     for (const n of pagesIn(seg)) pages.add(n);
   }
   return { cited: true, pages, at };
