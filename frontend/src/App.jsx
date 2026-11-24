@@ -4599,15 +4599,6 @@ function EvidenceButton({ evidences, answer, token }) {
 
 const EVIDENCE_ZOOMS = [1, 1.5, 2, 3, 4];     // 1 = 화면에 맞춤
 const EVIDENCE_ZOOM_MAX = 5;
-// 시험용: 문서 고르는 방식 A(왼쪽 목록)·B(왼쪽 목록+페이지)·C(위 드롭다운). ?evlayout=a|b|c
-function evidenceLayout() {
-  try {
-    const q = new URLSearchParams(window.location.search).get("evlayout");
-    if (q && "abc".includes(q)) localStorage.setItem("qai-evlayout", q);
-    const v = localStorage.getItem("qai-evlayout");
-    return v && "abc".includes(v) ? v : "b";
-  } catch { return "b"; }
-}
 const pageWord = (n) => (n === 1 ? "page" : "pages");
 const citedText = (d) => (d.citedPages.size ? [...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join("·") : "");
 
@@ -4627,11 +4618,9 @@ function EvidenceViewer({ docs, token, onClose }) {
   const [box, setBox] = useState(null);          // 보는 영역 크기
   const [full, setFull] = useState(false);       // 전체화면
   const [dragging, setDragging] = useState(false);
-  const [layout] = useState(evidenceLayout);
-  const [side, setSide] = useState(true);        // 왼쪽 목록 펼침(A·B)
-  const [menu, setMenu] = useState(false);       // 문서 드롭다운(C)
+  const [side, setSide] = useState(true);        // 왼쪽 문서 목록 펼침
   const modalRef = useRef(null);
-  const menuRef = useRef(null);
+  const sideRef = useRef(null);
   const stageRef = useRef(null);
   const imgRef = useRef(null);
   const anchor = useRef(null);                   // 확대 기준점(누른 곳이 제자리에 남게)
@@ -4667,16 +4656,27 @@ function EvidenceViewer({ docs, token, onClose }) {
   }, []);
 
   const resetView = () => { setZ(1); setNat(null); anchor.current = null; };
+  // ←/→ 는 페이지를 넘기고, 문서 끝에서는 옆 문서로 이어진다(다음 문서는 첫 장, 앞 문서는 끝 장).
   const go = useCallback((step) => {
-    resetView();
-    setFi((i) => Math.min(Math.max(i + step, 0), (doc?.files.length || 1) - 1));
-  }, [doc]);
+    if (!doc) return;
+    const n = fi + step;
+    if (n >= 0 && n < doc.files.length) { resetView(); setFi(n); return; }
+    const nd = di + (step > 0 ? 1 : -1);
+    if (nd < 0 || nd >= docs.length) return;
+    resetView(); setDi(nd); setFi(step > 0 ? 0 : docs[nd].files.length - 1);
+  }, [doc, docs, di, fi]);
   const pick = (i) => { if (i !== fi) { resetView(); setFi(i); } };
-  const pickDoc = (i) => {
+  // 문서를 고르면 답변이 인용한 첫 페이지부터 연다. ↑/↓ 로도 고른다.
+  const pickDoc = useCallback((i) => {
+    if (i < 0 || i >= docs.length || i === di) return;
     resetView(); setDi(i);
     const first = docs[i].files.findIndex((f) => docs[i].citedPages.has(f.page));
     setFi(first > 0 ? first : 0);
-  };
+  }, [docs, di]);
+  // 키보드로 문서를 옮기면 목록에서도 보이게
+  useEffect(() => {
+    sideRef.current?.querySelector(".evidence-doc.on")?.scrollIntoView?.({ block: "nearest" });
+  }, [di]);
 
   // 누른 곳(없으면 가운데)을 기준으로 배율을 바꾼다.
   const zoomTo = useCallback((next, clientX, clientY) => {
@@ -4746,18 +4746,12 @@ function EvidenceViewer({ docs, token, onClose }) {
   }, []);
 
   useEffect(() => {
-    if (!menu) return;
-    const onDown = (e) => { if (!menuRef.current?.contains(e.target)) setMenu(false); };
-    document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [menu]);
-
-  useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape" && menu) { setMenu(false); return; }
       if (e.key === "Escape") { if (!document.fullscreenElement) { if (full) setFull(false); else onClose(); } }
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "ArrowDown") { e.preventDefault(); pickDoc(di + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); pickDoc(di - 1); }
       else if (e.key === "+" || e.key === "=") zoomStep(1);
       else if (e.key === "-") zoomStep(-1);
       else if (e.key === "0") zoomTo(1);
@@ -4765,7 +4759,7 @@ function EvidenceViewer({ docs, token, onClose }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, go, zoomStep, zoomTo, toggleFull, full, menu]);
+  }, [onClose, go, pickDoc, di, zoomStep, zoomTo, toggleFull, full]);
 
   // 다음 장을 미리 받아 둔다 — 넘길 때 기다리지 않게.
   const next = doc?.files[fi + 1];
@@ -4800,11 +4794,13 @@ function EvidenceViewer({ docs, token, onClose }) {
   const fit = nat && box && box.w > 0 && box.h > 0 ? Math.min(box.w / nat.w, box.h / nat.h) : null;
   const imgStyle = fit && z > 1 ? { width: Math.round(nat.w * fit * z), maxWidth: "none", maxHeight: "none" } : undefined;
   const multi = docs.length > 1;
-  const showSide = (layout === "b" || (layout === "a" && multi)) && side;
-  const thumb = (f, i, d = doc) => (
+  const showSide = multi && side;
+  const atStart = fi === 0 && di === 0;
+  const atEnd = fi >= doc.files.length - 1 && di >= docs.length - 1;
+  const thumb = (f, i) => (
     <button key={f.name} type="button"
-      className={`evidence-thumb ${i === fi && d === doc ? "on" : ""} ${d.citedPages.has(f.page) ? "cited" : ""}`}
-      onClick={() => pick(i)} aria-label={`${f.page != null ? `${f.page}p` : i + 1}${d.citedPages.has(f.page) ? " · 답변이 인용" : ""}`}>
+      className={`evidence-thumb ${i === fi ? "on" : ""} ${doc.citedPages.has(f.page) ? "cited" : ""}`}
+      onClick={() => pick(i)} aria-label={`${f.page != null ? `${f.page}p` : i + 1}${doc.citedPages.has(f.page) ? " · 답변이 인용" : ""}`}>
       <span className="evidence-thumb-img">
         {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
       </span>
@@ -4819,47 +4815,15 @@ function EvidenceViewer({ docs, token, onClose }) {
   );
   return (
     <div className="modal-backdrop evidence-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={modalRef} className={`evidence-modal layout-${layout} ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
+      <div ref={modalRef} className={`evidence-modal ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
         <header className="evidence-head">
-          {layout === "b" || (layout === "a" && multi) ? (
+          {multi ? (
             <button type="button" className="evidence-icon-btn" onClick={() => setSide((v) => !v)}
               aria-label={side ? "문서 목록 접기" : "문서 목록 펼치기"} title={side ? "문서 목록 접기" : "문서 목록 펼치기"}>
               <span className="material-symbols-outlined">{side ? "left_panel_close" : "left_panel_open"}</span>
             </button>
           ) : <span className="material-symbols-outlined evidence-head-icon">description</span>}
-          {layout === "c" && multi ? (
-            <div className="evidence-picker" ref={menuRef}>
-              <button type="button" className="evidence-picker-btn" onClick={() => setMenu((v) => !v)}
-                aria-haspopup="listbox" aria-expanded={menu}>
-                {doc.cited ? <span className="evidence-dot" /> : null}
-                <span className="evidence-picker-title">{doc.title}</span>
-                <span className="evidence-picker-count">{di + 1}/{docs.length}</span>
-                <span className="material-symbols-outlined">expand_more</span>
-              </button>
-              {menu ? (
-                <ul className="evidence-picker-menu" role="listbox" aria-label="근거 문서">
-                  {docs.map((d, i) => (
-                    <li key={d.title}>
-                      <button type="button" role="option" aria-selected={i === di}
-                        className={`evidence-doc ${i === di ? "on" : ""}`} onClick={() => { pickDoc(i); setMenu(false); }}>
-                        <span className="evidence-doc-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
-                        <span className="evidence-doc-text">
-                          <span className="evidence-doc-title">{d.title}</span>
-                          {docMeta(d)}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              <span className="evidence-picker-step">
-                <button type="button" className="evidence-icon-btn" onClick={() => pickDoc(di - 1)} disabled={di === 0}
-                  aria-label="이전 문서" title="이전 문서"><span className="material-symbols-outlined">keyboard_arrow_up</span></button>
-                <button type="button" className="evidence-icon-btn" onClick={() => pickDoc(di + 1)} disabled={di >= docs.length - 1}
-                  aria-label="다음 문서" title="다음 문서"><span className="material-symbols-outlined">keyboard_arrow_down</span></button>
-              </span>
-            </div>
-          ) : <h3 title={doc.title}>{doc.title}</h3>}
+          <h3 title={doc.title}>{doc.title}</h3>
           <span className="evidence-pos">
             {file.page != null ? <strong>{file.page}p</strong> : null}
             <span>{fi + 1} / {doc.files.length}</span>
@@ -4874,7 +4838,7 @@ function EvidenceViewer({ docs, token, onClose }) {
         </header>
         <div className="evidence-body">
           {showSide ? (
-            <aside className="evidence-side" aria-label="근거 문서">
+            <aside className="evidence-side" ref={sideRef} aria-label="근거 문서">
               <p className="evidence-side-head">
                 <span>근거 문서 {docs.length}건</span>
                 {docs.some((d) => d.cited) ? <span className="evidence-legend"><i />답변이 인용</span> : null}
@@ -4883,16 +4847,13 @@ function EvidenceViewer({ docs, token, onClose }) {
                 {docs.map((d, i) => (
                   <li key={d.title} className={i === di ? "on" : ""}>
                     <button type="button" className={`evidence-doc ${i === di ? "on" : ""}`}
-                      onClick={() => i !== di && pickDoc(i)} aria-current={i === di ? "true" : undefined}>
+                      onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
                       <span className="evidence-doc-mark">{d.cited ? <span className="evidence-dot" /> : null}</span>
                       <span className="evidence-doc-text">
                         <span className="evidence-doc-title">{d.title}</span>
                         {docMeta(d)}
                       </span>
                     </button>
-                    {layout === "b" && i === di ? (
-                      <div className="evidence-side-thumbs">{d.files.map((f, j) => thumb(f, j, d))}</div>
-                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -4915,11 +4876,11 @@ function EvidenceViewer({ docs, token, onClose }) {
                     : <div className="evidence-skeleton" aria-label="불러오는 중" />}
                 </div>
               </div>
-              <button type="button" className="evidence-nav prev" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 페이지">
+              <button type="button" className="evidence-nav prev" onClick={() => go(-1)} disabled={atStart} aria-label="이전 페이지">
                 <span className="material-symbols-outlined">chevron_left</span>
               </button>
               <button type="button" className="evidence-nav next" onClick={() => go(1)}
-                disabled={fi >= doc.files.length - 1} aria-label="다음 페이지">
+                disabled={atEnd} aria-label="다음 페이지">
                 <span className="material-symbols-outlined">chevron_right</span>
               </button>
               <div className="evidence-zoombar" role="group" aria-label="확대">
@@ -4933,14 +4894,12 @@ function EvidenceViewer({ docs, token, onClose }) {
                 </button>
               </div>
             </div>
-            {layout !== "b" || !side ? (
-              <div className="evidence-thumbs">
-                {doc.files.map((f, i) => thumb(f, i))}
-                {doc.citedPages.size && !showSide ? (
-                  <span className="evidence-legend"><i />답변이 인용한 페이지</span>
-                ) : null}
-              </div>
-            ) : null}
+            <div className="evidence-thumbs">
+              {doc.files.map((f, i) => thumb(f, i))}
+              {doc.citedPages.size && !showSide ? (
+                <span className="evidence-legend"><i />답변이 인용한 페이지</span>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>
