@@ -4867,7 +4867,7 @@ function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
     <span className="evidence-doc-meta">
       <span>{d.files.length} {pageWord(d.files.length)}</span>
       {d.citedPages.size ? <span className="evidence-doc-cited">인용 {citedText(d)}</span>
-        : d.cited ? <span className="evidence-doc-cited">인용 (쪽 표시 없음)</span> : null}
+        : d.cited ? <span className="evidence-doc-cited">인용</span> : null}
     </span>
   );
   return (
