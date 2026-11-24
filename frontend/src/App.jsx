@@ -3776,7 +3776,7 @@ function UiVariantToggle() {
   );
 }
 
-function InsightCard({ insights }) {
+function InsightCard({ insights, footer = null }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
   return (
@@ -3786,6 +3786,7 @@ function InsightCard({ insights }) {
         <span className="material-symbols-outlined">insights</span>
         <div>
           <MarkdownContent content={combined} />
+          {footer}
         </div>
       </div>
     </section>
@@ -4585,9 +4586,7 @@ function EvidenceButton({ evidences, answer, token }) {
       <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
         title={docs.map((d) => d.title).join("\n")}>
         <span className="evidence-chip-mark" aria-hidden="true" />
-        <span className="evidence-chip-label">근거자료</span>
-        <em>{docs.length}건 · {pageCount}p</em>
-        <span className="material-symbols-outlined evidence-chip-go">chevron_right</span>
+        <span className="evidence-chip-label">근거 문서 {docs.length}건 보기</span>
       </button>
       {open ? createPortal(
         <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
@@ -4600,7 +4599,7 @@ function EvidenceButton({ evidences, answer, token }) {
 const EVIDENCE_ZOOMS = [1, 1.5, 2, 3, 4];     // 1 = 화면에 맞춤
 const EVIDENCE_ZOOM_MAX = 5;
 const pageWord = (n) => (n === 1 ? "page" : "pages");
-const citedText = (d) => (d.citedPages.size ? [...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join("·") : "");
+const citedText = (d) => (d.citedPages.size ? [...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join(", ") : "");
 
 function EvidenceViewer({ docs, token, onClose }) {
   const [di, setDi] = useState(0);
@@ -4826,10 +4825,6 @@ function EvidenceViewer({ docs, token, onClose }) {
         {/* 머리줄은 표 크게 보기(Explorer)와 같은 양식 — 작은 머리말 + 큰 제목 + 오른쪽 버튼 */}
         <header className="explorer-header evidence-head">
           <div className="evidence-title">
-            <div className="explorer-eyebrow">
-              <span className="material-symbols-outlined">menu_book</span>
-              <span>근거자료</span>
-            </div>
             <h1 title={doc.title}>{doc.title}</h1>
           </div>
           <div className="explorer-actions">
@@ -4944,13 +4939,19 @@ function AssistantMessageImpl({ message, token }) {
     : (payload.insights_in_content && message.content ? [message.content] : null);
   // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
   const notices = artifacts.map((a) => a.notice).filter(Boolean);
-  // 근거자료는 카드가 아니라 답변 아래 버튼이다(EvidenceButton).
+  // 근거자료는 카드가 아니라 답변 글 아래 버튼이다(EvidenceButton).
   const evidences = artifacts.map((a) => a.evidence).filter((e) => e?.docs?.length);
   const cards = artifacts.filter((a) => !a.notice && !a.evidence);
   const hasGroupContent = cards.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length || evidences.length;
+  // 근거자료는 답변 글에 붙인다 — 답변 끝 '근거:' 줄 바로 아래. 답변 글이 없을 때만 묶음 맨 아래.
+  const evidenceEl = evidences.length ? (
+    <EvidenceButton evidences={evidences} token={token}
+      answer={(insights || []).join("\n") || message.content || ""} />
+  ) : null;
+  const evidenceInText = !!evidenceEl && (showRawContent || (hasGroupContent && !!insights?.length));
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
@@ -4961,18 +4962,16 @@ function AssistantMessageImpl({ message, token }) {
           {showRawContent ? (
             <section className="insight-card card">
               <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
+              {evidenceInText ? evidenceEl : null}
             </section>
           ) : null}
           {hasGroupContent ? (
             <>
               <ArtifactCards artifacts={cards} token={token} />
-              <InsightCard insights={insights} />
+              <InsightCard insights={insights} footer={evidenceInText ? evidenceEl : null} />
             </>
           ) : null}
-          {evidences.length ? (
-            <EvidenceButton evidences={evidences} token={token}
-              answer={(insights || []).join("\n") || message.content || ""} />
-          ) : null}
+          {evidenceEl && !evidenceInText ? evidenceEl : null}
         </div>
       ) : null}
       <FeedbackBar

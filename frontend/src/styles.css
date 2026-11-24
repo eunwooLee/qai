@@ -7480,7 +7480,7 @@ tbody tr:last-child td {
 .evidence-chip {
   align-self: flex-start; max-width: 100%;
   display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 12px; padding: 7px 8px 7px 12px;
+  margin-top: 4px; padding: 6px 12px 6px 12px;
   border: 1px solid var(--outline); border-radius: var(--radius-sm);
   background: var(--surface); color: var(--text);
   font: 500 13px var(--font-sans); cursor: pointer;
@@ -7489,7 +7489,7 @@ tbody tr:last-child td {
 .evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
 /* 앞 표시는 브랜드색 작은 점 — 주황 점(답변이 인용)과 색으로 구분된다 */
 .evidence-chip-mark { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; margin: 0 2px 0 2px; }
-.evidence-chip-label { font-weight: 700; }
+.evidence-chip-label { font-weight: 600; }
 .evidence-chip em { font-style: normal; font-variant-numeric: tabular-nums; color: var(--text-soft); white-space: nowrap; }
 .evidence-chip .evidence-chip-go { font-size: 18px; margin-left: -2px; color: var(--text-muted); }
 .evidence-chip:hover .evidence-chip-go { color: var(--primary); }
@@ -7498,7 +7498,7 @@ tbody tr:last-child td {
 /* 이미지가 주인공이다 — 모달은 화면을 넓게 쓰고, 머리·탭·썸네일 줄은 얇게 */
 /* 창 크기·모서리·바탕·머리줄은 explorer-modal / explorer-header 를 그대로 쓴다(표 크게 보기와 같은 양식).
    여기서는 근거자료에만 필요한 것만 덧붙인다. */
-.evidence-head { flex: none; align-items: center; gap: 24px; padding: 20px 28px 14px; border-bottom: 1px solid var(--outline); }
+.evidence-head { flex: none; align-items: center; gap: 24px; padding: 18px 28px; border-bottom: 1px solid var(--outline); }
 .evidence-title { min-width: 0; }
 .evidence-head .explorer-eyebrow { margin-bottom: 8px; }
 .evidence-head h1 { font-size: 20px; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
