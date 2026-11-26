@@ -93,8 +93,13 @@ def apply() -> bool:
                     if route:
                         kwargs["route"] = route
                         logger.debug("model_route_patch: 세션 route 주입 alias=%s", alias)
-            except Exception:
-                pass
+                    # 모델이 안 바뀔 때 어디서 막혔는지 콘솔에서 바로 보이게(못 찾으면 조용히 기본 모델이라)
+                    print(f"[model_route] 요청 model={alias!r} → "
+                          + (f"route 적용 {str(route)[:160]}" if route
+                             else "route 없음 → 기본 모델로 답함 (config.yaml model_routes 에 이 키가 있는지, 대소문자까지 확인)"),
+                          flush=True)
+            except Exception as e:
+                print(f"[model_route] route 찾기 실패 → 기본 모델로 답함: {e!r}", flush=True)
         return await _orig_run_agent(self, *args, **kwargs)
 
     _mod._session_chat_user_message = _patched_user_msg
