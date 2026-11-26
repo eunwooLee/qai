@@ -17,6 +17,20 @@ import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import dataHtml from "./docs/data.html?raw";
 
 marked.setOptions({ breaks: true });
+// 물결표 하나(~)는 취소선으로 읽지 않는다. marked(GFM)는 ~글자~ 도 취소선으로 그려서,
+// 답변의 "2~4p … 10~20%" 같은 범위 표기 사이가 통째로 줄이 그어졌다.
+// 취소선은 물결표 둘(~~글자~~)일 때만 — 그건 아래에서 원래 규칙이 그대로 처리한다.
+marked.use({
+  extensions: [{
+    name: "plainTilde",
+    level: "inline",
+    start(src) { const i = src.indexOf("~"); return i < 0 ? undefined : i; },
+    tokenizer(src) {
+      if (/^~(?!~)/.test(src)) return { type: "text", raw: "~", text: "~" };
+      return undefined;
+    },
+  }],
+});
 
 function formatSql(sql) {  
   if (!sql) return "";
