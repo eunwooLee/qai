@@ -1179,6 +1179,113 @@ def me(x_session_token: Optional[str] = Header(default=None)) -> dict:
             "threads_truncated": _threads_truncated(user, threads)}
 
 
+# ── 위젯(embed) — 다른 사내 사이트에 WAVE 를 띄운다 ──────────────────────────────
+# 구성·허용 사이트·로그인 방식은 qai_utils/embed.py 머리말. 화면은 frontend/src/EmbedApp.jsx,
+# 상대 사이트에 넣는 스크립트는 frontend/public/embed.js(빌드하면 dist 바로 아래로 간다).
+from qai_utils import embed as _embed  # noqa: E402
+
+_EMBED_SCRIPTS = ("embed.js", "embed-capture.js")
+
+
+@app.get("/embed")
+def serve_embed():
+    """팝업 안의 미니 WAVE. 허용 사이트(QAI_EMBED_ORIGINS) 안에서만 열리게 헤더를 붙인다."""
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.exists():
+        raise HTTPException(status_code=503, detail="Frontend build not found.")
+    return FileResponse(index_file, headers={
+        "Content-Security-Policy": _embed.frame_ancestors(),
+        "Cache-Control": "no-store",
+    })
+
+
+@app.get("/embed.js")
+@app.get("/embed-capture.js")
+def serve_embed_script(request: Request):
+    """상대 사이트가 불러가는 스크립트. 이름을 정해 두고 그 파일만 내준다."""
+    name = request.url.path.lstrip("/")
+    path = FRONTEND_DIST_DIR / name
+    if name not in _EMBED_SCRIPTS or not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"})
+
+
+class EmbedSsoRequest(SSOCallbackRequest):
+    origin: str = ""          # 토큰을 넘긴 상대 사이트 주소(위젯이 postMessage 의 origin 을 그대로 싣는다)
+
+
+def _sso_verify_result(sso_token: str) -> dict:
+    """SSO 검증 응답 원문(dict). 실패하면 HTTPException — 토큰은 남기지 않는다."""
+    try:
+        resp = requests.post(SSO_VERIFY_URL + f"?{urlencode({'token': sso_token})}",
+                             headers={"Content-Type": "application/json"},
+                             data=json.dumps({"token": sso_token}), timeout=SSO_VERIFY_TIMEOUT, verify=False)
+        result = resp.json()
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[embed-sso] 검증 실패: {type(e).__name__}", flush=True)
+        raise HTTPException(status_code=502, detail="SSO 검증 서버에 닿지 못했습니다. 잠시 뒤 다시 시도해 주세요.")
+    return result if isinstance(result, dict) else {}
+
+
+@app.post("/api/embed/sso")
+def embed_sso(payload: EmbedSsoRequest) -> dict:
+    """상대 사이트가 이미 가진 SSO 토큰으로 위젯 로그인 — 사용자는 로그인 화면을 안 본다.
+
+    ⚠️ 상대 사이트용으로 발급된 토큰이 우리 SSO 검증을 통과하는지는 SSO 쪽 정책에 달렸다.
+       안 통과하면 위젯은 작은 창 로그인으로 넘어간다(EmbedApp).
+    ⚠️ SSO 검증 응답에 사용자 아이디가 있으면 넘겨받은 loginid 와 같은지 본다 — 남의 아이디를
+       끼워 넣지 못하게. 응답에 아이디가 없으면 기존 로그인(/api/sso/callback)과 같은 수준이다.
+    """
+    if not _embed.is_allowed(payload.origin):
+        print(f"[embed-sso] 허용되지 않은 사이트 origin={payload.origin!r}", flush=True)
+        raise HTTPException(status_code=403, detail="WAVE 위젯이 허용되지 않은 사이트입니다(QAI_EMBED_ORIGINS).")
+    result = _sso_verify_result(payload.token)
+    if result.get("permission", "N") != "Y":
+        raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
+    ident = _embed.sso_identity(result)
+    if ident and ident.lower() != (payload.loginid or "").strip().lower():
+        print(f"[embed-sso] 아이디 불일치 sso={ident!r} 넘겨받음={payload.loginid!r}", flush=True)
+        raise HTTPException(status_code=403, detail="SSO 토큰의 사용자와 넘겨받은 아이디가 다릅니다.")
+    if not ident:
+        print("[embed-sso] ⚠️ SSO 검증 응답에 사용자 아이디가 없어 loginid 대조를 건너뜀", flush=True)
+    user = upsert_sso_user(loginid=payload.loginid, username=payload.username,
+                           sabun=payload.sabun, deptname=payload.deptname)
+    token = create_session(user["id"], sso_token=payload.token)
+    print(f"[embed-sso] 위젯 로그인 loginid={payload.loginid!r} site={_embed.normalize_origin(payload.origin)}", flush=True)
+    return {"token": token, "user": user}
+
+
+@app.post("/api/embed/login/start")
+def embed_login_start() -> dict:
+    """작은 창 로그인 1단계 — 일회용 코드. 위젯이 이 주소로 작은 창을 연다."""
+    code = _embed.start_login()
+    return {"code": code, "url": f"/?embed_login={code}", "ttl": _embed.LOGIN_CODE_TTL}
+
+
+class EmbedLoginComplete(BaseModel):
+    code: str
+
+
+@app.post("/api/embed/login/complete")
+def embed_login_complete(req: EmbedLoginComplete, x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """작은 창(WAVE 본 화면)에서 로그인이 끝나면 부른다 — 위젯용 세션을 **새로** 만들어 코드에 묶는다."""
+    user = current_user(x_session_token)
+    token = create_session(user["id"], sso_token=user.get("sso_token"))
+    if not _embed.complete_login(req.code, token):
+        delete_session(token)
+        raise HTTPException(status_code=410, detail="로그인 요청이 만료되었습니다. 위젯에서 다시 눌러 주세요.")
+    print(f"[embed] 작은 창 로그인 완료 loginid={user.get('loginid')!r}", flush=True)
+    return {"ok": True}
+
+
+@app.get("/api/embed/login/poll")
+def embed_login_poll(code: str = "") -> dict:
+    """작은 창 로그인 결과를 위젯이 받아 간다. done 은 한 번만."""
+    status, token = _embed.poll_login(code)
+    return {"status": status, **({"token": token} if token else {})}
+
+
 @app.post("/api/threads")
 def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)

@@ -7428,6 +7428,19 @@ if (activeThread) {
     [session.user]
   );
 
+  // 위젯(embed) 작은 창 로그인 — main.jsx 가 ?embed_login=코드 를 sessionStorage 에 옮겨 둔다.
+  // 이 창에서 로그인이 끝나는 대로(이미 로그인돼 있으면 바로) 위젯용 세션을 넘기고 창을 닫는다.
+  // 일반 화면은 코드가 없어서 이 분기를 타지 않는다.
+  useEffect(() => {
+    let code = "";
+    try { code = sessionStorage.getItem("qai_embed_login") || ""; } catch { /* 저장소 막힘 */ }
+    if (!code || !session.token) return;
+    try { sessionStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
+    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
+      .then(() => { document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })
+      .catch((e) => console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e));
+  }, [session.token]);
+
 const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setLoginError("");
     try {
@@ -8485,3 +8498,6 @@ const deleteThread = async (threadId) => {
     </SkillbookNav.Provider>
   );
 }
+
+// 위젯(embed) 화면이 그대로 다시 쓰는 것들 — frontend/src/EmbedApp.jsx
+export { AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, mergeArtifact, api };
