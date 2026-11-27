@@ -19,8 +19,9 @@ session_interrupt_patch 가 _run_agent 에 넘기는 agent_ref 에 갈고리를 
   3. 사이사이 에이전트 정지 플래그를 본다 — 정지·끼어들기면 곧바로 빠진다
   4. 시간이 다 되면 카드를 "만료" 로 바꾸고 모델에게 답이 없었다고 알린다
 
-대기 시간은 Hermes 설정(agent.clarify_timeout, 기본 1시간)을 따르고 QAI_CLARIFY_TIMEOUT_SEC
-로 덮을 수 있다.
+대기 시간은 QAI_CLARIFY_TIMEOUT_SEC(초, 최소 30), 없으면 **10분**. Hermes 기본값
+(agent.clarify_timeout, 1시간)은 쓰지 않는다 — 메신저처럼 한참 뒤 답하는 곳에 맞춘 값이라,
+웹에서 카드를 두고 떠나면 그 대화가 1시간 동안 '답변 중' 으로 붙잡혀 있었다.
 
 실패는 조용히가 아니라 **모델에게 알리는 문자열**로 돌려준다(예외를 던지면 툴 오류로 세어
 진다). 카드를 못 띄웠으면 모델이 기다리지 말고 답변으로 되묻게 한다.
@@ -36,6 +37,7 @@ import uuid
 logger = logging.getLogger(__name__)
 
 _POLL_SEC = 10.0
+DEFAULT_TIMEOUT_SEC = 600.0        # 환경변수가 없을 때 — 화면 카드에 답하는 데 10분이면 충분하다
 
 
 def _endpoints():
@@ -59,11 +61,7 @@ def _timeout_sec() -> float:
             return max(30.0, float(env))
         except ValueError:
             pass
-    try:
-        from tools.clarify_gateway import get_clarify_timeout
-        return float(get_clarify_timeout())
-    except Exception:                                             # noqa: BLE001
-        return 3600.0
+    return DEFAULT_TIMEOUT_SEC
 
 
 def make_callback(session_id: str, agent_getter):
