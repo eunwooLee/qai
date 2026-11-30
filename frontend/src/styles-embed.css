@@ -51,6 +51,7 @@ html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
 .em-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
 .em-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
 .em-status.live i { background: var(--primary); animation: em-pulse 1.2s ease-in-out infinite; }
+.em-status.bad i { background: var(--danger); }
 @keyframes em-pulse { 50% { opacity: .3; } }
 @media (prefers-reduced-motion: reduce) { .em-status.live i { animation: none; } }
 html[data-embed] .em-ans .insight-markdown { margin-top: 0; font-size: 13.5px; line-height: 1.7; color: var(--text-soft); }

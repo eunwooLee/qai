@@ -111,10 +111,14 @@ function EmbedAnswer({ message, token, live = null, onClarify }) {
   const text = insights.join("\n\n");
   return (
     <article className="em-ans">
-      {live?.stage ? (
-        <span className="em-status live"><i />{live.stage.label}</span>
-      ) : !live && (tables.length || evidences.length) ? (
-        <span className="em-status"><i />{tables.length ? "조회 완료" : "문서 검색 완료"}</span>
+      {/* 상태 한 줄 — 받는 중엔 진행 단계(파란 점 깜빡임), 끝나면 저장된 상태(초록 점)를 그대로 남긴다.
+          일반 화면 답변 옆 상태줄(AssistantStatus)과 같은 값: "데이터 응답 · 2건 · GaussO3.7" 등 */}
+      {live ? (
+        live.stage ? <span className="em-status live"><i />{live.stage.label}</span> : null
+      ) : payload.status?.detail ? (
+        <span className={`em-status ${/error/i.test(payload.status.label || "") ? "bad" : ""}`}>
+          <i />{payload.status.detail}{payload.status.model ? ` · ${payload.status.model}` : ""}
+        </span>
       ) : null}
       {/* 진행 과정은 답변을 받는 동안만 보인다(시안처럼 끝난 답변은 깔끔하게) */}
       {live && reasoning && String(reasoning).trim() ? (
