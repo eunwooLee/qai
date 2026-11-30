@@ -3,6 +3,7 @@ import { FixedSizeList as VirtualList } from "react-window";
 import { createPortal } from "react-dom";
 import WaveLines from "./WaveLines";
 import WaveMark from "./WaveMark";
+import { applyLiveEvent, isLiveEvent, mergeArtifact, readSse } from "./stream";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
@@ -4025,22 +4026,7 @@ function normalizeArtifacts(payload) {
   return hasArtifactContent(legacy) ? [legacy] : [];
 }
 
-/** 스트리밍 중 도착한 아티팩트를 id 슬롯에 병합한다(처음 보는 id 면 뒤에 붙인다).
- *  같은 툴이 여러 번 되쏴도(부분 갱신) 카드가 늘어나지 않고 제자리에서 채워진다.
- *  removed 표식이 오면 그 슬롯을 걷어낸다 — 에이전트가 잘못된 조회를 다시 한 경우
- *  (supersedes), 이미 그려진 틀린 표를 사용자가 답으로 읽지 않게 한다. */
-function mergeArtifact(list, incoming) {
-  const cur = Array.isArray(list) ? list : [];
-  if (!incoming) return cur;
-  const key = (a) => a?.id || a?.result_id || "legacy";
-  const id = key(incoming);
-  if (incoming.removed) return cur.filter((a) => key(a) !== id);
-  const i = cur.findIndex((a) => key(a) === id);
-  if (i < 0) return [...cur, { ...incoming, id }];
-  const next = cur.slice();
-  next[i] = { ...next[i], ...incoming, id };
-  return next;
-}
+// mergeArtifact(스트리밍 중 아티팩트 병합)는 stream.js 로 옮겼다.
 
 /** 되묻기(clarify) 카드 — 에이전트가 실행 **도중** 사용자에게 묻는다(Hermes clarify 툴).
  *
@@ -6947,6 +6933,21 @@ export default function App() {
   // 같은 스레드에 재접속을 중복으로 걸지 않기 위한 가드
   const reattachingRef = useRef(new Set());
 
+  // 실시간 이벤트 하나를 그 대화의 진행 상태에 적용한다(쌓는 규칙은 stream.js).
+  // done 이면 대화·목록을 새로 받고 진행 상태를 지운다 — 질문 보내기·재접속·이어받기가 같이 쓴다.
+  const applyStreamEvent = (threadId, evt) => {
+    if (isLiveEvent(evt)) {
+      setStreamingByThread((prev) => ({ ...prev, [threadId]: applyLiveEvent(prev[threadId], evt) }));
+    } else if (evt.event === "done") {
+      setSession((prev) => ({
+        ...prev,
+        threads: evt.threads || prev.threads,
+        activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
+      }));
+      setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+    }
+  };
+
   // 끊겼거나 백그라운드에서 멎은 스트림에 다시 붙어 답변을 이어받는다.
   // 서버는 _active_sessions로 작업을 유지하고 stage 이벤트를 버퍼링하므로 중단 없이 재개된다.
   const reattachStream = async (threadId) => {
@@ -6981,57 +6982,7 @@ export default function App() {
         signal: ctrl.signal,
       });
       if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          if (!block.startsWith("data: ")) continue;
-          let evt;
-          try { evt = JSON.parse(block.slice(6)); } catch { continue; }
-          if (evt.event === "stage") {
-            setStreamingByThread((prev) => ({
-              ...prev,
-              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-            }));
-          } else if (evt.event === "reasoning") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-            });
-          } else if (evt.event === "token") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-            });
-          } else if (evt.event === "answer_reset") {
-            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: "" } };
-            });
-          } else if (evt.event === "artifact") {
-            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-            });
-          } else if (evt.event === "done") {
-            setSession((prev) => ({
-              ...prev,
-              threads: evt.threads || prev.threads,
-              activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
-            }));
-            setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
-          }
-        }
-      }
+      await readSse(response.body.getReader(), (evt) => applyStreamEvent(threadId, evt));
     } catch {
       // 재접속 실패는 조용히 넘긴다(다음 visibility 복귀나 상호작용에서 재시도).
     } finally {
@@ -7277,58 +7228,8 @@ if (activeThread) {
                 });
                 if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
                 const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = "";
                 try {
-                  while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const blocks = buffer.split("\n\n");
-                    buffer = blocks.pop() ?? "";
-                    for (const block of blocks) {
-                      if (!block.startsWith("data: ")) continue;
-                      let evt;
-                      try { evt = JSON.parse(block.slice(6)); } catch { continue; }
-                      if (evt.event === "stage") {
-                        setStreamingByThread((prev) => ({
-                          ...prev,
-                          [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-                        }));
-                      } else if (evt.event === "reasoning") {
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-                          return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-                        });
-                      } else if (evt.event === "token") {
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-                        });
-                      } else if (evt.event === "answer_reset") {
-                        // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, answer: "" } };
-                        });
-                      } else if (evt.event === "artifact") {
-                        // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-                        });
-                      } else if (evt.event === "done") {
-                        // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
-                        setSession((prev) => ({
-                          ...prev,
-                          threads: evt.threads || prev.threads,
-                          activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
-                        }));
-                        setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
-                      }
-                    }
-                  }
+                  await readSse(reader, (evt) => applyStreamEvent(threadId, evt));
                 } catch (err) {
                   if (err.name === "AbortError") {
                     // 중지 시 note 저장 후 session 업데이트
@@ -7844,73 +7745,15 @@ const deleteThread = async (threadId) => {
 
     // 하나의 SSE reader를 끝까지 소비하며 stage/done 이벤트를 처리한다.
     // done 이벤트를 받으면 sawDone=true로 표시한다.
-    const consume = async (reader) => {
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          // 정지(abort) 후 버퍼에 남아있던 이벤트는 무시한다. 안 그러면 삭제된 스트리밍
-          // 상태를 이 이벤트들이 되살려(cur = prev||{}) 어시스턴트 진행표시가 잠깐 다시
-          // 떴다 사라지며 깜빡인다.
-          if (ctrl.signal.aborted) break;
-          if (!block.startsWith("data: ")) continue;
-          let evt;
-          try {
-            evt = JSON.parse(block.slice(6));
-          } catch {
-            continue;
-          }
-          if (evt.event === "stage") {
-            setStreamingByThread(prev => ({
-              ...prev,
-              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-            }));
-          } else if (evt.event === "reasoning") {
-            setStreamingByThread(prev => {
-              const cur = prev[threadId] || {};
-              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-            });
-          } else if (evt.event === "token") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-            });
-          } else if (evt.event === "answer_reset") {
-            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: "" } };
-            });
-          } else if (evt.event === "artifact") {
-            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-            });
-          } else if (evt.event === "done") {
-            sawDone = true;
-            setSession(prev => ({
-              ...prev,
-              threads: evt.threads || prev.threads,
-              activeThread: prev.activeThread?.id === threadId
-                ? (evt.thread || prev.activeThread)
-                : prev.activeThread,
-            }));
-            setStreamingByThread(prev => {
-              const next = { ...prev };
-              delete next[threadId];
-              return next;
-            });
-          }
-        }
-      }
-    };
+    const consume = (reader) => readSse(reader, (evt) => {
+      if (evt.event === "done") sawDone = true;
+      applyStreamEvent(threadId, evt);
+    }, {
+      // 정지(abort) 후 버퍼에 남아있던 이벤트는 무시한다. 안 그러면 삭제된 스트리밍
+      // 상태를 이 이벤트들이 되살려(cur = prev||{}) 어시스턴트 진행표시가 잠깐 다시
+      // 떴다 사라지며 깜빡인다.
+      skip: () => ctrl.signal.aborted,
+    });
 
     // 스트림이 done 없이 끊겼을 때(네트워크 단절 등), 서버에서 계속 도는 작업에
     // 재접속해서 답변을 이어받는다. 서버는 _active_sessions로 작업을 유지하고

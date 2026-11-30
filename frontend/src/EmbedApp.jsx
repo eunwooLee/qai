@@ -16,10 +16,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import WaveMark from "./WaveMark";
+import { applyLiveEvent, isLiveEvent, readSse } from "./stream";
 import {
   ANSWER_HOLD_CHARS, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, ReasoningPanel,
   ResultsDownloadButton,
-  api, mergeArtifact, normalizeArtifacts,
+  api, normalizeArtifacts,
   useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
 } from "./App";
 
@@ -1046,32 +1047,14 @@ export default function EmbedApp() {
         const p = await res.json().catch(() => ({}));
         throw new Error(typeof p.detail === "string" ? p.detail : `질문을 보내지 못했습니다(오류 ${res.status}). 다시 보내 주세요.`);
       }
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
       let done = false;
-      while (!done) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        buf += decoder.decode(value, { stream: true });
-        const blocks = buf.split("\n\n");
-        buf = blocks.pop() ?? "";
-        for (const block of blocks) {
-          if (!block.startsWith("data: ")) continue;
-          let evt;
-          try { evt = JSON.parse(block.slice(6)); } catch { continue; }
-          if (evt.event === "stage") setLive((l) => l && { ...l, stage: { icon: evt.icon, label: evt.label } });
-          else if (evt.event === "reasoning") setLive((l) => l && { ...l, reasoning: l.reasoning + (evt.delta || evt.text || "") });
-          else if (evt.event === "token") setLive((l) => l && { ...l, answer: l.answer + (evt.delta || "") });
-          else if (evt.event === "answer_reset") setLive((l) => l && { ...l, answer: "" });
-          else if (evt.event === "artifact") setLive((l) => l && { ...l, artifacts: mergeArtifact(l.artifacts, evt.artifact) });
-          else if (evt.event === "done") {
-            done = true;
-            if (evt.thread) setThread(evt.thread);
-          }
+      await readSse(res.body.getReader(), (evt) => {
+        if (isLiveEvent(evt)) setLive((l) => l && applyLiveEvent(l, evt, "stage"));
+        else if (evt.event === "done") {
+          done = true;
+          if (evt.thread) setThread(evt.thread);
         }
-        scrollDown();
-      }
+      }, { onChunk: scrollDown, stop: () => done });
       if (!done) {
         // done 없이 끊김 — 저장된 대화를 다시 읽어 온다(서버는 끝까지 돌아 저장한다).
         const d = await api(token, `/api/threads/${tid}`).catch(() => null);
