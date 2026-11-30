@@ -3,7 +3,7 @@
  *
  * 넣는 법(상대 사이트, 한 줄):
  *   <script src="https://WAVE주소/embed.js" data-site="spc" data-name="SPC 모니터링" defer></script>
- *   (data-site: 구분용 영문 이름, data-name: WAVE 창 머리줄에 "○○에서 열림" 으로 보일 이름 — 둘 다 선택)
+ *   (data-site: 구분용 영문 이름, data-name: 사이트 이름(지금은 화면에 안 보임) — 둘 다 선택)
  *
  * 상대 사이트가 같은 사내 SSO 를 쓰면 로그인 화면 없이 바로 쓸 수 있다(선택):
  *   window.WAVE_SSO = { token, loginid, username, sabun, deptname };   // 스크립트보다 먼저

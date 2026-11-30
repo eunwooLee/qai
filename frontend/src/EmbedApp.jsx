@@ -58,8 +58,6 @@ const store = {
 };
 
 const IN_FRAME = window.parent !== window;
-// 상대 사이트 이름(embed.js 의 data-name) — 머리줄에 "○○ 에서 열림"
-const SITE_NAME = (() => { try { return new URLSearchParams(window.location.search).get("name") || ""; } catch { return ""; } })();
 const postParent = (msg) => { if (IN_FRAME) window.parent.postMessage(msg, "*"); };
 
 function pairsOf(messages) {
@@ -143,7 +141,7 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
         live.stage ? <span className="em-status live"><i />{live.stage.label}</span> : null
       ) : payload.status?.detail ? (
         <span className={`em-status ${/error/i.test(payload.status.label || "") ? "bad" : ""}`}>
-          <i />{payload.status.detail}{payload.status.model ? ` · ${payload.status.model}` : ""}
+          <i />{payload.status.detail}
         </span>
       ) : null}
       {/* 진행 과정 — 받는 동안은 펼쳐서 흐르고, 끝나면 접힌 한 줄로 남는다(눌러서 다시 볼 수 있게) */}
@@ -303,7 +301,7 @@ export default function EmbedApp() {
   // 캡처 — 상대 사이트의 embed.js 에 부탁하고 결과(이미지)를 기다린다.
   const capture = (mode) => {
     if (!IN_FRAME || capBusy) return;
-    if (atts.length >= MAX_ATTACH) { setError(`캡처는 한 번에 ${MAX_ATTACH}장까지 붙일 수 있습니다.`); return; }
+    if (atts.length >= MAX_ATTACH) { setError(`이미지는 한 번에 ${MAX_ATTACH}장까지 붙일 수 있습니다.`); return; }
     const id = Math.random().toString(36).slice(2);
     setCapBusy(mode); setError("");
     capWaiters.current[id] = (d) => {
@@ -373,7 +371,7 @@ export default function EmbedApp() {
       if (res.status === 401) { logout("로그인이 만료되었습니다. 다시 로그인해 주세요."); setLive(null); return; }
       if (!res.ok || !res.body) {
         const p = await res.json().catch(() => ({}));
-        throw new Error(typeof p.detail === "string" ? p.detail : `요청 실패(${res.status})`);
+        throw new Error(typeof p.detail === "string" ? p.detail : `질문을 보내지 못했습니다(오류 ${res.status}). 다시 보내 주세요.`);
       }
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -407,7 +405,7 @@ export default function EmbedApp() {
         if (d) setThread(d.thread || d);
       }
     } catch (e) {
-      if (e?.name !== "AbortError") setError(e?.message || "질문을 보내지 못했습니다.");
+      if (e?.name !== "AbortError") setError(e?.message || "질문을 보내지 못했습니다. 다시 보내 주세요.");
     } finally {
       ctrlRef.current = null;
       setLive(null);
@@ -429,7 +427,7 @@ export default function EmbedApp() {
       ? { ...a, clarify: { ...a.clarify, status: "answered", answer } } : a)) });
     await api(token, `/api/threads/${thread.id}/clarify`, {
       method: "POST", body: JSON.stringify({ clarify_id: cid, answer }),
-    }).catch((e) => setError(e?.message || "답을 보내지 못했습니다."));
+    }).catch((e) => setError(e?.message || "선택한 답을 보내지 못했습니다. 다시 눌러 주세요."));
   };
 
   const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); };
@@ -450,13 +448,13 @@ export default function EmbedApp() {
   const head = (
     <header className="em-head">
       <span className="em-badge"><WaveMark size={20} /></span>
-      <span className="em-title"><b>WAVE</b>{SITE_NAME ? <span>{`${SITE_NAME}에서 열림`}</span> : null}</span>
+      <span className="em-title"><b>WAVE</b></span>
       {phase === "ready" ? (
         <>
           <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
             <span className="material-symbols-outlined">edit_square</span>
           </button>
-          <button type="button" className="em-icon" onClick={openFull} title="WAVE 에서 크게 열기" aria-label="WAVE 에서 크게 열기">
+          <button type="button" className="em-icon" onClick={openFull} title="WAVE에서 크게 열기" aria-label="WAVE에서 크게 열기">
             <span className="material-symbols-outlined">open_in_new</span>
           </button>
         </>
@@ -480,28 +478,21 @@ export default function EmbedApp() {
         {head}
         <div className="em-body">
           <div className="em-login">
-            <span className="em-badge lg"><WaveMark size={32} /></span>
-            <h3>WAVE 에 로그인</h3>
-            {phase === "checking" || (loginBusy && !loginNote) ? (
-              <p>{phase === "checking" ? "로그인 정보를 확인하고 있습니다…" : "로그인 창에서 로그인을 마쳐 주세요…"}</p>
-            ) : (
-              <p>이 사이트에서 WAVE 를 처음 쓰시면 한 번 로그인이 필요합니다.<br />작은 창에서 사내 SSO 로그인 후 바로 이어집니다.</p>
-            )}
+            <div className="em-login-title"><span className="em-badge md"><WaveMark size={32} /></span><h3>WAVE</h3></div>
+            <p className="em-login-lead">처음 접속할 때 한 번 로그인이 필요합니다.</p>
             {phase === "login" ? (
               <button type="button" className="em-primary" onClick={popupLogin} disabled={loginBusy}>
-                <span className="material-symbols-outlined">login</span>SSO 로 로그인
+                <span className="material-symbols-outlined">login</span>SSO로 로그인
               </button>
             ) : null}
-            {loginNote ? <p className="em-note">{loginNote}</p> : null}
-            {/* 사이트 로그인 정보(WAVE_SSO) 상태 — 왜 로그인 화면이 떴는지 알 수 있게 */}
-            {IN_FRAME && sso === "none" ? (
-              <p className="em-sso">이 사이트에서 로그인 정보를 넘겨받지 못했습니다(WAVE_SSO 없음).</p>
-            ) : IN_FRAME && sso === "trying" ? (
-              <p className="em-sso">사이트 로그인 정보로 들어가는 중…</p>
-            ) : IN_FRAME && sso === "failed" ? (
-              <p className="em-sso bad">사이트 로그인 정보로 들어가지 못했습니다 — {ssoError}</p>
-            ) : null}
-            <small>다음부터는 이 사이트에서 자동으로 로그인됩니다</small>
+            {/* 버튼 아래 한 줄 — 왜 로그인 화면이 떴는지, 진행 중·실패면 그 상태 */}
+            {loginNote ? <p className="em-note">{loginNote}</p>
+              : phase === "checking" ? <p>로그인 확인 중…</p>
+              : IN_FRAME && sso === "trying" ? <p>사이트 로그인 정보로 들어가는 중…</p>
+              : IN_FRAME && sso === "failed" ? <p className="em-note">사이트 로그인 정보로 들어가지 못했습니다: {ssoError}</p>
+              : loginBusy ? <p>로그인 창에서 로그인을 마쳐 주세요</p>
+              : IN_FRAME && sso === "none" ? <p className="em-sso">로그인 정보를 넘겨받지 못했습니다 (WAVE_SSO 없음)</p>
+              : null}
           </div>
         </div>
       </div>
@@ -516,7 +507,7 @@ export default function EmbedApp() {
         {empty ? (
           <div className="em-empty">
             <h3>보고 있는 화면을 캡처해서<br />바로 물어보세요</h3>
-            <p>[화면 캡처] 는 지금 화면 전체를, [영역 선택] 은 끌어서 고른 부분만 첨부합니다. LOT·설비·계측 조회와 표준 문서 검색도 그대로 됩니다.</p>
+            <p>아래 버튼으로 화면을 캡처하거나 Ctrl+V로 이미지를 붙여 넣으세요. LOT·설비·계측 조회와 표준 문서 검색도 됩니다.</p>
           </div>
         ) : null}
         {pairs.map((pair) => (
