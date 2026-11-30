@@ -645,6 +645,8 @@ class MessageRequest(BaseModel):
     model: Optional[str] = None
     # 입력창에 붙인 이미지 [{name, data_url}] — qai_utils/chat_images.py 가 저장해 Hermes 에 경로로 넘긴다
     images: list[dict] = []
+    # 위젯 [화면 내용] {title, url, text, ...} — qai_utils/page_context.py 가 검사해 질문 끝에 붙인다
+    page: Optional[dict] = None
 
 
 class ThreadUpdateRequest(BaseModel):
@@ -1452,10 +1454,15 @@ async def post_message_stream(
         raise HTTPException(status_code=404, detail="Thread not found.")
 
     content = payload.content.strip()
-    if not content and not payload.images:
+    from qai_utils import page_context as _page_context
+    try:
+        page_ctx = _page_context.clean(payload.page)
+    except _page_context.PageError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not content and not payload.images and not page_ctx:
         raise HTTPException(status_code=400, detail="Message content is required.")
     if not content:
-        content = "첨부한 이미지를 분석해줘"          # 이미지만 붙이고 보냈다
+        content = "첨부한 화면을 분석해줘" if page_ctx else "첨부한 이미지를 분석해줘"   # 첨부만 하고 보냈다
 
     # thread_id 기반 Hermes 세션/MCP 취소·진행 큐는 동시에 한 실행만 안전하게 소유한다.
     # 이전 실행이 stopping 중이면 새 실행으로 덮어쓰지 말고 프론트가 종료를 기다리게 한다.
@@ -1476,7 +1483,11 @@ async def post_message_stream(
     history = thread.get("messages", [])
     ui = _ui(user)
     from qai_utils.chat_images import stored_note as _image_stored_note
-    append_message(thread_id, "user", content + _image_stored_note(len(image_paths)), user_id=user["id"], **ui)
+    append_message(thread_id, "user", content + _page_context.stored_note(page_ctx) + _image_stored_note(len(image_paths)),
+                   user_id=user["id"], **ui)
+    if page_ctx:
+        print(f"[page] thread={thread_id} " + ("변화 없음" if page_ctx.get("unchanged") else
+              f"{len(page_ctx['text'])}자 표{page_ctx['tables']} 차트{page_ctx['charts']}"), flush=True)
     user_id = user["id"]
     # 안 골랐으면 models.yaml 의 default — SQL(llm_conn.DEFAULT_MODEL_NAME)·화면과 같은 값이다.
     from qai_utils import model_registry as _models
@@ -1521,6 +1532,7 @@ async def post_message_stream(
                                         _slash.get("name") or "", _slash.get("skill_id") or "")
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)
+    agent_content += _page_context.agent_note(page_ctx)
     if image_paths:
         from qai_utils.chat_images import agent_note as _image_agent_note
         agent_content += _image_agent_note(image_paths)

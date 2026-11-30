@@ -23,6 +23,7 @@ import {
 
 const TOKEN_KEY = "qai_embed_token";
 const THREAD_KEY = "qai_embed_thread";
+const SYNC_KEY = "qai_embed_sync";         // 화면 동기화 켬/끔 — 사이트마다 기억(기본 끔)
 const MAX_ATTACH = 5;                      // 서버 한도와 같다(qai_utils/voc.MAX_IMAGES)
 const MAX_SIDE = 2000;                     // 붙여넣은 그림 긴 변 — embed.js 캡처와 같은 기준
 const MAX_BYTES = 4.5 * 1024 * 1024;       // 첨부 한도(장당 5MB) 아래로
@@ -49,6 +50,14 @@ function shrinkImage(file) {
   });
 }
 const IMAGE_NOTE_RE = /\n\n\[이미지 (\d+)장 첨부\]$/;
+const PAGE_NOTE_RE = /\n\n\[화면 내용 첨부\]$/;     // 서버 qai_utils/page_context.STORED_NOTE
+
+/** 짧은 지문(FNV-1a) — 화면 내용이 바뀌었는지만 본다. */
+function fingerprint(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(36) + ":" + str.length;
+}
 
 const store = {
   get(k) { try { return localStorage.getItem(k) || ""; } catch { return ""; } },
@@ -162,11 +171,19 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
 }
 
 function UserBubble({ text }) {
-  const m = String(text || "").match(IMAGE_NOTE_RE);
-  const body = m ? text.replace(IMAGE_NOTE_RE, "") : text;
+  let body = String(text || "");
+  const m = body.match(IMAGE_NOTE_RE);
+  if (m) body = body.replace(IMAGE_NOTE_RE, "");
+  const page = PAGE_NOTE_RE.test(body);
+  if (page) body = body.replace(PAGE_NOTE_RE, "");
   return (
     <div className="em-user">
-      {m ? <span className="em-user-att"><span className="material-symbols-outlined">image</span>캡처 {m[1]}장</span> : null}
+      {page || m ? (
+        <span className="em-user-att">
+          {page ? <><span className="material-symbols-outlined">article</span>화면 내용</> : null}
+          {m ? <><span className="material-symbols-outlined">image</span>캡처 {m[1]}장</> : null}
+        </span>
+      ) : null}
       <div className="em-user-text">{body}</div>
     </div>
   );
@@ -184,6 +201,9 @@ export default function EmbedApp() {
   const [me, setMe] = useState(null);               // 로그인한 사람 — 아래 줄에 소속·이름
   const [atts, setAtts] = useState([]);             // [{name, data_url, label}]
   const [capBusy, setCapBusy] = useState("");
+  const [sync, setSyncState] = useState(() => store.get(SYNC_KEY) === "1");   // 화면 동기화
+  const [notice, setNotice] = useState("");          // 회색 안내(오류 아님) — 차트는 글자로 못 읽음 등
+  const lastPage = useRef({ tid: "", fp: "" });      // 이 대화에 마지막으로 보낸 화면 내용의 지문
   const [error, setError] = useState("");
   const bodyRef = useRef(null);
   const ctrlRef = useRef(null);
@@ -244,7 +264,7 @@ export default function EmbedApp() {
     const onMsg = (e) => {
       if (e.source !== window.parent || !e.data || typeof e.data !== "object") return;
       const d = e.data;
-      if (d.type === "wave:captured" || d.type === "wave:capture-error") {
+      if (d.type === "wave:captured" || d.type === "wave:capture-error" || d.type === "wave:page" || d.type === "wave:page-error") {
         const w = capWaiters.current[d.id];
         if (w) { delete capWaiters.current[d.id]; w(d); }
         return;
@@ -316,6 +336,18 @@ export default function EmbedApp() {
     postParent({ type: "wave:capture", mode, id });
   };
 
+  // 화면 동기화 — 켜 두면 보낼 때마다 embed.js 에 지금 보이는 부분의 글자(표·본문)를 받아 질문에 붙인다.
+  const setSync = (v) => { setSyncState(v); store.set(SYNC_KEY, v ? "1" : ""); setNotice(""); };
+  const readPage = () => new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    capWaiters.current[id] = resolve;
+    // 예전 embed.js 는 이 요청을 모른다 — 답이 없으면 없는 것으로
+    setTimeout(() => {
+      if (capWaiters.current[id]) { delete capWaiters.current[id]; resolve({ type: "wave:page-error", old: true }); }
+    }, 3000);
+    postParent({ type: "wave:read-page", id });
+  });
+
   // 붙여넣기(Ctrl+V) — 윈도우 캡처 도구 등으로 찍은 그림을 입력창에 바로 붙인다. 캡처와 같은 한도·크기로 줄인다.
   const onPaste = async (e) => {
     const files = [...(e.clipboardData?.items || [])]
@@ -348,8 +380,23 @@ export default function EmbedApp() {
     const content = text.trim() || (atts.length ? "첨부한 화면을 분석해줘" : "");
     if (!content) return;
     const images = atts.map(({ name, data_url }) => ({ name, data_url }));
-    setText(""); setAtts([]); setError("");
-    const shown = content + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
+    setText(""); setAtts([]); setError(""); setNotice("");
+    // 화면 동기화 — 지금 화면을 읽는다. 이 대화에 직전에 보낸 것과 같으면 "변화 없음" 만 보낸다.
+    let pageBody = null, pageFp = "";
+    if (sync && IN_FRAME) {
+      const d = await readPage();
+      if (d.type === "wave:page" && d.text) {
+        const { title, url, text: t, tables, charts, frames, truncated } = d;
+        pageFp = fingerprint(url + "\n" + t);
+        const same = thread?.id && lastPage.current.tid === thread.id && lastPage.current.fp === pageFp;
+        pageBody = same ? { unchanged: true, title, url } : { title, url, text: t, tables, charts, truncated };
+        const miss = (charts || 0) + (frames || 0);
+        if (miss && !images.length) setNotice(`차트 ${miss}개는 글자로 못 읽었습니다. 필요하면 캡처해 주세요.`);
+      } else {
+        setNotice(d.old ? "화면 내용 없이 보냈습니다(예전 WAVE 스크립트)." : (d.message || "화면 내용 없이 보냈습니다."));
+      }
+    }
+    const shown = content + (pageBody ? "\n\n[화면 내용 첨부]" : "") + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
     setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, reasoning: "", answer: "", artifacts: [] });
     scrollDown();
     let tid = thread?.id;
@@ -365,9 +412,10 @@ export default function EmbedApp() {
       const res = await fetch(`/api/threads/${tid}/messages/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Session-Token": token },
-        body: JSON.stringify({ content, model, images }),
+        body: JSON.stringify({ content, model, images, page: pageBody }),
         signal: ctrl.signal,
       });
+      if (pageBody && res.ok) lastPage.current = { tid, fp: pageFp };
       if (res.status === 401) { logout("로그인이 만료되었습니다. 다시 로그인해 주세요."); setLive(null); return; }
       if (!res.ok || !res.body) {
         const p = await res.json().catch(() => ({}));
@@ -506,8 +554,8 @@ export default function EmbedApp() {
       <div className="em-body" ref={bodyRef}>
         {empty ? (
           <div className="em-empty">
-            <h3>보고 있는 화면을 캡처해서<br />바로 물어보세요</h3>
-            <p>아래 버튼으로 화면을 캡처하거나 Ctrl+V로 이미지를 붙여 넣으세요. LOT·설비·계측 조회와 표준 문서 검색도 됩니다.</p>
+            <h3>보고 있는 화면을 바로 물어보세요</h3>
+            <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다. 차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
           </div>
         ) : null}
         {pairs.map((pair) => (
@@ -525,6 +573,7 @@ export default function EmbedApp() {
       </div>
       <div className="em-comp">
         {error ? <p className="em-error" role="alert">{error}</p> : null}
+        {notice && !error ? <p className="em-notice">{notice}</p> : null}
         {IN_FRAME ? (
           <div className="em-tools">
             <button type="button" className="em-cap" onClick={() => capture("full")} disabled={!!capBusy || !!live}>
@@ -534,6 +583,12 @@ export default function EmbedApp() {
             <button type="button" className="em-cap" onClick={() => capture("area")} disabled={!!capBusy || !!live}>
               <span className="material-symbols-outlined">crop</span>
               {capBusy === "area" ? "영역을 고르세요…" : "영역 선택"}
+            </button>
+            <button type="button" role="switch" aria-checked={sync} className={`em-sync${sync ? " on" : ""}`}
+              onClick={() => setSync(!sync)}
+              title="보낼 때 지금 화면의 글자·표를 함께 보냅니다">
+              화면 동기화
+              <span className="em-sync-track"><span className="em-sync-knob" /></span>
             </button>
           </div>
         ) : null}
@@ -555,7 +610,7 @@ export default function EmbedApp() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
-            placeholder={atts.length ? "캡처한 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
+            placeholder={atts.length || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
             rows={1}
           />
           {live ? (

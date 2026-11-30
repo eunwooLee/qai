@@ -13,6 +13,7 @@
  *   · 오른쪽 아래 [WAVE] 버튼 → 팝업(iframe: WAVE/embed)
  *   · 화면 캡처 — 팝업 안 [화면 캡처]·[영역 선택] 을 누를 때만 이 페이지를 그림으로 떠서 넘긴다
  *     (html2canvas 를 WAVE 서버에서 받아 쓴다 — embed-capture.js. 처음 캡처할 때만 내려받는다)
+ *   · 화면 내용 — 위젯의 [화면 동기화] 가 켜져 있으면 보낼 때마다 지금 보이는 부분의 글자(표·본문)를 뽑아 넘긴다(HTML 은 안 보낸다)
  *   · 상대 페이지의 배치는 건드리지 않는다(떠 있는 창). 스타일은 Shadow DOM 안에 가둔다.
  *
  * WAVE 쪽 허용 목록(.env QAI_EMBED_ORIGINS)에 이 사이트 주소가 있어야 팝업이 열린다.
@@ -225,6 +226,133 @@
     });
   }
 
+  // ── 화면 내용(글자) ───────────────────────────────────────────────────────
+  // 위젯이 부탁할 때만(화면 동기화를 켜고 보낼 때) 지금 보이는 부분의 글자를 뽑아 넘긴다. HTML 은 보내지 않는다.
+  //   · 메뉴·꼬리말·버튼·입력칸·숨김 요소·위젯 자신은 뺀다(머리말 header 는 화면 이름·조회 조건이 있어 남긴다). 입력칸 값은 보내지 않는다(select 는 고른 값만).
+  //   · 이름·값 짝(dt/dd, th+td 두 칸 행, label)은 "이름: 값" 한 줄, 표는 짧은 Markdown 표(보이는 행만)
+  //   · 같은 줄 반복은 한 번만. 사이트가 data-wave-ignore 를 붙인 곳은 빼고,
+  //     data-wave-area 를 붙인 곳이 있으면 그 안만 읽는다(스크롤 밖도 포함).
+  //   · 차트(canvas·svg)·다른 출처 iframe 은 글자로 못 읽는다 — 개수만 알려 캡처를 권한다.
+  var MAX_PAGE_CHARS = 20000;             // 서버(qai_utils/page_context.MAX_CHARS)와 같은 값
+  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, NAV: 1, FOOTER: 1, ASIDE: 1,
+                    BUTTON: 1, INPUT: 1, TEXTAREA: 1, OPTION: 1, DATALIST: 1, OBJECT: 1, EMBED: 1, VIDEO: 1, AUDIO: 1, IMG: 1 };
+  var SKIP_ROLES = { navigation: 1, contentinfo: 1, menu: 1, menubar: 1, toolbar: 1, dialog: 1, tablist: 1 };
+
+  function oneLine(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+  function cellText(c) { return oneLine(c.innerText || c.textContent).replace(/\|/g, "/"); }
+
+  function readPage() {
+    var areas = Array.prototype.slice.call(document.querySelectorAll("[data-wave-area]"));
+    var whole = areas.length > 0;           // 지정 영역이면 스크롤 밖도 읽는다
+    var W = window.innerWidth, H = window.innerHeight;
+    var lines = [], seen = {}, size = 0, cut = false, stat = { tables: 0, charts: 0, frames: 0 };
+    var inline = "";
+
+    function push(line) {
+      line = String(line || "").replace(/[ \t]+$/g, "");
+      if (!line.trim() || cut) return;
+      var key = line.trim();
+      if (seen[key] && !/^\|/.test(key)) return;  // 같은 글 반복은 한 번만(표 행은 그대로)
+      seen[key] = 1;
+      if (size + line.length + 1 > MAX_PAGE_CHARS) { cut = true; return; }
+      lines.push(line); size += line.length + 1;
+    }
+    function flush() { var t = oneLine(inline); if (t && !/^[-:]$/.test(t)) push(t); inline = ""; }
+    function onScreen(el) {
+      if (whole) return true;
+      var r = el.getBoundingClientRect();
+      return !(r.bottom < 0 || r.top > H || r.right < 0 || r.left > W);
+    }
+    function hidden(el, cs) {
+      return el.hidden || el.getAttribute("aria-hidden") === "true" || cs.display === "none" ||
+             cs.visibility === "hidden" || cs.opacity === "0";
+    }
+
+    function table(t) {
+      var rows = Array.prototype.slice.call(t.rows || []);
+      if (!rows.length) return;
+      var head = t.tHead && t.tHead.rows.length ? t.tHead.rows[t.tHead.rows.length - 1] : null;
+      var body = rows.filter(function (r) { return r !== head && (!t.tHead || r.parentNode !== t.tHead); });
+      // 머리줄 없이 두 칸짜리(이름 | 값) 표는 "이름: 값" 으로
+      if (!head && body.every(function (r) { return r.cells.length === 2 && r.cells[0].tagName === "TH"; })) {
+        body.forEach(function (r) { if (onScreen(r)) push(cellText(r.cells[0]) + ": " + cellText(r.cells[1])); });
+        return;
+      }
+      if (!head && body.length && body[0].querySelector("th")) head = body.shift();
+      var vis = body.filter(onScreen);
+      if (!vis.length && !head) return;
+      stat.tables++;
+      var cap = t.caption ? oneLine(t.caption.textContent) : "";
+      if (cap) push("표: " + cap);
+      var n = 0;
+      [head].concat(vis).forEach(function (r) { if (r) n = Math.max(n, r.cells.length); });
+      if (head) {
+        push("|" + Array.prototype.map.call(head.cells, cellText).join("|") + "|");
+        push("|" + new Array(n + 1).join("-|"));
+      }
+      vis.forEach(function (r) { push("|" + Array.prototype.map.call(r.cells, cellText).join("|") + "|"); });
+      if (vis.length < body.length) push("(표 " + body.length + "행 중 화면에 보이는 " + vis.length + "행)");
+    }
+
+    function walk(node, noText) {
+      for (var c = node.firstChild; c && !cut; c = c.nextSibling) {
+        if (c.nodeType === 3) { if (!noText) inline += " " + c.nodeValue; continue; }
+        if (c.nodeType !== 1 || c === host) continue;
+        var tag = c.tagName;
+        if (tag === "CANVAS" || tag === "svg" || tag === "SVG") { if (onScreen(c)) stat.charts++; continue; }
+        if (tag === "IFRAME" || tag === "FRAME") { if (onScreen(c)) stat.frames++; continue; }
+        if (SKIP_TAGS[tag] || c.hasAttribute("data-wave-ignore") || SKIP_ROLES[c.getAttribute("role")]) continue;
+        if (tag === "SELECT") {
+          var o = c.options && c.options[c.selectedIndex];
+          if (o && onScreen(c)) inline += " [" + oneLine(o.text) + "]";
+          continue;
+        }
+        // 화면 밖이면 건너뛴다(높이 0 인 감싸개는 자식이 밖으로 넘칠 수 있어 들어가 본다)
+        if (!onScreen(c) && c.getBoundingClientRect().height > 0) continue;
+        var cs = window.getComputedStyle(c);
+        if (hidden(c, cs)) continue;
+        if (tag === "TABLE") { flush(); table(c); continue; }
+        if (tag === "BR") { flush(); continue; }
+        var block = !/^inline/.test(cs.display) || tag === "LI" || tag === "TR";
+        if (/^H[1-4]$/.test(tag)) { flush(); var h = oneLine(c.innerText); if (h) push("## " + h); continue; }
+        if (tag === "DT") { flush(); inline = oneLine(c.innerText) + ":"; continue; }
+        if (tag === "LABEL") {
+          // 라벨 글자만 "이름:" 으로, 안의 목록 상자 등은 따로 읽는다. 값이 없으면(입력칸뿐) 라벨도 뺀다
+          var own = "", before = inline;
+          for (var k = c.firstChild; k; k = k.nextSibling) if (k.nodeType === 3) own += k.nodeValue;
+          own = oneLine(own);
+          if (own) inline += " " + own + ":";
+          var mark = inline.length;
+          walk(c, true);
+          if (!oneLine(inline.slice(mark))) inline = before;
+          continue;
+        }
+        if (block && tag !== "DD") flush();
+        if (tag === "LI") inline = "- ";
+        walk(c);
+        if (block) flush();
+      }
+    }
+
+    if (whole) areas.forEach(function (a) { if (!a.hasAttribute("data-wave-ignore")) { walk(a); flush(); } });
+    else walk(document.body);
+    flush();
+    var url = location.origin + location.pathname;  // 검색어(?…)는 토큰이 섞일 수 있어 뺀다
+    return { title: oneLine(document.title), url: url, text: lines.join("\n"), truncated: cut,
+             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: whole };
+  }
+
+  function sendPage(id) {
+    try {
+      var p = readPage();
+      if (!p.text) { toFrame({ type: "wave:page-error", id: id, message: "읽을 글자가 없어 화면 내용 없이 보냈습니다." }); return; }
+      p.type = "wave:page"; p.id = id;
+      toFrame(p);
+    } catch (e) {
+      toFrame({ type: "wave:page-error", id: id, message: "화면 내용 없이 보냈습니다." });
+    }
+  }
+
   // ── 팝업(WAVE)과 주고받기 — WAVE 주소에서 온 것만 받는다 ─────────────────────
   window.addEventListener("message", function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== ORIGIN) return;
@@ -237,6 +365,7 @@
     }
     else if (d.type === "wave:close") setOpen(false);
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
+    else if (d.type === "wave:read-page") sendPage(d.id);
   });
 
   // ── 상대 사이트가 쓰는 함수 ───────────────────────────────────────────────
