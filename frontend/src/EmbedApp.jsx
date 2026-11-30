@@ -183,6 +183,7 @@ export default function EmbedApp() {
   const [thread, setThread] = useState(null);
   const [live, setLive] = useState(null);           // 답변 받는 중: {user, stage, reasoning, answer, artifacts}
   const [text, setText] = useState("");
+  const [me, setMe] = useState(null);               // 로그인한 사람 — 아래 줄에 소속·이름
   const [atts, setAtts] = useState([]);             // [{name, data_url, label}]
   const [capBusy, setCapBusy] = useState("");
   const [error, setError] = useState("");
@@ -214,8 +215,9 @@ export default function EmbedApp() {
     if (!token) { setPhase("login"); return; }
     let alive = true;
     api(token, "/api/me", { timeoutMs: 15000 })
-      .then(() => {
+      .then((d) => {
         if (!alive) return;
+        setMe(d?.user || null);
         setPhase("ready");
         const tid = store.sget(THREAD_KEY);
         if (tid) {
@@ -576,7 +578,7 @@ export default function EmbedApp() {
             </button>
           )}
         </div>
-        <div className="em-foot"><span>{model}</span><span>양산품질그룹 SystemQR</span></div>
+        <div className="em-foot"><span>{model}</span><span>{[me?.deptname, me?.username || me?.loginid].filter(Boolean).join(" ")}</span></div>
       </div>
     </div>
   );
