@@ -17,6 +17,20 @@ import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 import dataHtml from "./docs/data.html?raw";
 
 marked.setOptions({ breaks: true });
+// 물결표 하나(~)는 취소선으로 읽지 않는다. marked(GFM)는 ~글자~ 도 취소선으로 그려서,
+// 답변의 "2~4p … 10~20%" 같은 범위 표기 사이가 통째로 줄이 그어졌다.
+// 취소선은 물결표 둘(~~글자~~)일 때만 — 그건 아래에서 원래 규칙이 그대로 처리한다.
+marked.use({
+  extensions: [{
+    name: "plainTilde",
+    level: "inline",
+    start(src) { const i = src.indexOf("~"); return i < 0 ? undefined : i; },
+    tokenizer(src) {
+      if (/^~(?!~)/.test(src)) return { type: "text", raw: "~", text: "~" };
+      return undefined;
+    },
+  }],
+});
 
 function formatSql(sql) {  
   if (!sql) return "";
@@ -3776,7 +3790,7 @@ function UiVariantToggle() {
   );
 }
 
-function InsightCard({ insights }) {
+function InsightCard({ insights, footer = null }) {
   if (!insights?.length) return null;
   const combined = insights.join("\n\n");
   return (
@@ -3786,6 +3800,7 @@ function InsightCard({ insights }) {
         <span className="material-symbols-outlined">insights</span>
         <div>
           <MarkdownContent content={combined} />
+          {footer}
         </div>
       </div>
     </section>
@@ -4480,25 +4495,89 @@ function ResultsDownloadButton({ artifacts, token }) {
 // 받아 브라우저가 S3 에서 직접 그린다(<img> 는 세션 헤더를 못 보내서 주소를 먼저 받는다).
 // 모델에는 쪽 번호만 가므로, 답변 끝 "근거: 문서명 2·4쪽" 으로 인용된 문서·쪽을 앞에 둔다.
 
-function evidenceKey(s) {
-  return String(s || "").toLowerCase().replace(/[^0-9a-z가-힣]/g, "");
+/** 답변 글에서 이 문서가 처음 나오는 위치(글자 위치). 없으면 -1.
+ *  문서명 전체 → 문서 코드(I52·QSS-12 등) → 문서명 낱말 전부 순으로 본다 — 모델이 문서명을
+ *  "QSS Defect 등록 규칙(I52)" 처럼 조금 다르게 적어도 같은 문서로 알아보게. */
+/** 문서명에서 찾을 열쇠 두 개 — 문서번호(INS04854·I52·ETCH-031)와 꺾쇠·괄호 머리를 뗀 본 이름.
+ *  "[INS04854][규칙] (제조) QSS 관리 및 운영 규칙" → code "INS04854", core "QSS 관리 및 운영 규칙".
+ *  모델은 이름을 줄여 쓰기 일쑤다(번호만, 본 이름만) — 둘 중 하나만 나와도 같은 문서로 본다. */
+function titleKeys(title) {
+  const t = String(title || "").trim();
+  const code = (t.match(/[A-Za-z]{1,6}[-_ ]?\d{2,6}(?![0-9])/) || [])[0] || "";
+  const core = t.replace(/^(?:\s*(?:\[[^\]]*\]|\([^)]*\)|【[^】]*】))+\s*/, "").replace(/[:：]/g, "").replace(/\s+/g, " ").trim();
+  return { code, core: core && core !== t ? core : "" };
+}
+const codeRe = (code, flags = "i") =>
+  new RegExp(`(^|[^A-Za-z0-9])${code.replace(/[-_ ]/g, "[-_ ]?")}(?![0-9])`, flags);
+
+function findTitle(text, title) {
+  const raw = String(text || "");
+  const low = raw.toLowerCase();
+  const t = String(title || "").trim();
+  if (!t) return -1;
+  const exact = low.indexOf(t.toLowerCase());
+  if (exact >= 0) return exact;
+  // 문서명에서 ':' 같은 기호를 뺀 형태(I52 Defect 등록 규칙)
+  const loose = t.replace(/[:：]/g, "").replace(/\s+/g, " ").toLowerCase();
+  const li = low.indexOf(loose);
+  if (li >= 0) return li;
+  const { code, core } = titleKeys(t);
+  // 본 이름(꺾쇠 머리 뗀 것) — 너무 짧으면 다른 말과 겹치니 4자 이상만
+  if (core.length >= 4) {
+    const ci = low.indexOf(core.toLowerCase());
+    if (ci >= 0) return ci;
+  }
+  if (code) {
+    const m = codeRe(code).exec(raw);
+    if (m) return m.index + m[1].length;
+  }
+  const words = (core || t).split(/[\s:：·\-_/()\[\]]+/).filter((w) => w.length >= 2);
+  if (words.length >= 2 && words.every((w) => low.includes(w.toLowerCase()))) {
+    return low.indexOf(words[0].toLowerCase());
+  }
+  return -1;
 }
 
-/** 답변 글에서 이 문서가 인용됐는지, 인용된 쪽은 어디인지. "I52 Defect 등록 규칙 2·4~6쪽" 형태를 읽는다. */
-function citedIn(answer, title) {
-  const key = evidenceKey(title);
-  const at = key ? evidenceKey(answer).indexOf(key) : -1;
+/** "2p·4p", "2·4p", "2, 4쪽", "p.2", "page 2-4", "2~4페이지" → 숫자 집합 */
+function pagesIn(seg) {
+  const out = new Set();
+  const add = (list) => {
+    for (const part of String(list).split(/[·・,\s]+|(?:p|쪽|페이지)(?=\s*[·・,]|\s*$)/i)) {
+      const r = part.match(/^(\d{1,4})\s*[~\-–]\s*(\d{1,4})$/);
+      if (r) { for (let n = +r[1]; n <= +r[2] && n - +r[1] < 200; n++) out.add(n); }
+      else if (/^\d{1,4}$/.test(part)) out.add(+part);
+    }
+  };
+  const num = String.raw`\d{1,4}(?:\s*[~\-–]\s*\d{1,4})?`;
+  const list = String.raw`${num}(?:\s*(?:p|쪽|페이지)?\s*[·・,]\s*${num})*`;
+  // 뒤에 단위: 2p·4p / 2·4쪽 / 2, 4 페이지 / 3-5 pages
+  for (const m of seg.matchAll(new RegExp(String.raw`(${list})\s*(?:쪽|페이지|pages?\b|p\b)`, "gi"))) add(m[1]);
+  // 앞에 단위: p.2 / p2 / page 2-4 / 페이지 7
+  for (const m of seg.matchAll(new RegExp(String.raw`(?:\bp\.?|\bpages?|페이지)\s*(${list})`, "gi"))) add(m[1]);
+  return out;
+}
+
+/** 답변 글에서 이 문서가 인용됐는지, 인용된 쪽은 어디인지. 다른 문서명이 나오기 전까지를 이 문서 몫으로 본다. */
+function citedIn(answer, title, allTitles = []) {
+  const text = String(answer || "");
+  const at = findTitle(text, title);
   if (at < 0) return { cited: false, pages: new Set(), at: Infinity };
   const pages = new Set();
-  for (const seg of String(answer || "").split(/[,，\n]/)) {
-    if (!evidenceKey(seg).includes(key)) continue;
-    const m = seg.match(/([\d\s·・,~\-]+)\s*(쪽|페이지|p\b)/i);
-    if (!m) continue;
-    for (const part of m[1].split(/[·・\s,]+/)) {
-      const r = part.match(/^(\d+)\s*[~\-]\s*(\d+)$/);
-      if (r) { for (let n = +r[1]; n <= +r[2] && n - +r[1] < 200; n++) pages.add(n); }
-      else if (/^\d+$/.test(part)) pages.add(+part);
+  for (const line of text.split("\n")) {
+    const start = findTitle(line, title);
+    if (start < 0) continue;
+    // 이 문서명 뒤 ~ 같은 줄의 다음 문서명 앞까지
+    let end = line.length;
+    for (const other of allTitles) {
+      if (other === title) continue;
+      const k = findTitle(line.slice(start + 1), other);
+      if (k >= 0) end = Math.min(end, start + 1 + k);
     }
+    // 문서명 자체의 숫자(I52 의 52, INS04854)는 쪽이 아니다 — 문서번호를 떼고 본다.
+    const { code } = titleKeys(title);
+    let seg = line.slice(start, end);
+    if (code) seg = seg.replace(codeRe(code, "ig"), "$1 ");
+    for (const n of pagesIn(seg)) pages.add(n);
   }
   return { cited: true, pages, at };
 }
@@ -4515,8 +4594,9 @@ function evidenceDocs(evidences, answer) {
       byTitle.set(d.title, cur);
     }
   }
+  const titles = [...byTitle.keys()];
   const docs = [...byTitle.values()].map((d, i) => {
-    const c = citedIn(answer, d.title);
+    const c = citedIn(answer, d.title, titles);
     const files = [...d.files].sort((a, b) => (a.page ?? 1e9) - (b.page ?? 1e9));
     return { ...d, files, cited: c.cited, citedPages: c.pages, at: c.at, order: i };
   });
@@ -4524,45 +4604,92 @@ function evidenceDocs(evidences, answer) {
   return docs.sort((a, b) => (b.cited - a.cited) || (a.at - b.at) || (a.order - b.order));
 }
 
+const EVIDENCE_FOLD_TOP = 5;   // 펼쳤을 때 먼저 보이는 문서 수 — 넘으면 "더보기"
+
+/** 답변 글 아래 "› 근거 문서 N건" — 누르면 문서명 목록이 펼쳐지고, 문서를 누르면 그 문서로 창이 열린다. */
 function EvidenceButton({ evidences, answer, token }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(true);     // 처음부터 펼쳐 둔다(문서명 5건까지)
+  const [more, setMore] = useState(false);
+  const [openAt, setOpenAt] = useState(null);      // 연 문서 번호(null = 닫힘)
   const docs = useMemo(() => evidenceDocs(evidences, answer), [evidences, answer]);
   if (!docs.length) return null;
-  const pageCount = docs.reduce((n, d) => n + d.files.length, 0);
-  // 숫자만 적으면 무엇이 근거인지 안 보인다 — 맨 앞 문서(답변이 인용한 것) 이름을 적는다.
-  const lead = docs[0].title;
+  const shown = more ? docs : docs.slice(0, EVIDENCE_FOLD_TOP);
+  const nCited = docs.filter((d) => d.cited).length;
+  const nExtra = docs.length - nCited;
+  // 인용이 있으면 "인용 문서 N건, 추가 문서 M건". 인용이 하나도 없으면 나눌 게 없어 "근거 문서 N건".
+  const label = !nCited ? `근거 문서 ${docs.length}건`
+    : nExtra ? `인용 문서 ${nCited}건, 추가 문서 ${nExtra}건` : `인용 문서 ${nCited}건`;
+  const hidden = docs.length - shown.length;
   return (
-    <>
-      <button type="button" className="evidence-chip" onClick={() => setOpen(true)}
-        title={docs.map((d) => d.title).join("\n")}>
-        <span className="material-symbols-outlined">menu_book</span>
-        <span className="evidence-chip-label">근거자료</span>
-        <span className="evidence-chip-doc">{lead}</span>
-        <em>{docs.length > 1 ? `외 ${docs.length - 1}건 · ` : ""}{pageCount}쪽</em>
+    <div className="evidence-fold">
+      <button type="button" className="evidence-toggle" aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}>
+        <span className="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+        {label}
       </button>
-      {open ? createPortal(
-        <EvidenceViewer docs={docs} token={token} onClose={() => setOpen(false)} />,
+      {expanded ? (
+        <ul className="evidence-fold-list">
+          {shown.map((d, i) => (
+            <li key={d.title}>
+              <button type="button" className={`evidence-fold-doc ${d.cited ? "cited" : ""}`}
+                onClick={() => setOpenAt(i)} title={d.title}>
+                <span className="evidence-fold-mark">
+                  {d.cited ? <span className="evidence-dot" /> : nCited ? <span className="evidence-dot muted" /> : null}
+                </span>
+                <span className="evidence-fold-title">{d.title}</span>
+                {d.citedPages.size ? <span className="evidence-fold-pages">{citedText(d)}</span> : null}
+              </button>
+            </li>
+          ))}
+          {docs.length > EVIDENCE_FOLD_TOP ? (
+            <li>
+              <button type="button" className="evidence-fold-more" onClick={() => setMore((v) => !v)}>
+                {more ? "접기" : `더보기 (${hidden}건)`}
+              </button>
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {openAt != null ? createPortal(
+        <EvidenceViewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
         document.body,
       ) : null}
-    </>
+    </div>
   );
 }
 
-function EvidenceViewer({ docs, token, onClose }) {
-  const [di, setDi] = useState(0);
+const EVIDENCE_ZOOMS = [1, 1.5, 2, 3, 4];     // 1 = 화면에 맞춤
+const EVIDENCE_ZOOM_MAX = 5;
+const pageWord = (n) => (n === 1 ? "page" : "pages");
+const citedText = (d) => (d.citedPages.size ? [...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join(", ") : "");
+
+function EvidenceViewer({ docs, initialDoc = 0, token, onClose }) {
+  const [di, setDi] = useState(() => Math.min(Math.max(initialDoc, 0), docs.length - 1));
   const [fi, setFi] = useState(() => {
-    const d = docs[0];
+    const d = docs[Math.min(Math.max(initialDoc, 0), docs.length - 1)];
     const first = d?.files.findIndex((f) => d.citedPages.has(f.page));
     return first > 0 ? first : 0;
   });
   const [urls, setUrls] = useState({});
   const [failed, setFailed] = useState({});
   const [error, setError] = useState("");
-  const [zoom, setZoom] = useState(false);     // 폭 맞춤 확대 — 작은 글씨를 읽을 때
+  // 부분 확대 — z 는 "화면에 맞춘 크기" 의 배수다. 1 이면 한 페이지가 다 보인다.
+  const [z, setZ] = useState(1);
+  const [nat, setNat] = useState(null);          // 이미지 원래 크기
+  const [box, setBox] = useState(null);          // 보는 영역 크기
+  const [full, setFull] = useState(false);       // 전체화면
+  const [dragging, setDragging] = useState(false);
+  const [side, setSide] = useState(true);        // 왼쪽 문서 목록 펼침
+  const modalRef = useRef(null);
+  const sideRef = useRef(null);
+  const stageRef = useRef(null);
+  const imgRef = useRef(null);
+  const anchor = useRef(null);                   // 확대 기준점(누른 곳이 제자리에 남게)
+  const drag = useRef(null);
   const doc = docs[di];
   const file = doc?.files[fi];
 
-  // 문서를 열 때 그 문서의 쪽 주소를 한 번에 받는다(장마다 왕복하지 않게).
+  // 문서를 열 때 그 문서의 페이지 주소를 한 번에 받는다(장마다 왕복하지 않게).
   useEffect(() => {
     if (!doc) return;
     const names = doc.files.map((f) => f.name).filter((n) => !urls[n]);
@@ -4574,25 +4701,133 @@ function EvidenceViewer({ docs, token, onClose }) {
     return () => { alive = false; };
   }, [di]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 보는 영역 크기 — 창 크기·전체화면이 바뀌면 맞춤 배율도 바뀐다.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const cs = getComputedStyle(el);
+      setBox({
+        w: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+        h: el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const resetView = () => { setZ(1); setNat(null); anchor.current = null; };
+  // ←/→ 는 페이지를 넘기고, 문서 끝에서는 옆 문서로 이어진다(다음 문서는 첫 장, 앞 문서는 끝 장).
   const go = useCallback((step) => {
-    setZoom(false);
-    setFi((i) => Math.min(Math.max(i + step, 0), (doc?.files.length || 1) - 1));
-  }, [doc]);
-  const pickDoc = (i) => {
-    setDi(i); setZoom(false);
+    if (!doc) return;
+    const n = fi + step;
+    if (n >= 0 && n < doc.files.length) { resetView(); setFi(n); return; }
+    const nd = di + (step > 0 ? 1 : -1);
+    if (nd < 0 || nd >= docs.length) return;
+    resetView(); setDi(nd); setFi(step > 0 ? 0 : docs[nd].files.length - 1);
+  }, [doc, docs, di, fi]);
+  const pick = (i) => { if (i !== fi) { resetView(); setFi(i); } };
+  // 문서를 고르면 답변이 인용한 첫 페이지부터 연다. ↑/↓ 로도 고른다.
+  const pickDoc = useCallback((i) => {
+    if (i < 0 || i >= docs.length || i === di) return;
+    resetView(); setDi(i);
     const first = docs[i].files.findIndex((f) => docs[i].citedPages.has(f.page));
     setFi(first > 0 ? first : 0);
-  };
+  }, [docs, di]);
+  // 키보드로 문서를 옮기면 목록에서도 보이게
+  useEffect(() => {
+    sideRef.current?.querySelector(".evidence-doc.on")?.scrollIntoView?.({ block: "nearest" });
+  }, [di]);
+
+  // 누른 곳(없으면 가운데)을 기준으로 배율을 바꾼다.
+  const zoomTo = useCallback((next, clientX, clientY) => {
+    const nz = Math.min(Math.max(next, 1), EVIDENCE_ZOOM_MAX);
+    const st = stageRef.current;
+    const img = imgRef.current;
+    if (st && img) {
+      const sr = st.getBoundingClientRect();
+      const ir = img.getBoundingClientRect();
+      const cx = clientX ?? sr.left + sr.width / 2;
+      const cy = clientY ?? sr.top + sr.height / 2;
+      anchor.current = {
+        fx: Math.min(Math.max((cx - ir.left) / ir.width, 0), 1),
+        fy: Math.min(Math.max((cy - ir.top) / ir.height, 0), 1),
+        ox: cx - sr.left, oy: cy - sr.top,
+      };
+    }
+    setZ(nz);
+  }, []);
+  const zoomStep = useCallback((dir) => {
+    const list = dir > 0 ? EVIDENCE_ZOOMS.filter((v) => v > z + 0.01) : EVIDENCE_ZOOMS.filter((v) => v < z - 0.01).reverse();
+    if (list.length) zoomTo(list[0]);
+    else if (dir > 0 && z < EVIDENCE_ZOOM_MAX) zoomTo(EVIDENCE_ZOOM_MAX);
+  }, [z, zoomTo]);
+
+  // 배율이 바뀐 뒤 기준점이 같은 자리에 오게 스크롤을 맞춘다.
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const st = stageRef.current;
+    const img = imgRef.current;
+    anchor.current = null;
+    if (!a || !st || !img) return;
+    const sr = st.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    st.scrollLeft += (ir.left + a.fx * ir.width) - (sr.left + a.ox);
+    st.scrollTop += (ir.top + a.fy * ir.height) - (sr.top + a.oy);
+  }, [z]);
+
+  // Ctrl + 휠 로 확대·축소(브라우저 확대 대신). passive 가 아니어야 막을 수 있다.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      zoomTo(z * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [z, zoomTo]);
+
+  // 전체화면 — 브라우저 전체화면을 먼저 쓰고, 막히면(앱 화면 등) 창 안에서 꽉 채운다.
+  const toggleFull = useCallback(() => {
+    const el = modalRef.current;
+    if (document.fullscreenElement) { document.exitFullscreen?.().catch(() => {}); return; }
+    if (full) { setFull(false); return; }
+    setFull(true);
+    el?.requestFullscreen?.().catch(() => {});
+  }, [full]);
+  useEffect(() => {
+    const onChange = () => { if (!document.fullscreenElement) setFull(false); };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape") onClose();
+      // 마우스로 누른 문서·썸네일 버튼에 포커스가 남아 있으면, 방향키를 누르는 순간 브라우저가
+      // 키보드 포커스 테두리를 그 버튼에 그린다(이미 다른 문서로 넘어갔는데도 남아 보인다).
+      // 방향키로 넘길 때는 그 포커스를 놓는다 — Tab 으로 옮길 때의 테두리는 그대로 둔다.
+      if (e.key.startsWith("Arrow")) {
+        const a = document.activeElement;
+        if (a?.tagName === "BUTTON" && modalRef.current?.contains(a)) a.blur();
+      }
+      if (e.key === "Escape") { if (!document.fullscreenElement) { if (full) setFull(false); else onClose(); } }
       else if (e.key === "ArrowRight") go(1);
       else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "ArrowDown") { e.preventDefault(); pickDoc(di + 1); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); pickDoc(di - 1); }
+      else if (e.key === "+" || e.key === "=") zoomStep(1);
+      else if (e.key === "-") zoomStep(-1);
+      else if (e.key === "0") zoomTo(1);
+      else if (e.key === "f" || e.key === "F") toggleFull();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, go]);
+  }, [onClose, go, pickDoc, di, zoomStep, zoomTo, toggleFull, full]);
 
   // 다음 장을 미리 받아 둔다 — 넘길 때 기다리지 않게.
   const next = doc?.files[fi + 1];
@@ -4600,62 +4835,174 @@ function EvidenceViewer({ docs, token, onClose }) {
     if (next && urls[next.name]) { const img = new Image(); img.src = urls[next.name]; }
   }, [next, urls]);
 
+  // 확대 중에는 끌어서 옮긴다. 조금이라도 움직였으면 클릭(확대)으로 치지 않는다.
+  const onPointerDown = (e) => {
+    if (z <= 1 || e.button !== 0) return;
+    const st = stageRef.current;
+    drag.current = { x: e.clientX, y: e.clientY, sl: st.scrollLeft, stp: st.scrollTop, moved: false };
+    setDragging(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onPointerMove = (e) => {
+    const d = drag.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) d.moved = true;
+    stageRef.current.scrollLeft = d.sl - dx;
+    stageRef.current.scrollTop = d.stp - dy;
+  };
+  const onPointerUp = () => { setDragging(false); setTimeout(() => { drag.current = null; }, 0); };
+  const onImgClick = (e) => {
+    if (drag.current?.moved) return;
+    if (z === 1) zoomTo(2, e.clientX, e.clientY);
+  };
+
   if (!doc || !file) return null;
   const src = urls[file.name];
+  const fit = nat && box && box.w > 0 && box.h > 0 ? Math.min(box.w / nat.w, box.h / nat.h) : null;
+  const imgStyle = fit && z > 1 ? { width: Math.round(nat.w * fit * z), maxWidth: "none", maxHeight: "none" } : undefined;
+  const multi = docs.length > 1;
+  const showSide = multi && side;
+  const atStart = fi === 0 && di === 0;
+  const atEnd = fi >= doc.files.length - 1 && di >= docs.length - 1;
+  const thumb = (f, i) => (
+    <button key={f.name} type="button"
+      className={`evidence-thumb ${i === fi ? "on" : ""} ${doc.citedPages.has(f.page) ? "cited" : ""}`}
+      onClick={() => pick(i)} aria-label={`${f.page != null ? `${f.page}p` : i + 1}${doc.citedPages.has(f.page) ? " · 답변이 인용" : ""}`}>
+      <span className="evidence-thumb-img">
+        {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
+      </span>
+      <span className="evidence-thumb-label">{f.page != null ? `${f.page}p` : i + 1}</span>
+    </button>
+  );
+  // "인용 문서 N건" / "추가 문서 M건" 묶음 이름(docs 는 인용한 것이 앞에 온다).
+  // 인용이 있으면 전부 인용이어도 "인용 문서" 이름을 단다 — 답변 아래 목록과 같은 말.
+  // 인용이 하나도 없으면 묶음 이름 없이 한 목록.
+  const citedCount = docs.filter((d) => d.cited).length;
+  const grouped = citedCount > 0;
+  const docMeta = (d) => (
+    <span className="evidence-doc-meta">
+      <span>{d.files.length} {pageWord(d.files.length)}</span>
+      {d.citedPages.size ? <span className="evidence-doc-cited">인용 {citedText(d)}</span>
+        : d.cited ? <span className="evidence-doc-cited">인용</span> : null}
+    </span>
+  );
   return (
     <div className="modal-backdrop evidence-backdrop" onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="evidence-modal" role="dialog" aria-label={`근거자료 ${doc.title}`}>
-        <header className="evidence-head">
-          <span className="material-symbols-outlined">description</span>
-          <h3>{doc.title}</h3>
-          <span className="evidence-pos">
-            {file.page != null ? <strong>{file.page}쪽</strong> : null}
-            <span>{fi + 1} / {doc.files.length}</span>
-          </span>
-          <button type="button" className="evidence-close" onClick={onClose} aria-label="닫기">
-            <span className="material-symbols-outlined">close</span>
-          </button>
-        </header>
-        {docs.length > 1 ? (
-          <div className="evidence-tabs">
-            {docs.map((d, i) => (
-              <button key={d.title} type="button" className={`evidence-tab ${i === di ? "on" : ""}`}
-                onClick={() => pickDoc(i)} title={d.title}>
-                {d.cited ? <span className="evidence-dot" /> : null}
-                {d.title} · {d.files.length}쪽
-              </button>
-            ))}
+      <div ref={modalRef} className={`explorer-modal evidence-modal ${full ? "full" : ""}`} role="dialog" aria-label={`근거자료 ${doc.title}`}>
+        {/* 머리줄은 표 크게 보기(Explorer)와 같은 양식 — 작은 머리말 + 큰 제목 + 오른쪽 버튼 */}
+        <header className="explorer-header evidence-head">
+          <div className="evidence-title">
+            <div className="explorer-eyebrow">
+              <span className="material-symbols-outlined">menu_book</span>
+              <span>근거자료</span>
+            </div>
+            <h1 title={doc.title}>{doc.title}</h1>
           </div>
-        ) : null}
-        <div className={`evidence-stage ${zoom ? "zoom" : ""}`}>
-          <button type="button" className="evidence-nav" onClick={() => go(-1)} disabled={fi === 0} aria-label="이전 쪽">
-            <span className="material-symbols-outlined">chevron_left</span>
-          </button>
-          <div className="evidence-page">
-            {error ? <p className="evidence-msg">{error}</p>
-              : failed[file.name] ? <p className="evidence-msg">이 쪽 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
-              : src ? <img src={src} alt={`${doc.title} ${file.page ?? ""}쪽`} title={zoom ? "눌러서 한 쪽 보기" : "눌러서 확대"}
-                  onClick={() => setZoom((z) => !z)}
-                  onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
-              : <div className="evidence-skeleton" aria-label="불러오는 중" />}
-          </div>
-          <button type="button" className="evidence-nav" onClick={() => go(1)}
-            disabled={fi >= doc.files.length - 1} aria-label="다음 쪽">
-            <span className="material-symbols-outlined">chevron_right</span>
-          </button>
-        </div>
-        <div className="evidence-thumbs">
-          {doc.files.map((f, i) => (
-            <button key={f.name} type="button"
-              className={`evidence-thumb ${i === fi ? "on" : ""} ${doc.citedPages.has(f.page) ? "cited" : ""}`}
-              onClick={() => setFi(i)}>
-              {urls[f.name] && !failed[f.name] ? <img src={urls[f.name]} alt="" loading="lazy" /> : null}
-              <span>{f.page != null ? `${f.page}쪽` : i + 1}</span>
+          <div className="explorer-actions">
+            <span className="evidence-pos">
+              {file.page != null ? <strong>{file.page}p</strong> : null}
+              <span>{fi + 1} / {doc.files.length}</span>
+            </span>
+            <button type="button" className="explorer-btn" onClick={toggleFull} title={full ? "전체화면 끄기 (F)" : "전체화면 (F)"}>
+              <span className="material-symbols-outlined">{full ? "close_fullscreen" : "open_in_full"}</span>
+              {full ? "전체화면 끄기" : "전체화면"}
             </button>
-          ))}
-          {doc.citedPages.size ? (
-            <span className="evidence-legend"><i />답변이 인용한 쪽</span>
+            <button type="button" className="explorer-btn" onClick={onClose} title="닫기 (Esc)">
+              <span className="material-symbols-outlined">close</span>
+              닫기
+            </button>
+          </div>
+        </header>
+        <div className="evidence-body">
+          {showSide ? (
+            <aside className="evidence-side" ref={sideRef} aria-label="근거 문서">
+              <div className="evidence-side-head">
+                {/* 맨 위 줄이 곧 첫 묶음 이름 — "근거 문서 N건" 과 "인용 문서 N건" 이 두 줄로 겹치지 않게 */}
+                <span className="evidence-group-title">
+                  {grouped ? <>인용 문서 <em>{citedCount}건</em></>
+                    : <>근거 문서 <em>{docs.length}건</em></>}
+                </span>
+                <button type="button" className="evidence-icon-btn" onClick={() => setSide(false)}
+                  aria-label="문서 목록 접기" title="문서 목록 접기">
+                  <span className="material-symbols-outlined">left_panel_close</span>
+                </button>
+              </div>
+              <ul className={`evidence-doc-list ${grouped ? "grouped" : ""}`}>
+                {docs.map((d, i) => (
+                  <Fragment key={d.title}>
+                  {grouped && i === citedCount ? (
+                    <li className="evidence-group-label">
+                      <span className="evidence-group-title">추가 문서 <em>{docs.length - citedCount}건</em></span>
+                    </li>
+                  ) : null}
+                  <li className={i === di ? "on" : ""}>
+                    <button type="button" className={`evidence-doc ${i === di ? "on" : ""} ${grouped && !d.cited ? "extra" : ""}`}
+                      onClick={() => pickDoc(i)} aria-current={i === di ? "true" : undefined}>
+                      <span className="evidence-doc-mark">
+                        {d.cited ? <span className="evidence-dot" /> : grouped ? <span className="evidence-dot muted" /> : null}
+                      </span>
+                      <span className="evidence-doc-text">
+                        <span className="evidence-doc-title">{d.title}</span>
+                        {docMeta(d)}
+                      </span>
+                    </button>
+                  </li>
+                  </Fragment>
+                ))}
+              </ul>
+            </aside>
+          ) : multi ? (
+            <div className="evidence-rail">
+              <button type="button" className="evidence-icon-btn" onClick={() => setSide(true)}
+                aria-label="문서 목록 펼치기" title={`문서 목록 펼치기 (${docs.length}건)`}>
+                <span className="material-symbols-outlined">left_panel_open</span>
+              </button>
+              <span className="evidence-rail-count">{di + 1}<i />{docs.length}</span>
+            </div>
           ) : null}
+          <div className="evidence-main">
+            <div className="evidence-stage-wrap">
+              <div ref={stageRef}
+                className={`evidence-stage ${z > 1 ? "zoomed" : ""} ${dragging ? "dragging" : ""}`}
+                onPointerDown={onPointerDown} onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp} onPointerCancel={onPointerUp}>
+                <div className={`evidence-page ${z > 1 ? "" : "fit"}`}>
+                  {error ? <p className="evidence-msg">{error}</p>
+                    : failed[file.name] ? <p className="evidence-msg">이 페이지 이미지가 아직 등록되지 않았습니다.<br /><small>{file.name}</small></p>
+                    : src ? <img ref={imgRef} src={src} alt={`${doc.title} ${file.page ?? ""}p`} draggable={false}
+                        style={imgStyle} title={z > 1 ? "끌어서 이동 · 두 번 눌러 맞춤" : "눌러서 확대"}
+                        onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                        onClick={onImgClick} onDoubleClick={() => z > 1 && zoomTo(1)}
+                        onError={() => setFailed((f) => ({ ...f, [file.name]: true }))} />
+                    : <div className="evidence-skeleton" aria-label="불러오는 중" />}
+                </div>
+              </div>
+              <button type="button" className="evidence-nav prev" onClick={() => go(-1)} disabled={atStart} aria-label="이전 페이지">
+                <span className="material-symbols-outlined">chevron_left</span>
+              </button>
+              <button type="button" className="evidence-nav next" onClick={() => go(1)}
+                disabled={atEnd} aria-label="다음 페이지">
+                <span className="material-symbols-outlined">chevron_right</span>
+              </button>
+              <div className="evidence-zoombar" role="group" aria-label="확대">
+                <button type="button" onClick={() => zoomStep(-1)} disabled={z <= 1} aria-label="축소" title="축소 (-)">
+                  <span className="material-symbols-outlined">remove</span>
+                </button>
+                <button type="button" className="evidence-zoom-level" onClick={() => zoomTo(1)} disabled={z === 1}
+                  title="화면에 맞춤 (0)">{z === 1 ? "맞춤" : `${Math.round(z * 100)}%`}</button>
+                <button type="button" onClick={() => zoomStep(1)} disabled={z >= EVIDENCE_ZOOM_MAX} aria-label="확대" title="확대 (+)">
+                  <span className="material-symbols-outlined">add</span>
+                </button>
+              </div>
+            </div>
+            <div className="evidence-thumbs">
+              {doc.files.map((f, i) => thumb(f, i))}
+              {doc.citedPages.size && !showSide ? (
+                <span className="evidence-legend"><i />답변이 인용한 페이지</span>
+              ) : null}
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -4676,13 +5023,19 @@ function AssistantMessageImpl({ message, token }) {
     : (payload.insights_in_content && message.content ? [message.content] : null);
   // 안내 띠(잘림 등)는 카드가 아니다 — 띠만 있는 답변에서 본문이 가려지지 않게 따로 센다.
   const notices = artifacts.map((a) => a.notice).filter(Boolean);
-  // 근거자료는 카드가 아니라 답변 아래 버튼이다(EvidenceButton).
+  // 근거자료는 카드가 아니라 답변 글 아래 접힌 목록이다(EvidenceButton).
   const evidences = artifacts.map((a) => a.evidence).filter((e) => e?.docs?.length);
   const cards = artifacts.filter((a) => !a.notice && !a.evidence);
   const hasGroupContent = cards.length || insights?.length;
   const showRawContent = message.content && !hasGroupContent;
   const hasReasoning = !!payload.reasoning?.length;
   const hasAnswerGroup = hasReasoning || showRawContent || hasGroupContent || notices.length || evidences.length;
+  // 근거자료는 답변 글에 붙인다 — 답변 끝 '근거:' 줄 바로 아래. 답변 글이 없을 때만 묶음 맨 아래.
+  const evidenceEl = evidences.length ? (
+    <EvidenceButton evidences={evidences} token={token}
+      answer={(insights || []).join("\n") || message.content || ""} />
+  ) : null;
+  const evidenceInText = !!evidenceEl && (showRawContent || (hasGroupContent && !!insights?.length));
   return (
     <article className="assistant-message">
       <AssistantStatus status={effectiveStatus} />
@@ -4693,18 +5046,16 @@ function AssistantMessageImpl({ message, token }) {
           {showRawContent ? (
             <section className="insight-card card">
               <MarkdownContent content={message.content} style={NO_TOP_MARGIN} />
+              {evidenceInText ? evidenceEl : null}
             </section>
           ) : null}
           {hasGroupContent ? (
             <>
               <ArtifactCards artifacts={cards} token={token} />
-              <InsightCard insights={insights} />
+              <InsightCard insights={insights} footer={evidenceInText ? evidenceEl : null} />
             </>
           ) : null}
-          {evidences.length ? (
-            <EvidenceButton evidences={evidences} token={token}
-              answer={(insights || []).join("\n") || message.content || ""} />
-          ) : null}
+          {evidenceEl && !evidenceInText ? evidenceEl : null}
         </div>
       ) : null}
       <FeedbackBar
@@ -7077,6 +7428,19 @@ if (activeThread) {
     [session.user]
   );
 
+  // 위젯(embed) 작은 창 로그인 — main.jsx 가 ?embed_login=코드 를 sessionStorage 에 옮겨 둔다.
+  // 이 창에서 로그인이 끝나는 대로(이미 로그인돼 있으면 바로) 위젯용 세션을 넘기고 창을 닫는다.
+  // 일반 화면은 코드가 없어서 이 분기를 타지 않는다.
+  useEffect(() => {
+    let code = "";
+    try { code = sessionStorage.getItem("qai_embed_login") || ""; } catch { /* 저장소 막힘 */ }
+    if (!code || !session.token) return;
+    try { sessionStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
+    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
+      .then(() => { document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })
+      .catch((e) => console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e));
+  }, [session.token]);
+
 const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setLoginError("");
     try {
@@ -8134,3 +8498,9 @@ const deleteThread = async (threadId) => {
     </SkillbookNav.Provider>
   );
 }
+
+// 위젯(embed) 화면이 그대로 다시 쓰는 것들 — frontend/src/EmbedApp.jsx
+export {
+  AssistantMessage, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, PendingMessage, ReasoningPanel,
+  mergeArtifact, normalizeArtifacts, api, ANSWER_HOLD_CHARS,
+};

@@ -1,9 +1,10 @@
 # HERMES_HOME=<repo>/.hermes 로 운영 시, 런타임 상태(자격증명/세션/로그/메모리 등)는
 # Hermes 가 이 폴더에 쓴다. 그것들은 절대 커밋하지 않는다.
-# 버전관리 대상은 config.yaml 과 plugins/ 뿐.
+# 버전관리 대상은 config.yaml · SOUL.md(WAVE 정체성) · plugins/ 뿐.
 *
 !.gitignore
 !config.yaml
+!SOUL.md
 !plugins/
 !plugins/**
 # 단, 파이썬 캐시는 제외 (위 !plugins/** 가 루트 .gitignore 를 덮으므로 재지정)

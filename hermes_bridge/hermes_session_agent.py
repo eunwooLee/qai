@@ -437,6 +437,8 @@ async def stream_agent(
     alias = _model_alias(model)
     if alias:
         body["model"] = alias
+    # 모델이 안 바뀔 때 1단계 확인용 — 화면이 보낸 이름과 게이트웨이로 보내는 별칭
+    print(f"[model] 화면 선택={model!r} → 게이트웨이 model={alias!r}", flush=True)
 
     # segment = 마지막 툴 이후로 쌓인 답변 델타. 툴이 시작되면 중간 말로 보고 추론에 옮긴다.
     state = {"answer": "", "answer_stream": "", "segment": "", "reasoning_stream": "",

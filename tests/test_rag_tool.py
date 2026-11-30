@@ -245,7 +245,7 @@ def test_근거_페이지는_모델엔_쪽수만_화면엔_파일명():
     assert out["documents"] == ["C 문서", "B 문서", "A 문서"], out
     assert out["pages"] == [None, [7], [2, 4]], out
     assert "png" not in json.dumps(out, ensure_ascii=False), "파일명이 모델 응답에 들어갔다"
-    assert "근거 쪽 번호" in out["pages_note"]
+    assert "근거 페이지 번호" in out["pages_note"]
     (tid, aid, art), = posted
     assert tid == "thr-1" and aid.startswith("evidence-")
     docs = art["evidence"]["docs"]
@@ -265,6 +265,8 @@ def test_url_이_하나도_없으면_쪽수도_안_싣는다():
     _patch_rag(lambda *a, **k: _hits("본문"))
     out = _call(query="x")
     assert "pages" not in out and "pages_note" not in out
+    # 답변 형식 안내(줄바꿈·글머리표)는 쪽수와 상관없이 늘 실린다 — 문서 답변이 한 문단으로 몰리지 않게
+    assert "줄을 바꾼다" in out["answer_note"] and "글머리표" in out["answer_note"]
 
 
 def test_화면용_주소는_inline_이미지로_만든다():
@@ -415,3 +417,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

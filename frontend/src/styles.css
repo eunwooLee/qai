@@ -7477,107 +7477,172 @@ tbody tr:last-child td {
 
 /* ── 근거자료(문서 검색 근거 페이지) — App.jsx EvidenceButton / EvidenceViewer ──
    기존 카드·모달 토큰만 쓴다(색·모서리·그림자). 새 색은 만들지 않는다 — 인용 표시는 --accent. */
-.evidence-chip {
-  align-self: flex-start; max-width: 100%;
-  display: inline-flex; align-items: center; gap: 8px;
-  margin-top: 12px; padding: 7px 12px 7px 10px;
-  border: 1px solid var(--outline); border-radius: var(--radius-sm);
-  background: var(--surface); color: var(--text);
-  font: 500 13px var(--font-sans); cursor: pointer;
-  transition: border-color .15s, background-color .15s;
+/* 답변 글 아래 접힌 목록 — 상자 없이 글줄처럼. 펼치면 문서명, 누르면 그 문서로 창이 열린다 */
+/* 답변 글과 구분: 가는 선으로 카드의 '꼬리' 칸을 만들고, 글자를 한 단계 작게 */
+.evidence-fold { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--outline); }
+.evidence-toggle {
+  display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; padding: 3px 8px 3px 2px;
+  border: none; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--text-soft); font: 600 12.5px var(--font-sans);
 }
-.evidence-chip:hover { border-color: var(--primary); background: var(--primary-soft); }
-.evidence-chip .material-symbols-outlined { font-size: 18px; color: var(--primary); }
-.evidence-chip-label { font-weight: 700; }
-.evidence-chip-doc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.evidence-chip em { font-style: normal; color: var(--text-muted); white-space: nowrap; }
+.evidence-toggle:hover { color: var(--primary); background: var(--surface-soft); }
+.evidence-toggle .material-symbols-outlined { font-size: 20px; transition: transform .15s; }
+.evidence-toggle[aria-expanded="true"] .material-symbols-outlined { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .evidence-toggle .material-symbols-outlined { transition: none; } }
+.evidence-fold-list { list-style: none; margin: 2px 0 0; padding: 0 0 0 14px; display: flex; flex-direction: column; gap: 1px; }
+.evidence-fold-doc {
+  width: 100%; max-width: 640px; display: flex; align-items: center; gap: 8px; padding: 4px 8px;
+  border: none; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left;
+  color: var(--text-soft); font: 500 12.5px var(--font-sans);
+}
+.evidence-fold-doc.cited { color: var(--text); }
+.evidence-fold-doc:hover { background: var(--surface-soft); color: var(--primary); }
+.evidence-fold-mark { flex: none; width: 6px; display: flex; justify-content: center; }
+.evidence-fold-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evidence-fold-pages { flex: none; font: 600 12px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--accent); }
+.evidence-fold-more {
+  margin-left: 14px; padding: 4px 8px; border: none; border-radius: var(--radius-sm); background: none; cursor: pointer;
+  color: var(--text-muted); font: 500 12px var(--font-sans);
+}
+.evidence-fold-more:hover { color: var(--primary); background: var(--surface-soft); }
 
 .evidence-backdrop { z-index: 80; }
-.evidence-modal {
-  width: min(1040px, 94vw); height: min(900px, 92vh);
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
-}
-.evidence-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px 12px 18px; border-bottom: 1px solid var(--outline); }
-.evidence-head > .material-symbols-outlined { color: var(--primary); font-size: 20px; }
-.evidence-head h3 { margin: 0; font: 700 15px var(--font-sans); color: var(--text); min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.evidence-pos { margin-left: auto; display: inline-flex; gap: 8px; align-items: baseline;
+/* 이미지가 주인공이다 — 모달은 화면을 넓게 쓰고, 머리·탭·썸네일 줄은 얇게 */
+/* 창 크기·모서리·바탕·머리줄은 explorer-modal / explorer-header 를 그대로 쓴다(표 크게 보기와 같은 양식).
+   여기서는 근거자료에만 필요한 것만 덧붙인다. */
+.evidence-head { flex: none; align-items: center; gap: 24px; padding: 20px 28px 14px; border-bottom: 1px solid var(--outline); }
+.evidence-title { min-width: 0; }
+.evidence-head .explorer-eyebrow { margin-bottom: 8px; }
+.evidence-head h1 { font-size: 20px; line-height: 1.35; word-break: keep-all; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.evidence-head .explorer-actions { flex: none; }
+.evidence-pos { margin-right: 6px; display: inline-flex; gap: 8px; align-items: baseline;
   font: 500 13px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-muted); white-space: nowrap; }
 .evidence-pos strong { color: var(--text); font-weight: 700; }
-.evidence-close { border: none; background: none; color: var(--text-soft); cursor: pointer; display: flex;
-  padding: 6px; border-radius: var(--radius-sm); }
-.evidence-close:hover { background: var(--surface-soft); color: var(--text); }
 
-.evidence-tabs { display: flex; gap: 4px; padding: 0 14px; border-bottom: 1px solid var(--outline); overflow-x: auto; }
-.evidence-tab {
-  display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: 300px;
-  padding: 10px 10px 9px; border: none; border-bottom: 2px solid transparent; background: none;
-  color: var(--text-soft); font: 600 13px var(--font-sans); cursor: pointer;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.evidence-tab:hover { color: var(--text); }
-.evidence-tab.on { color: var(--primary); border-bottom-color: var(--primary); }
 .evidence-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
+/* 추가 문서(검색만 됨) — 인용 점과 같은 자리에 회색 점 */
+.evidence-dot.muted { background: var(--text-muted); opacity: .55; }
+.evidence-icon-btn:disabled { opacity: .35; cursor: default; background: none; }
 
-/* 화살표는 페이지 바로 옆 — 양 끝에 두면 시선이 멀리 오간다 */
-.evidence-stage {
-  flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; gap: 14px;
-  padding: 16px; background: var(--surface-soft);
+/* 몸통: (왼쪽 문서 목록) + 보는 영역 */
+.evidence-body { flex: 1; min-height: 0; display: flex; }
+.evidence-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+/* 왼쪽 문서 목록 — 긴 이름은 접어서 다 보이게(세 줄까지), 선택은 옅은 바탕으로만 */
+.evidence-side { flex: none; width: 264px; overflow-y: auto; border-right: 1px solid var(--outline); background: var(--surface); }
+.evidence-side-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
+  padding: 10px 6px 6px 14px; background: var(--surface); }
+.evidence-side-head .evidence-icon-btn { margin-left: auto; }
+/* 묶음 이름 — 진한 글자로 왼쪽 끝에, 그 아래 문서는 한 칸 들여 쓴다(계층) */
+.evidence-group-title { display: inline-flex; align-items: center; gap: 8px; font: 700 12px var(--font-sans); color: var(--text); }
+.evidence-group-title em { font-style: normal; font-weight: 500; color: var(--text-muted); margin-left: -4px; font-variant-numeric: tabular-nums; }
+/* 접었을 때: 얇은 띠에 펼치기 버튼과 몇 번째 문서인지 */
+.evidence-rail { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding-top: 8px; border-right: 1px solid var(--outline); background: var(--surface); }
+.evidence-rail-count { display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font: 600 11px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.evidence-rail-count i { width: 10px; height: 1px; background: var(--outline-strong, var(--text-muted)); }
+.evidence-doc-list { list-style: none; margin: 0; padding: 0 8px 12px; display: flex; flex-direction: column; gap: 2px; }
+.evidence-doc {
+  width: 100%; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px 8px 6px;
+  border: none; border-radius: var(--radius-sm); background: none; color: var(--text-soft);
+  text-align: left; cursor: pointer;
 }
-.evidence-page { height: 100%; min-width: 0; display: flex; align-items: center; justify-content: center; }
+.evidence-doc:hover { background: var(--surface-soft); color: var(--text); }
+.evidence-doc.on { background: var(--primary-soft); color: var(--text); }
+.evidence-doc-mark { flex: none; width: 6px; display: flex; justify-content: center; padding-top: 7px; }
+.evidence-doc-text { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.evidence-doc-title { font: 600 13px/1.4 var(--font-sans); word-break: keep-all; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.evidence-doc.on .evidence-doc-title { color: var(--primary); font-weight: 700; }
+.evidence-doc-meta { display: flex; flex-wrap: wrap; gap: 8px; font: 500 11px var(--font-sans);
+  font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.evidence-doc-cited { color: var(--accent); }
+/* 인용한 문서 / 함께 검색된 문서 — 아래 묶음은 한 단계 흐리게 */
+.evidence-group-label { margin-top: 10px; padding: 10px 6px 6px 6px; border-top: 1px solid var(--outline); }
+.evidence-doc-list.grouped .evidence-doc { padding-left: 12px; }
+.evidence-doc.extra .evidence-doc-title { color: var(--text-muted); font-weight: 500; }
+.evidence-doc.extra:hover .evidence-doc-title { color: var(--text-soft); }
+.evidence-doc.extra.on .evidence-doc-title { color: var(--primary); font-weight: 700; }
+
+/* 보는 영역 — 화살표·확대 막대는 바깥 틀(wrap)에 고정, 이미지는 안쪽(stage)에서만 스크롤 */
+.evidence-modal.full, .evidence-modal:fullscreen { width: 100vw; max-width: none; height: 100vh; border-radius: 0; }
+.evidence-stage-wrap { position: relative; flex: 1; min-height: 0; background: var(--surface-soft); }
+.evidence-stage { position: absolute; inset: 0; display: flex; overflow: hidden; padding: 12px 64px; }
+.evidence-stage.zoomed { overflow: auto; cursor: grab; padding: 12px; }
+.evidence-stage.dragging { cursor: grabbing; user-select: none; }
+.evidence-page { margin: auto; flex: none; }
+.evidence-page.fit { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; }
 .evidence-page img {
-  max-width: 100%; max-height: 100%; object-fit: contain; display: block;
-  background: #fff; border-radius: 2px; box-shadow: var(--shadow-md); cursor: zoom-in;
+  display: block; background: #fff; border-radius: 2px; box-shadow: var(--shadow-md);
+  -webkit-user-drag: none;
 }
-.evidence-stage.zoom { align-items: flex-start; overflow-y: auto; }
-.evidence-stage.zoom .evidence-page { height: auto; flex: 1; align-items: flex-start; }
-.evidence-stage.zoom .evidence-page img { width: 100%; max-height: none; cursor: zoom-out; }
+.evidence-page.fit img { max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+.evidence-stage.zoomed .evidence-page img { cursor: inherit; }
 .evidence-skeleton {
-  height: 100%; aspect-ratio: 1 / 1.414; border-radius: 2px;
+  height: 100%; max-width: 100%; aspect-ratio: 1 / 1.414; border-radius: 2px;
   background: linear-gradient(90deg, var(--surface) 25%, var(--surface-mid) 50%, var(--surface) 75%);
   background-size: 200% 100%; animation: evidence-shimmer 1.2s linear infinite;
 }
 @keyframes evidence-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .evidence-skeleton { animation: none; } }
 .evidence-nav {
-  width: 40px; height: 40px; flex: none; border-radius: 50%; border: 1px solid var(--outline);
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+  width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--outline);
   background: var(--surface); color: var(--text); cursor: pointer; display: flex; align-items: center; justify-content: center;
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--shadow-md);
 }
+.evidence-nav.prev { left: 12px; }
+.evidence-nav.next { right: 12px; }
 .evidence-nav:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
 .evidence-nav:disabled { opacity: .3; cursor: default; }
+.evidence-zoombar {
+  position: absolute; right: 12px; bottom: 12px; z-index: 2; display: flex; align-items: center;
+  border: 1px solid var(--outline); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+.evidence-zoombar button {
+  display: flex; align-items: center; justify-content: center; height: 32px; min-width: 32px; padding: 0 6px;
+  border: none; background: none; color: var(--text); cursor: pointer;
+}
+.evidence-zoombar button .material-symbols-outlined { font-size: 18px; }
+.evidence-zoombar button:hover:not(:disabled) { background: var(--surface-soft); color: var(--primary); }
+.evidence-zoombar button:disabled { color: var(--text-muted); cursor: default; }
+.evidence-zoom-level { min-width: 52px !important; border-inline: 1px solid var(--outline) !important;
+  font: 600 12px var(--font-sans); font-variant-numeric: tabular-nums; }
+.evidence-icon-btn { border: none; background: none; color: var(--text-soft); cursor: pointer; display: flex;
+  padding: 5px; border-radius: var(--radius-sm); }
+.evidence-icon-btn:hover { background: var(--surface-soft); color: var(--text); }
+.evidence-icon-btn .material-symbols-outlined { font-size: 20px; }
 .evidence-msg { color: var(--text-soft); text-align: center; font: 500 14px var(--font-sans); }
 .evidence-msg small { color: var(--text-muted); }
 
-/* 썸네일 — 인용된 쪽은 윗줄과 쪽 번호만 --accent 로. 떠 있는 딱지는 쓰지 않는다 */
-.evidence-thumbs { display: flex; align-items: flex-end; gap: 8px; padding: 10px 18px 12px;
-  border-top: 1px solid var(--outline); overflow-x: auto; }
+/* 썸네일 — 그림과 글자를 위아래로 나눈다(겹치면 안 보인다). 그림은 원래 비율 그대로 */
+.evidence-thumbs { display: flex; align-items: flex-end; gap: 10px; padding: 10px 16px 10px;
+  border-top: 1px solid var(--outline); overflow-x: auto; flex: none; }
 .evidence-thumb {
-  position: relative; flex: none; width: 48px; padding: 0; border: none; background: none; cursor: pointer;
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  flex: none; padding: 0; border: none; background: none; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
 }
-.evidence-thumb::before {
-  content: ""; display: block; width: 48px; aspect-ratio: 1 / 1.414; border-radius: 3px;
-  border: 1px solid var(--outline); background: var(--surface-soft);
+.evidence-thumb-img {
+  height: 64px; min-width: 46px; max-width: 116px; display: flex; align-items: center; justify-content: center;
+  border: 1px solid var(--outline); border-radius: 4px; background: var(--surface-soft); overflow: hidden;
 }
-.evidence-thumb img {
-  position: absolute; top: 0; left: 0; width: 48px; aspect-ratio: 1 / 1.414; object-fit: cover;
-  border-radius: 3px; border: 1px solid var(--outline); opacity: .85;
-}
-.evidence-thumb:hover img { opacity: 1; }
-.evidence-thumb.on img, .evidence-thumb.on::before { outline: 2px solid var(--primary); outline-offset: 1px; opacity: 1; }
-.evidence-thumb span { display: inline-flex; align-items: center; gap: 3px;
+.evidence-thumb-img img { height: 100%; width: auto; max-width: 116px; object-fit: contain; display: block; opacity: .8; }
+.evidence-thumb:hover .evidence-thumb-img img, .evidence-thumb.on .evidence-thumb-img img { opacity: 1; }
+.evidence-thumb.on .evidence-thumb-img { outline: 2px solid var(--primary); outline-offset: 1px; }
+.evidence-thumb-label { display: inline-flex; align-items: center; gap: 3px; line-height: 1;
   font: 600 11px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text-muted); }
-.evidence-thumb.cited span::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
-.evidence-thumb.on span { color: var(--primary); }
-.evidence-thumb.cited span { color: var(--accent); }
-.evidence-legend { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 6px;
+.evidence-thumb.on .evidence-thumb-label { color: var(--primary); }
+.evidence-thumb.cited .evidence-thumb-label { color: var(--accent); }
+.evidence-thumb.cited .evidence-thumb-label::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.evidence-legend { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 6px; padding-left: 12px;
   font: 500 12px var(--font-sans); color: var(--text-muted); white-space: nowrap; }
 .evidence-legend i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
 /* 키보드로도 쓸 수 있게 — 포커스가 보여야 한다 */
-.evidence-chip:focus-visible, .evidence-tab:focus-visible, .evidence-nav:focus-visible,
-.evidence-close:focus-visible, .evidence-thumb:focus-visible {
+.evidence-toggle:focus-visible, .evidence-fold-doc:focus-visible, .evidence-fold-more:focus-visible, .evidence-doc:focus-visible, .evidence-nav:focus-visible,
+.evidence-icon-btn:focus-visible, .evidence-zoombar button:focus-visible, .evidence-thumb:focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px;
 }

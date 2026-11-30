@@ -1,0 +1,132 @@
+/* ── 위젯(embed) 미니 화면 — frontend/src/EmbedApp.jsx ─────────────────────────
+   html[data-embed] 일 때만 적용된다(main.jsx 가 /embed 에서 켠다). 일반 화면은 영향 없음.
+   색·모서리·글꼴은 styles.css 토큰 그대로. 답변 카드도 styles.css 것을 쓰고 작은 창에 맞게 줄이기만 한다. */
+
+html[data-embed], html[data-embed] body, html[data-embed] #root { height: 100%; }
+html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
+
+.em-app { height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font-family: var(--font-sans); }
+
+.em-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--outline); }
+.em-badge { flex: none; width: 30px; height: 30px; border-radius: 9px; background: #1e40af; color: #fff; display: grid; place-items: center; }
+.em-badge.lg { width: 52px; height: 52px; border-radius: 14px; }
+.em-title { flex: 1; min-width: 0; }
+.em-title b { display: block; font-size: 14px; font-weight: 700; letter-spacing: .02em; }
+.em-title span { display: block; font-size: 11.5px; color: var(--text-muted); }
+.em-icon { width: 32px; height: 32px; border: none; border-radius: var(--radius-sm); background: none; color: var(--text-soft);
+  display: grid; place-items: center; cursor: pointer; }
+.em-icon:hover:not(:disabled) { background: var(--surface-soft); color: var(--text); }
+.em-icon:disabled { opacity: .35; cursor: default; }
+.em-icon .material-symbols-outlined { font-size: 20px; }
+
+.em-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 12px 8px; display: flex; flex-direction: column; gap: 16px; }
+.em-turn { display: flex; flex-direction: column; gap: 10px; }
+
+/* 빈 화면 · 로그인 */
+.em-empty { margin: auto 0; display: flex; flex-direction: column; gap: 10px; padding: 0 4px; }
+.em-empty h3 { margin: 0; font-size: 17px; line-height: 1.4; text-wrap: balance; }
+.em-empty p { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
+.em-login { margin: auto 0; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 0 18px; }
+.em-login h3 { margin: 4px 0 0; font-size: 16px; }
+.em-login p { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
+.em-login .em-note { color: var(--danger); }
+.em-login small { font-size: 11px; color: var(--text-muted); }
+.em-login .em-sso { font-size: 11.5px; color: var(--text-muted); }
+.em-login .em-sso.bad { color: var(--danger); }
+.em-primary { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 18px; border: none; border-radius: var(--radius-sm);
+  background: #1e40af; color: #fff; font: 600 13.5px var(--font-sans); cursor: pointer; }
+.em-primary:disabled { opacity: .6; cursor: default; }
+.em-primary .material-symbols-outlined { font-size: 18px; }
+
+/* 질문 말풍선 */
+.em-user { align-self: flex-end; max-width: 85%; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.em-user-text { padding: 9px 13px; border-radius: 14px 14px 4px 14px; background: #1e40af; color: #fff; font-size: 13.5px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word; }
+.em-user-att { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); }
+.em-user-att .material-symbols-outlined { font-size: 15px; }
+
+/* 답변 — 시안 그대로(상자 없이 글줄처럼). 메일·되묻기 등 일반 카드는 styles.css 것 */
+.em-ans { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.em-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
+.em-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
+.em-status.live i { background: var(--primary); animation: em-pulse 1.2s ease-in-out infinite; }
+.em-status.bad i { background: var(--danger); }
+@keyframes em-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .em-status.live i { animation: none; } }
+html[data-embed] .em-ans .insight-markdown { margin-top: 0; font-size: 13.5px; line-height: 1.7; color: var(--text-soft); }
+html[data-embed] .em-ans .insight-markdown strong { color: var(--text); }
+html[data-embed] .em-ans .insight-markdown ul { margin: 6px 0; padding-left: 18px; }
+html[data-embed] .em-ans .insight-markdown .table-scroll-wrap { overflow-x: auto; }
+
+/* 진행 과정(추론) — 상자 없이 작은 한 줄. 펼치면 옅은 바탕에 작은 글자 */
+html[data-embed] .em-reason .reasoning-panel { margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
+html[data-embed] .em-reason .reasoning-panel::before, html[data-embed] .em-reason .reasoning-panel::after { display: none; }
+html[data-embed] .em-reason .reasoning-toggle { width: auto; gap: 4px; padding: 2px 6px 2px 0; border: none; background: none;
+  color: var(--text-muted); font: 500 12px var(--font-sans); }
+html[data-embed] .em-reason .reasoning-toggle:hover { color: var(--text-soft); }
+html[data-embed] .em-reason .reasoning-icon, html[data-embed] .em-reason .reasoning-hint { display: none; }
+html[data-embed] .em-reason .reasoning-caret { font-size: 18px; }
+html[data-embed] .em-reason .reasoning-title { font: inherit; }
+html[data-embed] .em-reason .reasoning-body { margin-top: 4px; max-height: 180px; overflow-y: auto; padding: 8px 10px;
+  border-radius: var(--radius-sm); background: var(--surface-soft); font-size: 12px; line-height: 1.6; color: var(--text-soft); }
+.em-tbl-loading { height: 96px; background: linear-gradient(90deg, var(--surface) 25%, var(--surface-soft) 50%, var(--surface) 75%);
+  background-size: 200% 100%; animation: em-shimmer 1.2s linear infinite; }
+@keyframes em-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .em-tbl-loading { animation: none; } }
+
+/* 작은 표 */
+.em-tbl { border: 1px solid var(--outline); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.em-tbl-h { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--outline); }
+.em-tbl-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.em-tbl-h span { flex: none; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.em-tbl-h button { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0; border: none; background: none;
+  color: var(--primary); font: 600 11.5px var(--font-sans); cursor: pointer; }
+.em-tbl-h button .material-symbols-outlined { font-size: 15px; }
+.em-tbl-scroll { overflow-x: auto; }
+/* styles.css 의 전역 표 규칙(min-width 720px, 대문자 머리, 줄무늬)을 여기서 되돌린다 */
+.em-tbl table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.em-tbl th, .em-tbl td { padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--outline); white-space: nowrap;
+  background: none; color: var(--text); font-size: 12px; }
+.em-tbl tbody tr:nth-child(even) td, .em-tbl tbody tr:hover td { background: none; }
+.em-tbl tr:last-child td { border-bottom: none; }
+.em-tbl th { font-weight: 600; color: var(--text-muted); font-size: 11.5px; text-transform: none; letter-spacing: 0; }
+.em-tbl .n { text-align: right; }
+
+/* 근거 목록·아이콘 — 일반 화면 것을 작은 창에 맞게 */
+html[data-embed] .em-ans .evidence-fold { margin-top: 2px; }
+html[data-embed] .em-ans .evidence-fold-doc { max-width: none; }
+html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
+
+/* 입력 */
+.em-comp { flex: none; padding: 8px 12px 10px; border-top: 1px solid var(--outline); background: var(--bg); }
+.em-error { margin: 0 0 8px; padding: 6px 10px; border-radius: var(--radius-sm); background: rgba(220, 38, 38, .08); color: var(--danger); font-size: 12px; }
+.em-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.em-tools small { margin-left: auto; font-size: 11px; color: var(--text-muted); }
+.em-cap { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px 0 8px; border: 1px solid var(--outline);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text-soft); font: 600 12px var(--font-sans); cursor: pointer; white-space: nowrap; }
+.em-cap .material-symbols-outlined { font-size: 17px; color: var(--primary); }
+.em-cap:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.em-cap:disabled { opacity: .55; cursor: default; }
+.em-atts { display: flex; gap: 8px; margin-bottom: 8px; overflow-x: auto; }
+.em-thumb { position: relative; flex: none; width: 104px; height: 66px; border-radius: var(--radius-sm); border: 1px solid var(--outline);
+  background: var(--surface-soft) center/cover no-repeat; }
+.em-thumb span { position: absolute; left: 4px; bottom: 4px; padding: 1px 6px; border-radius: 4px; background: rgba(15, 23, 42, .72); color: #fff; font: 600 10px var(--font-sans); }
+.em-thumb button { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; padding: 0; border: none; border-radius: 50%;
+  background: rgba(15, 23, 42, .72); color: #fff; font: 600 13px/1 var(--font-sans); cursor: pointer; }
+.em-input { display: flex; align-items: flex-end; gap: 6px; padding: 7px 7px 7px 12px; border: 1px solid var(--outline);
+  border-radius: var(--radius-md); background: var(--surface); }
+.em-input:focus-within { border-color: var(--primary); }
+.em-input textarea { flex: 1; min-height: 22px; max-height: 120px; border: none; outline: none; resize: none; background: none;
+  color: var(--text); font: 400 13.5px/22px var(--font-sans); field-sizing: content; }
+.em-input textarea::placeholder { color: var(--text-muted); }
+.em-send { flex: none; width: 32px; height: 32px; border: none; border-radius: var(--radius-sm); background: #1e40af; color: #fff;
+  display: grid; place-items: center; cursor: pointer; }
+.em-send:disabled { opacity: .4; cursor: default; }
+.em-send.stop { background: var(--text-soft); }
+.em-send .material-symbols-outlined { font-size: 18px; }
+.em-foot { display: flex; justify-content: space-between; margin-top: 6px; font-size: 10.5px; color: var(--text-muted); }
+
+.em-icon:focus-visible, .em-cap:focus-visible, .em-send:focus-visible, .em-primary:focus-visible, .em-thumb button:focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 2px;
+}
