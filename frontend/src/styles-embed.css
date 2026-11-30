@@ -44,19 +44,56 @@ html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
 .em-user-att { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); }
 .em-user-att .material-symbols-outlined { font-size: 15px; }
 
-/* 답변 — styles.css 의 답변 묶음·카드를 작은 창에 맞게 */
-html[data-embed] .assistant-message { gap: 6px; }
-html[data-embed] .answer-group { padding: 0; background: none; border: none; box-shadow: none; gap: 10px; }
-html[data-embed] .insight-card { padding: 0; border: none; box-shadow: none; background: none; }
-html[data-embed] .insight-card .card-top-accent { display: none; }
-html[data-embed] .insight-row > .material-symbols-outlined { display: none; }
-html[data-embed] .insight-markdown { margin-top: 0; font-size: 13.5px; line-height: 1.7; }
-html[data-embed] .card { border-radius: var(--radius-md); }
-html[data-embed] .table-card { padding: 10px 12px; }
-html[data-embed] .table-card-header h3 { font-size: 13px; }
-html[data-embed] .table-actions { flex-wrap: wrap; gap: 4px; }
-html[data-embed] .table-actions .secondary-button { padding: 4px 8px; font-size: 11.5px; }
-html[data-embed] .assistant-status { display: none; }    /* 답변 옆 큰 배지 — 작은 창에선 머리줄 배지로 충분 */
+/* 답변 — 시안 그대로(상자 없이 글줄처럼). 메일·되묻기 등 일반 카드는 styles.css 것 */
+.em-ans { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.em-status { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-muted); }
+.em-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--success); flex: none; }
+.em-status.live i { background: var(--primary); animation: em-pulse 1.2s ease-in-out infinite; }
+@keyframes em-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .em-status.live i { animation: none; } }
+html[data-embed] .em-ans .insight-markdown { margin-top: 0; font-size: 13.5px; line-height: 1.7; color: var(--text-soft); }
+html[data-embed] .em-ans .insight-markdown strong { color: var(--text); }
+html[data-embed] .em-ans .insight-markdown ul { margin: 6px 0; padding-left: 18px; }
+html[data-embed] .em-ans .insight-markdown .table-scroll-wrap { overflow-x: auto; }
+
+/* 진행 과정(추론) — 상자 없이 작은 한 줄. 펼치면 옅은 바탕에 작은 글자 */
+html[data-embed] .em-reason .reasoning-panel { margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
+html[data-embed] .em-reason .reasoning-panel::before, html[data-embed] .em-reason .reasoning-panel::after { display: none; }
+html[data-embed] .em-reason .reasoning-toggle { width: auto; gap: 4px; padding: 2px 6px 2px 0; border: none; background: none;
+  color: var(--text-muted); font: 500 12px var(--font-sans); }
+html[data-embed] .em-reason .reasoning-toggle:hover { color: var(--text-soft); }
+html[data-embed] .em-reason .reasoning-icon, html[data-embed] .em-reason .reasoning-hint { display: none; }
+html[data-embed] .em-reason .reasoning-caret { font-size: 18px; }
+html[data-embed] .em-reason .reasoning-title { font: inherit; }
+html[data-embed] .em-reason .reasoning-body { margin-top: 4px; max-height: 180px; overflow-y: auto; padding: 8px 10px;
+  border-radius: var(--radius-sm); background: var(--surface-soft); font-size: 12px; line-height: 1.6; color: var(--text-soft); }
+.em-tbl-loading { height: 96px; background: linear-gradient(90deg, var(--surface) 25%, var(--surface-soft) 50%, var(--surface) 75%);
+  background-size: 200% 100%; animation: em-shimmer 1.2s linear infinite; }
+@keyframes em-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .em-tbl-loading { animation: none; } }
+
+/* 작은 표 */
+.em-tbl { border: 1px solid var(--outline); border-radius: var(--radius-md); overflow: hidden; background: var(--surface); }
+.em-tbl-h { display: flex; align-items: baseline; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--outline); }
+.em-tbl-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.em-tbl-h span { flex: none; font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.em-tbl-h button { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 2px; padding: 0; border: none; background: none;
+  color: var(--primary); font: 600 11.5px var(--font-sans); cursor: pointer; }
+.em-tbl-h button .material-symbols-outlined { font-size: 15px; }
+.em-tbl-scroll { overflow-x: auto; }
+/* styles.css 의 전역 표 규칙(min-width 720px, 대문자 머리, 줄무늬)을 여기서 되돌린다 */
+.em-tbl table { width: 100%; min-width: 0; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.em-tbl th, .em-tbl td { padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--outline); white-space: nowrap;
+  background: none; color: var(--text); font-size: 12px; }
+.em-tbl tbody tr:nth-child(even) td, .em-tbl tbody tr:hover td { background: none; }
+.em-tbl tr:last-child td { border-bottom: none; }
+.em-tbl th { font-weight: 600; color: var(--text-muted); font-size: 11.5px; text-transform: none; letter-spacing: 0; }
+.em-tbl .n { text-align: right; }
+
+/* 근거 목록·아이콘 — 일반 화면 것을 작은 창에 맞게 */
+html[data-embed] .em-ans .evidence-fold { margin-top: 2px; }
+html[data-embed] .em-ans .evidence-fold-doc { max-width: none; }
+html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 
 /* 입력 */
 .em-comp { flex: none; padding: 8px 12px 10px; border-top: 1px solid var(--outline); background: var(--bg); }

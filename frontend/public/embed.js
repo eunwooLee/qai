@@ -2,7 +2,8 @@
  * WAVE 위젯 — 다른 사내 사이트에 WAVE 를 띄운다. (양산품질그룹 SystemQR)
  *
  * 넣는 법(상대 사이트, 한 줄):
- *   <script src="https://WAVE주소/embed.js" data-site="사이트이름" defer></script>
+ *   <script src="https://WAVE주소/embed.js" data-site="spc" data-name="SPC 모니터링" defer></script>
+ *   (data-site: 구분용 영문 이름, data-name: WAVE 창 머리줄에 "○○에서 열림" 으로 보일 이름 — 둘 다 선택)
  *
  * 상대 사이트가 같은 사내 SSO 를 쓰면 로그인 화면 없이 바로 쓸 수 있다(선택):
  *   window.WAVE_SSO = { token, loginid, username, sabun, deptname };   // 스크립트보다 먼저
@@ -29,6 +30,7 @@
   if (!script) return;
   var ORIGIN = new URL(script.src, location.href).origin;
   var SITE = script.getAttribute("data-site") || "";
+  var NAME = script.getAttribute("data-name") || "";
   var Z = 2147483000;
   var MAX_SIDE = 2000;                    // 캡처 긴 변 — 이미지 모델이 읽기에 충분
   var MAX_BYTES = 4.5 * 1024 * 1024;      // WAVE 첨부 한도(장당 5MB) 아래로
@@ -72,7 +74,8 @@
     frame = document.createElement("iframe");
     frame.title = "WAVE";
     frame.allow = "clipboard-write";
-    frame.src = ORIGIN + "/embed?site=" + encodeURIComponent(SITE) + "&host=" + encodeURIComponent(location.origin);
+    frame.src = ORIGIN + "/embed?site=" + encodeURIComponent(SITE) + "&name=" + encodeURIComponent(NAME) +
+      "&host=" + encodeURIComponent(location.origin);
     panel.appendChild(frame);
   }
   function setOpen(v) {

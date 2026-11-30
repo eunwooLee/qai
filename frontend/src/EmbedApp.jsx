@@ -4,7 +4,8 @@
 // 그 스크립트가 버튼·팝업을 만들고 이 화면(/embed)을 iframe 으로 띄우며, 화면 캡처도 맡는다.
 // 이 화면은 대화만 한다 — 사이드바·스킬북·설정은 없다. 큰 표·차트는 [WAVE 에서 크게 열기].
 //
-// 답변 카드는 App.jsx 의 것을 그대로 쓴다(AssistantMessage·ArtifactCards). 질문 보내기·실시간
+// 답변은 위젯용 모양(EmbedAnswer — 시안: 상자 없는 글·작은 표·근거 목록)으로 그리고, 메일·되묻기 같은
+// 카드는 App.jsx 것(ArtifactCards)을 그대로 쓴다. 질문 보내기·실시간
 // 받기는 App 의 큰 컴포넌트 안에 묶여 있어 떼어 오지 않고, 여기서 필요한 만큼만 따로 둔다.
 //
 // 로그인 — 두 길(qai_utils/embed.py):
@@ -16,7 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import WaveMark from "./WaveMark";
 import {
-  ANSWER_HOLD_CHARS, AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, ReasoningPanel, api, mergeArtifact,
+  ANSWER_HOLD_CHARS, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, ReasoningPanel,
+  api, mergeArtifact, normalizeArtifacts,
 } from "./App";
 
 const TOKEN_KEY = "qai_embed_token";
@@ -32,6 +34,8 @@ const store = {
 };
 
 const IN_FRAME = window.parent !== window;
+// 상대 사이트 이름(embed.js 의 data-name) — 머리줄에 "○○ 에서 열림"
+const SITE_NAME = (() => { try { return new URLSearchParams(window.location.search).get("name") || ""; } catch { return ""; } })();
 const postParent = (msg) => { if (IN_FRAME) window.parent.postMessage(msg, "*"); };
 
 function pairsOf(messages) {
@@ -43,6 +47,90 @@ function pairsOf(messages) {
     if (assistant) i++;
   }
   return out;
+}
+
+const TABLE_PREVIEW_ROWS = 5;
+const openFullWave = () => window.open(`${window.location.origin}/`, "_blank", "noopener");
+const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+
+/** 작은 창용 표 — 앞 몇 행만, 크게 보기는 WAVE 본 화면에서. */
+function EmbedTable({ art, token }) {
+  // 저장된 답변은 표를 빼고 result_id 만 남기기도 한다 — 그때는 서버에서 받아 온다(일반 화면 TablesCard 와 같다).
+  const [tabs, setTabs] = useState(art.tabs?.length ? art.tabs : null);
+  useEffect(() => {
+    if (tabs !== null || !art.result_id) return;
+    let alive = true;
+    api(token, `/api/result/${art.result_id}`)
+      .then((d) => alive && setTabs(d.tabs ?? []))
+      .catch(() => alive && setTabs([]));
+    return () => { alive = false; };
+  }, [art.result_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (tabs === null) return <div className="em-tbl em-tbl-loading" aria-label="표 불러오는 중" />;
+  const tab = tabs[0];
+  if (!tab?.columns?.length) return null;
+  const cols = tab.columns.map((c) => (typeof c === "string" ? { field: c, label: c } : c));
+  const rows = (tab.rows || []).slice(0, TABLE_PREVIEW_ROWS);
+  const total = Number(tab.total_rows ?? art.rows ?? (tab.rows || []).length) || 0;
+  const numeric = (f) => rows.length > 0 && rows.every((r) => r[f] === "" || r[f] == null || !Number.isNaN(Number(r[f])));
+  return (
+    <div className="em-tbl">
+      <div className="em-tbl-h">
+        <b>{tab.title && tab.title !== "result" ? tab.title : art.title || "조회 결과"}</b>
+        <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
+        <button type="button" onClick={openFullWave}>크게 보기<span className="material-symbols-outlined">open_in_new</span></button>
+      </div>
+      <div className="em-tbl-scroll">
+        <table>
+          <thead><tr>{cols.map((c) => <th key={c.field} className={numeric(c.field) ? "n" : ""}>{c.label || c.field}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>{cols.map((c) => <td key={c.field} className={numeric(c.field) ? "n" : ""}>{cellText(r[c.field])}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** 위젯 답변 — 시안 그대로: 진행 상태 한 줄 → 답변 글(상자 없음) → 작은 표 → 근거 목록 → 아이콘.
+ *  메일·되묻기·레포트 같은 카드는 일반 화면 카드를 그대로 쓴다(표·SQL 만 위젯용으로 따로). */
+function EmbedAnswer({ message, token, live = null, onClarify }) {
+  const payload = message?.payload || {};
+  const artifacts = live ? (live.artifacts || []) : normalizeArtifacts(payload);
+  const insights = live
+    ? (live.answer.length >= ANSWER_HOLD_CHARS ? [live.answer] : [])
+    : (payload.insights?.length ? payload.insights : message?.content ? [message.content] : []);
+  const reasoning = live ? live.reasoning : payload.reasoning;
+  const notices = artifacts.map((a) => a?.notice).filter(Boolean);
+  const evidences = artifacts.map((a) => a?.evidence).filter((x) => x?.docs?.length);
+  const tables = artifacts.filter((a) => a && !a.notice && !a.evidence && (a.tabs?.length || a.result_id));
+  const others = artifacts
+    .filter((a) => a && !a.notice && !a.evidence && (a.html || a.mail || a.clarify || a.skill_draft))
+    .map(({ tabs, sql, ...rest }) => rest);
+  const text = insights.join("\n\n");
+  return (
+    <article className="em-ans">
+      {live?.stage ? (
+        <span className="em-status live"><i />{live.stage.label}</span>
+      ) : !live && (tables.length || evidences.length) ? (
+        <span className="em-status"><i />{tables.length ? "조회 완료" : "문서 검색 완료"}</span>
+      ) : null}
+      {/* 진행 과정은 답변을 받는 동안만 보인다(시안처럼 끝난 답변은 깔끔하게) */}
+      {live && reasoning && String(reasoning).trim() ? (
+        <div className="em-reason"><ReasoningPanel parts={reasoning} live={!!live} /></div>
+      ) : null}
+      <NoticeBanner notices={notices} />
+      {text ? <MarkdownContent content={text} /> : null}
+      {tables.map((a, i) => <EmbedTable key={a.id || a.result_id || i} art={a} token={token} />)}
+      {others.length ? <ArtifactCards artifacts={others} token={token} onClarify={onClarify} /> : null}
+      {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} /> : null}
+      {!live && message?.id ? (
+        <FeedbackBar messageId={message.id} token={token}
+          initialReaction={message.reaction ?? null} initialComment={message.comment ?? ""} />
+      ) : null}
+    </article>
+  );
 }
 
 function UserBubble({ text }) {
@@ -277,7 +365,7 @@ export default function EmbedApp() {
   };
 
   const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); };
-  const openFull = () => window.open(`${window.location.origin}/`, "_blank", "noopener");
+  const openFull = openFullWave;
   const close = () => postParent({ type: "wave:close" });
 
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
@@ -286,7 +374,7 @@ export default function EmbedApp() {
   const head = (
     <header className="em-head">
       <span className="em-badge"><WaveMark size={20} /></span>
-      <span className="em-title"><b>WAVE</b><span>품질 분석 에이전트</span></span>
+      <span className="em-title"><b>WAVE</b><span>{SITE_NAME ? `${SITE_NAME}에서 열림` : "품질 분석 에이전트"}</span></span>
       {phase === "ready" ? (
         <>
           <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
@@ -345,32 +433,13 @@ export default function EmbedApp() {
         {pairs.map((pair) => (
           <div className="em-turn" key={pair.user.id}>
             <UserBubble text={pair.user.content} />
-            {pair.assistant ? <AssistantMessage message={pair.assistant} token={token} /> : null}
+            {pair.assistant ? <EmbedAnswer message={pair.assistant} token={token} /> : null}
           </div>
         ))}
         {live ? (
           <div className="em-turn">
             <UserBubble text={live.user} />
-            <article className="assistant-message">
-              {live.stage ? <PendingMessage stage={live.stage} /> : null}
-              {live.reasoning || live.artifacts?.length || live.answer.length >= ANSWER_HOLD_CHARS ? (
-                <div className="answer-group">
-                  {/* 일반 화면과 같다 — 진행 중엔 추론을 펼쳐 두고, 끝나면 저장본(기본 접힘)으로 바뀐다 */}
-                  {live.reasoning ? <ReasoningPanel parts={live.reasoning} live /> : null}
-                  {live.artifacts?.length ? (
-                    <ArtifactCards artifacts={live.artifacts} token={token} onClarify={answerClarify} />
-                  ) : null}
-                  {live.answer.length >= ANSWER_HOLD_CHARS ? (
-                    <section className="insight-card card">
-                      <div className="insight-row">
-                        <span className="material-symbols-outlined">insights</span>
-                        <MarkdownContent content={live.answer} />
-                      </div>
-                    </section>
-                  ) : null}
-                </div>
-              ) : null}
-            </article>
+            <EmbedAnswer live={live} token={token} onClarify={answerClarify} />
           </div>
         ) : null}
       </div>
