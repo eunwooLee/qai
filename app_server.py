@@ -676,6 +676,19 @@ def current_user(x_session_token: Optional[str]) -> dict:
     return user
 
 
+async def current_user_async(x_session_token: Optional[str]) -> dict:
+    """async 라우트용 current_user. DB(pymysql, 동기)를 스레드에서 읽는다 —
+    루프에서 바로 부르면 DB 가 느린 동안 다른 사람의 실시간 답변까지 같이 멈춘다."""
+    return await asyncio.to_thread(current_user, x_session_token)
+
+
+def _next_active_thread(user: dict) -> tuple[dict, list]:
+    """대화를 지운 뒤 열 대화와 사이드바 목록. 남은 게 없으면 새 대화를 만든다."""
+    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+    active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
+    return active, list_threads(user["id"], days=THREAD_WINDOW_DAYS)
+
+
 def _ui(user: dict) -> dict:
     """user dict에서 snapshot용 필드만 추출."""
     return {k: user.get(k) or "" for k in ("username", "loginid", "sabun", "deptname")}
@@ -1352,8 +1365,8 @@ def patch_thread(
 async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
     # ⚠️ 로그인·주인 확인이 **먼저**다. 예전엔 확인 전에 실행 중인 답변부터 취소했다 —
     #    토큰 없이도, 남의 대화 id 로도 남의 답변을 멈출 수 있었다.
-    user = current_user(x_session_token)
-    if not thread_owned(user["id"], thread_id):
+    user = await current_user_async(x_session_token)
+    if not await asyncio.to_thread(thread_owned, user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     session_obj = _active_sessions.pop(thread_id, None)
     if session_obj is not None:
@@ -1365,11 +1378,10 @@ async def remove_thread(thread_id: str, x_session_token: Optional[str] = Header(
         cancel_clarifies(thread_id)               # 답을 기다리던 되묻기도 깨운다
     except Exception:                                             # noqa: BLE001
         pass
-    if not delete_thread(user["id"], thread_id):
+    if not await asyncio.to_thread(delete_thread, user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
-    threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
-    active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-    return {"thread": active, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
+    active, threads = await asyncio.to_thread(_next_active_thread, user)
+    return {"thread": active, "threads": threads}
 
 
 # 메시지를 지우면 그 결과의 다운로드 사본(S3)도 지운다 — 응답을 기다리게 하지 않게 뒤에서.
@@ -1397,8 +1409,8 @@ async def remove_message_pair(
 ) -> dict:
     from qai_utils.csv_history import csv_manager
 
-    user = current_user(x_session_token)
-    info = delete_message_pair(user["id"], thread_id, user_message_id)
+    user = await current_user_async(x_session_token)
+    info = await asyncio.to_thread(delete_message_pair, user["id"], thread_id, user_message_id)
     if not info:
         raise HTTPException(status_code=404, detail="Message pair not found.")
 
@@ -1412,15 +1424,14 @@ async def remove_message_pair(
             csv_manager.remove_records_by_path(str(result_file), thread_id)
             _forget_s3_copy(result_id)
 
-    thread = get_thread(user["id"], thread_id)
+    thread = await asyncio.to_thread(get_thread, user["id"], thread_id)
     # If no messages remain, delete the thread entirely
     if thread and not thread.get("messages"):
-        delete_thread(user["id"], thread_id)
-        threads = list_threads(user["id"], days=THREAD_WINDOW_DAYS)
-        active = _thread_page(user, threads[0]["id"]) if threads else create_thread(user["id"], **_ui(user))
-        return {"thread": None, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS), "deleted_thread": True, "new_active": active}
+        await asyncio.to_thread(delete_thread, user["id"], thread_id)
+        active, threads = await asyncio.to_thread(_next_active_thread, user)
+        return {"thread": None, "threads": threads, "deleted_thread": True, "new_active": active}
 
-    return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
+    return {"thread": thread, "threads": await asyncio.to_thread(list_threads, user["id"], days=THREAD_WINDOW_DAYS)}
 
 
 async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thread_id: str):
@@ -1440,8 +1451,8 @@ async def _sse_from_session(stream_session: "_StreamSession", user_id: str, thre
         elif event["event"] == "done":
             final = {
                 "event": "done",
-                "thread": get_thread(user_id, thread_id),
-                "threads": list_threads(user_id),
+                "thread": await asyncio.to_thread(get_thread, user_id, thread_id),
+                "threads": await asyncio.to_thread(list_threads, user_id),
             }
             yield f"data: {json.dumps(final, ensure_ascii=False, cls=_SafeEncoder)}\n\n"
 
@@ -1455,8 +1466,8 @@ async def post_message_stream(
     payload: MessageRequest,
     x_session_token: Optional[str] = Header(default=None),
 ):
-    user = current_user(x_session_token)
-    thread = get_thread(user["id"], thread_id)
+    user = await current_user_async(x_session_token)
+    thread = await asyncio.to_thread(get_thread, user["id"], thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Thread not found.")
 
@@ -1490,8 +1501,9 @@ async def post_message_stream(
     history = thread.get("messages", [])
     ui = _ui(user)
     from qai_utils.chat_images import stored_note as _image_stored_note
-    append_message(thread_id, "user", content + _page_context.stored_note(page_ctx) + _image_stored_note(len(image_paths)),
-                   user_id=user["id"], **ui)
+    await asyncio.to_thread(append_message, thread_id, "user",
+                            content + _page_context.stored_note(page_ctx) + _image_stored_note(len(image_paths)),
+                            user_id=user["id"], **ui)
     if page_ctx:
         print(f"[page] thread={thread_id} " + ("변화 없음" if page_ctx.get("unchanged") else
               f"{len(page_ctx['text'])}자 표{page_ctx['tables']} 차트{page_ctx['charts']}"), flush=True)
@@ -1530,7 +1542,7 @@ async def post_message_stream(
     if content.startswith("/"):
         try:
             from qai_utils.slash_skills import expand as _expand_slash
-            agent_content, _slash = _expand_slash(content, user_id, thread_id=thread_id)
+            agent_content, _slash = await asyncio.to_thread(_expand_slash, content, user_id, thread_id=thread_id)
             print(f"[slash] thread={thread_id} {_slash}", flush=True)
             # 이 대화에서 쓴 스킬로 적어 둔다 — `/개인스킬수정` 이 이름 없이 고칠 스킬을 찾는다.
             if _slash and _slash.get("kind") in ("personal", "public"):
@@ -1588,7 +1600,8 @@ async def post_message_stream(
                         base = (status.get("detail") or "").strip()
                         status["detail"] = f"{base} · {elapsed}s" if base else f"{elapsed}s"
                         status["latency_ms"] = elapsed
-                    append_message(thread_id, "assistant", answer, agent_payload, user_id=user_id, **ui)
+                    await asyncio.to_thread(append_message, thread_id, "assistant", answer, agent_payload,
+                                            user_id=user_id, **ui)
                     stream_session.put({"event": "done"})
         except asyncio.CancelledError:
             pass
@@ -1601,7 +1614,8 @@ async def post_message_stream(
             traceback.print_exc()
             error_msg = f"AI 응답 오류: {exc}"
             err_payload = {"status": {"label": f"{BRAND} · Error", "detail": str(exc)}}
-            append_message(thread_id, "assistant", error_msg, err_payload, user_id=user_id, **ui)
+            await asyncio.to_thread(append_message, thread_id, "assistant", error_msg, err_payload,
+                                    user_id=user_id, **ui)
             stream_session.put({"event": "done"})
         finally:
             # 이전 producer 가 늦게 끝나더라도 같은 thread_id 의 새 세션을 지우지 않는다.
@@ -1638,7 +1652,7 @@ async def reconnect_stream(
     thread_id: str,
     x_session_token: Optional[str] = Header(default=None),
 ):
-    user = current_user(x_session_token)
+    user = await current_user_async(x_session_token)
     stream_session = _active_sessions.get(thread_id)
     if not stream_session:
         return JSONResponse({"streaming": False})
@@ -1737,7 +1751,7 @@ async def cancel_thread_stream(
     thread_id: str,
     x_session_token: Optional[str] = Header(default=None),
 ):
-    current_user(x_session_token)
+    await current_user_async(x_session_token)
     return await _halt_run(thread_id, keep_partial=False)
 
 
@@ -1750,8 +1764,8 @@ async def interrupt_thread_stream(
 
     화면은 이게 끝난 뒤(stopped) 새 질문을 보낸다. 아직 멈추는 중이면(stopped=False)
     /messages/streaming 이 false 가 될 때까지 기다렸다 보낸다(정지 버튼과 같다)."""
-    user = current_user(x_session_token)
-    if not get_thread(user["id"], thread_id):
+    user = await current_user_async(x_session_token)
+    if not await asyncio.to_thread(get_thread, user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     return await _halt_run(thread_id, keep_partial=True)
 
@@ -1767,8 +1781,8 @@ async def answer_clarify(
 
     ⚠️ async 여야 한다. 대기 슬롯의 asyncio.Event·화면 큐를 깨우는데, 일반 def 는 FastAPI 가
        스레드풀에서 돌려 다른 스레드에서 깨우게 된다 — 루프가 못 알아채 답이 늦게 닿는다."""
-    user = current_user(x_session_token)
-    if not get_thread(user["id"], thread_id):
+    user = await current_user_async(x_session_token)
+    if not await asyncio.to_thread(get_thread, user["id"], thread_id):
         raise HTTPException(status_code=404, detail="Thread not found.")
     answer = (body.answer or "").strip()
     if not answer:
@@ -1952,7 +1966,7 @@ async def create_pasted_table(req: PastedTableRequest, x_session_token: Optional
     질문 글에는 표식 한 줄만 실리고, 에이전트는 이 result_id 를 ref 로 받아 툴·execute_code 로 읽는다.
     저장이 무겁다(행마다 dict) — 스레드에서 돈다.
     """
-    user = current_user(x_session_token)
+    user = await current_user_async(x_session_token)
     from qai_utils import pasted_table as _paste
     try:
         saved = await asyncio.to_thread(_paste.save_pasted_table, req.text,
@@ -2286,7 +2300,7 @@ def skillbook_delete(skill_id: str, x_session_token: Optional[str] = Header(defa
 async def skillbook_revise(skill_id: str, payload: SkillReviseRequest,
                            x_session_token: Optional[str] = Header(default=None)) -> dict:
     """AI 로 수정 — 고친 **초안만** 돌려준다. 저장은 화면이 PUT 으로 한다."""
-    user = current_user(x_session_token)
+    user = await current_user_async(x_session_token)
     instruction = (payload.instruction or "").strip()
     if not instruction:
         raise HTTPException(status_code=400, detail="무엇을 고칠지 적어 주세요.")
