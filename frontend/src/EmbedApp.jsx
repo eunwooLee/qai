@@ -94,8 +94,8 @@ const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "obje
 
 /** 표 크게 보기 — 위젯 창을 덮는 판으로 받아 온 행을 다 보여 준다(머리줄 고정, 가로·세로 스크롤).
  *  표가 여러 장이면 탭으로 고른다. 받아 온 것보다 행이 많으면 전체는 WAVE 본 화면에서. */
-function TableSheet({ tabs, title, threadId, onClose }) {
-  const [ti, setTi] = useState(0);
+function TableSheet({ tabs, title, threadId, onClose, start = 0 }) {
+  const [ti, setTi] = useState(start);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -109,8 +109,14 @@ function TableSheet({ tabs, title, threadId, onClose }) {
   const name = (t, i) => (t.title && t.title !== "result" ? t.title : i === 0 ? title : `표 ${i + 1}`);
   return (
     <div className="em-sheet" role="dialog" aria-modal="true" aria-label={name(tab, ti)}>
-      <div className="em-sheet-h">
-        <b>{name(tab, ti)}</b>
+      <div className={`em-sheet-h${tabs.length > 1 ? " tabbed" : ""}`}>
+        {tabs.length > 1 ? (
+          <div className="em-tabs" role="tablist" aria-label="표 고르기">
+            {tabs.map((t, i) => (
+              <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => setTi(i)}>{name(t, i)}</button>
+            ))}
+          </div>
+        ) : <b>{name(tab, ti)}</b>}
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length.toLocaleString()}행` : ""}</span>
         <button type="button" className="em-icon" onClick={() => openFullWave(threadId)} title="WAVE에서 열기" aria-label="WAVE에서 열기">
           <span className="material-symbols-outlined">open_in_new</span>
@@ -119,13 +125,6 @@ function TableSheet({ tabs, title, threadId, onClose }) {
           <span className="material-symbols-outlined">close</span>
         </button>
       </div>
-      {tabs.length > 1 ? (
-        <div className="em-sheet-tabs" role="tablist">
-          {tabs.map((t, i) => (
-            <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => setTi(i)}>{name(t, i)}</button>
-          ))}
-        </div>
-      ) : null}
       <div className="em-sheet-scroll">
         <table>
           <thead><tr>{cols.map((c) => <th key={c.field} className={numeric(c.field) ? "n" : ""}>{c.label || c.field}</th>)}</tr></thead>
@@ -144,6 +143,7 @@ function TableSheet({ tabs, title, threadId, onClose }) {
 /** 작은 창용 표 — 앞 몇 행만. [크게 보기] 는 위젯 안에서 판으로 연다(TableSheet). */
 function EmbedTable({ art, token, threadId }) {
   const [sheet, setSheet] = useState(false);
+  const [ti, setTi] = useState(0);                   // 표가 여러 장이면 고른 탭
   // 저장된 답변은 표를 빼고 result_id 만 남기기도 한다 — 그때는 서버에서 받아 온다(일반 화면 TablesCard 와 같다).
   const [tabs, setTabs] = useState(art.tabs?.length ? art.tabs : null);
   useEffect(() => {
@@ -155,16 +155,24 @@ function EmbedTable({ art, token, threadId }) {
     return () => { alive = false; };
   }, [art.result_id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (tabs === null) return <div className="em-tbl em-tbl-loading" aria-label="표 불러오는 중" />;
-  const tab = tabs[0];
+  const tab = tabs[ti] || tabs[0];
   if (!tab?.columns?.length) return null;
+  const tabName = (t, i) => (t.title && t.title !== "result" ? t.title : i === 0 ? art.title || "조회 결과" : `표 ${i + 1}`);
   const cols = tab.columns.map((c) => (typeof c === "string" ? { field: c, label: c } : c));
   const rows = (tab.rows || []).slice(0, TABLE_PREVIEW_ROWS);
   const total = Number(tab.total_rows ?? art.rows ?? (tab.rows || []).length) || 0;
   const numeric = (f) => rows.length > 0 && rows.every((r) => r[f] === "" || r[f] == null || !Number.isNaN(Number(r[f])));
   return (
     <div className="em-tbl">
-      <div className="em-tbl-h">
-        <b>{tab.title && tab.title !== "result" ? tab.title : art.title || "조회 결과"}</b>
+      <div className={`em-tbl-h${tabs.length > 1 ? " tabbed" : ""}`}>
+        {tabs.length > 1 ? (
+          // 표가 여러 장이면 제목 자리에 탭(밑줄) — 열 이름과 헷갈리지 않게 머리줄에 둔다
+          <div className="em-tabs" role="tablist" aria-label="표 고르기">
+            {tabs.map((t, i) => (
+              <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => setTi(i)}>{tabName(t, i)}</button>
+            ))}
+          </div>
+        ) : <b>{tabName(tab, ti)}</b>}
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
         <button type="button" onClick={() => setSheet(true)}>크게 보기<span className="material-symbols-outlined">open_in_full</span></button>
       </div>
@@ -178,7 +186,7 @@ function EmbedTable({ art, token, threadId }) {
           </tbody>
         </table>
       </div>
-      {sheet ? <TableSheet tabs={tabs} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
+      {sheet ? <TableSheet tabs={tabs} start={ti} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
     </div>
   );
 }
