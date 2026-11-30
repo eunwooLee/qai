@@ -106,7 +106,6 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-comp { flex: none; padding: 8px 12px 10px; border-top: 1px solid var(--outline); background: var(--bg); }
 .em-error { margin: 0 0 8px; padding: 6px 10px; border-radius: var(--radius-sm); background: rgba(220, 38, 38, .08); color: var(--danger); font-size: 12px; }
 .em-tools { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
-.em-tools small { margin-left: auto; font-size: 11px; color: var(--text-muted); }
 .em-cap { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px 0 8px; border: 1px solid var(--outline);
   border-radius: var(--radius-sm); background: var(--surface); color: var(--text-soft); font: 600 12px var(--font-sans); cursor: pointer; white-space: nowrap; }
 .em-cap .material-symbols-outlined { font-size: 17px; color: var(--primary); }

@@ -10,7 +10,7 @@
  *   또는 나중에  WAVE.login({ token, loginid, username, sabun, deptname });
  *
  * 하는 일
- *   · 오른쪽 아래 [WAVE 에게 묻기] 버튼 → 팝업(iframe: WAVE/embed)
+ *   · 오른쪽 아래 [WAVE] 버튼 → 팝업(iframe: WAVE/embed)
  *   · 화면 캡처 — 팝업 안 [화면 캡처]·[영역 선택] 을 누를 때만 이 페이지를 그림으로 떠서 넘긴다
  *     (html2canvas 를 WAVE 서버에서 받아 쓴다 — embed-capture.js. 처음 캡처할 때만 내려받는다)
  *   · 상대 페이지의 배치는 건드리지 않는다(떠 있는 창). 스타일은 Shadow DOM 안에 가둔다.
@@ -65,7 +65,7 @@
     "font:500 13px 'Fira Sans','Noto Sans KR','Malgun Gothic',sans-serif;display:flex;gap:12px;pointer-events:none}" +
     ".tip b{color:#93c5fd}[hidden]{display:none!important}" +
     "</style>" +
-    "<button class='launch' type='button' aria-label='WAVE 에게 묻기'>" + MARK + "WAVE<small>에게 묻기</small></button>" +
+    "<button class='launch' type='button' aria-label='WAVE 열기'>" + MARK + "WAVE</button>" +
     "<div class='panel' hidden></div>";
   var launch = root.querySelector(".launch");
   var panel = root.querySelector(".panel");

@@ -24,6 +24,30 @@ import {
 const TOKEN_KEY = "qai_embed_token";
 const THREAD_KEY = "qai_embed_thread";
 const MAX_ATTACH = 5;                      // 서버 한도와 같다(qai_utils/voc.MAX_IMAGES)
+const MAX_SIDE = 2000;                     // 붙여넣은 그림 긴 변 — embed.js 캡처와 같은 기준
+const MAX_BYTES = 4.5 * 1024 * 1024;       // 첨부 한도(장당 5MB) 아래로
+
+/** 이미지 파일 → data URL. 긴 변 2000px·4.5MB 를 넘으면 줄인다(PNG → 안 되면 JPEG). */
+function shrinkImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const k = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(img.naturalWidth * k));
+      c.height = Math.max(1, Math.round(img.naturalHeight * k));
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      let out = c.toDataURL("image/png");
+      if (out.length * 0.75 > MAX_BYTES) out = c.toDataURL("image/jpeg", 0.85);
+      if (out.length * 0.75 > MAX_BYTES) out = c.toDataURL("image/jpeg", 0.7);
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("image")); };
+    img.src = url;
+  });
+}
 const IMAGE_NOTE_RE = /\n\n\[이미지 (\d+)장 첨부\]$/;
 
 const store = {
@@ -292,6 +316,28 @@ export default function EmbedApp() {
     postParent({ type: "wave:capture", mode, id });
   };
 
+  // 붙여넣기(Ctrl+V) — 윈도우 캡처 도구 등으로 찍은 그림을 입력창에 바로 붙인다. 캡처와 같은 한도·크기로 줄인다.
+  const onPaste = async (e) => {
+    const files = [...(e.clipboardData?.items || [])]
+      .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+      .map((it) => it.getAsFile()).filter(Boolean);
+    if (!files.length) return;                      // 글자 붙여넣기는 그대로
+    e.preventDefault();
+    const room = MAX_ATTACH - atts.length;
+    if (room <= 0) { setError(`이미지는 한 번에 ${MAX_ATTACH}장까지 붙일 수 있습니다.`); return; }
+    setError("");
+    for (const f of files.slice(0, room)) {
+      try {
+        const data_url = await shrinkImage(f);
+        setAtts((a) => [...a, { name: `paste-${Date.now()}.${data_url.startsWith("data:image/jpeg") ? "jpg" : "png"}`,
+                                data_url, label: "붙여넣기" }].slice(0, MAX_ATTACH));
+      } catch {
+        setError("붙여 넣은 이미지를 읽지 못했습니다.");
+      }
+    }
+    if (files.length > room) setError(`이미지는 한 번에 ${MAX_ATTACH}장까지 붙일 수 있습니다.`);
+  };
+
   const scrollDown = () => requestAnimationFrame(() => {
     const el = bodyRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -402,7 +448,7 @@ export default function EmbedApp() {
   const head = (
     <header className="em-head">
       <span className="em-badge"><WaveMark size={20} /></span>
-      <span className="em-title"><b>WAVE</b><span>{SITE_NAME ? `${SITE_NAME}에서 열림` : "품질 분석 에이전트"}</span></span>
+      <span className="em-title"><b>WAVE</b>{SITE_NAME ? <span>{`${SITE_NAME}에서 열림`}</span> : null}</span>
       {phase === "ready" ? (
         <>
           <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
@@ -496,7 +542,6 @@ export default function EmbedApp() {
               <span className="material-symbols-outlined">crop</span>
               {capBusy === "area" ? "영역을 고르세요…" : "영역 선택"}
             </button>
-            <small>누를 때만 찍습니다</small>
           </div>
         ) : null}
         {atts.length ? (
@@ -513,6 +558,7 @@ export default function EmbedApp() {
           <textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
