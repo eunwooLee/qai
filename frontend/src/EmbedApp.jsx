@@ -15,7 +15,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import WaveMark from "./WaveMark";
-import { AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, api, mergeArtifact } from "./App";
+import {
+  ANSWER_HOLD_CHARS, AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, ReasoningPanel, api, mergeArtifact,
+} from "./App";
 
 const TOKEN_KEY = "qai_embed_token";
 const THREAD_KEY = "qai_embed_thread";
@@ -61,7 +63,7 @@ export default function EmbedApp() {
   const [loginNote, setLoginNote] = useState("");
   const [model, setModel] = useState("");
   const [thread, setThread] = useState(null);
-  const [live, setLive] = useState(null);           // 답변 받는 중: {user, stage, answer, artifacts}
+  const [live, setLive] = useState(null);           // 답변 받는 중: {user, stage, reasoning, answer, artifacts}
   const [text, setText] = useState("");
   const [atts, setAtts] = useState([]);             // [{name, data_url, label}]
   const [capBusy, setCapBusy] = useState("");
@@ -194,7 +196,7 @@ export default function EmbedApp() {
     const images = atts.map(({ name, data_url }) => ({ name, data_url }));
     setText(""); setAtts([]); setError("");
     const shown = content + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
-    setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, answer: "", artifacts: [] });
+    setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, reasoning: "", answer: "", artifacts: [] });
     scrollDown();
     let tid = thread?.id;
     try {
@@ -232,6 +234,7 @@ export default function EmbedApp() {
           let evt;
           try { evt = JSON.parse(block.slice(6)); } catch { continue; }
           if (evt.event === "stage") setLive((l) => l && { ...l, stage: { icon: evt.icon, label: evt.label } });
+          else if (evt.event === "reasoning") setLive((l) => l && { ...l, reasoning: l.reasoning + (evt.delta || evt.text || "") });
           else if (evt.event === "token") setLive((l) => l && { ...l, answer: l.answer + (evt.delta || "") });
           else if (evt.event === "answer_reset") setLive((l) => l && { ...l, answer: "" });
           else if (evt.event === "artifact") setLive((l) => l && { ...l, artifacts: mergeArtifact(l.artifacts, evt.artifact) });
@@ -350,12 +353,14 @@ export default function EmbedApp() {
             <UserBubble text={live.user} />
             <article className="assistant-message">
               {live.stage ? <PendingMessage stage={live.stage} /> : null}
-              {live.artifacts?.length || live.answer ? (
+              {live.reasoning || live.artifacts?.length || live.answer.length >= ANSWER_HOLD_CHARS ? (
                 <div className="answer-group">
+                  {/* 일반 화면과 같다 — 진행 중엔 추론을 펼쳐 두고, 끝나면 저장본(기본 접힘)으로 바뀐다 */}
+                  {live.reasoning ? <ReasoningPanel parts={live.reasoning} live /> : null}
                   {live.artifacts?.length ? (
                     <ArtifactCards artifacts={live.artifacts} token={token} onClarify={answerClarify} />
                   ) : null}
-                  {live.answer ? (
+                  {live.answer.length >= ANSWER_HOLD_CHARS ? (
                     <section className="insight-card card">
                       <div className="insight-row">
                         <span className="material-symbols-outlined">insights</span>

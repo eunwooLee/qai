@@ -8500,4 +8500,4 @@ const deleteThread = async (threadId) => {
 }
 
 // 위젯(embed) 화면이 그대로 다시 쓰는 것들 — frontend/src/EmbedApp.jsx
-export { AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, mergeArtifact, api };
+export { AssistantMessage, ArtifactCards, MarkdownContent, PendingMessage, ReasoningPanel, mergeArtifact, api, ANSWER_HOLD_CHARS };
