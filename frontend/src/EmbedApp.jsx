@@ -50,11 +50,13 @@ function pairsOf(messages) {
 }
 
 const TABLE_PREVIEW_ROWS = 5;
-const openFullWave = () => window.open(`${window.location.origin}/`, "_blank", "noopener");
+// WAVE 본 화면을 새 탭으로 — 대화가 있으면 그 대화로 바로(main.jsx 의 ?thread=)
+const openFullWave = (threadId) => window.open(
+  `${window.location.origin}/${threadId ? `?thread=${encodeURIComponent(threadId)}` : ""}`, "_blank", "noopener");
 const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
 /** 작은 창용 표 — 앞 몇 행만, 크게 보기는 WAVE 본 화면에서. */
-function EmbedTable({ art, token }) {
+function EmbedTable({ art, token, threadId }) {
   // 저장된 답변은 표를 빼고 result_id 만 남기기도 한다 — 그때는 서버에서 받아 온다(일반 화면 TablesCard 와 같다).
   const [tabs, setTabs] = useState(art.tabs?.length ? art.tabs : null);
   useEffect(() => {
@@ -77,7 +79,7 @@ function EmbedTable({ art, token }) {
       <div className="em-tbl-h">
         <b>{tab.title && tab.title !== "result" ? tab.title : art.title || "조회 결과"}</b>
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
-        <button type="button" onClick={openFullWave}>크게 보기<span className="material-symbols-outlined">open_in_new</span></button>
+        <button type="button" onClick={() => openFullWave(threadId)}>크게 보기<span className="material-symbols-outlined">open_in_new</span></button>
       </div>
       <div className="em-tbl-scroll">
         <table>
@@ -95,7 +97,7 @@ function EmbedTable({ art, token }) {
 
 /** 위젯 답변 — 시안 그대로: 진행 상태 한 줄 → 답변 글(상자 없음) → 작은 표 → 근거 목록 → 아이콘.
  *  메일·되묻기·레포트 같은 카드는 일반 화면 카드를 그대로 쓴다(표·SQL 만 위젯용으로 따로). */
-function EmbedAnswer({ message, token, live = null, onClarify }) {
+function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const payload = message?.payload || {};
   const artifacts = live ? (live.artifacts || []) : normalizeArtifacts(payload);
   const insights = live
@@ -126,7 +128,7 @@ function EmbedAnswer({ message, token, live = null, onClarify }) {
       ) : null}
       <NoticeBanner notices={notices} />
       {text ? <MarkdownContent content={text} /> : null}
-      {tables.map((a, i) => <EmbedTable key={a.id || a.result_id || i} art={a} token={token} />)}
+      {tables.map((a, i) => <EmbedTable key={a.id || a.result_id || i} art={a} token={token} threadId={threadId} />)}
       {others.length ? <ArtifactCards artifacts={others} token={token} onClarify={onClarify} /> : null}
       {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} /> : null}
       {!live && message?.id ? (
@@ -383,7 +385,7 @@ export default function EmbedApp() {
   };
 
   const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); };
-  const openFull = openFullWave;
+  const openFull = () => openFullWave(thread?.id);
   const close = () => postParent({ type: "wave:close" });
 
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
@@ -459,13 +461,13 @@ export default function EmbedApp() {
         {pairs.map((pair) => (
           <div className="em-turn" key={pair.user.id}>
             <UserBubble text={pair.user.content} />
-            {pair.assistant ? <EmbedAnswer message={pair.assistant} token={token} /> : null}
+            {pair.assistant ? <EmbedAnswer message={pair.assistant} token={token} threadId={thread?.id} /> : null}
           </div>
         ))}
         {live ? (
           <div className="em-turn">
             <UserBubble text={live.user} />
-            <EmbedAnswer live={live} token={token} onClarify={answerClarify} />
+            <EmbedAnswer live={live} token={token} onClarify={answerClarify} threadId={thread?.id} />
           </div>
         ) : null}
       </div>

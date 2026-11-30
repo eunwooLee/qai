@@ -12,6 +12,21 @@ import "./styles-embed.css";
 // 위젯(다른 사이트에 띄우는 미니 WAVE) — /embed 로 열리면 그 화면만 그린다.
 const IS_EMBED = window.location.pathname.replace(/\/+$/, "") === "/embed";
 
+// 특정 대화로 바로 열기(?thread=대화id) — 위젯의 [WAVE 에서 크게 열기]·[크게 보기] 가 이렇게 연다.
+// App 은 시작할 때 qai_active_thread 에 저장된 대화를 연다 — 그 자리에 넣고 주소에서 지운다.
+try {
+  const q = new URLSearchParams(window.location.search);
+  const tid = q.get("thread");
+  if (tid && !IS_EMBED) {
+    localStorage.setItem("qai_active_thread", tid);
+    q.delete("thread");
+    const rest = q.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));
+  }
+} catch {
+  // 저장소가 막힌 환경 — 평소처럼 최근 대화로 열린다
+}
+
 // 위젯 작은 창 로그인으로 열린 창(?embed_login=코드) — 코드를 옮겨 두고 주소에서 지운다.
 // SSO 에 다녀오면 주소의 값이 사라지므로 sessionStorage 로 넘긴다(App 이 로그인 직후 읽는다).
 try {
