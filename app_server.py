@@ -1306,6 +1306,13 @@ def new_thread(x_session_token: Optional[str] = Header(default=None)) -> dict:
     return {"thread": thread, "threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
 
 
+@app.get("/api/threads")
+def thread_list(x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """대화 목록만 — 위젯의 [대화 목록] 이 쓴다(/api/me 처럼 첫 대화를 읽거나 SSO 를 다시 묻지 않는다)."""
+    user = current_user(x_session_token)
+    return {"threads": list_threads(user["id"], days=THREAD_WINDOW_DAYS)}
+
+
 @app.get("/api/threads/{thread_id}")
 def fetch_thread(
     thread_id: str,

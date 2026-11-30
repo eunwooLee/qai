@@ -4,8 +4,8 @@
 // 그 스크립트가 버튼·팝업을 만들고 이 화면(/embed)을 iframe 으로 띄우며, 화면 캡처도 맡는다.
 // 이 화면은 대화만 한다 — 사이드바·스킬북·설정은 없다. 큰 표·차트는 [WAVE 에서 크게 열기].
 //
-// 답변은 위젯용 모양(EmbedAnswer — 시안: 상자 없는 글·작은 표·근거 목록)으로 그리고, 메일·되묻기 같은
-// 카드는 App.jsx 것(ArtifactCards)을 그대로 쓴다. 질문 보내기·실시간
+// 답변은 위젯용 모양(EmbedAnswer — 상자 없는 글·작은 표, SQL·되묻기·메일·레포트도 위젯 모양)으로 그린다.
+// 발송 같은 규칙은 App.jsx 와 같은 훅을 쓴다(useMailSend 등). 질문 보내기·실시간
 // 받기는 App 의 큰 컴포넌트 안에 묶여 있어 떼어 오지 않고, 여기서 필요한 만큼만 따로 둔다.
 //
 // 로그인 — 두 길(qai_utils/embed.py):
@@ -20,6 +20,7 @@ import {
   ANSWER_HOLD_CHARS, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, ReasoningPanel,
   ResultsDownloadButton,
   api, mergeArtifact, normalizeArtifacts,
+  useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
 } from "./App";
 
 const TOKEN_KEY = "qai_embed_token";
@@ -105,32 +106,92 @@ async function downloadResult(resultId, token) {
 
 const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** 표 크게 보기 — 위젯 창을 덮는 판으로 받아 온 행을 다 보여 준다(머리줄 고정, 가로·세로 스크롤).
- *  표가 여러 장이면 탭으로 고른다. 받아 온 것보다 행이 많으면 전체는 WAVE 본 화면에서. */
-function TableSheet({ tabs, title, threadId, onClose, start = 0, onDownload, downloading }) {
+/** 표 크게 보기 — 위젯 창(머리줄 아래)을 덮는 판. 일반 화면 표 탐색기(TableModal)처럼
+ *  전체 데이터를 서버에서 쪽 단위로 받아 온다(/api/result/{id}/rows — 검색·정렬·쪽 나누기는 서버가).
+ *  브라우저에는 한 쪽(최대 SHEET_PAGE_SIZES 의 큰 값)만 올라오므로 큰 결과여도 무겁지 않다.
+ *  result_id 가 없는(저장 안 된) 표는 받아 온 행 안에서만 검색·정렬한다. */
+const SHEET_PAGE_SIZES = [100, 500, 1000];
+/** 찾은 글자를 칸 안에서 강조 — 대소문자 무시, 첫 군데만(칸이 짧다). */
+function marked(text, q) {
+  const k = q.trim();
+  if (!k) return text;
+  const at = text.toLowerCase().indexOf(k.toLowerCase());
+  if (at < 0) return text;
+  return <>{text.slice(0, at)}<mark>{text.slice(at, at + k.length)}</mark>{text.slice(at + k.length)}</>;
+}
+function TableSheet({ tabs, title, threadId, onClose, start = 0, onDownload, downloading, resultId, token }) {
   const [ti, setTi] = useState(start);
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState(null);             // {field, dir}
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(SHEET_PAGE_SIZES[0]);
+  const [srv, setSrv] = useState(null);               // {rows, total} — 서버에서 받은 한 쪽
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+  const server = Boolean(resultId && token);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+  useEffect(() => {
+    if (!server) return undefined;
+    setLoading(true); setErr("");
+    let alive = true;
+    const t = setTimeout(() => {
+      const q = new URLSearchParams({ tab: String(ti), page: String(page), page_size: String(pageSize) });
+      if (search.trim()) q.set("search", search.trim());
+      if (sort) { q.set("sort_field", sort.field); q.set("sort_dir", sort.dir); }
+      api(token, `/api/result/${resultId}/rows?${q.toString()}`)
+        .then((d) => { if (alive) setSrv({ rows: d.rows ?? [], total: Number(d.total ?? 0) }); })
+        .catch((e) => { if (alive) setErr(e?.message || "전체 데이터를 불러오지 못했습니다."); })
+        .finally(() => { if (alive) setLoading(false); });
+    }, search ? 300 : 0);
+    return () => { alive = false; clearTimeout(t); };
+  }, [server, resultId, token, ti, page, pageSize, search, sort]);
+
   const tab = tabs[ti] || tabs[0];
   const cols = (tab.columns || []).map((c) => (typeof c === "string" ? { field: c, label: c } : c));
-  const rows = tab.rows || [];
-  const total = Number(tab.total_rows ?? rows.length) || 0;
+  // 서버 모드가 아니면(또는 첫 응답 전·실패 시) 받아 온 행으로 검색·정렬·쪽 나누기
+  const local = useMemo(() => {
+    let rows = tab.rows || [];
+    const q = search.trim().toLowerCase();
+    if (q) rows = rows.filter((r) => cols.some((c) => cellText(r[c.field]).toLowerCase().includes(q)));
+    if (sort) {
+      const k = sort.dir === "asc" ? 1 : -1;
+      rows = [...rows].sort((a, b) => {
+        const x = a[sort.field], y = b[sort.field];
+        const nx = Number(x), ny = Number(y);
+        const cmp = x !== "" && y !== "" && !Number.isNaN(nx) && !Number.isNaN(ny) ? nx - ny : cellText(x).localeCompare(cellText(y));
+        return cmp * k;
+      });
+    }
+    return rows;
+  }, [tab, search, sort]); // eslint-disable-line react-hooks/exhaustive-deps
+  const useSrv = server && srv && !err;
+  const total = useSrv ? srv.total : local.length;
+  const rows = useSrv ? srv.rows : local.slice((page - 1) * pageSize, page * pageSize);
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total ? (page - 1) * pageSize + 1 : 0;
+  const to = Math.min(total, page * pageSize);
   const numeric = (f) => rows.length > 0 && rows.every((r) => r[f] === "" || r[f] == null || !Number.isNaN(Number(r[f])));
   const name = (t, i) => (t.title && t.title !== "result" ? t.title : i === 0 ? title : `표 ${i + 1}`);
+  const pickTab = (i) => { setTi(i); setSearch(""); setSort(null); setPage(1); setSrv(null); };
+  const toggleSort = (f) => {
+    setSort((s) => (!s || s.field !== f ? { field: f, dir: "asc" } : s.dir === "asc" ? { field: f, dir: "desc" } : null));
+    setPage(1);
+  };
   return (
     <div className="em-sheet" role="dialog" aria-modal="true" aria-label={name(tab, ti)}>
       <div className={`em-sheet-h${tabs.length > 1 ? " tabbed" : ""}`}>
         {tabs.length > 1 ? (
           <div className="em-tabs" role="tablist" aria-label="표 고르기">
             {tabs.map((t, i) => (
-              <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => setTi(i)}>{name(t, i)}</button>
+              <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => pickTab(i)}>{name(t, i)}</button>
             ))}
           </div>
         ) : <b>{name(tab, ti)}</b>}
-        <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length.toLocaleString()}행` : ""}</span>
+        <span />
         {onDownload ? (
           <button type="button" className="em-icon" onClick={onDownload} disabled={downloading} title="엑셀 내려받기" aria-label="엑셀 내려받기">
             <span className="material-symbols-outlined">{downloading ? "hourglass_empty" : "file_download"}</span>
@@ -143,17 +204,56 @@ function TableSheet({ tabs, title, threadId, onClose, start = 0, onDownload, dow
           <span className="material-symbols-outlined">close</span>
         </button>
       </div>
-      <div className="em-sheet-scroll">
+      <div className="em-sheet-bar">
+        <label className="em-sheet-search">
+          <span className="material-symbols-outlined">search</span>
+          <input type="search" value={search} placeholder="표에서 찾기" aria-label="표에서 찾기"
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+          {search.trim() && !loading ? <em>{total.toLocaleString()}행 찾음</em> : null}
+          {search ? (
+            <button type="button" className="em-sheet-clear" onClick={() => { setSearch(""); setPage(1); }} aria-label="찾기 지우기">
+              <span className="material-symbols-outlined">close</span>
+            </button>
+          ) : null}
+        </label>
+      </div>
+      {err ? <p className="em-sheet-more bad">{err} 받아 온 행만 보여 줍니다.</p> : null}
+      <div className={`em-sheet-scroll${loading ? " loading" : ""}`}>
         <table>
-          <thead><tr>{cols.map((c) => <th key={c.field} className={numeric(c.field) ? "n" : ""}>{c.label || c.field}</th>)}</tr></thead>
+          <thead><tr>{cols.map((c) => (
+            <th key={c.field} className={numeric(c.field) ? "n" : ""}
+              aria-sort={sort?.field === c.field ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+              <button type="button" onClick={() => toggleSort(c.field)}>
+                {c.label || c.field}
+                {sort?.field === c.field ? <span className="material-symbols-outlined">{sort.dir === "asc" ? "arrow_upward" : "arrow_downward"}</span> : null}
+              </button>
+            </th>
+          ))}</tr></thead>
           <tbody>
             {rows.map((r, i) => (
-              <tr key={i}>{cols.map((c) => <td key={c.field} className={numeric(c.field) ? "n" : ""}>{cellText(r[c.field])}</td>)}</tr>
+              <tr key={i}>{cols.map((c) => <td key={c.field} className={numeric(c.field) ? "n" : ""}>{marked(cellText(r[c.field]), search)}</td>)}</tr>
             ))}
           </tbody>
         </table>
+        {!loading && !rows.length ? <p className="em-sheet-empty">{search ? "찾는 내용이 없습니다." : "행이 없습니다."}</p> : null}
       </div>
-      {total > rows.length ? <p className="em-sheet-more">나머지 행은 WAVE에서 볼 수 있습니다.</p> : null}
+      <div className="em-sheet-foot">
+        <span>{total ? `${from.toLocaleString()}–${to.toLocaleString()} / ${total.toLocaleString()}행` : "0행"}{loading ? " · 불러오는 중" : ""}</span>
+        {/* 한 번에 볼 행 수 — 쪽 넘김 옆(검색창을 넓게 쓰려고 아래로 내렸다) */}
+        <label className="em-size">
+          <select value={pageSize} aria-label="한 번에 볼 행 수" onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+            {SHEET_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}행씩</option>)}
+          </select>
+          <span className="material-symbols-outlined">expand_more</span>
+        </label>
+        <button type="button" className="em-icon" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1} aria-label="이전 쪽">
+          <span className="material-symbols-outlined">chevron_left</span>
+        </button>
+        <span className="em-sheet-page">{page} / {pages}</span>
+        <button type="button" className="em-icon" onClick={() => setPage((p) => Math.min(pages, p + 1))} disabled={page >= pages} aria-label="다음 쪽">
+          <span className="material-symbols-outlined">chevron_right</span>
+        </button>
+      </div>
     </div>
   );
 }
@@ -198,14 +298,14 @@ function EmbedTable({ art, token, threadId }) {
           </div>
         ) : <b>{tabName(tab, ti)}</b>}
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
+        <button type="button" className="em-tbl-ic" onClick={() => setSheet(true)} title="크게 보기" aria-label="크게 보기">
+          <span className="material-symbols-outlined">open_in_full</span>
+        </button>
         {download ? (
           <button type="button" className="em-tbl-ic" onClick={download} disabled={dl === "busy"} title="엑셀 내려받기" aria-label="엑셀 내려받기">
             <span className="material-symbols-outlined">{dl === "busy" ? "hourglass_empty" : "file_download"}</span>
           </button>
         ) : null}
-        <button type="button" className="em-tbl-ic" onClick={() => setSheet(true)} title="크게 보기" aria-label="크게 보기">
-          <span className="material-symbols-outlined">open_in_full</span>
-        </button>
       </div>
       {dl && dl !== "busy" ? <p className="em-tbl-err" role="alert">{dl}</p> : null}
       <div className="em-tbl-scroll">
@@ -218,14 +318,371 @@ function EmbedTable({ art, token, threadId }) {
           </tbody>
         </table>
       </div>
-      {sheet ? <TableSheet tabs={tabs} start={ti} onDownload={download} downloading={dl === "busy"} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
+      {sheet ? <TableSheet tabs={tabs} start={ti} resultId={art.result_id} token={token} onDownload={download} downloading={dl === "busy"} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
+    </div>
+  );
+}
+
+/** 판(머리줄 아래를 덮는 창)을 Esc 로 닫는다 — 표·레포트·근거·대화 목록이 같이 쓴다. */
+function useEscClose(onClose) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+}
+
+/** HTML 을 파일로 내려받는다(레포트). 서버 왕복 없이 화면에 있는 본문 그대로. */
+function downloadHtml(html, title) {
+  const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+  const a = document.createElement("a");
+  a.href = url; a.download = `${String(title || "레포트").replace(/[\\/:*?"<>|]+/g, "_")}.html`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** SQL — 표 위에 접힘 줄로(일반 화면처럼 SQL → 표 → 해석). 펼치면 밝은 코드 상자. */
+const SQL_WORDS = /\b(SELECT|FROM|WHERE|AND|OR|NOT|IN|IS|NULL|AS|ON|JOIN|LEFT|RIGHT|INNER|OUTER|FULL|GROUP|ORDER|BY|HAVING|LIMIT|OFFSET|UNION|ALL|DISTINCT|CASE|WHEN|THEN|ELSE|END|WITH|BETWEEN|LIKE|ASC|DESC|COUNT|SUM|AVG|MIN|MAX|OVER|PARTITION|FETCH|FIRST|ROWS|ONLY)\b/i;
+function sqlTokens(line) {
+  return line.split(/('(?:[^']|'')*'|\b[A-Za-z_]+\b)/).map((t, i) => (
+    !t ? null : t.startsWith("'") ? <span key={i} className="s">{t}</span>
+      : SQL_WORDS.test(t) && /^[A-Za-z_]+$/.test(t) ? <span key={i} className="k">{t}</span> : t
+  ));
+}
+function EmbedSql({ sql }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const formatted = useMemo(() => formatSql(sql), [sql]);
+  if (!sql) return null;
+  const lines = formatted.split("\n");
+  const copy = async () => { await copyToClipboard(sql); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  return (
+    <div className="em-sql">
+      <button type="button" className="em-sql-t" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="material-symbols-outlined">{open ? "expand_less" : "expand_more"}</span>SQL<em>{lines.length}줄</em>
+      </button>
+      {open ? (
+        <div className="em-sql-code">
+          <button type="button" className="em-sql-copy" onClick={copy} title={copied ? "복사했습니다" : "복사"} aria-label="SQL 복사">
+            <span className="material-symbols-outlined">{copied ? "check" : "content_copy"}</span>
+          </button>
+          <pre>{lines.map((l, i) => <span key={i}>{sqlTokens(l)}{i < lines.length - 1 ? "\n" : ""}</span>)}</pre>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** 되묻기 — 답을 기다리는 동안은 질문과 고를 거리 묶음, 답한 뒤에는 한 줄로 접힌다.
+ *  입력창에 쓴 글도 이 질문의 답으로 간다(EmbedApp.send). */
+function EmbedClarify({ clarify, onAnswer }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!clarify) return null;
+  const status = clarify.status || "pending";
+  const live = status === "pending" && typeof onAnswer === "function";
+  const choices = Array.isArray(clarify.choices) ? clarify.choices : [];
+  if (status === "answered") {
+    return (
+      <p className="em-asked"><span className="material-symbols-outlined">check_circle</span>
+        <span>{clarify.question} <b>{clarify.answer}</b></span></p>
+    );
+  }
+  const ended = {
+    expired: "답이 없어 시간이 지났습니다. 무난한 해석으로 진행했습니다.",
+    cancelled: "답하기 전에 실행이 멈췄습니다.",
+    interrupted: "답 대신 새 질문을 보내 이 질문은 넘어갔습니다.",
+  }[status];
+  const pick = async (c) => {
+    setBusy(true); setError("");
+    try { await onAnswer(clarify.id, c); } catch (e) { setError(e?.message || "답을 보내지 못했습니다."); setBusy(false); }
+  };
+  return (
+    <div className="em-ask">
+      <p className="em-ask-q">{clarify.question}</p>
+      {live && choices.length ? (
+        <div className="em-ask-list" role="group" aria-label="고를 거리">
+          {choices.map((c, i) => (
+            <button type="button" key={`${c}-${i}`} disabled={busy} onClick={() => pick(c)}>
+              <span className="material-symbols-outlined">radio_button_unchecked</span>{c}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {live ? <p className="em-ask-hint">{choices.length ? "목록에 없으면 아래 입력창에 적으면 됩니다." : "아래 입력창에 답을 적어 주세요."}</p> : null}
+      {ended ? <p className="em-ask-hint">{ended}</p> : null}
+      {error ? <p className="em-ask-err" role="alert">{error}</p> : null}
+    </div>
+  );
+}
+
+/** HTML 판 — 레포트·메일 본문을 위젯 안에서 크게. 일반 화면 미리보기와 같은 칸막이(allow-scripts 만). */
+function HtmlSheet({ title, html, onClose }) {
+  useEscClose(onClose);
+  return (
+    <div className="em-sheet" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="em-sheet-h">
+        <b className="em-sheet-name">{title}</b>
+        <button type="button" className="em-icon" onClick={() => downloadHtml(html, title)} title="내려받기" aria-label="내려받기">
+          <span className="material-symbols-outlined">file_download</span>
+        </button>
+        <button type="button" className="em-icon" onClick={onClose} title="닫기" aria-label="닫기" autoFocus>
+          <span className="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <iframe className="em-html-full" sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={withSandboxShim(html)} title={title} />
+    </div>
+  );
+}
+
+/** HTML 레포트 — 작은 미리보기가 붙은 한 줄. 누르면 위젯 안 판으로 크게. */
+function EmbedReport({ doc, token }) {
+  const [open, setOpen] = useState(false);
+  const body = useStoredBody(token, doc?.body_id, doc?.html);
+  const ready = typeof body.html === "string";
+  const title = doc?.title || "레포트";
+  const sub = body.loading ? "불러오는 중…" : body.gone ? "보관기간이 지나 삭제됨" : body.error ? body.error : "HTML 레포트";
+  return (
+    <>
+      <div className={`em-doc${ready ? "" : " off"}`} role="button" tabIndex={ready ? 0 : -1} aria-label={`${title} 크게 보기`}
+        onClick={() => ready && setOpen(true)} onKeyDown={(e) => { if (ready && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(true); } }}>
+        <div className="em-doc-thumb" aria-hidden="true">
+          {ready ? <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={withSandboxShim(body.html)} tabIndex={-1} title="" /> : null}
+        </div>
+        <div className="em-doc-t"><b>{title}</b><small>{sub}</small></div>
+        {ready ? (
+          <button type="button" className="em-tbl-ic" onClick={(e) => { e.stopPropagation(); downloadHtml(body.html, title); }} title="내려받기" aria-label="내려받기">
+            <span className="material-symbols-outlined">file_download</span>
+          </button>
+        ) : null}
+      </div>
+      {open && ready ? <HtmlSheet title={title} html={body.html} onClose={() => setOpen(false)} /> : null}
+    </>
+  );
+}
+
+/** 메일 확인 — 발송 규칙은 일반 카드와 같은 훅(useMailSend). 보낸 메일은 한 줄로 줄어든다. */
+function EmbedMail({ mail, token }) {
+  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
+  const [full, setFull] = useState(false);
+  const { state, busy, error, known, sent, send } = useMailSend(mail, token);
+  if (!mail) return null;
+  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const ready = typeof body.html === "string";
+  if (sent) {
+    return <p className="em-sent"><span className="material-symbols-outlined">mark_email_read</span><span>메일을 보냈습니다: {mail.subject}</span></p>;
+  }
+  const stale = known === "gone" || state.expired;
+  const files = mail.attachments || [];
+  return (
+    <div className="em-mail">
+      <div className="em-mail-h"><span className="material-symbols-outlined">mail</span><b>{mail.subject}</b><span>{stale ? "만료됨" : "보내기 전"}</span></div>
+      <dl>
+        <dt>받는 사람</dt>
+        <dd>{(mail.to || []).join(", ") || "나"}<small>지금은 본인에게만 보낼 수 있습니다</small></dd>
+        {mail.cc?.length ? <><dt>참조</dt><dd>{mail.cc.join(", ")}</dd></> : null}
+        {files.length ? (
+          <><dt>첨부</dt><dd>{files.map((f, i) => (
+            <span className="em-file" key={i}>
+              <span className="material-symbols-outlined">{f.kind === "body" || f.kind === "html" ? "description" : "table_view"}</span>{f.filename}
+            </span>
+          ))}</dd></>
+        ) : null}
+      </dl>
+      {mail.external?.length ? (
+        <p className="em-mail-warn"><span className="material-symbols-outlined">warning</span>사외 주소가 있습니다: {mail.external.join(", ")}</p>
+      ) : null}
+      <div className="em-mail-prev">
+        {ready ? <iframe sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={withSandboxShim(body.html)} tabIndex={-1} title="메일 본문 미리보기" />
+          : <BodyPlaceholder state={body} />}
+      </div>
+      {error ? <p className="em-mail-err" role="alert">{error}</p> : null}
+      {over ? <p className="em-mail-err">본문이 {formatBytes(bytes)}로 1MB 제한을 넘어 보낼 수 없습니다.</p> : null}
+      <div className="em-mail-act">
+        <button type="button" className="em-link" onClick={() => setFull(true)} disabled={!ready}>
+          <span className="material-symbols-outlined">open_in_full</span>본문 전체 보기
+        </button>
+        {stale ? (
+          <span className="em-mail-stale">{state.expired ? "준비한 지 오래되어 만료됐습니다" : "오래된 카드입니다. 다시 준비해 주세요"}</span>
+        ) : (
+          <button type="button" className="em-primary" onClick={send} disabled={busy || over}>
+            <span className="material-symbols-outlined">send</span>{busy ? "보내는 중…" : "보내기"}
+          </button>
+        )}
+      </div>
+      {full && ready ? <HtmlSheet title={mail.subject || "메일 본문"} html={body.html} onClose={() => setFull(false)} /> : null}
+    </div>
+  );
+}
+
+/** 근거 문서 보기 — 일반 화면의 큰 문서 창 대신 위젯 안 판. 문서는 맨 위 이름을 눌러 바꾸고,
+ *  페이지는 탭(인용한 쪽엔 주황 점), 폭에 맞춘 그림을 확대·축소한다. 카드(목록)는 일반 화면 것 그대로. */
+const EV_ZOOMS = [1, 1.5, 2, 3];
+function EvidenceSheet({ docs, initialDoc = 0, token, onClose }) {
+  const start = Math.min(Math.max(initialDoc, 0), docs.length - 1);
+  const firstCited = (d) => Math.max(0, d?.files.findIndex((f) => d.citedPages.has(f.page)) ?? 0);
+  const [di, setDi] = useState(start);
+  const [fi, setFi] = useState(() => firstCited(docs[start]));
+  const [zi, setZi] = useState(0);
+  const [menu, setMenu] = useState(false);
+  const [urls, setUrls] = useState({});
+  const [error, setError] = useState("");
+  useEscClose(useCallback(() => (menu ? setMenu(false) : onClose()), [menu, onClose]));
+  const doc = docs[di];
+  const file = doc?.files[fi];
+  useEffect(() => {
+    const names = (doc?.files || []).map((f) => f.name).filter((n) => !urls[n]);
+    if (!names.length) return undefined;
+    let alive = true;
+    api(token, "/api/rag-images", { method: "POST", body: JSON.stringify({ names }) })
+      .then((r) => { if (alive) setUrls((u) => ({ ...u, ...(r.urls || {}) })); })
+      .catch((e) => { if (alive) setError(e?.message || "문서 그림을 받지 못했습니다."); });
+    return () => { alive = false; };
+  }, [doc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (i) => { setDi(i); setFi(firstCited(docs[i])); setZi(0); setMenu(false); setError(""); };
+  const pageLabel = (f, i) => (f.page != null ? `${f.page}p` : `${i + 1}쪽`);
+  const cited = docs.map((d, i) => [d, i]).filter(([d]) => d.cited);
+  const extra = docs.map((d, i) => [d, i]).filter(([d]) => !d.cited);
+  const row = ([d, i]) => (
+    <button type="button" key={i} className={i === di ? "on" : ""} onClick={() => pick(i)}>
+      <span className={`em-ev-dot${d.cited ? "" : " muted"}`} />
+      <span className="t">{d.title}</span>
+      <small className={d.citedPages.size ? "" : "g"}>
+        {d.citedPages.size ? `인용 ${[...d.citedPages].sort((a, b) => a - b).map((p) => `${p}p`).join(", ")}` : `${d.files.length}쪽`}
+      </small>
+    </button>
+  );
+  const n = doc?.files.length || 0;
+  return (
+    <div className="em-sheet em-ev" role="dialog" aria-modal="true" aria-label={doc?.title || "근거 문서"}>
+      <div className="em-ev-h">
+        <button type="button" className={`em-ev-doc${menu ? " open" : ""}`} aria-expanded={menu} onClick={() => setMenu((v) => !v)}
+          disabled={docs.length < 2} title={docs.length > 1 ? "다른 문서 보기" : undefined}>
+          <b>{doc?.title}</b>{docs.length > 1 ? <span className="material-symbols-outlined">expand_more</span> : null}
+        </button>
+        <button type="button" className="em-icon" onClick={onClose} title="닫기" aria-label="닫기" autoFocus>
+          <span className="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      {menu ? (
+        <div className="em-ev-menu" role="menu">
+          {cited.length ? <><p>인용 문서 {cited.length}건</p>{cited.map(row)}</> : null}
+          {cited.length && extra.length ? <hr /> : null}
+          {extra.length ? <><p>{cited.length ? "추가 문서" : "근거 문서"} {extra.length}건</p>{extra.map(row)}</> : null}
+        </div>
+      ) : null}
+      {n > 1 ? (
+        <div className="em-tabs em-ev-tabs" role="tablist" aria-label="페이지">
+          {doc.files.map((f, i) => (
+            <button type="button" role="tab" key={f.name} aria-selected={i === fi} onClick={() => { setFi(i); setZi(0); }}>
+              {doc.citedPages.has(f.page) ? <span className="em-ev-dot" /> : null}{pageLabel(f, i)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="em-ev-stage">
+        {error ? <p className="em-sheet-empty">{error}</p>
+          : file && urls[file.name] ? <img src={urls[file.name]} alt={`${doc.title} ${pageLabel(file, fi)}`} style={{ width: `${EV_ZOOMS[zi] * 100}%` }} />
+          : <p className="em-sheet-empty">문서를 불러오는 중…</p>}
+      </div>
+      {n > 1 ? (
+        <>
+          <button type="button" className="em-ev-nav l" onClick={() => { setFi((i) => i - 1); setZi(0); }} disabled={fi <= 0} aria-label="이전 쪽">
+            <span className="material-symbols-outlined">chevron_left</span>
+          </button>
+          <button type="button" className="em-ev-nav r" onClick={() => { setFi((i) => i + 1); setZi(0); }} disabled={fi >= n - 1} aria-label="다음 쪽">
+            <span className="material-symbols-outlined">chevron_right</span>
+          </button>
+        </>
+      ) : null}
+      <div className="em-sheet-foot">
+        <span>{n ? `${n}쪽 중 ${fi + 1}쪽` : ""}</span>
+        <span className="em-zoom" role="group" aria-label="확대">
+          <button type="button" onClick={() => setZi((z) => Math.max(0, z - 1))} disabled={zi === 0} aria-label="축소"><span className="material-symbols-outlined">remove</span></button>
+          <button type="button" onClick={() => setZi(0)} aria-pressed={zi === 0}>{zi === 0 ? "맞춤" : `${Math.round(EV_ZOOMS[zi] * 100)}%`}</button>
+          <button type="button" onClick={() => setZi((z) => Math.min(EV_ZOOMS.length - 1, z + 1))} disabled={zi === EV_ZOOMS.length - 1} aria-label="확대"><span className="material-symbols-outlined">add</span></button>
+        </span>
+      </div>
+    </div>
+  );
+}
+
+/** 대화 목록 — 머리줄 [대화 목록] 으로 여는 판. 즐겨찾기·오늘·어제·이번 주·이전으로 묶는다. */
+const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+function threadWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return { group: "이전", label: "" };
+  const now = new Date();
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const md = `${d.getMonth() + 1}/${d.getDate()}`;
+  if (dayKey(d) === dayKey(now)) return { group: "오늘", label: hm };
+  if (dayKey(d) === dayKey(y)) return { group: "어제", label: hm };
+  if (now - d < 7 * 864e5) return { group: "이번 주", label: md };
+  return { group: "이전", label: md };
+}
+const threadTitle = (t) => (t?.title && t.title !== "새 대화" ? t.title : t?.last_preview || t?.title || "새 대화");
+function ThreadSheet({ token, currentId, onPick, onClose }) {
+  const [list, setList] = useState(null);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+  useEscClose(onClose);
+  useEffect(() => {
+    let alive = true;
+    api(token, "/api/threads")
+      .then((d) => alive && setList(d.threads || []))
+      .catch((e) => alive && setError(e?.message || "대화 목록을 불러오지 못했습니다."));
+    return () => { alive = false; };
+  }, [token]);
+  const groups = useMemo(() => {
+    const k = q.trim().toLowerCase();
+    const out = new Map();
+    for (const t of list || []) {
+      if (k && !`${t.title || ""} ${t.last_preview || ""}`.toLowerCase().includes(k)) continue;
+      const w = threadWhen(t.updated_at || t.created_at);
+      const g = t.favorite ? "즐겨찾기" : w.group;
+      if (!out.has(g)) out.set(g, []);
+      out.get(g).push({ ...t, when: w.label });
+    }
+    return [...out.entries()];
+  }, [list, q]);
+  return (
+    <div className="em-sheet" role="dialog" aria-modal="true" aria-label="대화 목록">
+      <div className="em-th-bar">
+        <label className="em-sheet-search">
+          <span className="material-symbols-outlined">search</span>
+          <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="대화 찾기" aria-label="대화 찾기" autoFocus />
+        </label>
+        <button type="button" className="em-icon" onClick={onClose} title="닫기" aria-label="닫기">
+          <span className="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      <div className="em-th-list">
+        {error ? <p className="em-sheet-empty">{error}</p>
+          : list === null ? <p className="em-sheet-empty">불러오는 중…</p>
+          : !groups.length ? <p className="em-sheet-empty">{q ? "찾는 대화가 없습니다." : "대화가 없습니다."}</p>
+          : groups.map(([g, items]) => (
+            <section key={g}>
+              <p>{g}</p>
+              {items.map((t) => (
+                <button type="button" key={t.id} className={`em-th-row${t.id === currentId ? " cur" : ""}`}
+                  aria-current={t.id === currentId ? "true" : undefined} onClick={() => onPick(t)}>
+                  <span className={`material-symbols-outlined${t.favorite ? " star" : ""}`}>{t.favorite ? "star" : "chat_bubble"}</span>
+                  <span className="t">{threadTitle(t)}</span><small>{t.when}</small>
+                </button>
+              ))}
+            </section>
+          ))}
+      </div>
     </div>
   );
 }
 
 /** 위젯 답변 — 진행 상태 한 줄 → 작은 표(결과) → 답변 글(해석, 상자 없음) → 근거 목록 → 아이콘.
- *  일반 화면과 같이 결과 표가 먼저, 해석이 뒤.
- *  메일·되묻기·레포트 같은 카드는 일반 화면 카드를 그대로 쓴다(표·SQL 만 위젯용으로 따로). */
+ *  일반 화면과 같이 SQL → 결과 표 → 해석 순서.
+ *  카드는 위젯 모양으로 따로 그린다 — SQL·되묻기·메일·레포트(위). 근거 목록은 일반 화면 것 그대로,
+ *  문서를 누르면 뜨는 창만 위젯 판(EvidenceSheet). 개인 스킬 초안만 일반 카드. */
 function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const payload = message?.payload || {};
   const artifacts = live ? (live.artifacts || []) : normalizeArtifacts(payload);
@@ -236,9 +693,13 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const notices = artifacts.map((a) => a?.notice).filter(Boolean);
   const evidences = artifacts.map((a) => a?.evidence).filter((x) => x?.docs?.length);
   const tables = artifacts.filter((a) => a && !a.notice && !a.evidence && (a.tabs?.length || a.result_id));
-  const others = artifacts
-    .filter((a) => a && !a.notice && !a.evidence && (a.html || a.mail || a.clarify || a.skill_draft))
-    .map(({ tabs, sql, ...rest }) => rest);
+  const sqlOnly = artifacts.filter((a) => a?.sql && !tables.includes(a)).map((a) => a.sql);
+  const clarifies = artifacts.map((a) => a?.clarify).filter(Boolean);
+  const mails = artifacts.map((a) => a?.mail).filter(Boolean);
+  // 메일 확인이 본문을 이미 보여준다 — 같은 본문의 레포트 줄은 접는다(일반 화면 ArtifactCards 와 같다)
+  const claimed = new Set(mails.map((m) => m.body_id).filter(Boolean));
+  const reports = artifacts.flatMap((a) => a?.html || []).filter((d) => d && !claimed.has(d.body_id));
+  const drafts = artifacts.filter((a) => a?.skill_draft).map((a) => ({ skill_draft: a.skill_draft }));
   const text = insights.join("\n\n");
   return (
     <article className="em-ans">
@@ -256,10 +717,19 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
         <div className="em-reason"><ReasoningPanel parts={reasoning} live={!!live} /></div>
       ) : null}
       <NoticeBanner notices={notices} />
-      {tables.map((a, i) => <EmbedTable key={a.id || a.result_id || i} art={a} token={token} threadId={threadId} />)}
+      {clarifies.map((c, i) => <EmbedClarify key={c.id || i} clarify={c} onAnswer={onClarify} />)}
+      {sqlOnly.map((q, i) => <EmbedSql key={`sql-${i}`} sql={q} />)}
+      {tables.map((a, i) => (
+        <div className="em-res" key={a.id || a.result_id || i}>
+          {a.sql ? <EmbedSql sql={a.sql} /> : null}
+          <EmbedTable art={a} token={token} threadId={threadId} />
+        </div>
+      ))}
       {text ? <MarkdownContent content={text} /> : null}
-      {others.length ? <ArtifactCards artifacts={others} token={token} onClarify={onClarify} /> : null}
-      {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} /> : null}
+      {reports.map((d, i) => <EmbedReport key={d.body_id || d.title || i} doc={d} token={token} />)}
+      {mails.map((m, i) => <EmbedMail key={m.pending_id || i} mail={m} token={token} />)}
+      {drafts.length ? <ArtifactCards artifacts={drafts} token={token} /> : null}
+      {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} Viewer={EvidenceSheet} /> : null}
       {!live && message?.id ? (
         <FeedbackBar messageId={message.id} token={token}
           initialReaction={message.reaction ?? null} initialComment={message.comment ?? ""}
@@ -304,6 +774,8 @@ export default function EmbedApp() {
   const [notice, setNotice] = useState("");          // 회색 안내(오류 아님) — 차트는 글자로 못 읽음 등
   const lastPage = useRef({ tid: "", fp: "" });      // 이 대화에 마지막으로 보낸 화면 내용의 지문
   const [error, setError] = useState("");
+  const [threads, setThreads] = useState(false);    // 대화 목록 판
+  const [picked, setPicked] = useState(false);      // 목록에서 고른 대화를 보는 중(위에 "< 목록" 줄)
   const bodyRef = useRef(null);
   const inputRef = useRef(null);
   const ctrlRef = useRef(null);
@@ -487,8 +959,15 @@ export default function EmbedApp() {
     if (el) el.scrollTop = el.scrollHeight;
   });
 
+  // 답을 기다리는 되묻기 — 입력창에 쓴 글을 그 답으로 보낸다(일반 화면과 같다)
+  const asking = live?.artifacts?.map((a) => a?.clarify).find((c) => c && (c.status || "pending") === "pending") || null;
+
   const send = async () => {
-    if (live) return;
+    if (live) {
+      const a = text.trim();
+      if (asking && a) { setText(""); answerClarify(asking.id, a); }
+      return;
+    }
     const content = text.trim() || (atts.length ? "첨부한 화면을 분석해줘" : "");
     if (!content) return;
     const images = atts.map(({ name, data_url }) => ({ name, data_url }));
@@ -590,7 +1069,17 @@ export default function EmbedApp() {
     }).catch((e) => setError(e?.message || "선택한 답을 보내지 못했습니다. 다시 눌러 주세요."));
   };
 
-  const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); };
+  const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); setPicked(false); setThreads(false); };
+  const pickThread = async (t) => {
+    setThreads(false);
+    if (t.id === thread?.id) return;
+    try {
+      const d = await api(token, `/api/threads/${t.id}`);
+      store.sset(THREAD_KEY, t.id); setThread(d.thread || d); setPicked(true); setError("");
+    } catch (e) {
+      setError(e?.message || "대화를 열지 못했습니다.");
+    }
+  };
   const openFull = () => openFullWave(thread?.id);
   const close = () => postParent({ type: "wave:close" });
   // 창 크기 — 상대 사이트의 embed.js 가 팝업 크기를 바꾼다(기본 ↔ 크게). 상태는 embed.js 가 알려 준다.
@@ -611,6 +1100,10 @@ export default function EmbedApp() {
       <span className="em-title"><b>WAVE</b></span>
       {phase === "ready" ? (
         <>
+          <button type="button" className={`em-icon${threads ? " on" : ""}`} onClick={() => setThreads((v) => !v)} disabled={!!live}
+            title="대화 목록" aria-label="대화 목록" aria-expanded={threads}>
+            <span className="material-symbols-outlined">history</span>
+          </button>
           <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
             <span className="material-symbols-outlined">edit_square</span>
           </button>
@@ -663,6 +1156,14 @@ export default function EmbedApp() {
   return (
     <div className="em-app">
       {head}
+      {picked && thread ? (
+        <div className="em-sub">
+          <button type="button" onClick={() => setThreads(true)}><span className="material-symbols-outlined">chevron_left</span>목록</button>
+          <b>{threadTitle(thread)}</b>
+          <small>{threadWhen(thread.updated_at || thread.created_at).label}</small>
+        </div>
+      ) : null}
+      {threads ? <ThreadSheet token={token} currentId={thread?.id} onPick={pickThread} onClose={() => setThreads(false)} /> : null}
       <div className="em-body" ref={bodyRef}>
         {empty ? (
           <div className="em-empty">
@@ -731,10 +1232,10 @@ export default function EmbedApp() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
-            placeholder={atts.length || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
+            placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
             rows={1}
           />
-          {live ? (
+          {live && !(asking && text.trim()) ? (
             <button type="button" className="em-send stop" onClick={stop} title="멈추기" aria-label="멈추기">
               <span className="material-symbols-outlined">stop</span>
             </button>

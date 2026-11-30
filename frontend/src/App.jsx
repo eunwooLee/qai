@@ -3505,13 +3505,12 @@ function HtmlPreviewDoc({ doc, token }) {
  *  ⚠️ 본문은 미리보기와 **같은 바이트**여야 한다. 여기서 다듬거나 감싸지 말 것 —
  *     서버는 body_id 로 저장된 원문을 그대로 보낸다.
  */
-function MailCard({ mail, token }) {
+/** 메일 카드의 발송 상태·[보내기] — 일반 카드(MailCard)와 위젯(EmbedApp)이 같이 쓴다.
+ *  발송 규칙(두 번 눌림 방지, 뜰 때 서버 상태 확인, 404 면 숨김)은 여기 한 곳에만 둔다. */
+function useMailSend(mail, token) {
   const [state, setState] = useState({ status: mail?.status || "pending" });
-  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
-  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState(false);
   // "" 확인 전 · "ok" 서버 상태를 받음 · "gone" 대기 건이 사라짐(보관기간 경과 등)
   const [known, setKnown] = useState("");
 
@@ -3546,13 +3545,7 @@ function MailCard({ mail, token }) {
     return () => { alive = false; };
   }, [pendingId, token]);
 
-  if (!mail) return null;
-
-  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
-  const over = bytes >= MAIL_BODY_LIMIT;
   const sent = state.status === "sent";
-  const external = mail.external || [];
-  const attachments = mail.attachments || [];
 
   const send = async () => {
     // 두 번 눌림 방지. 서버도 already_sent 로 막지만, 여기서 먼저 막아야
@@ -3569,6 +3562,21 @@ function MailCard({ mail, token }) {
       setBusy(false);
     }
   };
+  return { state, busy, error, known, sent, send };
+}
+
+function MailCard({ mail, token }) {
+  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
+  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
+  const [expanded, setExpanded] = useState(false);
+  const { state, busy, error, known, sent, send } = useMailSend(mail, token);
+
+  if (!mail) return null;
+
+  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const external = mail.external || [];
+  const attachments = mail.attachments || [];
 
   return (
     <section className="insight-card card mail-card">
@@ -4607,7 +4615,7 @@ function evidenceDocs(evidences, answer) {
 const EVIDENCE_FOLD_TOP = 5;   // 펼쳤을 때 먼저 보이는 문서 수 — 넘으면 "더보기"
 
 /** 답변 글 아래 "› 근거 문서 N건" — 누르면 문서명 목록이 펼쳐지고, 문서를 누르면 그 문서로 창이 열린다. */
-function EvidenceButton({ evidences, answer, token }) {
+function EvidenceButton({ evidences, answer, token, Viewer = EvidenceViewer }) {
   const [expanded, setExpanded] = useState(true);     // 처음부터 펼쳐 둔다(문서명 5건까지)
   const [more, setMore] = useState(false);
   const [openAt, setOpenAt] = useState(null);      // 연 문서 번호(null = 닫힘)
@@ -4651,7 +4659,7 @@ function EvidenceButton({ evidences, answer, token }) {
         </ul>
       ) : null}
       {openAt != null ? createPortal(
-        <EvidenceViewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
+        <Viewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
         document.body,
       ) : null}
     </div>
@@ -8513,4 +8521,6 @@ export {
   AssistantMessage, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, PendingMessage, ReasoningPanel,
   ResultsDownloadButton,
   mergeArtifact, normalizeArtifacts, api, ANSWER_HOLD_CHARS,
+  // 위젯(EmbedApp)이 자기 모양으로 그릴 때 같은 규칙을 쓰려고 꺼낸다
+  useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
 };
