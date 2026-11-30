@@ -31,6 +31,14 @@ html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
 .em-empty { margin: auto 0; display: flex; flex-direction: column; gap: 10px; }
 .em-empty h3 { margin: 0; font-size: 17px; line-height: 1.4; text-wrap: balance; }
 .em-empty p { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
+.em-empty > .em-badge { margin-bottom: 2px; }
+/* 첫 화면 질문 예시 — 누르면 입력창에 채운다 */
+.em-ex { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.em-ex button { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border: 1px solid var(--outline);
+  border-radius: 999px; background: var(--surface); color: var(--text-soft); font: 500 12px var(--font-sans); cursor: pointer; }
+.em-ex button .material-symbols-outlined { font-size: 16px; color: var(--primary); }
+.em-ex button:hover { border-color: var(--primary); color: var(--primary); }
+.em-ex button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .em-login { margin: auto 0; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 8px; }
 .em-login-title { display: flex; align-items: center; gap: 14px; }
 .em-badge.md { width: 52px; height: 52px; border-radius: 14px; }   /* 머리줄 배지 30px : 글자 21px 와 같은 비율 */
@@ -103,6 +111,23 @@ html[data-embed] .em-reason .reasoning-body p { margin: 0 0 4px; }
 .em-tbl tr:last-child td { border-bottom: none; }
 .em-tbl th { font-weight: 600; color: var(--text-muted); font-size: 11.5px; text-transform: none; letter-spacing: 0; }
 .em-tbl .n { text-align: right; }
+/* 표 크게 보기 — 위젯 창 전체를 덮는 판 */
+.em-sheet { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); }
+.em-sheet-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px calc(var(--em-gutter, 18px) - 6px) 8px var(--em-gutter, 18px);
+  border-bottom: 1px solid var(--outline); }
+.em-sheet-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.em-sheet-h span { flex: 1; font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.em-sheet-tabs { flex: none; display: flex; gap: 4px; padding: 6px var(--em-gutter, 18px); overflow-x: auto; border-bottom: 1px solid var(--outline); }
+.em-sheet-tabs button { flex: none; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: var(--radius-sm); background: none;
+  color: var(--text-soft); font: 600 12px var(--font-sans); cursor: pointer; }
+.em-sheet-tabs button[aria-selected="true"] { border-color: var(--outline); background: var(--surface-soft); color: var(--primary); }
+.em-sheet-scroll { flex: 1; min-height: 0; overflow: auto; }
+.em-sheet table { min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.em-sheet th, .em-sheet td { padding: 7px 12px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--outline); }
+.em-sheet th { position: sticky; top: 0; z-index: 1; background: var(--surface-soft); font-weight: 600; font-size: 11.5px; color: var(--text-muted); }
+.em-sheet th:first-child, .em-sheet td:first-child { padding-left: var(--em-gutter, 18px); }
+.em-sheet .n { text-align: right; }
+.em-sheet-more { flex: none; margin: 0; padding: 8px var(--em-gutter, 18px); border-top: 1px solid var(--outline); font-size: 12px; color: var(--text-muted); }
 
 /* 근거 목록·아이콘 — 일반 화면 것을 작은 창에 맞게 */
 html[data-embed] .em-ans .evidence-fold { margin-top: 2px; }

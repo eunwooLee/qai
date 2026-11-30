@@ -80,14 +80,70 @@ function pairsOf(messages) {
   return out;
 }
 
+// 첫 화면 질문 예시 — 누르면 입력창에 채운다(바로 보내지 않는다). 차트는 글자로 못 읽으니 영역 선택도 띄운다.
+const EXAMPLES = [
+  ["summarize", "이 화면 내용 요약해줘", ""],
+  ["monitoring", "이 차트 해석해줘", "area"],
+];
+
 const TABLE_PREVIEW_ROWS = 5;
 // WAVE 본 화면을 새 탭으로 — 대화가 있으면 그 대화로 바로(main.jsx 의 ?thread=)
 const openFullWave = (threadId) => window.open(
   `${window.location.origin}/${threadId ? `?thread=${encodeURIComponent(threadId)}` : ""}`, "_blank", "noopener");
 const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
-/** 작은 창용 표 — 앞 몇 행만, 크게 보기는 WAVE 본 화면에서. */
+/** 표 크게 보기 — 위젯 창을 덮는 판으로 받아 온 행을 다 보여 준다(머리줄 고정, 가로·세로 스크롤).
+ *  표가 여러 장이면 탭으로 고른다. 받아 온 것보다 행이 많으면 전체는 WAVE 본 화면에서. */
+function TableSheet({ tabs, title, threadId, onClose }) {
+  const [ti, setTi] = useState(0);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const tab = tabs[ti] || tabs[0];
+  const cols = (tab.columns || []).map((c) => (typeof c === "string" ? { field: c, label: c } : c));
+  const rows = tab.rows || [];
+  const total = Number(tab.total_rows ?? rows.length) || 0;
+  const numeric = (f) => rows.length > 0 && rows.every((r) => r[f] === "" || r[f] == null || !Number.isNaN(Number(r[f])));
+  const name = (t, i) => (t.title && t.title !== "result" ? t.title : i === 0 ? title : `표 ${i + 1}`);
+  return (
+    <div className="em-sheet" role="dialog" aria-modal="true" aria-label={name(tab, ti)}>
+      <div className="em-sheet-h">
+        <b>{name(tab, ti)}</b>
+        <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length.toLocaleString()}행` : ""}</span>
+        <button type="button" className="em-icon" onClick={() => openFullWave(threadId)} title="WAVE에서 열기" aria-label="WAVE에서 열기">
+          <span className="material-symbols-outlined">open_in_new</span>
+        </button>
+        <button type="button" className="em-icon" onClick={onClose} title="닫기" aria-label="닫기" autoFocus>
+          <span className="material-symbols-outlined">close</span>
+        </button>
+      </div>
+      {tabs.length > 1 ? (
+        <div className="em-sheet-tabs" role="tablist">
+          {tabs.map((t, i) => (
+            <button type="button" role="tab" key={i} aria-selected={i === ti} onClick={() => setTi(i)}>{name(t, i)}</button>
+          ))}
+        </div>
+      ) : null}
+      <div className="em-sheet-scroll">
+        <table>
+          <thead><tr>{cols.map((c) => <th key={c.field} className={numeric(c.field) ? "n" : ""}>{c.label || c.field}</th>)}</tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>{cols.map((c) => <td key={c.field} className={numeric(c.field) ? "n" : ""}>{cellText(r[c.field])}</td>)}</tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {total > rows.length ? <p className="em-sheet-more">나머지 행은 WAVE에서 볼 수 있습니다.</p> : null}
+    </div>
+  );
+}
+
+/** 작은 창용 표 — 앞 몇 행만. [크게 보기] 는 위젯 안에서 판으로 연다(TableSheet). */
 function EmbedTable({ art, token, threadId }) {
+  const [sheet, setSheet] = useState(false);
   // 저장된 답변은 표를 빼고 result_id 만 남기기도 한다 — 그때는 서버에서 받아 온다(일반 화면 TablesCard 와 같다).
   const [tabs, setTabs] = useState(art.tabs?.length ? art.tabs : null);
   useEffect(() => {
@@ -110,7 +166,7 @@ function EmbedTable({ art, token, threadId }) {
       <div className="em-tbl-h">
         <b>{tab.title && tab.title !== "result" ? tab.title : art.title || "조회 결과"}</b>
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
-        <button type="button" onClick={() => openFullWave(threadId)}>크게 보기<span className="material-symbols-outlined">open_in_new</span></button>
+        <button type="button" onClick={() => setSheet(true)}>크게 보기<span className="material-symbols-outlined">open_in_full</span></button>
       </div>
       <div className="em-tbl-scroll">
         <table>
@@ -122,11 +178,13 @@ function EmbedTable({ art, token, threadId }) {
           </tbody>
         </table>
       </div>
+      {sheet ? <TableSheet tabs={tabs} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
     </div>
   );
 }
 
-/** 위젯 답변 — 시안 그대로: 진행 상태 한 줄 → 답변 글(상자 없음) → 작은 표 → 근거 목록 → 아이콘.
+/** 위젯 답변 — 진행 상태 한 줄 → 작은 표(결과) → 답변 글(해석, 상자 없음) → 근거 목록 → 아이콘.
+ *  일반 화면과 같이 결과 표가 먼저, 해석이 뒤.
  *  메일·되묻기·레포트 같은 카드는 일반 화면 카드를 그대로 쓴다(표·SQL 만 위젯용으로 따로). */
 function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const payload = message?.payload || {};
@@ -158,8 +216,8 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
         <div className="em-reason"><ReasoningPanel parts={reasoning} live={!!live} /></div>
       ) : null}
       <NoticeBanner notices={notices} />
-      {text ? <MarkdownContent content={text} /> : null}
       {tables.map((a, i) => <EmbedTable key={a.id || a.result_id || i} art={a} token={token} threadId={threadId} />)}
+      {text ? <MarkdownContent content={text} /> : null}
       {others.length ? <ArtifactCards artifacts={others} token={token} onClarify={onClarify} /> : null}
       {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} /> : null}
       {!live && message?.id ? (
@@ -206,6 +264,7 @@ export default function EmbedApp() {
   const lastPage = useRef({ tid: "", fp: "" });      // 이 대화에 마지막으로 보낸 화면 내용의 지문
   const [error, setError] = useState("");
   const bodyRef = useRef(null);
+  const inputRef = useRef(null);
   const ctrlRef = useRef(null);
   const capWaiters = useRef({});
   const pollRef = useRef(null);
@@ -554,8 +613,16 @@ export default function EmbedApp() {
       <div className="em-body" ref={bodyRef}>
         {empty ? (
           <div className="em-empty">
+            <span className="em-badge"><WaveMark size={20} /></span>
             <h3>보고 있는 화면을 바로 물어보세요</h3>
-            <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다. 차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
+            <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다.<br />차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
+            <div className="em-ex" aria-label="질문 예시">
+              {EXAMPLES.map(([icon, q, cap]) => (
+                <button type="button" key={q} onClick={() => { setText(q); inputRef.current?.focus(); if (cap && IN_FRAME) capture(cap); }}>
+                  <span className="material-symbols-outlined">{icon}</span>{q}
+                </button>
+              ))}
+            </div>
           </div>
         ) : null}
         {pairs.map((pair) => (
@@ -604,6 +671,7 @@ export default function EmbedApp() {
         ) : null}
         <div className="em-input">
           <textarea
+            ref={inputRef}
             value={text}
             onChange={(e) => setText(e.target.value)}
             onPaste={onPaste}
