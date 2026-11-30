@@ -1134,12 +1134,12 @@ export default function EmbedApp() {
       <span className="em-title"><b>WAVE</b></span>
       {phase === "ready" ? (
         <>
+          <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
+            <span className="material-symbols-outlined">edit_square</span>
+          </button>
           <button type="button" className={`em-icon${threads ? " on" : ""}`} onClick={() => setThreads((v) => !v)} disabled={!!live}
             title="대화 목록" aria-label="대화 목록" aria-expanded={threads}>
             <span className="material-symbols-outlined">history</span>
-          </button>
-          <button type="button" className="em-icon" onClick={newChat} disabled={!!live} title="새 대화" aria-label="새 대화">
-            <span className="material-symbols-outlined">edit_square</span>
           </button>
           <button type="button" className="em-icon" onClick={openFull} title="WAVE에서 크게 열기" aria-label="WAVE에서 크게 열기">
             <span className="material-symbols-outlined">open_in_new</span>
