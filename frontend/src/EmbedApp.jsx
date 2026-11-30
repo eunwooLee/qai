@@ -122,8 +122,8 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
           <i />{payload.status.detail}{payload.status.model ? ` · ${payload.status.model}` : ""}
         </span>
       ) : null}
-      {/* 진행 과정은 답변을 받는 동안만 보인다(시안처럼 끝난 답변은 깔끔하게) */}
-      {live && reasoning && String(reasoning).trim() ? (
+      {/* 진행 과정 — 받는 동안은 펼쳐서 흐르고, 끝나면 접힌 한 줄로 남는다(눌러서 다시 볼 수 있게) */}
+      {reasoning && (Array.isArray(reasoning) ? reasoning.length : String(reasoning).trim()) ? (
         <div className="em-reason"><ReasoningPanel parts={reasoning} live={!!live} /></div>
       ) : null}
       <NoticeBanner notices={notices} />
@@ -387,6 +387,14 @@ export default function EmbedApp() {
   const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); };
   const openFull = () => openFullWave(thread?.id);
   const close = () => postParent({ type: "wave:close" });
+  // 창 크기 — 상대 사이트의 embed.js 가 팝업 크기를 바꾼다(기본 ↔ 크게). 상태는 embed.js 가 알려 준다.
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    const onMsg = (e) => { if (e.source === window.parent && e.data?.type === "wave:size-state") setBig(e.data.size === "large"); };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+  const toggleSize = () => postParent({ type: "wave:size", size: big ? "normal" : "large" });
 
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
   useEffect(() => { scrollDown(); }, [pairs.length]);
@@ -404,6 +412,11 @@ export default function EmbedApp() {
             <span className="material-symbols-outlined">open_in_new</span>
           </button>
         </>
+      ) : null}
+      {IN_FRAME ? (
+        <button type="button" className="em-icon" onClick={toggleSize} title={big ? "창 작게" : "창 크게"} aria-label={big ? "창 작게" : "창 크게"}>
+          <span className="material-symbols-outlined">{big ? "close_fullscreen" : "open_in_full"}</span>
+        </button>
       ) : null}
       {IN_FRAME ? (
         <button type="button" className="em-icon" onClick={close} title="접기" aria-label="접기">

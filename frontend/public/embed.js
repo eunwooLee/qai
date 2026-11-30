@@ -37,6 +37,9 @@
   var MARK = "<svg viewBox='0 0 24 24' aria-hidden='true'><g fill='currentColor' transform='translate(0.3 0)'><rect x='1.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='1.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='1.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='4.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='7.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='4.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='10.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='13.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='13.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='16.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='16.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='16.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='19.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='1'/></g></svg>";
 
   var sso = window.WAVE_SSO || null;
+  // 창 크기(기본 440×720 ↔ 크게) — 이 사이트에서 고른 것을 기억한다
+  var size = "normal";
+  try { if (localStorage.getItem("wave-embed-size") === "large") size = "large"; } catch (e) { /* 저장소 막힘 */ }
   var frame = null, frameReady = false, open = false;
 
   // ── 화면 요소(Shadow DOM — 상대 사이트 CSS 와 섞이지 않게) ──────────────────
@@ -52,9 +55,10 @@
     "box-shadow:0 8px 20px rgba(30,64,175,.32),0 2px 4px rgba(15,23,42,.12)}" +
     ".launch:hover{background:#1d3a9e}.launch:focus-visible{outline:2px solid #93c5fd;outline-offset:2px}" +
     ".launch svg{width:22px;height:22px}.launch small{font-weight:500;opacity:.78;font-size:12px}" +
-    ".panel{position:absolute;right:0;bottom:0;width:400px;height:640px;max-width:calc(100vw - 32px);max-height:calc(100vh - 48px);" +
+    ".panel{position:absolute;right:0;bottom:0;width:440px;height:720px;max-width:calc(100vw - 32px);max-height:calc(100vh - 48px);" +
     "border-radius:16px;overflow:hidden;background:#fff;box-shadow:0 18px 48px rgba(15,23,42,.18),0 2px 6px rgba(15,23,42,.06)}" +
     ".panel iframe{width:100%;height:100%;border:0;display:block}" +
+    ".panel.large{width:min(760px,calc(100vw - 32px));height:calc(100vh - 48px)}" +
     ".veil{position:fixed;inset:0;cursor:crosshair;background:rgba(15,23,42,.35)}" +
     ".box{position:fixed;border:2px solid #2563eb;box-shadow:0 0 0 9999px rgba(15,23,42,.35)}" +
     ".tip{position:fixed;top:18px;left:50%;transform:translateX(-50%);padding:8px 14px;border-radius:999px;background:#0f172a;color:#fff;" +
@@ -65,6 +69,10 @@
     "<div class='panel' hidden></div>";
   var launch = root.querySelector(".launch");
   var panel = root.querySelector(".panel");
+  function applySize() {
+    panel.classList.toggle("large", size === "large");
+    toFrame({ type: "wave:size-state", size: size });
+  }
 
   function mount() { if (!host.isConnected) (document.body || document.documentElement).appendChild(host); }
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
@@ -80,7 +88,7 @@
   }
   function setOpen(v) {
     open = !!v;
-    if (open) ensureFrame();
+    if (open) { ensureFrame(); panel.classList.toggle("large", size === "large"); }
     panel.hidden = !open;
     launch.hidden = open;
   }
@@ -221,7 +229,12 @@
   window.addEventListener("message", function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== ORIGIN) return;
     var d = e.data || {};
-    if (d.type === "wave:ready") { frameReady = true; sendSso(); }
+    if (d.type === "wave:ready") { frameReady = true; sendSso(); applySize(); }
+    else if (d.type === "wave:size") {
+      size = d.size === "large" ? "large" : "normal";
+      try { localStorage.setItem("wave-embed-size", size); } catch (err) { /* 저장소 막힘 */ }
+      applySize();
+    }
     else if (d.type === "wave:close") setOpen(false);
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
   });

@@ -59,7 +59,7 @@ html[data-embed] .em-ans .insight-markdown strong { color: var(--text); }
 html[data-embed] .em-ans .insight-markdown ul { margin: 6px 0; padding-left: 18px; }
 html[data-embed] .em-ans .insight-markdown .table-scroll-wrap { overflow-x: auto; }
 
-/* 진행 과정(추론) — 상자 없이 작은 한 줄. 펼치면 옅은 바탕에 작은 글자 */
+/* 진행 과정(추론) — 상자 없이 작은 한 줄 */
 html[data-embed] .em-reason .reasoning-panel { margin: 0; padding: 0; border: none; background: none; box-shadow: none; }
 html[data-embed] .em-reason .reasoning-panel::before, html[data-embed] .em-reason .reasoning-panel::after { display: none; }
 html[data-embed] .em-reason .reasoning-toggle { width: auto; gap: 4px; padding: 2px 6px 2px 0; border: none; background: none;
@@ -68,8 +68,12 @@ html[data-embed] .em-reason .reasoning-toggle:hover { color: var(--text-soft); }
 html[data-embed] .em-reason .reasoning-icon, html[data-embed] .em-reason .reasoning-hint { display: none; }
 html[data-embed] .em-reason .reasoning-caret { font-size: 18px; }
 html[data-embed] .em-reason .reasoning-title { font: inherit; }
-html[data-embed] .em-reason .reasoning-body { margin-top: 4px; max-height: 180px; overflow-y: auto; padding: 8px 10px;
-  border-radius: var(--radius-sm); background: var(--surface-soft); font-size: 12px; line-height: 1.6; color: var(--text-soft); }
+/* 펼친 내용은 상자 대신 왼쪽 가는 선 + 흐린 작은 글자, 높이는 몇 줄만(넘치면 그 안에서 스크롤) */
+html[data-embed] .em-reason .reasoning-body { margin: 2px 0 2px 8px; max-height: 7.2em; overflow-y: auto; padding: 0 0 0 10px;
+  border: none; border-left: 2px solid var(--outline); border-radius: 0; background: none; box-shadow: none;
+  font-size: 11.5px; line-height: 1.6; color: var(--text-muted); }
+html[data-embed] .em-reason .reasoning-body .insight-markdown { font-size: inherit; line-height: inherit; color: inherit; margin: 0; }
+html[data-embed] .em-reason .reasoning-body p { margin: 0 0 4px; }
 .em-tbl-loading { height: 96px; background: linear-gradient(90deg, var(--surface) 25%, var(--surface-soft) 50%, var(--surface) 75%);
   background-size: 200% 100%; animation: em-shimmer 1.2s linear infinite; }
 @keyframes em-shimmer { to { background-position: -200% 0; } }
