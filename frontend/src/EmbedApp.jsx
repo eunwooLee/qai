@@ -1086,7 +1086,8 @@ export default function EmbedApp() {
     }).catch((e) => setError(e?.message || "선택한 답을 보내지 못했습니다. 다시 눌러 주세요."));
   };
 
-  const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); setPicked(false); setThreads(false); };
+  const focusInput = () => requestAnimationFrame(() => inputRef.current?.focus());
+  const newChat = () => { if (live) return; store.sset(THREAD_KEY, ""); setThread(null); setError(""); setPicked(false); setThreads(false); focusInput(); };
   const pickThread = async (t) => {
     setThreads(false);
     if (t.id === thread?.id) return;
@@ -1107,6 +1108,20 @@ export default function EmbedApp() {
     return () => window.removeEventListener("message", onMsg);
   }, []);
   const toggleSize = () => postParent({ type: "wave:size", size: big ? "normal" : "large" });
+  // 위젯을 열면(embed.js 가 wave:focus) 바로 입력창에 쓸 수 있게. 처음 열 때는 로그인 확인이 끝나
+  // 입력창이 생긴 뒤에 맞춘다(wantFocus).
+  const wantFocus = useRef(!IN_FRAME);
+  useEffect(() => {
+    const onMsg = (e) => {
+      if (e.source !== window.parent || e.data?.type !== "wave:focus") return;
+      if (inputRef.current) inputRef.current.focus(); else wantFocus.current = true;
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+  useEffect(() => {
+    if (phase === "ready" && wantFocus.current && inputRef.current) { wantFocus.current = false; inputRef.current.focus(); }
+  }, [phase]);
 
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
   useEffect(() => { scrollDown(); }, [pairs.length]);

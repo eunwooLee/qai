@@ -92,6 +92,14 @@
     if (open) { ensureFrame(); panel.classList.toggle("large", size === "large"); }
     panel.hidden = !open;
     launch.hidden = open;
+    if (open) focusFrame();
+  }
+  // 열면 바로 입력창에 쓸 수 있게 — iframe 에 초점을 넘기고 위젯에 입력창 초점을 부탁한다.
+  // 처음 열 때는 아직 로드 전이라 wave:ready 를 받은 뒤에 한다.
+  function focusFrame() {
+    if (!frame || !frameReady) return;
+    try { frame.focus(); } catch (e) { /* 무시 */ }
+    toFrame({ type: "wave:focus" });
   }
   launch.addEventListener("click", function () { setOpen(true); });
 
@@ -384,7 +392,7 @@
   window.addEventListener("message", function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== ORIGIN) return;
     var d = e.data || {};
-    if (d.type === "wave:ready") { frameReady = true; sendSso(); applySize(); }
+    if (d.type === "wave:ready") { frameReady = true; sendSso(); applySize(); if (open) focusFrame(); }
     else if (d.type === "wave:size") {
       size = d.size === "large" ? "large" : "normal";
       try { localStorage.setItem("wave-embed-size", size); } catch (err) { /* 저장소 막힘 */ }
