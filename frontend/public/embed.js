@@ -87,7 +87,16 @@
   launch.addEventListener("click", function () { setOpen(true); });
 
   function toFrame(msg) { if (frame && frame.contentWindow) frame.contentWindow.postMessage(msg, ORIGIN); }
-  function sendSso() { if (sso && sso.token && frameReady) toFrame({ type: "wave:sso", payload: sso }); }
+  function sendSso() {
+    if (!frameReady) return;
+    if (sso && sso.token) {
+      toFrame({ type: "wave:sso", payload: sso });
+      if (window.console) console.info("[WAVE] 사이트 로그인 정보(WAVE_SSO)를 위젯에 넘겼습니다. loginid=" + (sso.loginid || "(없음)"));
+    } else {
+      toFrame({ type: "wave:sso-none" });
+      if (window.console) console.info("[WAVE] 사이트 로그인 정보(WAVE_SSO)가 없어 위젯에서 SSO 로그인이 필요합니다.");
+    }
+  }
 
   // ── 캡처 ──────────────────────────────────────────────────────────────────
   var capLib = null;

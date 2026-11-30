@@ -160,6 +160,12 @@ export default function EmbedApp() {
   const ctrlRef = useRef(null);
   const capWaiters = useRef({});
   const pollRef = useRef(null);
+  // 상대 사이트가 넘긴 SSO 정보 — 받은 것을 들고 있다가 로그인이 필요할 때마다(세션 만료 포함) 쓴다.
+  const ssoRef = useRef(null);                      // {payload, origin}
+  const ssoTried = useRef("");                      // 이미 시도한 토큰(같은 토큰으로 되풀이하지 않게)
+  const [sso, setSso] = useState("waiting");        // waiting | none | trying | ok | failed
+  const [ssoError, setSsoError] = useState("");
+  const [ssoTick, setSsoTick] = useState(0);
 
   const setToken = useCallback((t) => { store.set(TOKEN_KEY, t); setTokenState(t); }, []);
   const logout = useCallback((note = "") => {
@@ -190,9 +196,22 @@ export default function EmbedApp() {
     return () => { alive = false; };
   }, [token, logout]);
 
-  // 상대 사이트와 주고받기 — SSO 토큰(로그인 0회), 캡처 결과
+  // 상대 사이트가 넘긴 SSO 정보로 로그인 — 로그인 화면일 때 받은 정보가 있으면 바로 시도한다.
+  // (저장된 위젯 세션이 만료돼 로그인 화면으로 떨어진 경우에도 다시 시도한다)
   useEffect(() => {
-    const onMsg = async (e) => {
+    const s = ssoRef.current;
+    if (phase !== "login" || !s?.payload?.token || ssoTried.current === s.payload.token) return;
+    ssoTried.current = s.payload.token;
+    setSso("trying"); setLoginBusy(true); setLoginNote("");
+    api("", "/api/embed/sso", { method: "POST", body: JSON.stringify({ ...s.payload, origin: s.origin }) })
+      .then((r) => { setSso("ok"); setToken(r.token); })
+      .catch((err) => { setSso("failed"); setSsoError(err?.message || "실패"); })
+      .finally(() => setLoginBusy(false));
+  }, [phase, ssoTick, setToken]);
+
+  // 상대 사이트와 주고받기 — SSO 정보, 캡처 결과
+  useEffect(() => {
+    const onMsg = (e) => {
       if (e.source !== window.parent || !e.data || typeof e.data !== "object") return;
       const d = e.data;
       if (d.type === "wave:captured" || d.type === "wave:capture-error") {
@@ -200,25 +219,20 @@ export default function EmbedApp() {
         if (w) { delete capWaiters.current[d.id]; w(d); }
         return;
       }
-      if (d.type === "wave:sso" && d.payload?.token && !store.get(TOKEN_KEY)) {
-        setLoginBusy(true);
-        try {
-          const r = await api("", "/api/embed/sso", {
-            method: "POST", body: JSON.stringify({ ...d.payload, origin: e.origin }),
-          });
-          setToken(r.token);
-          setLoginNote("");
-        } catch (err) {
-          setLoginNote(`사이트 로그인 정보로 들어가지 못했습니다(${err?.message || "실패"}). SSO 로 로그인해 주세요.`);
-        } finally {
-          setLoginBusy(false);
-        }
+      if (d.type === "wave:sso" && d.payload?.token) {
+        ssoRef.current = { payload: d.payload, origin: e.origin };
+        setSso((v) => (v === "waiting" || v === "none" ? "received" : v));
+        setSsoTick((n) => n + 1);
+      } else if (d.type === "wave:sso-none") {
+        setSso((v) => (v === "waiting" ? "none" : v));
       }
     };
     window.addEventListener("message", onMsg);
     postParent({ type: "wave:ready" });
-    return () => window.removeEventListener("message", onMsg);
-  }, [setToken]);
+    // 예전 embed.js 는 "없음" 을 알려 주지 않는다 — 잠깐 기다려도 안 오면 없는 것으로 본다.
+    const t = setTimeout(() => setSso((v) => (v === "waiting" ? "none" : v)), 1500);
+    return () => { window.removeEventListener("message", onMsg); clearTimeout(t); };
+  }, []);
 
   useEffect(() => () => clearInterval(pollRef.current), []);
 
@@ -412,6 +426,14 @@ export default function EmbedApp() {
               </button>
             ) : null}
             {loginNote ? <p className="em-note">{loginNote}</p> : null}
+            {/* 사이트 로그인 정보(WAVE_SSO) 상태 — 왜 로그인 화면이 떴는지 알 수 있게 */}
+            {IN_FRAME && sso === "none" ? (
+              <p className="em-sso">이 사이트에서 로그인 정보를 넘겨받지 못했습니다(WAVE_SSO 없음).</p>
+            ) : IN_FRAME && sso === "trying" ? (
+              <p className="em-sso">사이트 로그인 정보로 들어가는 중…</p>
+            ) : IN_FRAME && sso === "failed" ? (
+              <p className="em-sso bad">사이트 로그인 정보로 들어가지 못했습니다 — {ssoError}</p>
+            ) : null}
             <small>다음부터는 이 사이트에서 자동으로 로그인됩니다</small>
           </div>
         </div>

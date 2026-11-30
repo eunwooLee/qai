@@ -1211,7 +1211,14 @@ def serve_embed_script(request: Request):
                         headers={"Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"})
 
 
-class EmbedSsoRequest(SSOCallbackRequest):
+class EmbedSsoRequest(BaseModel):
+    """상대 사이트가 넘기는 SSO 정보. 사이트마다 가진 칸이 달라 token 외에는 비어 있어도 받는다
+    (아이디가 비면 SSO 검증 응답의 아이디를 쓴다)."""
+    token: str
+    loginid: str = ""
+    username: str = ""
+    sabun: str = ""
+    deptname: str = ""
     origin: str = ""          # 토큰을 넘긴 상대 사이트 주소(위젯이 postMessage 의 origin 을 그대로 싣는다)
 
 
@@ -1244,12 +1251,16 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
     if result.get("permission", "N") != "Y":
         raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
     ident = _embed.sso_identity(result)
+    if not (payload.loginid or "").strip():
+        if not ident:
+            raise HTTPException(status_code=400, detail="로그인 아이디를 알 수 없습니다(WAVE_SSO 에 loginid 를 넣어 주세요).")
+        payload.loginid = ident
     if ident and ident.lower() != (payload.loginid or "").strip().lower():
         print(f"[embed-sso] 아이디 불일치 sso={ident!r} 넘겨받음={payload.loginid!r}", flush=True)
         raise HTTPException(status_code=403, detail="SSO 토큰의 사용자와 넘겨받은 아이디가 다릅니다.")
     if not ident:
         print("[embed-sso] ⚠️ SSO 검증 응답에 사용자 아이디가 없어 loginid 대조를 건너뜀", flush=True)
-    user = upsert_sso_user(loginid=payload.loginid, username=payload.username,
+    user = upsert_sso_user(loginid=payload.loginid, username=payload.username or payload.loginid,
                            sabun=payload.sabun, deptname=payload.deptname)
     token = create_session(user["id"], sso_token=payload.token)
     print(f"[embed-sso] 위젯 로그인 loginid={payload.loginid!r} site={_embed.normalize_origin(payload.origin)}", flush=True)

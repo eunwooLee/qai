@@ -155,3 +155,12 @@ def test_embed_화면은_허용_사이트_안에서만(client, monkeypatch, tmp_
     assert client.get("/embed.js").status_code == 404, "빌드 파일이 없으면 404"
     (tmp_path / "embed.js").write_text("//")
     assert client.get("/embed.js").headers["content-type"].startswith("application/javascript")
+
+
+def test_아이디가_없으면_SSO_응답의_아이디를_쓴다(client, monkeypatch):
+    r = _sso(client, monkeypatch, {"permission": "Y", "loginid": "gd.kim"}, loginid="", username="", sabun="", deptname="")
+    assert r.status_code == 200 and r.json()["user"]["loginid"] == "gd.kim"
+
+
+def test_아이디를_어디서도_알_수_없으면_400(client, monkeypatch):
+    assert _sso(client, monkeypatch, {"permission": "Y"}, loginid="").status_code == 400
