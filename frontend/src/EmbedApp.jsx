@@ -18,6 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import WaveMark from "./WaveMark";
 import {
   ANSWER_HOLD_CHARS, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, ReasoningPanel,
+  ResultsDownloadButton,
   api, mergeArtifact, normalizeArtifacts,
 } from "./App";
 
@@ -261,7 +262,8 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
       {evidences.length ? <EvidenceButton evidences={evidences} token={token} answer={text} /> : null}
       {!live && message?.id ? (
         <FeedbackBar messageId={message.id} token={token}
-          initialReaction={message.reaction ?? null} initialComment={message.comment ?? ""} />
+          initialReaction={message.reaction ?? null} initialComment={message.comment ?? ""}
+          action={<ResultsDownloadButton artifacts={tables} token={token} />} />
       ) : null}
     </article>
   );

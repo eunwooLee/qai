@@ -234,15 +234,17 @@
 
   // ── 화면 내용(글자) ───────────────────────────────────────────────────────
   // 위젯이 부탁할 때만(화면 동기화를 켜고 보낼 때) 지금 보이는 부분의 글자를 뽑아 넘긴다. HTML 은 보내지 않는다.
-  //   · 메뉴·꼬리말·버튼·입력칸·숨김 요소·위젯 자신은 뺀다(머리말 header 는 화면 이름·조회 조건이 있어 남긴다). 입력칸 값은 보내지 않는다(select 는 고른 값만).
+  //   · 버튼·입력칸·숨김 요소·위젯 자신은 뺀다. 입력칸 값은 보내지 않는다(select 는 고른 값만).
+  //     머리말·꼬리말·옆 영역(header·footer·aside)은 그대로 읽는다(화면 이름·조회 조건·기준 정보).
+  //     메뉴(nav)는 전체 목록 대신 지금 고른 메뉴만 "현재 메뉴: A" 한 줄로(빵부스러기는 "현재 위치: A > B > C").
   //   · 이름·값 짝(dt/dd, th+td 두 칸 행, label)은 "이름: 값" 한 줄, 표는 짧은 Markdown 표(보이는 행만)
   //   · 같은 줄 반복은 한 번만. 사이트가 data-wave-ignore 를 붙인 곳은 빼고,
   //     data-wave-area 를 붙인 곳이 있으면 그 안만 읽는다(스크롤 밖도 포함).
   //   · 차트(canvas·svg)·다른 출처 iframe 은 글자로 못 읽는다 — 개수만 알려 캡처를 권한다.
   var MAX_PAGE_CHARS = 20000;             // 서버(qai_utils/page_context.MAX_CHARS)와 같은 값
-  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, NAV: 1, FOOTER: 1, ASIDE: 1,
+  var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, 
                     BUTTON: 1, INPUT: 1, TEXTAREA: 1, OPTION: 1, DATALIST: 1, OBJECT: 1, EMBED: 1, VIDEO: 1, AUDIO: 1, IMG: 1 };
-  var SKIP_ROLES = { navigation: 1, contentinfo: 1, menu: 1, menubar: 1, toolbar: 1, dialog: 1, tablist: 1 };
+  var SKIP_ROLES = { menu: 1, menubar: 1, toolbar: 1, dialog: 1, tablist: 1 };
 
   function oneLine(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cellText(c) { return oneLine(c.innerText || c.textContent).replace(/\|/g, "/"); }
@@ -300,6 +302,24 @@
       if (vis.length < body.length) push("(표 " + body.length + "행 중 화면에 보이는 " + vis.length + "행)");
     }
 
+    // 메뉴(nav) — 고른 항목만. 빵부스러기(breadcrumb)는 전체를 " > " 로 잇는다. 고른 게 없으면 뺀다.
+    function nav(el) {
+      var label = ((el.getAttribute("aria-label") || "") + " " + (el.className || "")).toLowerCase();
+      var items, crumb = /breadcrumb|경로|위치/.test(label);
+      if (crumb) {
+        items = Array.prototype.slice.call(el.querySelectorAll("li, a")).filter(function (x) { return !x.querySelector("li, a"); });
+      } else {
+        items = Array.prototype.slice.call(el.querySelectorAll(
+          "[aria-current]:not([aria-current='false']), [aria-selected='true'], .active, .selected, .current, .on"));
+      }
+      var names = [];
+      items.forEach(function (x) {
+        var t = oneLine(x.innerText || x.textContent);
+        if (t && t.length <= 40 && names.indexOf(t) < 0) names.push(t);
+      });
+      if (names.length) { flush(); push((crumb ? "현재 위치: " : "현재 메뉴: ") + names.slice(0, 6).join(" > ")); }
+    }
+
     function walk(node, noText) {
       for (var c = node.firstChild; c && !cut; c = c.nextSibling) {
         if (c.nodeType === 3) { if (!noText) inline += " " + c.nodeValue; continue; }
@@ -308,6 +328,7 @@
         if (tag === "CANVAS" || tag === "svg" || tag === "SVG") { if (onScreen(c)) stat.charts++; continue; }
         if (tag === "IFRAME" || tag === "FRAME") { if (onScreen(c)) stat.frames++; continue; }
         if (SKIP_TAGS[tag] || c.hasAttribute("data-wave-ignore") || SKIP_ROLES[c.getAttribute("role")]) continue;
+        if (tag === "NAV" || c.getAttribute("role") === "navigation") { if (onScreen(c)) nav(c); continue; }   // 다른 곳처럼 보일 때만
         if (tag === "SELECT") {
           var o = c.options && c.options[c.selectedIndex];
           if (o && onScreen(c)) inline += " [" + oneLine(o.text) + "]";

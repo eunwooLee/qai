@@ -6,10 +6,10 @@ html[data-embed], html[data-embed] body, html[data-embed] #root { height: 100%; 
 html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
 
 /* 양옆 여백 하나 — 머리줄·대화·입력창이 같이 쓴다(왼쪽 선이 하나로 맞는다). 440px 창 ≈ 18px, 760px 창 = 24px */
-.em-app { --em-gutter: clamp(16px, 4vw, 24px); height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+.em-app { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
   font-family: var(--font-sans); }
 
-.em-head { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px calc(var(--em-gutter) - 6px) 10px var(--em-gutter);
+.em-head { flex: none; box-sizing: border-box; min-height: var(--em-head-h); display: flex; align-items: center; gap: 10px; padding: 10px calc(var(--em-gutter) - 6px) 10px var(--em-gutter);
   background: #1e40af; color: #fff; }   /* 띄우기 버튼(embed.js .launch)과 같은 파랑 — 흰 글자 대비 약 8.7:1 */
 .em-badge { flex: none; width: 30px; height: 30px; border-radius: 9px; background: #1e40af; color: #fff; display: grid; place-items: center; }
 .em-head .em-badge { background: #fff; color: #1e40af; }   /* 파란 머리줄에서는 반전 — 흰 바탕에 파란 도트 */
@@ -112,7 +112,7 @@ html[data-embed] .em-reason .reasoning-body p { margin: 0 0 4px; }
 .em-tbl th { font-weight: 600; color: var(--text-muted); font-size: 11.5px; text-transform: none; letter-spacing: 0; }
 .em-tbl .n { text-align: right; }
 /* 표 크게 보기 — 위젯 창 전체를 덮는 판 */
-.em-sheet { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; background: var(--bg); }
+.em-sheet { position: fixed; inset: var(--em-head-h, 52px) 0 0 0; z-index: 50;   /* 머리줄(WAVE)은 덮지 않는다 */ display: flex; flex-direction: column; background: var(--bg); }
 .em-sheet-h { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px calc(var(--em-gutter, 18px) - 6px) 8px var(--em-gutter, 18px);
   border-bottom: 1px solid var(--outline); }
 .em-sheet-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
