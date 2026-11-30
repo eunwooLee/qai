@@ -4,6 +4,10 @@
 
 html[data-embed], html[data-embed] body, html[data-embed] #root { height: 100%; }
 html[data-embed] body { margin: 0; overflow: hidden; background: var(--bg); }
+/* 위젯 안 스크롤이 끝까지 가도 바깥(상대 사이트) 페이지로 이어서 넘어가지 않게 */
+html[data-embed], html[data-embed] body { overscroll-behavior: none; }
+/* 양옆 여백·머리줄 높이는 html 에도 둔다 — 근거 문서 판처럼 body 로 바로 띄우는(portal) 창이 .em-app 밖이라 못 읽었다 */
+html[data-embed] { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; }
 
 /* 양옆 여백 하나 — 머리줄·대화·입력창이 같이 쓴다(왼쪽 선이 하나로 맞는다). 440px 창 ≈ 18px, 760px 창 = 24px */
 .em-app { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; height: 100%; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
@@ -374,3 +378,9 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-sub button .material-symbols-outlined { font-size: 18px; color: var(--text-muted); }
 .em-sub b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; font-weight: 600; }
 .em-sub small { flex: none; font-size: 11.5px; color: var(--text-muted); }
+
+/* 스크롤 영역마다 끝에서 멈춘다(바깥으로 이어 넘기지 않음) */
+.em-body, .em-sheet-scroll, .em-th-list, .em-ev-stage, .em-ev-menu, .em-tbl-scroll { overscroll-behavior: contain; }
+.em-ev-stage.zoomed { cursor: grab; user-select: none; }
+.em-ev-stage.dragging { cursor: grabbing; }
+.em-ev-stage img { -webkit-user-drag: none; }

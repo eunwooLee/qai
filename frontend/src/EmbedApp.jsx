@@ -528,7 +528,39 @@ function EvidenceSheet({ docs, initialDoc = 0, token, onClose }) {
   const [menu, setMenu] = useState(false);
   const [urls, setUrls] = useState({});
   const [error, setError] = useState("");
+  const stageRef = useRef(null);
+  const center = useRef(null);                  // 확대 전 보던 자리(비율) — 확대 뒤에도 그 자리를 보게
+  const drag = useRef(null);
+  const [dragging, setDragging] = useState(false);
   useEscClose(useCallback(() => (menu ? setMenu(false) : onClose()), [menu, onClose]));
+  const zoomTo = (next) => {
+    const el = stageRef.current;
+    if (el) center.current = { x: (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth, y: (el.scrollTop + el.clientHeight / 2) / el.scrollHeight };
+    setZi(Math.min(EV_ZOOMS.length - 1, Math.max(0, next)));
+  };
+  useEffect(() => {
+    const el = stageRef.current, c = center.current;
+    if (!el || !c) return;
+    center.current = null;
+    el.scrollLeft = c.x * el.scrollWidth - el.clientWidth / 2;
+    el.scrollTop = c.y * el.scrollHeight - el.clientHeight / 2;
+  }, [zi]);
+  // 확대했을 때 끌어서 옮기기(손바닥). 맞춤 상태에서는 보통 스크롤.
+  const onDown = (e) => {
+    if (zi === 0 || e.button !== 0) return;
+    const el = stageRef.current;
+    drag.current = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop };
+    setDragging(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  };
+  const onMove = (e) => {
+    const d = drag.current, el = stageRef.current;
+    if (!d || !el) return;
+    el.scrollLeft = d.l - (e.clientX - d.x);
+    el.scrollTop = d.t - (e.clientY - d.y);
+  };
+  const onUp = () => { drag.current = null; setDragging(false); };
   const doc = docs[di];
   const file = doc?.files[fi];
   useEffect(() => {
@@ -581,9 +613,11 @@ function EvidenceSheet({ docs, initialDoc = 0, token, onClose }) {
           ))}
         </div>
       ) : null}
-      <div className="em-ev-stage">
+      <div ref={stageRef} className={`em-ev-stage${zi ? " zoomed" : ""}${dragging ? " dragging" : ""}`}
+        onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        onWheel={(e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomTo(zi + (e.deltaY < 0 ? 1 : -1)); } }}>
         {error ? <p className="em-sheet-empty">{error}</p>
-          : file && urls[file.name] ? <img src={urls[file.name]} alt={`${doc.title} ${pageLabel(file, fi)}`} style={{ width: `${EV_ZOOMS[zi] * 100}%` }} />
+          : file && urls[file.name] ? <img src={urls[file.name]} alt={`${doc.title} ${pageLabel(file, fi)}`} draggable={false} style={{ width: `${EV_ZOOMS[zi] * 100}%` }} />
           : <p className="em-sheet-empty">문서를 불러오는 중…</p>}
       </div>
       {n > 1 ? (
@@ -599,9 +633,9 @@ function EvidenceSheet({ docs, initialDoc = 0, token, onClose }) {
       <div className="em-sheet-foot">
         <span>{n ? `${n}쪽 중 ${fi + 1}쪽` : ""}</span>
         <span className="em-zoom" role="group" aria-label="확대">
-          <button type="button" onClick={() => setZi((z) => Math.max(0, z - 1))} disabled={zi === 0} aria-label="축소"><span className="material-symbols-outlined">remove</span></button>
-          <button type="button" onClick={() => setZi(0)} aria-pressed={zi === 0}>{zi === 0 ? "맞춤" : `${Math.round(EV_ZOOMS[zi] * 100)}%`}</button>
-          <button type="button" onClick={() => setZi((z) => Math.min(EV_ZOOMS.length - 1, z + 1))} disabled={zi === EV_ZOOMS.length - 1} aria-label="확대"><span className="material-symbols-outlined">add</span></button>
+          <button type="button" onClick={() => zoomTo(zi - 1)} disabled={zi === 0} aria-label="축소"><span className="material-symbols-outlined">remove</span></button>
+          <button type="button" onClick={() => zoomTo(0)} aria-pressed={zi === 0}>{zi === 0 ? "맞춤" : `${Math.round(EV_ZOOMS[zi] * 100)}%`}</button>
+          <button type="button" onClick={() => zoomTo(zi + 1)} disabled={zi === EV_ZOOMS.length - 1} aria-label="확대"><span className="material-symbols-outlined">add</span></button>
         </span>
       </div>
     </div>
