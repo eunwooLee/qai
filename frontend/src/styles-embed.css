@@ -126,8 +126,14 @@ html[data-embed] .em-reason .reasoning-body p { margin: 0 0 4px; }
 .em-tabs button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 4px; }
 .em-tbl-h.tabbed { align-items: center; padding-top: 0; padding-bottom: 0; }
 .em-tbl-h.tabbed .em-tabs { flex: 0 1 auto; margin-bottom: -1px; }   /* 밑줄이 머리줄 아랫선 위에 겹치게 */
-.em-tbl-h.tabbed > span { margin-left: auto; }            /* 행 수는 탭과 떨어뜨려 오른쪽(크게 보기 옆) */
-.em-tbl-h.tabbed > button { margin-left: 4px; }
+.em-tbl-h.tabbed > span { margin-left: auto; }
+/* 머리줄 오른쪽 아이콘 두 개 — 엑셀 내려받기, 크게 보기 */
+.em-tbl-h .em-tbl-ic { padding: 0; width: 26px; height: 26px; justify-content: center; border-radius: 6px; color: var(--text-muted); margin-left: 2px; }
+.em-tbl-h > span + .em-tbl-ic, .em-tbl-h > b + .em-tbl-ic { margin-left: auto; }
+.em-tbl-h .em-tbl-ic .material-symbols-outlined { font-size: 18px; }
+.em-tbl-h .em-tbl-ic:hover:not(:disabled) { background: var(--surface-soft); color: var(--primary); }
+.em-tbl-h.tabbed > span + .em-tbl-ic { margin-left: 4px; }
+.em-tbl-err { margin: 0; padding: 6px 12px; border-bottom: 1px solid var(--outline); font-size: 12px; color: var(--danger); }            /* 행 수는 탭과 떨어뜨려 오른쪽(크게 보기 옆) */
 .em-sheet-h.tabbed { padding-top: 0; padding-bottom: 0; }
 .em-sheet-h.tabbed .em-tabs { flex: 0 1 auto; align-self: stretch; margin-bottom: -1px; }
 .em-sheet-h.tabbed .em-tabs button { padding: 14px 0 12px; font-size: 13px; }

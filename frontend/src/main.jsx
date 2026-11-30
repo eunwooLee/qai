@@ -34,6 +34,9 @@ try {
   const code = q.get("embed_login");
   if (code) {
     sessionStorage.setItem("qai_embed_login", code);
+    // SSO 를 다녀오는 동안 sessionStorage 가 비는 브라우저가 있어(첫 로그인만 실패, 두 번째엔 성공)
+    // localStorage 에도 5분짜리로 둔다(App 이 sessionStorage 에 없을 때만 읽고 지운다).
+    localStorage.setItem("qai_embed_login", JSON.stringify({ code, at: Date.now() }));
     q.delete("embed_login");
     const rest = q.toString();
     window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : ""));

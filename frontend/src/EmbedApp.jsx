@@ -90,11 +90,23 @@ const TABLE_PREVIEW_ROWS = 5;
 // WAVE 본 화면을 새 탭으로 — 대화가 있으면 그 대화로 바로(main.jsx 의 ?thread=)
 const openFullWave = (threadId) => window.open(
   `${window.location.origin}/${threadId ? `?thread=${encodeURIComponent(threadId)}` : ""}`, "_blank", "noopener");
+/** 결과 엑셀 내려받기 — 일반 화면과 같은 서버 경로(/api/result/{id}/excel: 모든 탭, 5만 행 넘으면 xlsx+CSV zip). */
+async function downloadResult(resultId, token) {
+  const res = await fetch(`/api/result/${resultId}/excel`, { headers: { "X-Session-Token": token } });
+  if (!res.ok) throw new Error(res.status === 404 ? "보관 기간이 지나 파일이 지워졌습니다." : `내려받지 못했습니다(오류 ${res.status}).`);
+  const zip = /zip/i.test(res.headers.get("content-type") || "");
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = `${resultId}.${zip ? "zip" : "xlsx"}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 const cellText = (v) => (v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
 /** 표 크게 보기 — 위젯 창을 덮는 판으로 받아 온 행을 다 보여 준다(머리줄 고정, 가로·세로 스크롤).
  *  표가 여러 장이면 탭으로 고른다. 받아 온 것보다 행이 많으면 전체는 WAVE 본 화면에서. */
-function TableSheet({ tabs, title, threadId, onClose, start = 0 }) {
+function TableSheet({ tabs, title, threadId, onClose, start = 0, onDownload, downloading }) {
   const [ti, setTi] = useState(start);
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") onClose(); };
@@ -118,6 +130,11 @@ function TableSheet({ tabs, title, threadId, onClose, start = 0 }) {
           </div>
         ) : <b>{name(tab, ti)}</b>}
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length.toLocaleString()}행` : ""}</span>
+        {onDownload ? (
+          <button type="button" className="em-icon" onClick={onDownload} disabled={downloading} title="엑셀 내려받기" aria-label="엑셀 내려받기">
+            <span className="material-symbols-outlined">{downloading ? "hourglass_empty" : "file_download"}</span>
+          </button>
+        ) : null}
         <button type="button" className="em-icon" onClick={() => openFullWave(threadId)} title="WAVE에서 열기" aria-label="WAVE에서 열기">
           <span className="material-symbols-outlined">open_in_new</span>
         </button>
@@ -144,6 +161,12 @@ function TableSheet({ tabs, title, threadId, onClose, start = 0 }) {
 function EmbedTable({ art, token, threadId }) {
   const [sheet, setSheet] = useState(false);
   const [ti, setTi] = useState(0);                   // 표가 여러 장이면 고른 탭
+  const [dl, setDl] = useState("");                  // "" | "busy" | 오류 문구
+  const download = art.result_id && token ? () => {
+    if (dl === "busy") return;
+    setDl("busy");
+    downloadResult(art.result_id, token).then(() => setDl("")).catch((e) => setDl(e.message));
+  } : null;
   // 저장된 답변은 표를 빼고 result_id 만 남기기도 한다 — 그때는 서버에서 받아 온다(일반 화면 TablesCard 와 같다).
   const [tabs, setTabs] = useState(art.tabs?.length ? art.tabs : null);
   useEffect(() => {
@@ -174,8 +197,16 @@ function EmbedTable({ art, token, threadId }) {
           </div>
         ) : <b>{tabName(tab, ti)}</b>}
         <span>{total.toLocaleString()}행{total > rows.length ? ` 중 ${rows.length}행` : ""}</span>
-        <button type="button" onClick={() => setSheet(true)}>크게 보기<span className="material-symbols-outlined">open_in_full</span></button>
+        {download ? (
+          <button type="button" className="em-tbl-ic" onClick={download} disabled={dl === "busy"} title="엑셀 내려받기" aria-label="엑셀 내려받기">
+            <span className="material-symbols-outlined">{dl === "busy" ? "hourglass_empty" : "file_download"}</span>
+          </button>
+        ) : null}
+        <button type="button" className="em-tbl-ic" onClick={() => setSheet(true)} title="크게 보기" aria-label="크게 보기">
+          <span className="material-symbols-outlined">open_in_full</span>
+        </button>
       </div>
+      {dl && dl !== "busy" ? <p className="em-tbl-err" role="alert">{dl}</p> : null}
       <div className="em-tbl-scroll">
         <table>
           <thead><tr>{cols.map((c) => <th key={c.field} className={numeric(c.field) ? "n" : ""}>{c.label || c.field}</th>)}</tr></thead>
@@ -186,7 +217,7 @@ function EmbedTable({ art, token, threadId }) {
           </tbody>
         </table>
       </div>
-      {sheet ? <TableSheet tabs={tabs} start={ti} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
+      {sheet ? <TableSheet tabs={tabs} start={ti} onDownload={download} downloading={dl === "busy"} title={art.title || "조회 결과"} threadId={threadId} onClose={() => setSheet(false)} /> : null}
     </div>
   );
 }
@@ -353,10 +384,22 @@ export default function EmbedApp() {
 
   useEffect(() => () => clearInterval(pollRef.current), []);
 
+  // 영역 고르는 중 Esc — 초점이 위젯에 남아 있어도 취소되게 embed.js 에 알린다
+  useEffect(() => {
+    if (capBusy !== "area") return undefined;
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); postParent({ type: "wave:capture-cancel" }); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [capBusy]);
+
   // 작은 창 로그인 — 창은 누른 순간 열어야 팝업 차단에 안 걸린다(주소는 코드를 받은 뒤 넣는다).
   const popupLogin = async () => {
     setLoginNote("");
-    const w = window.open("about:blank", "wave-login", "width=520,height=700");
+    // 작은 창은 화면 가운데에 SSO 로그인 폼이 들어갈 만큼만
+    const W = 460, H = 600;
+    const left = Math.max(0, Math.round((window.screen.availWidth - W) / 2));
+    const top = Math.max(0, Math.round((window.screen.availHeight - H) / 2));
+    const w = window.open("about:blank", "wave-login", `width=${W},height=${H},left=${left},top=${top}`);
     if (!w) { setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요."); return; }
     setLoginBusy(true);
     try {

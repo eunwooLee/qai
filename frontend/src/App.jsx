@@ -7434,10 +7434,19 @@ if (activeThread) {
   useEffect(() => {
     let code = "";
     try { code = sessionStorage.getItem("qai_embed_login") || ""; } catch { /* 저장소 막힘 */ }
+    if (!code) {
+      // SSO 를 다녀오며 sessionStorage 가 비었으면 localStorage 사본(5분 안)을 쓴다.
+      // (SSO 쪽 보안 헤더 때문에 window.opener 가 끊길 수 있어 "위젯이 연 창" 으로 가리지는 않는다 —
+      //  다른 WAVE 탭이 먼저 받아도 같은 사람·같은 브라우저라 위젯 로그인은 그대로 된다)
+      try {
+        const saved = JSON.parse(localStorage.getItem("qai_embed_login") || "null");
+        if (saved?.code && Date.now() - saved.at < 5 * 60 * 1000) code = saved.code;
+      } catch { /* 저장소 막힘·모양 틀림 */ }
+    }
     if (!code || !session.token) return;
-    try { sessionStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
+    try { sessionStorage.removeItem("qai_embed_login"); localStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
     api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
-      .then(() => { document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })
+      .then(() => { if (window.opener) document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })   // 스크립트가 연 창만 닫힌다
       .catch((e) => console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e));
   }, [session.token]);
 

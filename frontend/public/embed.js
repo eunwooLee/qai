@@ -173,6 +173,7 @@
     });
   }
 
+  var cancelArea = null;                  // 영역 고르는 중이면 취소 함수(위젯 쪽 Esc 도 이걸 부른다)
   function captureArea(id) {
     // 팝업은 잠시 숨긴다 — 팝업 아래 부분도 고를 수 있게
     panel.hidden = true;
@@ -181,9 +182,13 @@
     tip.innerHTML = "<span>끌어서 물어볼 영역을 고르세요</span><b>Esc 취소</b>";
     var box = null, start = null;
     root.appendChild(veil); root.appendChild(tip);
+    // 버튼을 누른 순간 키보드 초점은 (숨긴) 위젯 iframe 안에 있다 — 이 페이지로 가져와야 Esc 가 들어온다
+    veil.tabIndex = -1;
+    try { window.focus(); veil.focus({ preventScroll: true }); } catch (e) { /* 초점 못 옮김 — 위젯 쪽 Esc 로도 취소된다 */ }
     loadCapture().catch(function () {});        // 고르는 동안 미리 받아 둔다
 
     function cleanup() {
+      cancelArea = null;
       window.removeEventListener("keydown", onKey, true);
       veil.remove(); tip.remove(); if (box) box.remove();
       panel.hidden = !open;
@@ -192,6 +197,7 @@
       if (e.key === "Escape") { e.preventDefault(); cleanup(); toFrame({ type: "wave:capture-error", id: id, cancelled: true }); }
     }
     window.addEventListener("keydown", onKey, true);
+    cancelArea = function () { cleanup(); toFrame({ type: "wave:capture-error", id: id, cancelled: true }); };
     veil.addEventListener("pointerdown", function (e) {
       start = { x: e.clientX, y: e.clientY };
       box = document.createElement("div"); box.className = "box";
@@ -366,6 +372,7 @@
     else if (d.type === "wave:close") setOpen(false);
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
     else if (d.type === "wave:read-page") sendPage(d.id);
+    else if (d.type === "wave:capture-cancel") { if (cancelArea) cancelArea(); }
   });
 
   // ── 상대 사이트가 쓰는 함수 ───────────────────────────────────────────────
