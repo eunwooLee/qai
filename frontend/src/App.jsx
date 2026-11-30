@@ -29,6 +29,17 @@ marked.use({
       if (/^~(?!~)/.test(src)) return { type: "text", raw: "~", text: "~" };
       return undefined;
     },
+  }, {
+    // 한국어 조사 앞 굵게. CommonMark 는 굵게가 기호로 끝나고 바로 글자가 붙으면(**[보내기]**를,
+    // **1.5%**로) 닫는 ** 로 보지 않아 별표가 그대로 보였다. 같은 줄 안의 **…** 짝이면 굵게로 읽는다.
+    name: "strongKo",
+    level: "inline",
+    start(src) { const i = src.indexOf("**"); return i < 0 ? undefined : i; },
+    tokenizer(src) {
+      const m = /^\*\*(?![\s*])([^\n]*?[^\s*\\])\*\*(?!\*)/.exec(src);
+      if (!m) return undefined;
+      return { type: "strong", raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) };
+    },
   }],
 });
 
