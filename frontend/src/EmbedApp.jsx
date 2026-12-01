@@ -816,6 +816,8 @@ export default function EmbedApp() {
   const bodyRef = useRef(null);
   const inputRef = useRef(null);
   const ctrlRef = useRef(null);
+  const runRef = useRef(0);                         // 보낸 질문 차례 — 끼어들기 때 이전 실행과 구분
+  const [stopping, setStopping] = useState(false);  // 끼어들기로 멈추는 중(두 번 보내기 막기)
   const capWaiters = useRef({});
   const pollRef = useRef(null);
   // 상대 사이트가 넘긴 SSO 정보 — 받은 것을 들고 있다가 로그인이 필요할 때마다(세션 만료 포함) 쓴다.
@@ -1016,8 +1018,10 @@ export default function EmbedApp() {
   const send = async () => {
     if (live) {
       const a = text.trim();
-      if (asking && a) { setText(""); answerClarify(asking.id, a); }
-      return;
+      if (asking) { if (a) { setText(""); answerClarify(asking.id, a); } return; }
+      // 답변 중에 새 질문 — 일반 화면(App interruptAndSend)처럼 지금 실행을 멈추고 이어서 묻는다.
+      if (!a && !atts.length && !fullPage) return;
+      if (!(await interrupt())) return;
     }
     const content = text.trim() || (atts.length ? "첨부한 화면을 분석해줘" : fullPage ? "첨부한 페이지 내용을 요약해줘" : "");
     if (!content) return;
@@ -1045,6 +1049,7 @@ export default function EmbedApp() {
       }
     }
     const shown = content + (pageBody ? "\n\n[화면 내용 첨부]" : "") + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
+    const run = ++runRef.current;   // 끼어들기로 끊긴 이전 실행의 finally 가 이 실행의 표시를 지우지 않게
     setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, reasoning: "", answer: "", artifacts: [] });
     scrollDown();
     let tid = thread?.id;
@@ -1085,10 +1090,38 @@ export default function EmbedApp() {
     } catch (e) {
       if (e?.name !== "AbortError") setError(e?.message || "질문을 보내지 못했습니다. 다시 보내 주세요.");
     } finally {
-      ctrlRef.current = null;
-      setLive(null);
+      if (runRef.current === run) {
+        ctrlRef.current = null;
+        setLive(null);
+      }
       scrollDown();
     }
+  };
+
+  /** 끼어들기 — 서버(/interrupt)가 실행을 멈추고 중간 답변을 "중단됨" 으로 남긴다.
+   *  멈춘 뒤에 보내야 한다(같은 대화에 실행은 하나뿐, 서버가 409 로 막는다). */
+  const interrupt = async () => {
+    const tid = thread?.id;
+    if (!tid || stopping) return false;
+    setStopping(true);
+    setLive((l) => l && { ...l, stage: { icon: "front_hand", label: "지금 답변을 멈추고 이어서 묻는 중" } });
+    try {
+      const r = await api(token, `/api/threads/${tid}/interrupt`, { method: "POST" });
+      if (!r?.stopped) {
+        for (let i = 0; i < 120; i++) {
+          const st = await api(token, `/api/threads/${tid}/messages/streaming`).catch(() => null);
+          if (!st?.streaming) break;
+          await new Promise((ok) => setTimeout(ok, 500));
+        }
+      }
+    } catch (e) {
+      console.error("끼어들기 처리 실패:", e);
+    }
+    ctrlRef.current?.abort();   // 늦게 온 done 이 새 질문의 진행 상태를 지우지 않게
+    const d = await api(token, `/api/threads/${tid}`).catch(() => null);
+    if (d) setThread(d.thread || d);   // "중단됨" 으로 남은 답변을 반영
+    setStopping(false);
+    return true;
   };
 
   const stop = async () => {
@@ -1303,13 +1336,14 @@ export default function EmbedApp() {
             placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || fullPage || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
             rows={1}
           />
-          {live && !(asking && text.trim()) ? (
+          {live && !text.trim() && !atts.length && !fullPage ? (
             <button type="button" className="em-send stop" onClick={stop} title="멈추기" aria-label="멈추기">
               <span className="material-symbols-outlined">stop</span>
             </button>
           ) : (
-            <button type="button" className="em-send" onClick={send} disabled={!text.trim() && !atts.length && !fullPage}
-              title="보내기" aria-label="보내기">
+            <button type="button" className="em-send" onClick={send} disabled={stopping || (!text.trim() && !atts.length && !fullPage)}
+              title={asking ? "질문에 답하기" : live ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}
+              aria-label={asking ? "답변 보내기" : live ? "지금 답변을 멈추고 이어서 묻기" : "보내기"}>
               <span className="material-symbols-outlined">arrow_upward</span>
             </button>
           )}
