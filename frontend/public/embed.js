@@ -730,7 +730,14 @@
           if (!list) { list = []; canvasText.set(c, list); }
           if (list.length < 600) {
             var m = this.getTransform ? this.getTransform() : null;   // 화면 배율(dpr) 변환을 풀어 자리를 맞춘다
-            list.push({ t: String(t), x: m ? m.a * x + m.c * y + m.e : x, y: m ? m.b * x + m.d * y + m.f : y });
+            var X = m ? m.a * x + m.c * y + m.e : x, Y = m ? m.b * x + m.d * y + m.f : y, ka = m ? m.a : 1, kd = m ? m.d : 1;
+            // 글자 상자 가운데 — 막대 조각 안에 찍힌 값 라벨을 그 조각과 짝짓는 데 쓴다
+            var tw = 0; try { tw = this.measureText(String(t)).width * ka; } catch (e) { tw = 0; }
+            var fs = (parseFloat((/(\d+(?:\.\d+)?)px/.exec(this.font) || [0, 10])[1]) || 10) * kd;
+            var al = this.textAlign, bl = this.textBaseline;
+            var left = al === "center" ? X - tw / 2 : al === "right" || al === "end" ? X - tw : X;
+            var cy = bl === "middle" ? Y : bl === "top" || bl === "hanging" ? Y + fs / 2 : Y - fs / 2.6;
+            list.push({ t: String(t), x: left, y: cy, cx: left + tw / 2 });
           }
         } catch (e) { /* 기록만 못 함 */ }
         return fill.apply(this, arguments);
@@ -746,7 +753,8 @@
             var W = Math.abs(w * k) / dpr, H = Math.abs(h * kd) / dpr;
             if (W * H < c.clientWidth * c.clientHeight * 0.5) {           // 배경 칠하기는 뺀다
               list = canvasText.get(c); if (!list) { list = []; canvasText.set(c, list); }
-              if (list.length < 900) list.push({ t: colorToken(name, W, H), x: Math.min(X, X + w * k), y: Y + h * kd / 2, px: true });
+              var L = Math.min(X, X + w * k), T = Math.min(Y, Y + h * kd);
+              if (list.length < 900) list.push({ seg: name, l: L, t: T, r: L + Math.abs(w * k), b: T + Math.abs(h * kd), cw: W, ch: H });
             }
           }
         } catch (e) { /* 기록만 못 함 */ }
@@ -760,7 +768,59 @@
   }
   function canvasLines(c) {
     var list = canvasText && canvasText.get(c);
-    return list && list.length ? rowsOf(list) : null;
+    return list && list.length ? rowsOf(stacks(list)) : null;
+  }
+
+  // 막대 조각 → 한 칸씩. 맞닿아 이어진 조각들(누적 막대)은 한 묶음으로 보고 조각마다 전체 길이 대비 비율(≈%)을 붙이고,
+  // 조각 안에 찍힌 값 라벨이 있으면 같은 칸에 넣는다. 라벨이 없는 짧은 조각도 칸이 비지 않아 값이 한 칸씩 밀리지 않는다.
+  //   items: 글자 {t, x(왼쪽), y(가운데), cx?} 와 조각 {seg:색이름, l, t, r, b, cw, ch(화면 px)} 섞인 목록
+  function stacks(items) {
+    var segs = items.filter(function (i) { return i.seg; }), texts = items.filter(function (i) { return !i.seg; });
+    if (!segs.length) return texts;
+    var near = function (a, b) { return Math.abs(a - b) <= 2.5; };
+    var par = segs.map(function (_, i) { return i; });
+    var find = function (i) { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+    for (var i = 0; i < segs.length; i++) for (var j = i + 1; j < segs.length; j++) {
+      var A = segs[i], B = segs[j];
+      var horiz = near(A.t, B.t) && near(A.b, B.b) && (near(A.r, B.l) || near(B.r, A.l));
+      var vert = near(A.l, B.l) && near(A.r, B.r) && (near(A.b, B.t) || near(B.b, A.t));
+      if (horiz || vert) par[find(i)] = find(j);
+    }
+    var groups = {};
+    segs.forEach(function (sg, i) { (groups[find(i)] = groups[find(i)] || []).push(sg); });
+    var used = [], out = [];
+    Object.keys(groups).forEach(function (g) {
+      var gs = groups[g];
+      var vertical = gs.length > 1 ? near(gs[0].l, gs[1].l) && near(gs[0].r, gs[1].r) : gs[0].ch > gs[0].cw * 1.5;
+      gs.sort(function (a, b) { return vertical ? a.t - b.t : a.l - b.l; });
+      var total = 0; gs.forEach(function (sg) { total += vertical ? sg.b - sg.t : sg.r - sg.l; });
+      // 라벨 짝짓기 — ① 글자 왼쪽 끝과 가운데가 모두 그 조각 안 ② 남은 라벨은 왼쪽 끝이 든 조각, 그래도 비면 가운데가 든 조각(빈 조각에만)
+      var inSeg = function (sg, x, y) { return x >= sg.l - 1 && x <= sg.r + 1 && y >= sg.t - 1 && y <= sg.b + 1; };
+      var labs = gs.map(function () { return []; });
+      var free = texts.filter(function (tx) { return used.indexOf(tx) < 0; });
+      free.forEach(function (tx) {
+        var cx = tx.cx != null ? tx.cx : tx.x;
+        gs.forEach(function (sg, k) { if (used.indexOf(tx) < 0 && inSeg(sg, tx.x, tx.y) && inSeg(sg, cx, tx.y)) { labs[k].push(tx); used.push(tx); } });
+      });
+      free.forEach(function (tx) {
+        if (used.indexOf(tx) >= 0) return;
+        var cx = tx.cx != null ? tx.cx : tx.x;
+        for (var pass = 0; pass < 2; pass++) {
+          for (var k = 0; k < gs.length; k++) {
+            if (!labs[k].length && inSeg(gs[k], pass ? cx : tx.x, tx.y)) { labs[k].push(tx); used.push(tx); return; }
+          }
+        }
+      });
+      var cells = gs.map(function (sg, k) {
+        var lab = labs[k];
+        var len = vertical ? sg.b - sg.t : sg.r - sg.l;
+        var share = gs.length > 1 ? " ≈" + (Math.round(len / total * 1000) / 10) + "%" : " " + Math.round(vertical ? sg.ch : sg.cw) + "px";
+        return "■" + sg.seg + share + (lab.length ? " = " + lab.map(function (tx) { return oneLine(tx.t); }).join(" ") : gs.length > 1 ? " (라벨 없음)" : "");
+      });
+      var head = gs.length > 1 ? (vertical ? "[세로 막대 위→아래: " : "[막대 왼→오른: ") + cells.join(" / ") + "]" : cells[0];
+      out.push({ t: head, x: gs[0].l, y: (gs[0].t + gs[gs.length - 1].b) / 2 });
+    });
+    return texts.filter(function (tx) { return used.indexOf(tx) < 0; }).concat(out);
   }
   // 색 → 사람이 읽는 이름(빨강·주황·노랑…). 흰색·투명·그라데이션은 null. 범례 색과 막대 색을 짝지으려고 쓴다
   var colorCtx = null;
@@ -812,7 +872,7 @@
       if (t.closest("defs, clipPath, mask")) return;
       var b = t.getBoundingClientRect();
       if (!b.width && !b.height) return;
-      items.push({ t: t.textContent, x: b.left, y: b.top + b.height / 2 });
+      items.push({ t: t.textContent, x: b.left, y: b.top + b.height / 2, cx: b.left + b.width / 2 });
     });
     // 막대·범례 칸의 색 — 글자와 같은 줄에 x 순서대로 끼워 넣어 "■빨강 33.8%" 처럼 짝이 보이게
     var sb = svg.getBoundingClientRect(), whole = sb.width * sb.height;
@@ -823,13 +883,13 @@
       var cs = (el.ownerDocument.defaultView || window).getComputedStyle(el);
       if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return;
       var name = colorName(cs.fill) || (el.tagName === "path" ? null : colorName(el.getAttribute("fill")));
-      if (name) items.push({ t: colorToken(name, b.width, b.height), x: b.left, y: b.top + b.height / 2 });
+      if (name) items.push({ seg: name, l: b.left, t: b.top, r: b.right, b: b.bottom, cw: b.width, ch: b.height });
     });
     // HTML 로 그린 툴팁·라벨이 SVG 위에 겹쳐 있는 경우(foreignObject)도 글자로
     Array.prototype.forEach.call(svg.querySelectorAll("foreignObject"), function (f) {
       var b = f.getBoundingClientRect(); items.push({ t: f.textContent, x: b.left, y: b.top + b.height / 2 });
     });
-    return items.some(function (it) { return it.t[0] !== "■"; }) || items.length ? rowsOf(items) : null;
+    return items.length ? rowsOf(stacks(items)) : null;
   }
   function hookAll() {
     hookCanvasText(window);
