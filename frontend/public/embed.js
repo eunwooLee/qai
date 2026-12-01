@@ -72,8 +72,41 @@
   var panel = root.querySelector(".panel");
   function applySize() {
     panel.classList.toggle("large", size === "large");
+    place();
     toFrame({ type: "wave:size-state", size: size });
   }
+
+  // 창 옮기기 — 위젯 머리줄을 끌면(EmbedApp → wave:move) 창의 오른쪽·아래 여백을 바꾼다.
+  // 화면 밖으로는 못 나가고, 놓은 자리는 이 사이트에 기억해 다음에 열 때 그 자리에 연다.
+  // 머리줄을 두 번 누르면(wave:move-reset) 원래 오른쪽 아래로. 닫힌 띄우기 버튼은 늘 오른쪽 아래.
+  var GAP = 24, pos = null, dragFrom = null;
+  try { pos = JSON.parse(localStorage.getItem("wave-embed-pos") || "null"); } catch (e) { pos = null; }
+  if (!pos || !isFinite(pos.r) || !isFinite(pos.b)) pos = null;
+  function place() {
+    var r = GAP, b = GAP;
+    if (open && pos) {
+      r = Math.min(Math.max(pos.r, 0), Math.max(0, window.innerWidth - panel.offsetWidth));
+      b = Math.min(Math.max(pos.b, 0), Math.max(0, window.innerHeight - panel.offsetHeight));
+    }
+    host.style.right = r + "px"; host.style.bottom = b + "px";
+    return { r: r, b: b };
+  }
+  function moveBy(dx, dy) {
+    if (!open || !isFinite(dx) || !isFinite(dy)) return;
+    if (!dragFrom) dragFrom = place();
+    pos = { r: dragFrom.r - dx, b: dragFrom.b - dy };
+    pos = place();
+  }
+  function moveEnd() {
+    dragFrom = null;
+    try { if (pos) localStorage.setItem("wave-embed-pos", JSON.stringify(pos)); } catch (e) { /* 저장소 막힘 */ }
+  }
+  function moveReset() {
+    pos = null; dragFrom = null;
+    try { localStorage.removeItem("wave-embed-pos"); } catch (e) { /* 저장소 막힘 */ }
+    place();
+  }
+  window.addEventListener("resize", function () { if (open) place(); });
 
   function mount() { if (!host.isConnected) (document.body || document.documentElement).appendChild(host); }
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
@@ -92,6 +125,7 @@
     if (open) { ensureFrame(); panel.classList.toggle("large", size === "large"); }
     panel.hidden = !open;
     launch.hidden = open;
+    place();
     if (open) focusFrame();
   }
   // 열면 바로 입력창에 쓸 수 있게 — iframe 에 초점을 넘기고 위젯에 입력창 초점을 부탁한다.
@@ -846,6 +880,9 @@
       applySize();
     }
     else if (d.type === "wave:close") setOpen(false);
+    else if (d.type === "wave:move") moveBy(Number(d.dx), Number(d.dy));
+    else if (d.type === "wave:move-end") moveEnd();
+    else if (d.type === "wave:move-reset") moveReset();
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
     else if (d.type === "wave:read-page") sendPage(d.id, !!d.full);
     else if (d.type === "wave:capture-cancel") { if (cancelArea) cancelArea(); }

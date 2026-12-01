@@ -1204,8 +1204,31 @@ export default function EmbedApp() {
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
   useEffect(() => { scrollDown(); }, [pairs.length]);
 
+  // 창 옮기기 — 머리줄 빈 곳을 잡고 끌면 embed.js 가 바깥 창을 옮긴다. 버튼 위에서 누른 건 끌기가 아니다.
+  // 4px 넘게 움직여야 끌기로 본다(그냥 누르기·두 번 누르기와 구분). 두 번 누르면 원래 오른쪽 아래로.
+  const drag = useRef(null);
+  const onHead = !IN_FRAME ? {} : {
+    onPointerDown: (e) => {
+      if (e.button !== 0 || e.target.closest("button, a, input")) return;
+      drag.current = { x: e.screenX, y: e.screenY, moving: false };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    },
+    onPointerMove: (e) => {
+      const d = drag.current;
+      if (!d) return;
+      const dx = e.screenX - d.x, dy = e.screenY - d.y;
+      if (!d.moving && Math.abs(dx) + Math.abs(dy) < 4) return;
+      d.moving = true;
+      postParent({ type: "wave:move", dx, dy });
+    },
+    onPointerUp: () => { const d = drag.current; drag.current = null; if (d?.moving) postParent({ type: "wave:move-end" }); },
+    onPointerCancel: () => { const d = drag.current; drag.current = null; if (d?.moving) postParent({ type: "wave:move-end" }); },
+    onDoubleClick: (e) => { if (!e.target.closest("button, a, input")) postParent({ type: "wave:move-reset" }); },
+  };
+
   const head = (
-    <header className="em-head">
+    <header className={`em-head${IN_FRAME ? " movable" : ""}`} {...onHead}
+      title={IN_FRAME ? "끌어서 옮기기, 두 번 누르면 원래 자리로" : undefined}>
       <span className="em-badge"><WaveMark size={20} /></span>
       <span className="em-title"><b>WAVE</b></span>
       {phase === "ready" ? (
