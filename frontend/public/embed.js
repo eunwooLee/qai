@@ -142,6 +142,73 @@
     });
   }
 
+  // 캡처 도구(html2canvas)가 못 찍는 곳 — WebGL 차트(그린 뒤 버퍼를 비워 흰색이 된다), 다른 출처 그림이 섞인 캔버스,
+  // iframe. 고른 영역(없으면 화면)에 이런 게 보이면 브라우저 화면 공유(이 탭)로 실제 화면을 한 장 찍는다.
+  function blankCanvas(c) {
+    try {
+      var t = document.createElement("canvas"); t.width = 48; t.height = 48;
+      var g = t.getContext("2d"); g.drawImage(c, 0, 0, 48, 48);
+      var d = g.getImageData(0, 0, 48, 48).data;
+      for (var i = 3; i < d.length; i += 4) if (d[i]) return false;
+      return true;                         // 전부 투명 — 버퍼가 비었다(WebGL) 또는 아직 안 그렸다
+    } catch (e) { return true; }           // 다른 출처 그림으로 오염 — 읽을 수 없다
+  }
+  function needsTab(rect) {
+    var R = rect || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
+    var els = document.querySelectorAll("canvas, iframe");
+    for (var i = 0; i < els.length; i++) {
+      var b = els[i].getBoundingClientRect();
+      var w = Math.min(b.right, R.x + R.w) - Math.max(b.left, R.x), h = Math.min(b.bottom, R.y + R.h) - Math.max(b.top, R.y);
+      if (w < 40 || h < 40) continue;      // 고른 곳에 거의 안 걸친다
+      if (els[i].tagName === "IFRAME" || blankCanvas(els[i])) return true;
+    }
+    return false;
+  }
+  function tabCanvas() {
+    var md = navigator.mediaDevices;
+    if (!md || !md.getDisplayMedia) return Promise.reject(new Error("화면 공유를 쓸 수 없는 브라우저입니다."));
+    return md.getDisplayMedia({ video: { displaySurface: "browser" }, audio: false,
+                                preferCurrentTab: true, selfBrowserSurface: "include" }).then(function (stream) {
+      return new Promise(function (resolve, reject) {
+        var v = document.createElement("video");
+        var stop = function () { stream.getTracks().forEach(function (t) { t.stop(); }); };
+        v.muted = true; v.playsInline = true; v.srcObject = stream;
+        v.onloadedmetadata = function () {
+          v.play().catch(function () {});
+          // 공유 확인 창이 사라진 뒤의 화면을 찍는다
+          setTimeout(function () {
+            try {
+              var c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight;
+              c.getContext("2d").drawImage(v, 0, 0);
+              stop(); resolve(c);
+            } catch (e) { stop(); reject(e); }
+          }, 500);
+        };
+      });
+    });
+  }
+  // 화면 공유를 거절·취소하면 원래 캡처로(차트 자리는 비어도 나머지는 간다)
+  function whiteRatio(c, crop) {
+    try {
+      var k = c.width / window.innerWidth, t = document.createElement("canvas"); t.width = 160; t.height = 100;
+      var g = t.getContext("2d");
+      if (crop) g.drawImage(c, crop.x * k, crop.y * k, crop.w * k, crop.h * k, 0, 0, 160, 100); else g.drawImage(c, 0, 0, 160, 100);
+      var d = g.getImageData(0, 0, 160, 100).data, n = 0;
+      for (var i = 0; i < d.length; i += 4) if (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250) n++;
+      return n / (d.length / 4);
+    } catch (e) { return 0; }
+  }
+  // 캡처가 통째로 하얗게 나오면(캡처 도구가 이 화면을 못 그린 것) 화면 공유로 다시 찍고, 그것도 안 되면 하얀 그림을 보내지 않는다
+  function snap(rect) {
+    var first = needsTab(rect) ? tabCanvas().catch(function () { return viewportCanvas(); }) : viewportCanvas();
+    return first.then(function (c) {
+      if (whiteRatio(c, rect) < 0.999) return c;
+      return tabCanvas().then(function (t) { return t; }, function () {
+        throw new Error("이 화면은 캡처 도구가 그리지 못해 하얗게 나왔습니다. 윈도우 캡처(Win+Shift+S) 후 Ctrl+V 로 붙여 넣어 주세요.");
+      });
+    });
+  }
+
   function shrink(src, crop) {
     // crop: 화면 좌표(CSS px) 사각형 — 캔버스 배율로 바꿔 자른다. 긴 변 MAX_SIDE 로 줄인다.
     var k = src.width / window.innerWidth;
@@ -171,7 +238,7 @@
     hideSelf(true);
     // 위젯을 숨긴 화면이 그려진 다음 찍는다
     requestAnimationFrame(function () {
-      viewportCanvas().then(function (c) {
+      snap(null).then(function (c) {
         var r = shrink(c, null);
         hideSelf(false);
         toFrame({ type: "wave:captured", id: id, name: "screen_" + stamp() + "." + r.ext, data_url: r.data_url });
@@ -229,7 +296,7 @@
       if (rect.w < 12 || rect.h < 12) { toFrame({ type: "wave:capture-error", id: id, cancelled: true }); return; }
       hideSelf(true);
       requestAnimationFrame(function () {
-        viewportCanvas().then(function (c) {
+        snap(rect).then(function (c) {
           var r = shrink(c, rect);
           hideSelf(false);
           toFrame({ type: "wave:captured", id: id, name: "area_" + stamp() + "." + r.ext, data_url: r.data_url });
@@ -250,10 +317,86 @@
   //   · 같은 줄 반복은 한 번만. 사이트가 data-wave-ignore 를 붙인 곳은 빼고,
   //     data-wave-area 를 붙인 곳이 있으면 그 안만 읽는다(스크롤 밖도 포함).
   //   · 차트(canvas·svg)·다른 출처 iframe 은 글자로 못 읽는다 — 개수만 알려 캡처를 권한다.
-  var MAX_PAGE_CHARS = 20000;             // 서버(qai_utils/page_context.MAX_CHARS)와 같은 값
+  var MAX_PAGE_CHARS = 20000;             // 화면 동기화 — 서버(qai_utils/page_context.MAX_CHARS)와 같은 값
+  // [전체 텍스트]는 자르지 않고 통째로 읽는다. 줄이는 건 서버 필터(page_context.squeeze)가 한다.
+  // 이 값은 전송이 멈추지 않게 막는 마지막 울타리일 뿐이다.
+  var FULL_PAGE_CHARS = 1000000;
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, 
                     BUTTON: 1, INPUT: 1, TEXTAREA: 1, OPTION: 1, DATALIST: 1, OBJECT: 1, EMBED: 1, VIDEO: 1, AUDIO: 1, IMG: 1 };
-  var SKIP_ROLES = { menu: 1, menubar: 1, toolbar: 1, dialog: 1, tablist: 1 };
+  // 모달(dialog)은 뺐었지만, 열려 보이는 모달은 사용자가 지금 보는 것이라 읽는다(닫힌 건 숨김 판정으로 빠진다)
+  var SKIP_ROLES = { menu: 1, menubar: 1, toolbar: 1, tablist: 1 };
+
+  // 차트 데이터 — 그림(canvas·svg)은 글자가 없지만, 사이트가 쓰는 차트 라이브러리가 페이지에 보이면
+  // 그 차트의 원래 값(가로축 이름·계열 값)을 꺼내 표로 옮긴다. 못 꺼내면 null(그때는 캡처로).
+  //   Chart.js(window.Chart) · ECharts(window.echarts) · Highcharts(window.Highcharts) · Plotly(그래프 div 의 .data)
+  var chartDone = [];
+  function chartSeries(el) {
+    var W = window, k, a, i;
+    try {
+      if (el.tagName === "CANVAS" && W.Chart && W.Chart.getChart) {
+        var cj = W.Chart.getChart(el);
+        if (cj && cj.data) return { key: cj, title: (cj.options && cj.options.plugins && cj.options.plugins.title && cj.options.plugins.title.text) || "",
+          labels: cj.data.labels || [], series: (cj.data.datasets || []).map(function (d) { return { name: d.label || "", data: d.data || [] }; }) };
+      }
+      if (W.echarts && W.echarts.getInstanceByDom) {
+        for (a = el, i = 0; a && i < 4; a = a.parentElement, i++) {
+          var ec = W.echarts.getInstanceByDom(a);
+          if (!ec) continue;
+          var o = ec.getOption() || {}, x = (o.xAxis && o.xAxis[0]) || {}, y = (o.yAxis && o.yAxis[0]) || {};
+          var cat = x.data || y.data || [];
+          return { key: ec, title: (o.title && o.title[0] && o.title[0].text) || "", labels: cat,
+            series: (o.series || []).map(function (sr) { return { name: sr.name || "", data: sr.data || [] }; }) };
+        }
+      }
+      if (W.Highcharts && W.Highcharts.charts) {
+        var hc = W.Highcharts.charts.filter(function (c) { return c && c.container && c.container.contains(el); })[0];
+        if (hc) return { key: hc, title: (hc.title && hc.title.textStr) || "", labels: (hc.xAxis && hc.xAxis[0] && hc.xAxis[0].categories) || [],
+          series: hc.series.map(function (sr) { return { name: sr.name || "", data: sr.points.map(function (pt) { return [pt.category != null ? pt.category : pt.x, pt.y]; }) }; }) };
+      }
+      // 번들 안에 숨은 차트(전역 없음) — React 화면이면 차트 컴포넌트에 넘긴 값(props)을 찾아본다
+      //   react-chartjs-2 <Bar data={{labels, datasets}}> · echarts-for-react <ReactECharts option={...}>
+      var fk = Object.keys(el).filter(function (n) { return n.indexOf("__reactFiber$") === 0 || n.indexOf("__reactInternalInstance$") === 0; })[0];
+      for (var fb = fk ? el[fk] : null, d = 0; fb && d < 15; fb = fb["return"], d++) {
+        var pr = fb.memoizedProps;
+        if (!pr || typeof pr !== "object") continue;
+        if (pr.data && Array.isArray(pr.data.datasets)) return { key: pr.data, title: "", labels: pr.data.labels || [],
+          series: pr.data.datasets.map(function (ds) { return { name: ds.label || "", data: ds.data || [] }; }) };
+        if (pr.option && Array.isArray(pr.option.series)) {
+          var po = pr.option, px = [].concat(po.xAxis || [])[0] || {}, py = [].concat(po.yAxis || [])[0] || {};
+          return { key: po, title: ([].concat(po.title || [])[0] || {}).text || "", labels: px.data || py.data || [],
+            series: po.series.map(function (sr) { return { name: sr.name || "", data: sr.data || [] }; }) };
+        }
+      }
+      for (a = el, i = 0; a && i < 6; a = a.parentElement, i++) {
+        if (a.classList && a.classList.contains("js-plotly-plot") && Array.isArray(a.data)) {
+          return { key: a, title: (a.layout && a.layout.title && (a.layout.title.text || a.layout.title)) || "", labels: [],
+            series: a.data.map(function (t) { return { name: t.name || "", data: (t.y || []).map(function (v, j) { return t.x ? [t.x[j], v] : v; }) }; }) };
+        }
+      }
+    } catch (e) { /* 라이브러리 버전이 달라 모양이 다르다 — 못 읽은 것으로 */ }
+    return null;
+  }
+  function chartRows(el) {
+    var c = chartSeries(el);
+    if (!c || !c.series.length) return null;
+    if (chartDone.indexOf(c.key) >= 0) return [];        // 같은 차트의 다른 층(canvas 여러 장)
+    chartDone.push(c.key);
+    var val = function (v) { return v && typeof v === "object" ? (Array.isArray(v) ? v[v.length - 1] : (v.y != null ? v.y : v.value)) : v; };
+    var lab = function (v, j) { return v && typeof v === "object" ? (Array.isArray(v) ? v[0] : (v.x != null ? v.x : v.name)) : c.labels[j]; };
+    var n = 0; c.series.forEach(function (sr) { n = Math.max(n, sr.data.length); });
+    n = Math.min(n, 500);
+    var out = ["차트" + (c.title ? ": " + oneLine(c.title) : "") + " (차트 라이브러리에서 읽은 값)",
+               "|항목|" + c.series.map(function (sr, j) { return oneLine(sr.name) || "계열" + (j + 1); }).join("|") + "|",
+               "|" + new Array(c.series.length + 2).join("-|")];
+    for (var j = 0; j < n; j++) {
+      var first = c.series[0].data[j];
+      var name = lab(first, j);
+      out.push("|" + oneLine(name == null ? j + 1 : name) + "|" + c.series.map(function (sr) {
+        var v = val(sr.data[j]); return v == null ? "" : oneLine(v);
+      }).join("|") + "|");
+    }
+    return out;
+  }
 
   function oneLine(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cellText(c) { return oneLine(c.innerText || c.textContent).replace(/\|/g, "/"); }
@@ -265,6 +408,29 @@
     var W = window.innerWidth, H = window.innerHeight;
     var lines = [], seen = {}, size = 0, cut = false, stat = { tables: 0, charts: 0, frames: 0 };
     var inline = "";
+    chartDone = [];
+    // [전체 텍스트]·지정 영역은 길어서 뒤가 잘리기 쉽다. 꼬리말·옆 영역(footer·aside)은 본문 뒤로 미뤄
+    // 몫을 남겨 두고 읽는다 — 본문이 길어도 화면 동기화처럼 같이 간다.
+    var CAP = full ? FULL_PAGE_CHARS : MAX_PAGE_CHARS;
+    var limit = CAP, later = [], deferring = false;
+    function edge(el) {
+      var tag = el.tagName, role = el.getAttribute("role"), up = el.parentElement;
+      if (role === "contentinfo" || role === "complementary") return true;
+      if (tag === "FOOTER") return !(up && up.closest("article,aside,main,nav,section"));
+      if (tag === "ASIDE") return !(up && up.closest("article,aside"));
+      return false;
+    }
+    if (whole) {
+      // 미룰 곳은 먼저 모아 둔다(본문이 잘리면 그 뒤 형제는 걸어 들어가지 않으므로)
+      var EDGE = "footer,aside,[role=contentinfo],[role=complementary]", reserve = 0;
+      Array.prototype.forEach.call(document.querySelectorAll(EDGE), function (el) {
+        if (!edge(el) || (el.parentElement && el.parentElement.closest(EDGE)) || el.closest("[data-wave-ignore]")) return;
+        if (areas.length && !areas.some(function (a) { return a.contains(el); })) return;
+        later.push(el);
+        reserve += oneLine(el.innerText).length + 40;
+      });
+      limit = CAP - Math.min(4000, reserve);
+    }
 
     function push(line) {
       line = String(line || "").replace(/[ \t]+$/g, "");
@@ -272,7 +438,12 @@
       var key = line.trim();
       if (seen[key] && !/^\|/.test(key)) return;  // 같은 글 반복은 한 번만(표 행은 그대로)
       seen[key] = 1;
-      if (size + line.length + 1 > MAX_PAGE_CHARS) { cut = true; return; }
+      if (size + line.length + 1 > limit) {
+        // 한 줄이 남은 몫보다 길면(인라인으로 이어진 큰 덩어리 등) 버리지 말고 들어가는 만큼 넣는다
+        var room = limit - size - 1;
+        if (room > 200) { lines.push(line.slice(0, room)); size += room + 1; }
+        cut = true; return;
+      }
       lines.push(line); size += line.length + 1;
     }
     function flush() { var t = oneLine(inline); if (t && !/^[-:]$/.test(t)) push(t); inline = ""; }
@@ -335,9 +506,15 @@
         if (c.nodeType === 3) { if (!noText) inline += " " + c.nodeValue; continue; }
         if (c.nodeType !== 1 || c === host) continue;
         var tag = c.tagName;
-        if (tag === "CANVAS" || tag === "svg" || tag === "SVG") { if (onScreen(c)) stat.charts++; continue; }
+        if (tag === "CANVAS" || tag === "svg" || tag === "SVG") {
+          if (!onScreen(c)) continue;
+          var rows = chartRows(c);
+          if (rows) { flush(); rows.forEach(push); if (rows.length) stat.tables++; } else stat.charts++;
+          continue;
+        }
         if (tag === "IFRAME" || tag === "FRAME") { if (onScreen(c)) stat.frames++; continue; }
         if (SKIP_TAGS[tag] || c.hasAttribute("data-wave-ignore") || SKIP_ROLES[c.getAttribute("role")]) continue;
+        if (!deferring && later.indexOf(c) >= 0) continue;   // 꼬리말·옆 영역은 맨 뒤에서 읽는다
         if (tag === "NAV" || c.getAttribute("role") === "navigation") { if (onScreen(c)) nav(c); continue; }   // 다른 곳처럼 보일 때만
         if (tag === "SELECT") {
           var o = c.options && c.options[c.selectedIndex];
@@ -348,7 +525,8 @@
         if (!onScreen(c) && c.getBoundingClientRect().height > 0) continue;
         var cs = window.getComputedStyle(c);
         if (hidden(c, cs)) continue;
-        if (tag === "TABLE") { flush(); table(c); continue; }
+        // 표 안에 표가 있으면 배치용 표로 보고 칸을 한 줄로 뭉개지 않고 안으로 들어가 읽는다
+        if (tag === "TABLE" && !c.querySelector("table")) { flush(); table(c); continue; }
         if (tag === "BR") { flush(); continue; }
         var block = !/^inline/.test(cs.display) || tag === "LI" || tag === "TR";
         if (/^H[1-4]$/.test(tag)) { flush(); var h = oneLine(c.innerText); if (h) push("## " + h); continue; }
@@ -367,16 +545,24 @@
         if (block && tag !== "DD") flush();
         if (tag === "LI") inline = "- ";
         walk(c);
-        if (block) flush();
+        if (block || inline.length > 1500) flush();   // inline-block 칸이 줄줄이 이어진 곳은 한 줄이 끝없이 길어지지 않게 끊는다
       }
     }
 
     if (areas.length) areas.forEach(function (a) { if (!a.hasAttribute("data-wave-ignore")) { walk(a); flush(); } });
     else walk(document.body);
     flush();
+    if (later.length) {
+      var mainCut = cut;
+      cut = false; limit = CAP; deferring = true;
+      if (mainCut) push("(본문이 길어 여기까지 — 아래는 꼬리말·옆 영역)");
+      later.forEach(function (el) { if (!cut && !hidden(el, window.getComputedStyle(el))) { walk(el); flush(); } });
+      cut = cut || mainCut;
+    }
     var url = location.origin + location.pathname;  // 검색어(?…)는 토큰이 섞일 수 있어 뺀다
     return { title: oneLine(document.title), url: url, text: lines.join("\n"), truncated: cut,
-             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: areas.length > 0, full: !!full };
+             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: areas.length > 0, full: !!full,
+             html_chars: full ? document.documentElement.outerHTML.length : 0 };   // 정리 전 크기(태그 포함) — 얼마나 줄었는지 보여 주려고
   }
 
   function sendPage(id, full) {
@@ -410,6 +596,22 @@
   window.WAVE = {
     open: function () { setOpen(true); },
     close: function () { setOpen(false); },
-    login: function (payload) { sso = payload || null; sendSso(); }
+    login: function (payload) { sso = payload || null; sendSso(); },
+    // 점검용 — 개발자 도구 콘솔에서 WAVE.readPage(true).text 로 [전체 텍스트]가 무엇을 읽는지 본다
+    readPage: function (full) { return readPage(!!full); },
+    // 점검용 — 콘솔에서 WAVE.checkCapture() 로 캡처 도구가 이 화면을 어떻게 찍는지(하얀 비율·오류) 본다
+    checkCapture: function () {
+      return loadCapture().then(function (h2c) {
+        return h2c(document.body, { x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight,
+          scale: 1, useCORS: true, logging: true, backgroundColor: "#ffffff", ignoreElements: function (el) { return el === host; } });
+      }).then(function (c) {
+        var r = { white: Math.round(whiteRatio(c, null) * 1000) / 10 + "%", size: c.width + "x" + c.height,
+                  canvases: document.querySelectorAll("canvas").length, iframes: document.querySelectorAll("iframe").length,
+                  secure: window.isSecureContext, bodyHeight: document.body.scrollHeight };
+        try { c.toDataURL(); r.readable = true; } catch (e) { r.readable = false; r.error = String(e); }
+        console.log("[WAVE 캡처 점검]", r);
+        return r;
+      }, function (e) { console.log("[WAVE 캡처 점검] 실패", e); return { error: String(e && e.message || e) }; });
+    }
   };
 })();

@@ -820,6 +820,8 @@ export default function EmbedApp() {
   const [stopping, setStopping] = useState(false);  // 끼어들기로 멈추는 중(두 번 보내기 막기)
   const capWaiters = useRef({});
   const pollRef = useRef(null);
+  const loginUrlRef = useRef("");
+  const loginWinRef = useRef(null);   // 작은 로그인 창이 연 주소 — [창 크게 열기] 때 같은 주소로 다시 연다
   // 상대 사이트가 넘긴 SSO 정보 — 받은 것을 들고 있다가 로그인이 필요할 때마다(세션 만료 포함) 쓴다.
   const ssoRef = useRef(null);                      // {payload, origin}
   const ssoTried = useRef("");                      // 이미 시도한 토큰(같은 토큰으로 되풀이하지 않게)
@@ -905,19 +907,39 @@ export default function EmbedApp() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [capBusy]);
 
-  // 작은 창 로그인 — 창은 누른 순간 열어야 팝업 차단에 안 걸린다(주소는 코드를 받은 뒤 넣는다).
+  // 로그인 창 — 누른 순간 열어야 팝업 차단에 안 걸린다(주소는 코드를 받은 뒤 넣는다).
+  //   small: SSO 가 이미 로그인돼 있으면 혼자 넘어가니 브라우저가 허용하는 가장 작은 창을 화면 오른쪽 아래 구석에.
+  //          (크롬·엣지는 정한 크기보다 작게 못 만들고 화면 밖에도 못 둔다. 다른 주소 창이라 열고 나서 키울 수도 없다)
+  //   big:   아이디를 쳐야 할 때 — 로그인 폼이 들어가는 크기로 화면 가운데에.
+  const openLoginWindow = (big, url = "about:blank") => {
+    const sc = window.screen;
+    const W = big ? 460 : 100, H = big ? 600 : 100;
+    const x0 = sc.availLeft || 0, y0 = sc.availTop || 0;
+    const left = big ? x0 + Math.max(0, Math.round((sc.availWidth - W) / 2)) : x0 + sc.availWidth - W;
+    const top = big ? y0 + Math.max(0, Math.round((sc.availHeight - H) / 2)) : y0 + sc.availHeight - H;
+    return window.open(url, "wave-login", `popup=yes,width=${W},height=${H},left=${left},top=${top}`);
+  };
+
+  // [창 크게 열기] — 작은 창은 다른 주소라 키울 수 없으니 닫고 같은 주소로 크게 다시 연다(코드·확인은 그대로)
+  const enlargeLogin = () => {
+    if (!loginUrlRef.current) return;
+    try { loginWinRef.current?.close(); } catch { /* 이미 닫힘 */ }
+    const w = openLoginWindow(true, loginUrlRef.current);
+    loginWinRef.current = w;
+    if (!w) setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.");
+  };
+
   const popupLogin = async () => {
     setLoginNote("");
-    // 작은 창은 화면 가운데에 SSO 로그인 폼이 들어갈 만큼만
-    const W = 460, H = 600;
-    const left = Math.max(0, Math.round((window.screen.availWidth - W) / 2));
-    const top = Math.max(0, Math.round((window.screen.availHeight - H) / 2));
-    const w = window.open("about:blank", "wave-login", `width=${W},height=${H},left=${left},top=${top}`);
+    loginUrlRef.current = "";
+    const w = openLoginWindow(false);
+    loginWinRef.current = w;
     if (!w) { setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요."); return; }
     setLoginBusy(true);
     try {
       const { code, url, ttl } = await api("", "/api/embed/login/start", { method: "POST" });
-      w.location.href = new URL(url, window.location.origin).href;
+      loginUrlRef.current = new URL(url, window.location.origin).href;
+      w.location.href = loginUrlRef.current;
       const until = Date.now() + (ttl || 300) * 1000;
       clearInterval(pollRef.current);
       pollRef.current = setInterval(async () => {
@@ -967,11 +989,11 @@ export default function EmbedApp() {
     // 예전 embed.js 는 이 요청을 모른다 — 답이 없으면 없는 것으로
     setTimeout(() => {
       if (capWaiters.current[id]) { delete capWaiters.current[id]; resolve({ type: "wave:page-error", old: true }); }
-    }, 3000);
+    }, full ? 15000 : 3000);   // 페이지 전체는 큰 페이지에서 몇 초 걸릴 수 있다
     postParent({ type: "wave:read-page", id, full });
   });
   // [전체 텍스트] — 필요할 때만 스크롤 밖까지 페이지 전체를 읽어 첨부해 둔다(보낼 때 한 번 쓰고 비운다).
-  // 이미 그려진 내용만 읽는다(가상 스크롤 표는 그려진 행만). 2만 자를 넘으면 뒤를 자른다.
+  // 이미 그려진 내용만 읽는다(가상 스크롤 표는 그려진 행만). 자르지 않고 통째로 보내고, 서버 필터가 줄인다.
   const readFull = async () => {
     if (fullBusy) return;
     setFullBusy(true); setError(""); setNotice("");
@@ -1032,9 +1054,9 @@ export default function EmbedApp() {
     // [전체 텍스트]로 읽어 둔 게 있으면 그걸 보낸다(보이는 부분보다 넓다).
     let pageBody = null, pageFp = "";
     if (full) {
-      const { title, url, text: t, tables, charts, truncated } = full;
+      const { title, url, text: t, tables, charts, truncated, html_chars } = full;
       pageFp = fingerprint(url + "\n" + t);
-      pageBody = { title, url, text: t, tables, charts, truncated, full: true };
+      pageBody = { title, url, text: t, tables, charts, truncated, html_chars, full: true };
     } else if (sync && IN_FRAME) {
       const d = await readPage();
       if (d.type === "wave:page" && d.text) {
@@ -1231,7 +1253,11 @@ export default function EmbedApp() {
               : phase === "checking" ? <p>로그인 확인 중…</p>
               : IN_FRAME && sso === "trying" ? <p>사이트 로그인 정보로 들어가는 중…</p>
               : IN_FRAME && sso === "failed" ? <p className="em-note">사이트 로그인 정보로 들어가지 못했습니다: {ssoError}</p>
-              : loginBusy ? <p>로그인 창에서 로그인을 마쳐 주세요</p>
+              : loginBusy ? (
+                <p className="em-login-wait">로그인 중입니다. 화면 구석의 작은 창이 알아서 닫히면 끝납니다.<br />
+                  아이디 입력이 필요하면{" "}
+                  <button type="button" className="em-link" onClick={enlargeLogin}>창 크게 열기</button></p>
+              )
               : IN_FRAME && sso === "none" ? <p className="em-sso">로그인 정보를 넘겨받지 못했습니다 (WAVE_SSO 없음)</p>
               : null}
           </div>
