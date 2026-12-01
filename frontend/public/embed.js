@@ -657,6 +657,9 @@
         if (!onScreen(c) && c.getBoundingClientRect().height > 0) continue;
         var cs = (c.ownerDocument.defaultView || window).getComputedStyle(c);
         if (hidden(c, cs)) continue;
+        // div 로 그린 누적 막대 — 색 칠한 자식 칸이 맞닿아 늘어서 있으면 SVG·canvas 처럼 조각 하나=한 칸으로 묶는다
+        var hs = htmlStack(c);
+        if (hs) { inline += " " + hs + " "; continue; }
         // 글자 없는 작은 색 칸(범례 표시)·색 막대(div) — "■빨강" 으로 그 자리에 넣는다
         if (!c.firstElementChild && !oneLine(c.textContent)) {
           var bn = colorName(cs.backgroundColor);
@@ -849,6 +852,25 @@
   // 색 조각 표시 — "■빨강"(범례 칸), 막대처럼 길면 "■빨강 120px"(길이로 비율을 가늠)
   function colorToken(name, w, h) {
     return "■" + name + (w >= 24 && w > h * 1.5 ? " " + Math.round(w) + "px" : h >= 24 && h > w * 1.5 ? " ↕" + Math.round(h) + "px" : "");
+  }
+
+  function htmlStack(el) {
+    var kids = el.children;
+    if (!kids || kids.length < 2 || kids.length > 40) return null;
+    var view = el.ownerDocument.defaultView || window, items = [], colored = 0;
+    for (var i = 0; i < kids.length; i++) {
+      var k = kids[i], b = k.getBoundingClientRect();
+      if (!b.width || !b.height) continue;
+      var name = colorName(view.getComputedStyle(k).backgroundColor);
+      if (!name) continue;
+      colored++;
+      items.push({ seg: name, l: b.left, t: b.top, r: b.right, b: b.bottom, cw: b.width, ch: b.height });
+      var tx = oneLine(k.innerText || k.textContent);
+      if (tx) items.push({ t: tx, x: b.left + 1, y: b.top + b.height / 2, cx: b.left + b.width / 2 });
+    }
+    if (colored < 2 || colored < kids.length * 0.6) return null;
+    var out = stacks(items).filter(function (it) { return /^\[/.test(it.t); });
+    return out.length === 1 ? out[0].t : null;        // 맞닿은 막대 하나로 묶일 때만
   }
 
   function rowsOf(items) {
