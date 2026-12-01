@@ -593,7 +593,10 @@
           stat.charts++;
           // 직접 그린 차트 — 캔버스는 찍힌 글자, SVG 는 안의 <text>(항목명·값 라벨). 같은 높이끼리 한 줄로 묶어 이름과 값의 짝을 지킨다
           var drawn = tag === "CANVAS" ? canvasLines(c) : svgLines(c);
-          if (drawn && drawn.length) {
+          if (drawn && drawn.length === 1) {   // 한 줄짜리(행마다 따로 그린 작은 막대) — 그 자리 글줄에 끼워 넣는다
+            inline += " " + drawn[0].slice(1, -1).split("|").join(" ") + " ";
+            stat.drawn = (stat.drawn || 0) + 1;
+          } else if (drawn && drawn.length) {
             flush(); push("차트 그림 속 글자(위→아래, 줄마다 왼→오른):");
             drawn.forEach(push);
             stat.drawn = (stat.drawn || 0) + 1;
@@ -620,6 +623,14 @@
         if (!onScreen(c) && c.getBoundingClientRect().height > 0) continue;
         var cs = (c.ownerDocument.defaultView || window).getComputedStyle(c);
         if (hidden(c, cs)) continue;
+        // 글자 없는 작은 색 칸(범례 표시)·색 막대(div) — "■빨강" 으로 그 자리에 넣는다
+        if (!c.firstElementChild && !oneLine(c.textContent)) {
+          var bn = colorName(cs.backgroundColor);
+          if (bn) {
+            var bb = c.getBoundingClientRect();
+            if (bb.width >= 4 && bb.height >= 4 && bb.height <= 60 && bb.width <= W * 0.9) { inline += " " + colorToken(bn, bb.width, bb.height) + " "; continue; }
+          }
+        }
         // 표 안에 표가 있으면 배치용 표로 보고 칸을 한 줄로 뭉개지 않고 안으로 들어가 읽는다
         if (tag === "TABLE" && !c.querySelector("table")) { flush(); table(c); continue; }
         if (tag === "BR") { flush(); continue; }
@@ -690,6 +701,23 @@
         } catch (e) { /* 기록만 못 함 */ }
         return fill.apply(this, arguments);
       };
+      var rect = P.fillRect;
+      P.fillRect = function (x, y, w, h) {
+        try {
+          var c = this.canvas, name = colorName(this.fillStyle), list;
+          if (name && Math.abs(w) >= 3 && Math.abs(h) >= 3) {
+            var m = this.getTransform ? this.getTransform() : null, k = m ? m.a : 1, kd = m ? m.d : 1;
+            var X = m ? m.a * x + m.c * y + m.e : x, Y = m ? m.b * x + m.d * y + m.f : y;
+            var dpr = c.width / (c.clientWidth || c.width);              // 글자와 같은 화면 px 로
+            var W = Math.abs(w * k) / dpr, H = Math.abs(h * kd) / dpr;
+            if (W * H < c.clientWidth * c.clientHeight * 0.5) {           // 배경 칠하기는 뺀다
+              list = canvasText.get(c); if (!list) { list = []; canvasText.set(c, list); }
+              if (list.length < 900) list.push({ t: colorToken(name, W, H), x: Math.min(X, X + w * k), y: Y + h * kd / 2, px: true });
+            }
+          }
+        } catch (e) { /* 기록만 못 함 */ }
+        return rect.apply(this, arguments);
+      };
       P.clearRect = function (x, y, w, h) {
         try { var c = this.canvas; if (x <= 0 && y <= 0 && w * h >= c.clientWidth * c.clientHeight * 0.9) canvasText.set(c, []); } catch (e) { /* 무시 */ }
         return clear.apply(this, arguments);
@@ -700,6 +728,35 @@
     var list = canvasText && canvasText.get(c);
     return list && list.length ? rowsOf(list) : null;
   }
+  // 색 → 사람이 읽는 이름(빨강·주황·노랑…). 흰색·투명·그라데이션은 null. 범례 색과 막대 색을 짝지으려고 쓴다
+  var colorCtx = null;
+  function colorName(v) {
+    if (!v || typeof v !== "string" || v === "none" || v === "transparent" || /^url\(/.test(v)) return null;
+    try {
+      if (!colorCtx) colorCtx = document.createElement("canvas").getContext("2d");
+      colorCtx.fillStyle = "#010203"; colorCtx.fillStyle = v;
+      var n = colorCtx.fillStyle, r, g, b, a = 1, m;
+      if (n === "#010203" && !/^#010203$/i.test(v)) return null;        // 못 읽는 값
+      if (n[0] === "#") { r = parseInt(n.slice(1, 3), 16); g = parseInt(n.slice(3, 5), 16); b = parseInt(n.slice(5, 7), 16); }
+      else if ((m = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/.exec(n))) { r = +m[1]; g = +m[2]; b = +m[3]; a = m[4] == null ? 1 : +m[4]; }
+      else return null;
+      if (a < 0.15) return null;
+      var mx = Math.max(r, g, b) / 255, mn = Math.min(r, g, b) / 255, l = (mx + mn) / 2, d = mx - mn;
+      var sat = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+      if (l > 0.93 || (sat < 0.12 && l > 0.85)) return null;          // 흰색·배경
+      if (sat < 0.15) return l < 0.25 ? "검정" : "회색";
+      var h = 0;
+      if (d) { var R = r / 255, G = g / 255, B = b / 255;
+        h = mx === R ? ((G - B) / d) % 6 : mx === G ? (B - R) / d + 2 : (R - G) / d + 4; h = (h * 60 + 360) % 360; }
+      return h < 15 || h >= 345 ? "빨강" : h < 38 ? "주황" : h < 65 ? "노랑" : h < 90 ? "연두" : h < 165 ? "초록"
+           : h < 195 ? "청록" : h < 250 ? "파랑" : h < 290 ? "보라" : "분홍";
+    } catch (e) { return null; }
+  }
+  // 색 조각 표시 — "■빨강"(범례 칸), 막대처럼 길면 "■빨강 120px"(길이로 비율을 가늠)
+  function colorToken(name, w, h) {
+    return "■" + name + (w >= 24 && w > h * 1.5 ? " " + Math.round(w) + "px" : h >= 24 && h > w * 1.5 ? " ↕" + Math.round(h) + "px" : "");
+  }
+
   function rowsOf(items) {
     // items: {t, x, y} — 위→아래, 높이 차 6px 안이면 같은 줄, 줄 안은 왼→오른. 줄마다 "|a|b|c|"
     var rows = [], seenT = {};
@@ -723,11 +780,22 @@
       if (!b.width && !b.height) return;
       items.push({ t: t.textContent, x: b.left, y: b.top + b.height / 2 });
     });
+    // 막대·범례 칸의 색 — 글자와 같은 줄에 x 순서대로 끼워 넣어 "■빨강 33.8%" 처럼 짝이 보이게
+    var sb = svg.getBoundingClientRect(), whole = sb.width * sb.height;
+    Array.prototype.forEach.call(svg.querySelectorAll("rect, path, circle, polygon, ellipse"), function (el) {
+      if (el.closest("defs, clipPath, mask, marker, pattern")) return;
+      var b = el.getBoundingClientRect();
+      if (b.width < 3 || b.height < 3 || b.width * b.height < 16 || b.width * b.height > whole * 0.6) return;   // 선·점·배경 제외
+      var cs = (el.ownerDocument.defaultView || window).getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || +cs.opacity === 0) return;
+      var name = colorName(cs.fill) || (el.tagName === "path" ? null : colorName(el.getAttribute("fill")));
+      if (name) items.push({ t: colorToken(name, b.width, b.height), x: b.left, y: b.top + b.height / 2 });
+    });
     // HTML 로 그린 툴팁·라벨이 SVG 위에 겹쳐 있는 경우(foreignObject)도 글자로
     Array.prototype.forEach.call(svg.querySelectorAll("foreignObject"), function (f) {
       var b = f.getBoundingClientRect(); items.push({ t: f.textContent, x: b.left, y: b.top + b.height / 2 });
     });
-    return items.length ? rowsOf(items) : null;
+    return items.some(function (it) { return it.t[0] !== "■"; }) || items.length ? rowsOf(items) : null;
   }
   function hookAll() {
     hookCanvasText(window);

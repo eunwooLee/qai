@@ -140,6 +140,8 @@ def agent_note(page: dict | None) -> str:
                      + (" — 대신 페이지 스크립트에 든 데이터(JSON)를 끝에 붙였으니 차트 값은 거기서 찾는다" if page.get("data") else ", 빠짐"))
     if page.get("truncated"):
         notes.append("길어서 뒤를 자름")
+    if "■" in page["text"]:
+        notes.append("■색이름은 그 자리에 있던 막대·범례의 색, 뒤의 px 는 막대 길이 — 범례의 ■색과 이름을 먼저 짝짓고 막대 조각의 색으로 값을 대응시킨다")
     head.append("(" + ", ".join(notes) + ")")
     lead = ("[페이지 전체 첨부 — 사용자가 [전체 텍스트]로 보던 사이트 페이지 전체를 붙였다. 위젯이 페이지에서 글자로 읽어 왔다. "
             if full else "[화면 동기화 켜짐 — 사용자가 보던 사이트 화면 내용. 위젯이 페이지에서 글자로 읽어 왔다. ")
