@@ -55,7 +55,7 @@ def squeeze(text: str) -> str:
       · 남은 태그 조각(<...>)·제어 문자를 지우고
       · 공백·빈 줄을 하나로 줄이고
       · 글자 없는 짧은 줄("-", "|", "»")을 빼고
-      · 같은 줄이 또 나오면 한 번만 둔다(메뉴·머리말 반복). 표 행(| 로 시작)은 값이 같아도 그대로 둔다.
+      · 같은 긴 줄(30자 이상, 머리말·안내문 반복)은 한 번만 둔다. 짧은 이름과 표 행(| 로 시작)은 그대로 둔다.
     내용을 요약하거나 고르지 않는다 — 글자는 그대로, 군더더기만 뺀다.
     """
     text = re.sub(r"<[^<>\n]{0,200}>", " ", text)
@@ -66,7 +66,8 @@ def squeeze(text: str) -> str:
         line = _SPACES.sub(" ", raw).strip()
         if not line or _JUNK.match(line):
             continue
-        if not line.startswith("|"):
+        # 반복은 긴 줄만 한 번으로 — 짧은 이름(항목명)은 블록(ET·INLINE·DEFECT 등)마다 나오는 게 정상이다
+        if not line.startswith("|") and len(line) >= 30:
             if line in seen:
                 continue
             seen.add(line)

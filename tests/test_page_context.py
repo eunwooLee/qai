@@ -69,9 +69,10 @@ def test_full():
 
 def test_full_은_2만자에서_자르지_않고_필터만_거친다():
     body = "\n".join(f"구간 {i} 측정값 {i * 7}" for i in range(3000))   # 2만 자가 넘는다
-    p = pc.clean({"text": "메뉴\n  -  \n" + body + "\n메뉴\n<b>꼬리말</b>   끝", "full": True, "html_chars": 999999})
+    LONG = "이 페이지는 사내 품질 대시보드입니다. 무단 배포를 금지합니다."
+    p = pc.clean({"text": LONG + "\n  -  \n" + body + "\n" + LONG + "\n<b>꼬리말</b>   끝", "full": True, "html_chars": 999999})
     assert len(p["text"]) > pc.MAX_CHARS and not p["truncated"]
-    assert p["text"].count("메뉴") == 1, "같은 줄 반복은 한 번만"
+    assert p["text"].count(LONG) == 1, "긴 줄 반복은 한 번만"
     assert "\n-\n" not in p["text"] and p["text"].endswith("꼬리말 끝"), "글자 없는 줄·태그 조각·겹친 공백을 지운다"
     assert p["sizes"]["html"] == 999999 and p["sizes"]["sent"] == len(p["text"])
     big = pc.clean({"text": "가" * (pc.FULL_MAX_CHARS + 10), "full": True})
@@ -79,7 +80,7 @@ def test_full_은_2만자에서_자르지_않고_필터만_거친다():
 
 
 def test_squeeze_표_행은_같아도_남긴다():
-    assert pc.squeeze("|A|1|\n|A|1|\n제목\n제목") == "|A|1|\n|A|1|\n제목"
+    assert pc.squeeze("|A|1|\n|A|1|\n제목\n제목") == "|A|1|\n|A|1|\n제목\n제목", "짧은 이름은 블록마다 남긴다"
 
 
 

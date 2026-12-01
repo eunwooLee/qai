@@ -513,7 +513,8 @@
       line = String(line || "").replace(/[ \t]+$/g, "");
       if (!line.trim() || cut) return;
       var key = line.trim();
-      if (seen[key] && !/^\|/.test(key)) return;  // 같은 글 반복은 한 번만(표 행은 그대로)
+      // 반복은 긴 줄(머리말·안내문·저작권 같은 군더더기)만 한 번으로. 짧은 이름(항목명 등)은 블록마다 나오는 게 정상이라 남긴다
+      if (seen[key] && key.length >= 30 && !/^\|/.test(key)) return;
       seen[key] = 1;
       if (size + line.length + 1 > limit) {
         // 한 줄이 남은 몫보다 길면(인라인으로 이어진 큰 덩어리 등) 버리지 말고 들어가는 만큼 넣는다
