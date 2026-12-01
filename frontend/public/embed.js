@@ -585,10 +585,13 @@
         var tag = c.tagName;
         if (tag === "CANVAS" || tag === "svg" || tag === "SVG") {
           if (!onScreen(c)) continue;
+          var sb = c.getBoundingClientRect();
+          if (tag !== "CANVAS" && sb.width < 60 && sb.height < 60 && !c.querySelector("text")) continue;   // 아이콘 — 차트로 세지 않는다
           var rows = chartRows(c);
           if (rows) { flush(); rows.forEach(push); if (rows.length) stat.tables++; continue; }
           stat.charts++;
-          var drawn = tag === "CANVAS" ? canvasLines(c) : null;   // 직접 그린 차트 — 캔버스에 찍힌 글자(축·항목·값 라벨)
+          // 직접 그린 차트 — 캔버스는 찍힌 글자, SVG 는 안의 <text>(항목명·값 라벨). 같은 높이끼리 한 줄로 묶어 이름과 값의 짝을 지킨다
+          var drawn = tag === "CANVAS" ? canvasLines(c) : svgLines(c);
           if (drawn && drawn.length) {
             flush(); push("차트 그림 속 글자(위→아래, 줄마다 왼→오른):");
             drawn.forEach(push);
@@ -694,20 +697,36 @@
   }
   function canvasLines(c) {
     var list = canvasText && canvasText.get(c);
-    if (!list || !list.length) return null;
-    // 위→아래, 왼→오른 순으로 줄을 묶는다(높이 차 6px 안이면 같은 줄)
+    return list && list.length ? rowsOf(list) : null;
+  }
+  function rowsOf(items) {
+    // items: {t, x, y} — 위→아래, 높이 차 6px 안이면 같은 줄, 줄 안은 왼→오른. 줄마다 "|a|b|c|"
     var rows = [], seenT = {};
-    list.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (it) {
+    items.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (it) {
       var t = oneLine(it.t);
       if (!t) return;
       var key = t + "@" + Math.round(it.x) + "," + Math.round(it.y);
       if (seenT[key]) return; seenT[key] = 1;
       var r = rows[rows.length - 1];
-      if (r && Math.abs(r.y - it.y) <= 6) r.items.push(it); else rows.push({ y: it.y, items: [it] });
+      if (r && Math.abs(r.y - it.y) <= 6) r.items.push({ t: t, x: it.x }); else rows.push({ y: it.y, items: [{ t: t, x: it.x }] });
     });
     return rows.map(function (r) {
-      return "|" + r.items.sort(function (a, b) { return a.x - b.x; }).map(function (it) { return oneLine(it.t).replace(/\|/g, "/"); }).join("|") + "|";
+      return "|" + r.items.sort(function (a, b) { return a.x - b.x; }).map(function (it) { return it.t.replace(/\|/g, "/"); }).join("|") + "|";
     });
+  }
+  function svgLines(svg) {
+    var items = [];
+    Array.prototype.forEach.call(svg.querySelectorAll("text"), function (t) {
+      if (t.closest("defs, clipPath, mask")) return;
+      var b = t.getBoundingClientRect();
+      if (!b.width && !b.height) return;
+      items.push({ t: t.textContent, x: b.left, y: b.top + b.height / 2 });
+    });
+    // HTML 로 그린 툴팁·라벨이 SVG 위에 겹쳐 있는 경우(foreignObject)도 글자로
+    Array.prototype.forEach.call(svg.querySelectorAll("foreignObject"), function (f) {
+      var b = f.getBoundingClientRect(); items.push({ t: f.textContent, x: b.left, y: b.top + b.height / 2 });
+    });
+    return items.length ? rowsOf(items) : null;
   }
   function hookAll() {
     hookCanvasText(window);
