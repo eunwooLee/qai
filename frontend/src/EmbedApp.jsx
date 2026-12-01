@@ -1029,10 +1029,47 @@ export default function EmbedApp() {
     if (files.length > room) setError(`이미지는 한 번에 ${MAX_ATTACH}장까지 붙일 수 있습니다.`);
   };
 
-  const scrollDown = () => requestAnimationFrame(() => {
+  // 답변을 따라 내려가기 — 사용자가 위로 올려 읽는 중이면(stick=false) 끌어내리지 않는다.
+  // 맨 아래 근처(40px)로 다시 내리면 따라가기를 다시 한다. 질문을 보낼 때·대화를 바꿀 때만 강제로 내린다.
+  // ⚠️ "지금 바닥인가" 만으로 정하면 안 된다 — 내려 준 뒤 scroll 이벤트가 오기 전에 글이 더 붙어
+  //    바닥에서 멀어진 것으로 읽혀 따라가기가 혼자 꺼진다. 우리가 내려 준 자리(autoTop)보다 위로
+  //    올라갔을 때만 사용자가 올린 것으로 본다.
+  const stick = useRef(true);
+  const autoTop = useRef(0);
+  const held = useRef(false);                       // 본문을 누르고 있다(스크롤바 끌기·글 고르기) — 그동안은 안 내린다
+  const [away, setAway] = useState(false);          // 위로 올려 읽는 중 → [최신 답변] 버튼
+  const scrollDown = (force = false) => requestAnimationFrame(() => {
     const el = bodyRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (!el || (!force && (!stick.current || held.current))) return;
+    el.scrollTop = el.scrollHeight;
+    autoTop.current = el.scrollTop;
+    stick.current = true;
+    setAway(false);
   });
+  const onBodyScroll = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 40) stick.current = true;
+    else if (el.scrollTop < autoTop.current - 2) stick.current = false;
+    setAway(!stick.current);
+  };
+  // 휠·손가락으로 위로 올리는 순간 바로 멈춘다 — scroll 이벤트를 기다리면 그새 다음 글 조각이 다시 끌어내린다.
+  const userUp = () => { stick.current = false; setAway(true); };
+  const bodyEvents = {
+    onScroll: onBodyScroll,
+    onWheel: (e) => {
+      if (e.deltaY >= 0) return;
+      // 안쪽 스크롤 칸(추론·표)이 먼저 올라가는 중이면 본문은 그대로다 — 따라가기를 끄지 않는다
+      for (let n = e.target; n && n !== e.currentTarget; n = n.parentElement) {
+        if (n.scrollTop > 0 && n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
+      }
+      userUp();
+    },
+    onTouchMove: userUp,
+    onPointerDown: () => { held.current = true; },
+    onPointerUp: () => { held.current = false; },
+    onPointerCancel: () => { held.current = false; },
+  };
 
   // 답을 기다리는 되묻기 — 입력창에 쓴 글을 그 답으로 보낸다(일반 화면과 같다)
   const asking = live?.artifacts?.map((a) => a?.clarify).find((c) => c && (c.status || "pending") === "pending") || null;
@@ -1073,7 +1110,7 @@ export default function EmbedApp() {
     const shown = content + (pageBody ? "\n\n[화면 내용 첨부]" : "") + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
     const run = ++runRef.current;   // 끼어들기로 끊긴 이전 실행의 finally 가 이 실행의 표시를 지우지 않게
     setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, reasoning: "", answer: "", artifacts: [] });
-    scrollDown();
+    scrollDown(true);
     let tid = thread?.id;
     try {
       if (!tid) {
@@ -1203,6 +1240,7 @@ export default function EmbedApp() {
 
   const pairs = useMemo(() => pairsOf(thread?.messages), [thread]);
   useEffect(() => { scrollDown(); }, [pairs.length]);
+  useEffect(() => { scrollDown(true); }, [thread?.id]);
 
   // 창 옮기기 — 머리줄 빈 곳을 잡고 끌면 embed.js 가 바깥 창을 옮긴다. 버튼 위에서 누른 건 끌기가 아니다.
   // 4px 넘게 움직여야 끌기로 본다(그냥 누르기·두 번 누르기와 구분). 두 번 누르면 원래 오른쪽 아래로.
@@ -1301,7 +1339,7 @@ export default function EmbedApp() {
         </div>
       ) : null}
       {threads ? <ThreadSheet token={token} currentId={thread?.id} onPick={pickThread} onClose={() => setThreads(false)} /> : null}
-      <div className="em-body" ref={bodyRef}>
+      <div className="em-body" ref={bodyRef} {...bodyEvents}>
         {empty ? (
           <div className="em-empty">
             <span className="em-badge"><WaveMark size={20} /></span>
@@ -1327,6 +1365,11 @@ export default function EmbedApp() {
             <UserBubble text={live.user} />
             <EmbedAnswer live={live} token={token} onClarify={answerClarify} threadId={thread?.id} />
           </div>
+        ) : null}
+        {away && (live || pairs.length) ? (
+          <button type="button" className={`em-latest${live ? " live" : ""}`} onClick={() => scrollDown(true)}>
+            <span className="material-symbols-outlined">arrow_downward</span>최신 답변
+          </button>
         ) : null}
       </div>
       <div className="em-comp">
