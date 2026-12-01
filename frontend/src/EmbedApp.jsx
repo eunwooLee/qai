@@ -804,6 +804,8 @@ export default function EmbedApp() {
   const [text, setText] = useState("");
   const [me, setMe] = useState(null);               // 로그인한 사람 — 아래 줄에 소속·이름
   const [atts, setAtts] = useState([]);             // [{name, data_url, label}]
+  const [fullPage, setFullPage] = useState(null);   // [전체 텍스트]로 읽어 둔 페이지 전체 — 다음 질문에 한 번 붙는다
+  const [fullBusy, setFullBusy] = useState(false);
   const [capBusy, setCapBusy] = useState("");
   const [sync, setSyncState] = useState(() => store.get(SYNC_KEY) === "1");   // 화면 동기화
   const [notice, setNotice] = useState("");          // 회색 안내(오류 아님) — 차트는 글자로 못 읽음 등
@@ -957,15 +959,29 @@ export default function EmbedApp() {
 
   // 화면 동기화 — 켜 두면 보낼 때마다 embed.js 에 지금 보이는 부분의 글자(표·본문)를 받아 질문에 붙인다.
   const setSync = (v) => { setSyncState(v); store.set(SYNC_KEY, v ? "1" : ""); setNotice(""); };
-  const readPage = () => new Promise((resolve) => {
+  const readPage = (full = false) => new Promise((resolve) => {
     const id = Math.random().toString(36).slice(2);
     capWaiters.current[id] = resolve;
     // 예전 embed.js 는 이 요청을 모른다 — 답이 없으면 없는 것으로
     setTimeout(() => {
       if (capWaiters.current[id]) { delete capWaiters.current[id]; resolve({ type: "wave:page-error", old: true }); }
     }, 3000);
-    postParent({ type: "wave:read-page", id });
+    postParent({ type: "wave:read-page", id, full });
   });
+  // [전체 텍스트] — 필요할 때만 스크롤 밖까지 페이지 전체를 읽어 첨부해 둔다(보낼 때 한 번 쓰고 비운다).
+  // 이미 그려진 내용만 읽는다(가상 스크롤 표는 그려진 행만). 2만 자를 넘으면 뒤를 자른다.
+  const readFull = async () => {
+    if (fullBusy) return;
+    setFullBusy(true); setError(""); setNotice("");
+    const d = await readPage(true);
+    setFullBusy(false);
+    if (d.type === "wave:page" && d.text) {
+      setFullPage(d);
+      inputRef.current?.focus();
+    } else {
+      setNotice(d.old ? "이 사이트의 WAVE 스크립트가 예전 것이라 전체를 읽지 못했습니다." : (d.message || "페이지 내용을 읽지 못했습니다."));
+    }
+  };
 
   // 붙여넣기(Ctrl+V) — 윈도우 캡처 도구 등으로 찍은 그림을 입력창에 바로 붙인다. 캡처와 같은 한도·크기로 줄인다.
   const onPaste = async (e) => {
@@ -1003,13 +1019,19 @@ export default function EmbedApp() {
       if (asking && a) { setText(""); answerClarify(asking.id, a); }
       return;
     }
-    const content = text.trim() || (atts.length ? "첨부한 화면을 분석해줘" : "");
+    const content = text.trim() || (atts.length ? "첨부한 화면을 분석해줘" : fullPage ? "첨부한 페이지 내용을 요약해줘" : "");
     if (!content) return;
     const images = atts.map(({ name, data_url }) => ({ name, data_url }));
-    setText(""); setAtts([]); setError(""); setNotice("");
+    const full = fullPage;
+    setText(""); setAtts([]); setFullPage(null); setError(""); setNotice("");
     // 화면 동기화 — 지금 화면을 읽는다. 이 대화에 직전에 보낸 것과 같으면 "변화 없음" 만 보낸다.
+    // [전체 텍스트]로 읽어 둔 게 있으면 그걸 보낸다(보이는 부분보다 넓다).
     let pageBody = null, pageFp = "";
-    if (sync && IN_FRAME) {
+    if (full) {
+      const { title, url, text: t, tables, charts, truncated } = full;
+      pageFp = fingerprint(url + "\n" + t);
+      pageBody = { title, url, text: t, tables, charts, truncated, full: true };
+    } else if (sync && IN_FRAME) {
       const d = await readPage();
       if (d.type === "wave:page" && d.text) {
         const { title, url, text: t, tables, charts, frames, truncated } = d;
@@ -1109,8 +1131,9 @@ export default function EmbedApp() {
   }, []);
   const toggleSize = () => postParent({ type: "wave:size", size: big ? "normal" : "large" });
   // 위젯을 열면(embed.js 가 wave:focus) 바로 입력창에 쓸 수 있게. 처음 열 때는 로그인 확인이 끝나
-  // 입력창이 생긴 뒤에 맞춘다(wantFocus).
-  const wantFocus = useRef(!IN_FRAME);
+  // 입력창이 생긴 뒤에 맞춘다(wantFocus). 다시 열 때는 wave:focus 로.
+  // 위젯 화면(iframe)은 사용자가 열 때 처음 로드된다 — 그러니 처음 뜨면 늘 입력창에 초점을 준다.
+  const wantFocus = useRef(true);
   useEffect(() => {
     const onMsg = (e) => {
       if (e.source !== window.parent || e.data?.type !== "wave:focus") return;
@@ -1201,7 +1224,7 @@ export default function EmbedApp() {
           <div className="em-empty">
             <span className="em-badge"><WaveMark size={20} /></span>
             <h3>보고 있는 화면을 바로 물어보세요</h3>
-            <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다.<br />차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
+            <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다.<br />전체 텍스트는 스크롤을 끝까지 내려야 보이는 내용까지 보냅니다.<br />차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
             <div className="em-ex" aria-label="질문 예시">
               {EXAMPLES.map(([icon, q, cap]) => (
                 <button type="button" key={q} onClick={() => { setText(q); inputRef.current?.focus(); if (cap && IN_FRAME) capture(cap); }}>
@@ -1237,6 +1260,11 @@ export default function EmbedApp() {
               <span className="material-symbols-outlined">crop</span>
               {capBusy === "area" ? "영역을 고르세요…" : "영역 선택"}
             </button>
+            <button type="button" className="em-cap" onClick={readFull} disabled={fullBusy || !!live}
+              title="스크롤을 끝까지 내려야 보이는 내용까지, 페이지 전체 글자를 다음 질문에 붙입니다">
+              <span className="material-symbols-outlined">subject</span>
+              {fullBusy ? "읽는 중…" : "전체 텍스트"}
+            </button>
             <button type="button" role="switch" aria-checked={sync} className={`em-sync${sync ? " on" : ""}`}
               onClick={() => setSync(!sync)}
               title="보낼 때 지금 화면의 글자·표를 함께 보냅니다">
@@ -1245,8 +1273,16 @@ export default function EmbedApp() {
             </button>
           </div>
         ) : null}
-        {atts.length ? (
+        {atts.length || fullPage ? (
           <div className="em-atts">
+            {fullPage ? (
+              <div className="em-thumb em-thumb-page" title={fullPage.title || "전체 텍스트"}>
+                <span className="material-symbols-outlined">article</span>
+                <b>전체 텍스트</b>
+                <small>{fullPage.text.length.toLocaleString()}자{fullPage.truncated ? ", 뒤 잘림" : ""}</small>
+                <button type="button" onClick={() => setFullPage(null)} aria-label="전체 텍스트 빼기">×</button>
+              </div>
+            ) : null}
             {atts.map((a, i) => (
               <div className="em-thumb" key={i} style={{ backgroundImage: `url(${a.data_url})` }}>
                 <span>{a.label}</span>
@@ -1264,7 +1300,7 @@ export default function EmbedApp() {
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
-            placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
+            placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || fullPage || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
             rows={1}
           />
           {live && !(asking && text.trim()) ? (
@@ -1272,7 +1308,7 @@ export default function EmbedApp() {
               <span className="material-symbols-outlined">stop</span>
             </button>
           ) : (
-            <button type="button" className="em-send" onClick={send} disabled={!text.trim() && !atts.length}
+            <button type="button" className="em-send" onClick={send} disabled={!text.trim() && !atts.length && !fullPage}
               title="보내기" aria-label="보내기">
               <span className="material-symbols-outlined">arrow_upward</span>
             </button>

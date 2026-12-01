@@ -57,6 +57,15 @@ def test_unchanged():
     assert pc.clean({"unchanged": "yes", "text": ""}) is None   # True 만 인정
 
 
+def test_full():
+    p = pc.clean({"title": "LOT 조회", "url": "https://spc.example/lot", "text": "본문", "full": True})
+    assert p["full"] is True
+    note = pc.agent_note(p)
+    assert "페이지 전체 첨부" in note and "스크롤 밖까지" in note and "화면 동기화 켜짐" not in note
+    assert pc.clean({"text": "본문", "full": "yes"})["full"] is False   # True 만 인정
+    assert "화면에 보이던 부분만" in pc.agent_note(pc.clean({"text": "본문"}))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

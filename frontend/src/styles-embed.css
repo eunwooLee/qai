@@ -384,3 +384,13 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-ev-stage.zoomed { cursor: grab; user-select: none; }
 .em-ev-stage.dragging { cursor: grabbing; }
 .em-ev-stage img { -webkit-user-drag: none; }
+
+/* [전체 텍스트] — 버튼이 셋이 되어 한 줄이 빠듯하다. 버튼을 조금 줄이고, 그래도 좁으면 토글이 다음 줄로 */
+.em-tools { flex-wrap: wrap; gap: 6px; row-gap: 6px; }
+.em-cap { padding: 0 10px 0 8px; gap: 5px; }
+.em-cap .material-symbols-outlined { font-size: 17px; }
+/* 읽어 둔 페이지 전체 — 캡처 썸네일과 같은 자리·크기의 글자 카드 */
+.em-thumb-page { display: flex; flex-direction: column; justify-content: flex-end; gap: 1px; padding: 8px 9px; box-sizing: border-box; background: var(--surface); }
+.em-thumb-page .material-symbols-outlined { font: normal 18px/1 'Material Symbols Outlined'; position: static; padding: 0; background: none; color: var(--primary); font-size: 18px; margin-bottom: auto; border-radius: 0; }
+.em-thumb-page b { font-size: 11.5px; font-weight: 600; color: var(--text); line-height: 1.2; }
+.em-thumb-page small { font-size: 10.5px; color: var(--text-muted); line-height: 1.2; font-variant-numeric: tabular-nums; }

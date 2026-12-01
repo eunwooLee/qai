@@ -97,9 +97,10 @@
   // 열면 바로 입력창에 쓸 수 있게 — iframe 에 초점을 넘기고 위젯에 입력창 초점을 부탁한다.
   // 처음 열 때는 아직 로드 전이라 wave:ready 를 받은 뒤에 한다.
   function focusFrame() {
-    if (!frame || !frameReady) return;
+    if (!frame) return;
+    // 누른 그 순간(사용자 동작 안)에 iframe 에 초점을 줘야 브라우저가 막지 않는다 — 로드 전이어도 준다.
     try { frame.focus(); } catch (e) { /* 무시 */ }
-    toFrame({ type: "wave:focus" });
+    if (frameReady) toFrame({ type: "wave:focus" });
   }
   launch.addEventListener("click", function () { setOpen(true); });
 
@@ -257,9 +258,10 @@
   function oneLine(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cellText(c) { return oneLine(c.innerText || c.textContent).replace(/\|/g, "/"); }
 
-  function readPage() {
+  // full = 위젯의 [전체 텍스트] — 스크롤 밖까지 페이지 전체(이미 그려진 것만. 가상 스크롤 표는 그려진 행만)
+  function readPage(full) {
     var areas = Array.prototype.slice.call(document.querySelectorAll("[data-wave-area]"));
-    var whole = areas.length > 0;           // 지정 영역이면 스크롤 밖도 읽는다
+    var whole = areas.length > 0 || !!full; // 지정 영역이거나 [전체 텍스트]이면 스크롤 밖도 읽는다
     var W = window.innerWidth, H = window.innerHeight;
     var lines = [], seen = {}, size = 0, cut = false, stat = { tables: 0, charts: 0, frames: 0 };
     var inline = "";
@@ -369,17 +371,17 @@
       }
     }
 
-    if (whole) areas.forEach(function (a) { if (!a.hasAttribute("data-wave-ignore")) { walk(a); flush(); } });
+    if (areas.length) areas.forEach(function (a) { if (!a.hasAttribute("data-wave-ignore")) { walk(a); flush(); } });
     else walk(document.body);
     flush();
     var url = location.origin + location.pathname;  // 검색어(?…)는 토큰이 섞일 수 있어 뺀다
     return { title: oneLine(document.title), url: url, text: lines.join("\n"), truncated: cut,
-             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: whole };
+             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: areas.length > 0, full: !!full };
   }
 
-  function sendPage(id) {
+  function sendPage(id, full) {
     try {
-      var p = readPage();
+      var p = readPage(full);
       if (!p.text) { toFrame({ type: "wave:page-error", id: id, message: "읽을 글자가 없어 화면 내용 없이 보냈습니다." }); return; }
       p.type = "wave:page"; p.id = id;
       toFrame(p);
@@ -400,7 +402,7 @@
     }
     else if (d.type === "wave:close") setOpen(false);
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
-    else if (d.type === "wave:read-page") sendPage(d.id);
+    else if (d.type === "wave:read-page") sendPage(d.id, !!d.full);
     else if (d.type === "wave:capture-cancel") { if (cancelArea) cancelArea(); }
   });
 
