@@ -62,13 +62,13 @@ html[data-embed] { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; }
 .em-primary:disabled { opacity: .6; cursor: default; }
 .em-primary .material-symbols-outlined { font-size: 18px; }
 
-/* 위로 올려 읽는 동안 뜨는 [최신 답변] — 본문 아래쪽 가운데에 붙어 있다. 답변을 받는 중이면 점이 깜빡인다 */
-.em-latest { position: sticky; bottom: 8px; align-self: center; z-index: 2; margin-top: -8px; display: inline-flex; align-items: center; gap: 4px;
-  height: 30px; padding: 0 12px 0 9px; border: 1px solid var(--outline); border-radius: 15px; background: var(--surface);
-  color: var(--primary); font: 600 12px var(--font-sans); cursor: pointer; box-shadow: 0 4px 12px rgba(15, 23, 42, .12); }
-.em-latest .material-symbols-outlined { font-size: 16px; }
-.em-latest.live::after { content: ""; width: 6px; height: 6px; margin-left: 2px; border-radius: 50%; background: var(--primary);
-  animation: em-pulse 1.2s ease-in-out infinite; }
+/* 위로 올려 읽는 동안 뜨는 [최신 답변으로] — 본문 아래 가운데의 동그란 화살표. 답변을 받는 중이면 오른쪽 위 점이 깜빡인다 */
+.em-latest { position: sticky; bottom: 10px; align-self: center; z-index: 2; margin-top: -8px; flex: none;
+  width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border: 1px solid var(--outline); border-radius: 50%;
+  background: var(--surface); color: var(--primary); cursor: pointer; box-shadow: 0 4px 12px rgba(15, 23, 42, .14); }
+.em-latest .material-symbols-outlined { font-size: 20px; }
+.em-latest.live::after { content: ""; position: absolute; top: 1px; right: 1px; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--primary); box-shadow: 0 0 0 2px var(--surface); animation: em-pulse 1.2s ease-in-out infinite; }
 .em-latest:hover { background: var(--surface-soft); }
 .em-latest:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .em-latest.live::after { animation: none; } }

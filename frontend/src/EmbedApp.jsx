@@ -1367,8 +1367,9 @@ export default function EmbedApp() {
           </div>
         ) : null}
         {away && (live || pairs.length) ? (
-          <button type="button" className={`em-latest${live ? " live" : ""}`} onClick={() => scrollDown(true)}>
-            <span className="material-symbols-outlined">arrow_downward</span>최신 답변
+          <button type="button" className={`em-latest${live ? " live" : ""}`} onClick={() => scrollDown(true)}
+            title="최신 답변으로" aria-label="최신 답변으로">
+            <span className="material-symbols-outlined">arrow_downward</span>
           </button>
         ) : null}
       </div>
