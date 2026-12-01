@@ -1506,7 +1506,8 @@ async def post_message_stream(
                             user_id=user["id"], **ui)
     if page_ctx:
         print(f"[page] thread={thread_id} " + ("변화 없음" if page_ctx.get("unchanged") else
-              f"{len(page_ctx['text'])}자 표{page_ctx['tables']} 차트{page_ctx['charts']}"), flush=True)
+              f"{len(page_ctx['text'])}자 표{page_ctx['tables']} 차트{page_ctx['charts']}"
+              + (" 전체(HTML {html}→읽음 {read}→필터 {sent}자)".format(**page_ctx["sizes"]) if page_ctx.get("sizes") else "")), flush=True)
     user_id = user["id"]
     # 안 골랐으면 models.yaml 의 default — SQL(llm_conn.DEFAULT_MODEL_NAME)·화면과 같은 값이다.
     from qai_utils import model_registry as _models

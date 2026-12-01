@@ -16,14 +16,19 @@
 
 from __future__ import annotations
 
+import os
+import re
 from typing import Any
 
-# 한 번에 붙이는 글자 수 상한 — embed.js(MAX_PAGE_CHARS)와 같은 값. 넘으면 뒤를 자른다.
+# 화면 동기화 한 번에 붙이는 글자 수 상한 — embed.js(MAX_PAGE_CHARS)와 같은 값. 넘으면 뒤를 자른다.
 MAX_CHARS = 20000
+# [전체 텍스트] — 통째로 받아 squeeze() 로 줄인 뒤 그대로 넣는다. 이 상한은 드문 초대형 페이지가
+# 모델 한도를 넘지 않게 막는 안전장치 하나뿐이다(모델 한도에 맞춰 .env 로 조정).
+FULL_MAX_CHARS = int(os.environ.get("QAI_PAGE_FULL_MAX_CHARS", "200000"))
 MAX_TITLE = 200
 MAX_URL = 500
 
-__all__ = ["MAX_CHARS", "PageError", "clean", "agent_note", "stored_note", "STORED_NOTE"]
+__all__ = ["MAX_CHARS", "FULL_MAX_CHARS", "PageError", "squeeze", "clean", "agent_note", "stored_note", "STORED_NOTE"]
 
 STORED_NOTE = "[화면 내용 첨부]"
 
@@ -37,6 +42,36 @@ def _num(v: Any) -> int:
         return max(0, int(v))
     except (TypeError, ValueError):
         return 0
+
+
+_SPACES = re.compile(r"[ \t\u00a0\u200b\u3000]+")
+_JUNK = re.compile(r"^[\W_]{1,3}$")          # "-", "|", "·", "»" 처럼 글자 없는 짧은 줄
+
+
+def squeeze(text: str) -> str:
+    """[전체 텍스트] 필터 — 페이지에서 통째로 읽은 글자를 LLM 에 넣기 전에 군더더기만 걷어 낸다.
+
+    embed.js 가 이미 태그·스크립트·스타일·버튼·입력칸·숨김 요소를 빼고 글자만 보낸다. 여기서는
+      · 남은 태그 조각(<...>)·제어 문자를 지우고
+      · 공백·빈 줄을 하나로 줄이고
+      · 글자 없는 짧은 줄("-", "|", "»")을 빼고
+      · 같은 줄이 또 나오면 한 번만 둔다(메뉴·머리말 반복). 표 행(| 로 시작)은 값이 같아도 그대로 둔다.
+    내용을 요약하거나 고르지 않는다 — 글자는 그대로, 군더더기만 뺀다.
+    """
+    text = re.sub(r"<[^<>\n]{0,200}>", " ", text)
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text.replace("\r\n", "\n").replace("\r", "\n"))
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in text.split("\n"):
+        line = _SPACES.sub(" ", raw).strip()
+        if not line or _JUNK.match(line):
+            continue
+        if not line.startswith("|"):
+            if line in seen:
+                continue
+            seen.add(line)
+        out.append(line)
+    return "\n".join(out)
 
 
 def clean(page: Any) -> dict | None:
@@ -55,12 +90,15 @@ def clean(page: Any) -> dict | None:
     text = page.get("text")
     if not isinstance(text, str):
         raise PageError("화면 내용 형식이 올바르지 않습니다.")
-    text = text.replace("\r\n", "\n").replace("\x00", "").strip()
+    full = page.get("full") is True
+    raw_chars = len(text)
+    text = squeeze(text) if full else text.replace("\r\n", "\n").replace("\x00", "").strip()
     if not text:
         return None
     truncated = bool(page.get("truncated"))
-    if len(text) > MAX_CHARS:
-        text = text[:MAX_CHARS].rstrip()
+    limit = FULL_MAX_CHARS if full else MAX_CHARS
+    if len(text) > limit:
+        text = text[:limit].rstrip()
         truncated = True
     return {
         "title": title,
@@ -71,7 +109,9 @@ def clean(page: Any) -> dict | None:
         "charts": _num(page.get("charts")),
         "truncated": truncated,
         # 위젯 [전체 텍스트] — 스크롤 밖까지 읽은 페이지 전체(그려진 것만)
-        "full": page.get("full") is True,
+        "full": full,
+        # 정리 전·후 크기(로그·확인용) — 원본 HTML(태그 포함), 사이트에서 읽은 글자, 필터 뒤
+        "sizes": {"html": _num(page.get("html_chars")), "read": raw_chars, "sent": len(text)} if full else None,
     }
 
 
