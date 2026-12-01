@@ -107,6 +107,8 @@ def clean(page: Any) -> dict | None:
         "unchanged": False,
         "tables": _num(page.get("tables")),
         "charts": _num(page.get("charts")),
+        # 차트를 직접 그리는 페이지 — 인라인 스크립트에서 찾은 JSON 데이터 덩어리 수
+        "data": _num(page.get("data")),
         "truncated": truncated,
         # 위젯 [전체 텍스트] — 스크롤 밖까지 읽은 페이지 전체(그려진 것만)
         "full": full,
@@ -133,7 +135,8 @@ def agent_note(page: dict | None) -> str:
     if page.get("tables"):
         notes.append(f"표 {page['tables']}개는 Markdown 표로 옮김")
     if page.get("charts"):
-        notes.append(f"차트·그림 {page['charts']}개는 글자로 못 읽어 빠짐")
+        notes.append(f"차트·그림 {page['charts']}개는 그림이라 글자로 못 읽음"
+                     + (" — 대신 페이지 스크립트에 든 데이터(JSON)를 끝에 붙였으니 차트 값은 거기서 찾는다" if page.get("data") else ", 빠짐"))
     if page.get("truncated"):
         notes.append("길어서 뒤를 자름")
     head.append("(" + ", ".join(notes) + ")")

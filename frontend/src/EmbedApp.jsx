@@ -1054,16 +1054,16 @@ export default function EmbedApp() {
     // [전체 텍스트]로 읽어 둔 게 있으면 그걸 보낸다(보이는 부분보다 넓다).
     let pageBody = null, pageFp = "";
     if (full) {
-      const { title, url, text: t, tables, charts, truncated, html_chars } = full;
+      const { title, url, text: t, tables, charts, data, truncated, html_chars } = full;
       pageFp = fingerprint(url + "\n" + t);
-      pageBody = { title, url, text: t, tables, charts, truncated, html_chars, full: true };
+      pageBody = { title, url, text: t, tables, charts, data, truncated, html_chars, full: true };
     } else if (sync && IN_FRAME) {
       const d = await readPage();
       if (d.type === "wave:page" && d.text) {
-        const { title, url, text: t, tables, charts, frames, truncated } = d;
+        const { title, url, text: t, tables, charts, data, frames, truncated } = d;
         pageFp = fingerprint(url + "\n" + t);
         const same = thread?.id && lastPage.current.tid === thread.id && lastPage.current.fp === pageFp;
-        pageBody = same ? { unchanged: true, title, url } : { title, url, text: t, tables, charts, truncated };
+        pageBody = same ? { unchanged: true, title, url } : { title, url, text: t, tables, charts, data, truncated };
         const miss = (charts || 0) + (frames || 0);
         if (miss && !images.length) setNotice(`차트 ${miss}개는 글자로 못 읽었습니다. 필요하면 캡처해 주세요.`);
       } else {

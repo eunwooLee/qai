@@ -366,7 +366,7 @@
   //   Chart.js(window.Chart) · ECharts(window.echarts) · Highcharts(window.Highcharts) · Plotly(그래프 div 의 .data)
   var chartDone = [];
   function chartSeries(el) {
-    var W = window, k, a, i;
+    var W = (el.ownerDocument && el.ownerDocument.defaultView) || window, k, a, i;   // iframe 안 차트는 그 창의 전역에서 찾는다
     try {
       if (el.tagName === "CANVAS" && W.Chart && W.Chart.getChart) {
         var cj = W.Chart.getChart(el);
@@ -433,6 +433,47 @@
     return out;
   }
 
+  // 인라인 스크립트 속 JSON 데이터 — `= {...}` / `= [...]` 꼴의 덩어리와 type=application/json 스크립트.
+  // JSON 으로 그대로 읽히는 것만(따옴표 없는 키·함수가 섞인 설정은 건너뛴다), 100자 이상.
+  function matchEnd(t, i) {
+    var depth = 0, q = "", n = t.length;
+    for (var j = i; j < n; j++) {
+      var ch = t[j];
+      if (q) { if (ch === "\\") j++; else if (ch === q) q = ""; continue; }
+      if (ch === '"' || ch === "'" || ch === "`") q = ch;
+      else if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") { depth--; if (!depth) return j; }
+    }
+    return -1;
+  }
+  function scriptData(docs, budget) {
+    var found = [];
+    docs.forEach(function (d) {
+      Array.prototype.forEach.call(d.querySelectorAll("script:not([src])"), function (sc) {
+        var t = sc.textContent || "", type = (sc.type || "").toLowerCase();
+        if (t.length < 200 || t.length > 5000000) return;
+        if (/json/.test(type)) { try { found.push(JSON.stringify(JSON.parse(t))); } catch (e) { /* JSON 아님 */ } return; }
+        var re = /[=:(]\s*([\[{])/g, m, tries = 0;
+        while ((m = re.exec(t)) && tries++ < 300) {
+          var st = m.index + m[0].length - 1, en = matchEnd(t, st);
+          if (en < 0) break;
+          if (en - st >= 100) {
+            try { found.push(JSON.stringify(JSON.parse(t.slice(st, en + 1)))); re.lastIndex = en + 1; continue; } catch (e) { /* 안쪽에서 다시 찾는다 */ }
+          }
+        }
+      });
+    });
+    // 다른 덩어리 안에 든 조각은 빼고, 작은 것(요약값)부터 상한까지. 남는 몫이 있으면 못 넣은 큰 덩어리를 잘라서라도
+    found.sort(function (a, b) { return b.length - a.length; });
+    var uniq = [];
+    found.forEach(function (j) { if (!uniq.some(function (o) { return o.indexOf(j) >= 0; })) uniq.push(j); });
+    uniq.reverse();
+    var out = [], used = 0, left = [];
+    uniq.forEach(function (j) { if (used + j.length <= budget) { out.push(j); used += j.length; } else left.push(j); });
+    if (left.length && budget - used > 1000) out.push(left[0].slice(0, budget - used) + " …(잘림)");
+    return out;
+  }
+
   function oneLine(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
   function cellText(c) { return oneLine(c.innerText || c.textContent).replace(/\|/g, "/"); }
 
@@ -443,6 +484,7 @@
     var W = window.innerWidth, H = window.innerHeight;
     var lines = [], seen = {}, size = 0, cut = false, stat = { tables: 0, charts: 0, frames: 0 };
     var inline = "";
+    var docs = [document];
     chartDone = [];
     // [전체 텍스트]·지정 영역은 길어서 뒤가 잘리기 쉽다. 꼬리말·옆 영역(footer·aside)은 본문 뒤로 미뤄
     // 몫을 남겨 두고 읽는다 — 본문이 길어도 화면 동기화처럼 같이 간다.
@@ -544,7 +586,14 @@
         if (tag === "CANVAS" || tag === "svg" || tag === "SVG") {
           if (!onScreen(c)) continue;
           var rows = chartRows(c);
-          if (rows) { flush(); rows.forEach(push); if (rows.length) stat.tables++; } else stat.charts++;
+          if (rows) { flush(); rows.forEach(push); if (rows.length) stat.tables++; continue; }
+          stat.charts++;
+          var drawn = tag === "CANVAS" ? canvasLines(c) : null;   // 직접 그린 차트 — 캔버스에 찍힌 글자(축·항목·값 라벨)
+          if (drawn && drawn.length) {
+            flush(); push("차트 그림 속 글자(위→아래, 줄마다 왼→오른):");
+            drawn.forEach(push);
+            stat.drawn = (stat.drawn || 0) + 1;
+          }
           continue;
         }
         if (tag === "IFRAME" || tag === "FRAME") {
@@ -552,7 +601,7 @@
           // 같은 주소의 iframe(본문을 iframe 에 띄우는 사이트)은 안으로 들어가 읽는다. 다른 주소는 막혀 있어 개수만
           var fd = null;
           try { fd = c.contentDocument; } catch (e) { fd = null; }
-          if (fd && fd.body) { flush(); walk(fd.body); flush(); } else stat.frames++;
+          if (fd && fd.body) { docs.push(fd); flush(); walk(fd.body); flush(); } else stat.frames++;
           continue;
         }
         if (SKIP_TAGS[tag] || c.hasAttribute("data-wave-ignore") || SKIP_ROLES[c.getAttribute("role")]) continue;
@@ -594,6 +643,16 @@
     if (areas.length) areas.forEach(function (a) { if (!a.hasAttribute("data-wave-ignore")) { walk(a); flush(); } });
     else walk(document.body);
     flush();
+    // 글자로 못 읽은 차트가 있으면 — 차트를 직접 그리는 페이지는 값이 인라인 <script> 안에 JSON 으로 들어 있곤 하다.
+    // 그 데이터 블록을 찾아 그대로(공백만 줄여) 붙인다. 상한: 화면 동기화 8천 자, 전체 텍스트 10만 자.
+    if (stat.charts) {
+      var data = scriptData(docs, full ? 100000 : Math.max(0, Math.min(8000, CAP - size - 500)));
+      if (data.length) {
+        lines.push("페이지 스크립트에 들어 있는 데이터(차트 값일 수 있음, JSON):");
+        data.forEach(function (d) { lines.push(d); size += d.length + 1; });
+        stat.data = data.length;
+      }
+    }
     if (later.length) {
       var mainCut = cut;
       cut = false; limit = CAP; deferring = true;
@@ -603,11 +662,81 @@
     }
     var url = location.origin + location.pathname;  // 검색어(?…)는 토큰이 섞일 수 있어 뺀다
     return { title: oneLine(document.title), url: url, text: lines.join("\n"), truncated: cut,
-             tables: stat.tables, charts: stat.charts, frames: stat.frames, area: areas.length > 0, full: !!full,
+             tables: stat.tables, charts: stat.charts, frames: stat.frames, data: stat.data || 0, area: areas.length > 0, full: !!full,
              html_chars: full ? document.documentElement.outerHTML.length : 0 };   // 정리 전 크기(태그 포함) — 얼마나 줄었는지 보여 주려고
   }
 
+  // 캔버스에 찍힌 글자 — 차트를 직접 그리는 페이지는 축·항목명·값 라벨을 fillText 로 찍는다.
+  // 그 창의 fillText 를 감싸 캔버스마다 찍힌 글자를 기억해 둔다(그리기는 그대로). 화면을 통째로 지우면 새로 모은다.
+  var canvasText = typeof WeakMap === "function" ? new WeakMap() : null;
+  function hookCanvasText(win) {
+    try {
+      var P = win.CanvasRenderingContext2D && win.CanvasRenderingContext2D.prototype;
+      if (!P || !canvasText || P.__waveText) return;
+      P.__waveText = true;
+      var fill = P.fillText, clear = P.clearRect;
+      P.fillText = function (t, x, y) {
+        try {
+          var c = this.canvas, list = canvasText.get(c);
+          if (!list) { list = []; canvasText.set(c, list); }
+          if (list.length < 600) {
+            var m = this.getTransform ? this.getTransform() : null;   // 화면 배율(dpr) 변환을 풀어 자리를 맞춘다
+            list.push({ t: String(t), x: m ? m.a * x + m.c * y + m.e : x, y: m ? m.b * x + m.d * y + m.f : y });
+          }
+        } catch (e) { /* 기록만 못 함 */ }
+        return fill.apply(this, arguments);
+      };
+      P.clearRect = function (x, y, w, h) {
+        try { var c = this.canvas; if (x <= 0 && y <= 0 && w * h >= c.clientWidth * c.clientHeight * 0.9) canvasText.set(c, []); } catch (e) { /* 무시 */ }
+        return clear.apply(this, arguments);
+      };
+    } catch (e) { /* 이 창은 못 감쌈 */ }
+  }
+  function canvasLines(c) {
+    var list = canvasText && canvasText.get(c);
+    if (!list || !list.length) return null;
+    // 위→아래, 왼→오른 순으로 줄을 묶는다(높이 차 6px 안이면 같은 줄)
+    var rows = [], seenT = {};
+    list.slice().sort(function (a, b) { return a.y - b.y || a.x - b.x; }).forEach(function (it) {
+      var t = oneLine(it.t);
+      if (!t) return;
+      var key = t + "@" + Math.round(it.x) + "," + Math.round(it.y);
+      if (seenT[key]) return; seenT[key] = 1;
+      var r = rows[rows.length - 1];
+      if (r && Math.abs(r.y - it.y) <= 6) r.items.push(it); else rows.push({ y: it.y, items: [it] });
+    });
+    return rows.map(function (r) {
+      return "|" + r.items.sort(function (a, b) { return a.x - b.x; }).map(function (it) { return oneLine(it.t).replace(/\|/g, "/"); }).join("|") + "|";
+    });
+  }
+  function hookAll() {
+    hookCanvasText(window);
+    Array.prototype.forEach.call(document.querySelectorAll("iframe"), function (f) {
+      var d = frameDoc(f); if (d) hookCanvasText(d.defaultView);
+    });
+  }
+
   function sendPage(id, full) {
+    // 처음 부탁받았을 때 감싸고, 페이지에 창 크기 변경을 알려 차트를 다시 그리게 한 뒤(그때 찍히는 글자를 모은다) 읽는다
+    var fresh = !window.__waveHooked;
+    window.__waveHooked = true;
+    hookAll();
+    if (fresh) {
+      try {
+        window.dispatchEvent(new Event("resize"));
+        // ResizeObserver 로 다시 그리는 페이지도 있어 같은 주소 iframe 은 폭을 1px 줄였다 되돌린다(눈에 거의 안 띈다)
+        Array.prototype.forEach.call(document.querySelectorAll("iframe"), function (f) {
+          var d = frameDoc(f); if (!d) return;
+          d.defaultView.dispatchEvent(new d.defaultView.Event("resize"));
+          var old = f.style.width;
+          f.style.width = (f.offsetWidth - 1) + "px";
+          setTimeout(function () { f.style.width = old; }, 120);
+        });
+      } catch (e) { /* 다시 그리기 실패 — 그림 글자 없이 읽는다 */ }
+      setTimeout(function () { readAndSend(id, full); }, 400);
+    } else readAndSend(id, full);
+  }
+  function readAndSend(id, full) {
     try {
       var p = readPage(full);
       if (!p.text) { toFrame({ type: "wave:page-error", id: id, message: "읽을 글자가 없어 화면 내용 없이 보냈습니다." }); return; }
@@ -635,6 +764,10 @@
   });
 
   // ── 상대 사이트가 쓰는 함수 ───────────────────────────────────────────────
+  // 미리 감싸 둔다 — 처음 그릴 때 찍히는 글자도 모이게(iframe 은 다 뜬 뒤에)
+  hookAll();
+  window.addEventListener("load", function () { setTimeout(hookAll, 0); });
+
   window.WAVE = {
     open: function () { setOpen(true); },
     close: function () { setOpen(false); },

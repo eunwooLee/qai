@@ -82,6 +82,13 @@ def test_squeeze_표_행은_같아도_남긴다():
     assert pc.squeeze("|A|1|\n|A|1|\n제목\n제목") == "|A|1|\n|A|1|\n제목"
 
 
+
+def test_차트_데이터를_붙였으면_안내가_바뀐다():
+    p = pc.clean({"text": "본문\n{\"modes\":[1]}", "charts": 3, "data": 1})
+    assert p["data"] == 1 and "데이터(JSON)" in pc.agent_note(p)
+    assert "빠짐" in pc.agent_note(pc.clean({"text": "본문", "charts": 3}))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
