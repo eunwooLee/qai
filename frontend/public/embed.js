@@ -132,12 +132,37 @@
     return capLib;
   }
 
+  // 같은 주소 iframe 의 문서(본문을 iframe 에 띄우는 사이트). 다른 주소면 null
+  function frameDoc(f) {
+    try { var d = f.contentDocument; return d && d.body ? d : null; } catch (e) { return null; }
+  }
+  function visibleFrames() {
+    return Array.prototype.filter.call(document.querySelectorAll("iframe"), function (f) {
+      var b = f.getBoundingClientRect();
+      return b.width > 40 && b.height > 40 && b.bottom > 0 && b.right > 0 && b.top < window.innerHeight && b.left < window.innerWidth;
+    });
+  }
   function viewportCanvas() {
+    var scale = Math.min(window.devicePixelRatio || 1, 2);
     return loadCapture().then(function (h2c) {
       return h2c(document.body, {
         x: window.scrollX, y: window.scrollY, width: window.innerWidth, height: window.innerHeight,
-        scale: Math.min(window.devicePixelRatio || 1, 2), useCORS: true, logging: false, backgroundColor: "#ffffff",
+        scale: scale, useCORS: true, logging: false, backgroundColor: "#ffffff",
         ignoreElements: function (el) { return el === host; }
+      }).then(function (top) {
+        // 같은 주소 iframe 은 그 안을 따로 찍어 제자리에 겹친다(캡처 도구는 iframe 안을 그리지 않는다)
+        var frames = visibleFrames().filter(frameDoc);
+        return frames.reduce(function (p, f) {
+          return p.then(function () {
+            var d = frameDoc(f), w = d.defaultView, b = f.getBoundingClientRect();
+            return h2c(d.body, { x: w.scrollX, y: w.scrollY, width: w.innerWidth, height: w.innerHeight,
+                                 scale: scale, useCORS: true, logging: false, backgroundColor: "#ffffff" })
+              .then(function (c) {
+                var k = top.width / window.innerWidth;
+                top.getContext("2d").drawImage(c, (b.left + f.clientLeft) * k, (b.top + f.clientTop) * k, w.innerWidth * k, w.innerHeight * k);
+              }, function () { /* 이 iframe 만 못 찍음 — 나머지는 그대로 */ });
+          });
+        }, Promise.resolve()).then(function () { return top; });
       });
     });
   }
@@ -155,12 +180,22 @@
   }
   function needsTab(rect) {
     var R = rect || { x: 0, y: 0, w: window.innerWidth, h: window.innerHeight };
-    var els = document.querySelectorAll("canvas, iframe");
+    var els = Array.prototype.slice.call(document.querySelectorAll("canvas, iframe"));
     for (var i = 0; i < els.length; i++) {
-      var b = els[i].getBoundingClientRect();
+      var b = els[i].getBoundingClientRect(), fr = els[i].ownerDocument.defaultView.frameElement;
+      if (fr && els[i].ownerDocument !== document) {   // 같은 주소 iframe 안의 캔버스 — 바깥 화면 좌표로
+        var fb = fr.getBoundingClientRect();
+        b = { left: b.left + fb.left, right: b.right + fb.left, top: b.top + fb.top, bottom: b.bottom + fb.top };
+      }
       var w = Math.min(b.right, R.x + R.w) - Math.max(b.left, R.x), h = Math.min(b.bottom, R.y + R.h) - Math.max(b.top, R.y);
       if (w < 40 || h < 40) continue;      // 고른 곳에 거의 안 걸친다
-      if (els[i].tagName === "IFRAME" || blankCanvas(els[i])) return true;
+      if (els[i].tagName === "IFRAME") {
+        var d = frameDoc(els[i]);
+        if (!d) return true;               // 다른 주소 iframe — 캡처 도구로는 못 찍는다
+        els = els.concat(Array.prototype.slice.call(d.querySelectorAll("canvas, iframe")));   // 같은 주소면 안의 캔버스를 본다
+        continue;
+      }
+      if (blankCanvas(els[i])) return true;
     }
     return false;
   }
@@ -449,8 +484,8 @@
     function flush() { var t = oneLine(inline); if (t && !/^[-:]$/.test(t)) push(t); inline = ""; }
     function onScreen(el) {
       if (whole) return true;
-      var r = el.getBoundingClientRect();
-      return !(r.bottom < 0 || r.top > H || r.right < 0 || r.left > W);
+      var r = el.getBoundingClientRect(), v = el.ownerDocument.defaultView || window;   // iframe 안이면 그 창 기준
+      return !(r.bottom < 0 || r.top > v.innerHeight || r.right < 0 || r.left > v.innerWidth);
     }
     function hidden(el, cs) {
       return el.hidden || el.getAttribute("aria-hidden") === "true" || cs.display === "none" ||
@@ -512,7 +547,14 @@
           if (rows) { flush(); rows.forEach(push); if (rows.length) stat.tables++; } else stat.charts++;
           continue;
         }
-        if (tag === "IFRAME" || tag === "FRAME") { if (onScreen(c)) stat.frames++; continue; }
+        if (tag === "IFRAME" || tag === "FRAME") {
+          if (!onScreen(c)) continue;
+          // 같은 주소의 iframe(본문을 iframe 에 띄우는 사이트)은 안으로 들어가 읽는다. 다른 주소는 막혀 있어 개수만
+          var fd = null;
+          try { fd = c.contentDocument; } catch (e) { fd = null; }
+          if (fd && fd.body) { flush(); walk(fd.body); flush(); } else stat.frames++;
+          continue;
+        }
         if (SKIP_TAGS[tag] || c.hasAttribute("data-wave-ignore") || SKIP_ROLES[c.getAttribute("role")]) continue;
         if (!deferring && later.indexOf(c) >= 0) continue;   // 꼬리말·옆 영역은 맨 뒤에서 읽는다
         if (tag === "NAV" || c.getAttribute("role") === "navigation") { if (onScreen(c)) nav(c); continue; }   // 다른 곳처럼 보일 때만
@@ -523,7 +565,7 @@
         }
         // 화면 밖이면 건너뛴다(높이 0 인 감싸개는 자식이 밖으로 넘칠 수 있어 들어가 본다)
         if (!onScreen(c) && c.getBoundingClientRect().height > 0) continue;
-        var cs = window.getComputedStyle(c);
+        var cs = (c.ownerDocument.defaultView || window).getComputedStyle(c);
         if (hidden(c, cs)) continue;
         // 표 안에 표가 있으면 배치용 표로 보고 칸을 한 줄로 뭉개지 않고 안으로 들어가 읽는다
         if (tag === "TABLE" && !c.querySelector("table")) { flush(); table(c); continue; }
