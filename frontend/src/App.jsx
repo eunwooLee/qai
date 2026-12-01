@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import WaveLines from "./WaveLines";
 import WaveMark from "./WaveMark";
 import { applyLiveEvent, isLiveEvent, mergeArtifact, readSse } from "./stream";
+import { fixMdTables, isTableBlock } from "./mdTable";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
@@ -226,7 +227,10 @@ function MarkdownContentImpl({ content, style }) {
   let m;
   while ((m = fence.exec(content)) !== null) {
     if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
-    segments.push({ type: "code", lang: m[1].trim(), code: m[2].replace(/\n$/, "") });
+    const lang = m[1].trim();
+    // 표를 ```markdown 블록에 넣어 보낸 답 — 코드가 아니라 표로 그린다
+    if (/^(md|markdown|table)?$/i.test(lang) && isTableBlock(m[2])) segments.push({ type: "text", value: m[2] });
+    else segments.push({ type: "code", lang, code: m[2].replace(/\n$/, "") });
     last = m.index + m[0].length;
   }
   if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
@@ -241,7 +245,7 @@ function MarkdownContentImpl({ content, style }) {
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
-            __html: marked.parse(seg.value).replace(
+            __html: marked.parse(fixMdTables(seg.value)).replace(
               /<table>/g,
               '<div class="table-scroll-wrap"><table>'
             ).replace(/<\/table>/g, "</table></div>")
