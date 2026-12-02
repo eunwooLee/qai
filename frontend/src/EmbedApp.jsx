@@ -1441,7 +1441,10 @@ export default function EmbedApp() {
             </button>
           )}
         </div>
-        <div className="em-foot"><span>{model}</span><span>{[me?.deptname, me?.username || me?.loginid].filter(Boolean).join(" ")}</span></div>
+        <div className="em-foot"><span>{model}</span><span>{[me?.deptname, me?.username || me?.loginid].filter(Boolean).join(" ")}
+          {/* [임시] 로그인 테스트용 로그아웃 — 뺄 때 이 줄과 styles-embed.css 의 .em-logout 한 줄만 지운다 */}
+          <button type="button" className="em-logout" onClick={() => { api(token, "/api/logout", { method: "POST" }).catch(() => {}); logout("로그아웃했습니다."); }}>로그아웃</button>
+        </span></div>
       </div>
     </div>
   );

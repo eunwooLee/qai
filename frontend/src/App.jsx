@@ -7352,6 +7352,7 @@ if (activeThread) {
     [session.user]
   );
 
+  const embedLoginSentRef = useRef("");   // 이 토큰으로 이미 위젯 로그인을 넘겼다(같은 토큰으로 두 번 안 부른다)
   // 위젯(embed) 작은 창 로그인 — main.jsx 가 ?embed_login=코드 를 sessionStorage 에 옮겨 둔다.
   // 이 창에서 로그인이 끝나는 대로(이미 로그인돼 있으면 바로) 위젯용 세션을 넘기고 창을 닫는다.
   // 일반 화면은 코드가 없어서 이 분기를 타지 않는다.
@@ -7367,12 +7368,19 @@ if (activeThread) {
         if (saved?.code && Date.now() - saved.at < 5 * 60 * 1000) code = saved.code;
       } catch { /* 저장소 막힘·모양 틀림 */ }
     }
-    if (!code || !session.token) return;
-    try { sessionStorage.removeItem("qai_embed_login"); localStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
+    // ⚠️ 저장된 토큰이 만료된 채로 열리면 그 토큰으로 먼저 부르고 401 → SSO 로 다녀오는데, 예전엔 부르기 **전에**
+    //    코드를 지워서 돌아온 뒤엔 넘길 코드가 없었다(작은 창은 그대로, 위젯은 5분 기다림 → 두 번째에야 됨).
+    //    그래서 ① /api/me·SSO 로 사람이 확인된 뒤에만(session.user) 부르고 ② 코드는 성공·만료 때만 지운다.
+    if (!code || !session.token || !session.user || embedLoginSentRef.current === session.token) return;
+    embedLoginSentRef.current = session.token;
+    const forget = () => { try { sessionStorage.removeItem("qai_embed_login"); localStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ } };
     api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
-      .then(() => { if (window.opener) document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })   // 스크립트가 연 창만 닫힌다
-      .catch((e) => console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e));
-  }, [session.token]);
+      .then(() => { forget(); if (window.opener) document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })   // 스크립트가 연 창만 닫힌다
+      .catch((e) => {
+        if (e?.status === 410) forget();   // 코드 만료 — 위젯에서 다시 눌러야 한다
+        console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e);
+      });
+  }, [session.token, session.user]);
 
 const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setLoginError("");
