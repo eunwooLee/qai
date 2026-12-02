@@ -940,13 +940,13 @@ export default function EmbedApp() {
   // 로그인 창 — 누른 순간 열어야 팝업 차단에 안 걸린다(주소는 코드를 받은 뒤 넣는다).
   //   small: SSO 가 이미 로그인돼 있으면 혼자 넘어가니 브라우저가 허용하는 가장 작은 창을 화면 오른쪽 아래 구석에.
   //          (크롬·엣지는 정한 크기보다 작게 못 만들고 화면 밖에도 못 둔다. 다른 주소 창이라 열고 나서 키울 수도 없다)
-  //   big:   아이디를 쳐야 할 때 — 로그인 폼이 들어가는 크기로 화면 가운데에.
+  //   big:   아이디를 쳐야 할 때 — 화면 전체 크기로(작업 표시줄 뺀 만큼). 로그인이 끝나면 작은 창처럼 알아서 닫힌다.
   const openLoginWindow = (big, url = "about:blank") => {
     const sc = window.screen;
-    const W = big ? 460 : 100, H = big ? 600 : 100;
+    const W = big ? sc.availWidth : 100, H = big ? sc.availHeight : 100;
     const x0 = sc.availLeft || 0, y0 = sc.availTop || 0;
-    const left = big ? x0 + Math.max(0, Math.round((sc.availWidth - W) / 2)) : x0 + sc.availWidth - W;
-    const top = big ? y0 + Math.max(0, Math.round((sc.availHeight - H) / 2)) : y0 + sc.availHeight - H;
+    const left = big ? x0 : x0 + sc.availWidth - W;
+    const top = big ? y0 : y0 + sc.availHeight - H;
     return window.open(url, "wave-login", `popup=yes,width=${W},height=${H},left=${left},top=${top}`);
   };
 
@@ -1346,7 +1346,7 @@ export default function EmbedApp() {
               : IN_FRAME && sso === "trying" ? <p>사이트 로그인 정보로 들어가는 중…</p>
               : IN_FRAME && sso === "failed" ? <p className="em-note">사이트 로그인 정보로 들어가지 못했습니다: {ssoError}</p>
               : loginBusy ? (
-                <p className="em-login-wait">로그인 중입니다. 화면 구석의 작은 창이 알아서 닫히면 끝납니다.<br />
+                <p className="em-login-wait">로그인 중입니다.<br />
                   아이디 입력이 필요하면{" "}
                   <button type="button" className="em-link" onClick={enlargeLogin}>창 크게 열기</button></p>
               )
