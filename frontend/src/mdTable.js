@@ -4,6 +4,8 @@
 //   · 행 사이에 빈 줄이 끼어 있다
 //   · 구분줄(|---|---|)의 칸 수가 머리줄과 다르다 / 구분줄이 아예 없다
 //   · 표를 ```markdown 코드블록에 넣었다(코드로 그려진다)
+//   · 바깥 | 없이 "구분 | RED | GREEN" 처럼 쓰고 구분줄도 없다 — 칸 수가 같은 줄이 2줄 이상 이어질 때만
+//     표로 본다(글 속 "A | B" 한 줄은 그대로)
 // 코드블록 밖 글만 만진다. 순수 함수 — frontend/tests/mdTable.test.js 가 node 로 돌린다.
 
 const ROW = /^\s*\|.*\|\s*$/;
@@ -24,9 +26,31 @@ export function isTableBlock(code) {
   return lines.length >= 2 && lines.every((l) => ROW.test(l));
 }
 
+// 바깥 | 없는 표 행 — 칸 나눔(|)이 2개 이상(칸 3개 이상)
+function bareCells(line) {
+  if (!line.trim() || ROW.test(line) || /^\s*([-*+>#]|\d+[.)])\s/.test(line)) return null;
+  const c = line.split(/(?<!\\)\|/);
+  return c.length >= 3 ? c : null;
+}
+
+/** 바깥 | 없는 표 묶음(칸 수 같은 줄 2줄 이상)에 바깥 | 를 붙인다 — 그다음은 fixMdTables 가 구분줄을 넣는다. */
+function wrapBareRows(src) {
+  const out = [];
+  for (let i = 0; i < src.length; i++) {
+    const first = bareCells(src[i]);
+    if (!first) { out.push(src[i]); continue; }
+    let j = i + 1;
+    while (j < src.length && bareCells(src[j])?.length === first.length) j++;
+    if (j - i < 2) { out.push(src[i]); continue; }
+    for (let k = i; k < j; k++) out.push("| " + bareCells(src[k]).map((c) => c.trim()).join(" | ") + " |");
+    i = j - 1;
+  }
+  return out;
+}
+
 /** 글 속 표 모양 줄 묶음을 GFM 표로 바로잡는다. 표가 아닌 글은 그대로 둔다. */
 export function fixMdTables(text) {
-  const src = String(text ?? "").split(/\r?\n/);
+  const src = wrapBareRows(String(text ?? "").split(/\r?\n/));
   const out = [];
   for (let i = 0; i < src.length; i++) {
     if (!ROW.test(src[i])) { out.push(src[i]); continue; }

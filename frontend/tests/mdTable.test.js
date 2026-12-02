@@ -25,3 +25,14 @@ test("코드블록이 통째로 표인지", () => {
   assert.ok(isTableBlock("| a | b |\n|---|---|\n| 1 | 2 |\n"));
   assert.ok(!isTableBlock("SELECT a | b FROM t"));
 });
+test("바깥 | 없고 구분줄도 없는 표(실제 답)", () => {
+  const s = "1. Overall Risk Status (W-8 ~ W-0)\n\n구분 | RED | ORANGE | YELLOW | GREEN | Non-green(R+O+Y)\nALL LOT | 6.9% | 7.1% | 12.6% | 73.4% | 26.6%\n";
+  const html = marked.parse(fixMdTables(s));
+  assert.ok(html.includes("<table"));
+  assert.ok(html.includes("<th>구분</th>") && html.includes("<td>26.6%</td>"));
+  assert.ok(html.includes("<li>Overall Risk Status"), "위 번호 목록은 그대로");
+});
+test("바깥 | 없는 GFM 표(구분줄 있음)", () => assert.ok(isTable("a | b | c\n--- | --- | ---\n1 | 2 | 3")));
+test("바깥 | 없는 줄이 한 줄이거나 칸 수가 다르면 그대로", () => {
+  for (const s of ["A | B | C 한 줄뿐", "a | b | c\nx | y", "- 목록 | 하나 | 둘\n- 목록 | 셋 | 넷"]) assert.equal(fixMdTables(s), s);
+});
