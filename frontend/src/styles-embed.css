@@ -55,7 +55,6 @@ html[data-embed] { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; }
 .em-login .em-login-lead { margin-top: 16px; font-size: 13px; }
 .em-login .em-primary { margin-top: 20px; min-width: 168px; justify-content: center; }
 .em-login .em-primary + p, .em-login .em-login-lead + p { margin-top: 12px; }
-.em-login .em-sso { font-size: 11.5px; color: var(--text-muted); }
 .em-login .em-note { color: var(--danger); }
 .em-primary { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 18px; border: none; border-radius: var(--radius-sm);
   background: #1e40af; color: #fff; font: 600 13.5px var(--font-sans); cursor: pointer; }

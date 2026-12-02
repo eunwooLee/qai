@@ -929,10 +929,11 @@ export default function EmbedApp() {
     if (!w) setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.");
   };
 
-  const popupLogin = async () => {
+  // big — [아이디로 로그인 · 창 크게 열기]: 처음부터 아이디를 칠 수 있는 크기로 연다
+  const popupLogin = async (big = false) => {
     setLoginNote("");
     loginUrlRef.current = "";
-    const w = openLoginWindow(false);
+    const w = openLoginWindow(big === true);
     loginWinRef.current = w;
     if (!w) { setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요."); return; }
     setLoginBusy(true);
@@ -1305,7 +1306,7 @@ export default function EmbedApp() {
             <div className="em-login-title"><span className="em-badge md"><WaveMark size={32} /></span><h3>WAVE</h3></div>
             <p className="em-login-lead">처음 접속할 때 한 번 로그인이 필요합니다.</p>
             {phase === "login" ? (
-              <button type="button" className="em-primary" onClick={popupLogin} disabled={loginBusy}>
+              <button type="button" className="em-primary" onClick={() => popupLogin()} disabled={loginBusy}>
                 <span className="material-symbols-outlined">login</span>SSO로 로그인
               </button>
             ) : null}
@@ -1319,7 +1320,10 @@ export default function EmbedApp() {
                   아이디 입력이 필요하면{" "}
                   <button type="button" className="em-link" onClick={enlargeLogin}>창 크게 열기</button></p>
               )
-              : IN_FRAME && sso === "none" ? <p className="em-sso">로그인 정보를 넘겨받지 못했습니다 (WAVE_SSO 없음)</p>
+              : phase === "login" ? (
+                <p>아이디로 로그인하려면{" "}
+                  <button type="button" className="em-link" onClick={() => popupLogin(true)}>창 크게 열기</button></p>
+              )
               : null}
           </div>
         </div>
