@@ -106,12 +106,39 @@ def test_작은_창_로그인_흐름(client):
     start = client.post("/api/embed/login/start").json()
     assert start["url"] == f"/?embed_login={start['code']}"
     assert client.get(f"/api/embed/login/poll?code={start['code']}").json() == {"status": "pending"}
-    r = client.post("/api/embed/login/complete", json={"code": start["code"]}, headers={"X-Session-Token": "popup-tok"})
+    r = client.post("/api/embed/login/complete", json={"code": start["code"], "origin": "https://spc.example.net"},
+                    headers={"X-Session-Token": "popup-tok"})
     assert r.status_code == 200
     user_id, sso, tok = client.created[-1]
     assert user_id == "u1" and sso == "sso-xyz", "위젯용 세션을 새로 만들고 SSO 토큰도 이어 받는다"
     assert client.get(f"/api/embed/login/poll?code={start['code']}").json() == {"status": "done", "token": tok}
     assert client.get(f"/api/embed/login/poll?code={start['code']}").json() == {"status": "expired"}
+
+
+def test_위젯이_연_창이_아니면_완료_못_한다(client):
+    """남이 받은 코드를 링크로 보내 누르게 해도 — opener 확인을 못 받은 창(origin 없음·남의 사이트)은 거절."""
+    for origin in ("", "https://evil.example.com", "null"):
+        start = client.post("/api/embed/login/start").json()
+        r = client.post("/api/embed/login/complete", json={"code": start["code"], "origin": origin},
+                        headers={"X-Session-Token": "popup-tok"})
+        assert r.status_code == 403, origin
+        assert client.get(f"/api/embed/login/poll?code={start['code']}").json() == {"status": "pending"}
+    assert client.created == [], "거절할 때는 위젯용 세션을 만들지 않는다"
+
+
+def test_위젯이_직접_연_창은_self(client):
+    start = client.post("/api/embed/login/start").json()
+    r = client.post("/api/embed/login/complete", json={"code": start["code"], "origin": "self"},
+                    headers={"X-Session-Token": "popup-tok"})
+    assert r.status_code == 200
+
+
+def test_코드_발급_상한(client, monkeypatch):
+    monkeypatch.setattr(embed, "MAX_PENDING_CODES", 2)
+    monkeypatch.setattr(embed, "_codes", {})
+    assert client.post("/api/embed/login/start").status_code == 200
+    assert client.post("/api/embed/login/start").status_code == 200
+    assert client.post("/api/embed/login/start").status_code == 429
 
 
 def test_로그인_안_된_창은_완료_못_한다(client):

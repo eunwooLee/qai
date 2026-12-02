@@ -1286,17 +1286,25 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
 def embed_login_start() -> dict:
     """작은 창 로그인 1단계 — 일회용 코드. 위젯이 이 주소로 작은 창을 연다."""
     code = _embed.start_login()
+    if not code:
+        raise HTTPException(status_code=429, detail="로그인 요청이 너무 많습니다. 잠시 뒤 다시 눌러 주세요.")
     return {"code": code, "url": f"/?embed_login={code}", "ttl": _embed.LOGIN_CODE_TTL}
 
 
 class EmbedLoginComplete(BaseModel):
     code: str
+    # 작은 창을 연 쪽(opener)이 "이 코드를 기다리던 위젯" 이라고 대답한 주소 — main.jsx 가 확인해 싣는다.
+    # 'self' 는 위젯(iframe, WAVE 주소)이 직접 연 창. 남이 만든 링크로 열린 창은 이 값을 얻지 못한다.
+    origin: str = ""
 
 
 @app.post("/api/embed/login/complete")
 def embed_login_complete(req: EmbedLoginComplete, x_session_token: Optional[str] = Header(default=None)) -> dict:
     """작은 창(WAVE 본 화면)에서 로그인이 끝나면 부른다 — 위젯용 세션을 **새로** 만들어 코드에 묶는다."""
     user = current_user(x_session_token)
+    if req.origin != "self" and not _embed.is_allowed(req.origin):
+        print(f"[embed] 작은 창 로그인 거절 — 위젯이 연 창이 아님 origin={req.origin!r} loginid={user.get('loginid')!r}", flush=True)
+        raise HTTPException(status_code=403, detail="위젯에서 연 로그인 창이 아닙니다. 위젯에서 다시 눌러 주세요.")
     token = create_session(user["id"], sso_token=user.get("sso_token"))
     if not _embed.complete_login(req.code, token):
         delete_session(token)

@@ -969,6 +969,21 @@ export default function EmbedApp() {
     return window.open(url, name, `popup=yes,width=${W},height=${H},left=${left},top=${top}`);
   };
 
+  // 위젯이 직접 연 로그인 창(작은 창·[창 크게 열기])이 "이 코드, 당신이 기다리던 것 맞나요?" 하고 묻는다.
+  // 남이 만든 링크로 열린 창은 이 확인을 못 받아 위젯 로그인을 하지 않는다(main.jsx).
+  useEffect(() => {
+    const onMsg = (e) => {
+      const d = e.data;
+      if (!d || d.type !== "wave:login-check" || e.origin !== window.location.origin) return;
+      const w = loginWinRef.current;
+      let code = "";
+      try { code = new URL(loginUrlRef.current).searchParams.get("embed_login") || ""; } catch { /* 아직 없음 */ }
+      if (w && e.source === w && code && d.code === code) w.postMessage({ type: "wave:login-ok", code }, window.location.origin);
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, []);
+
   // [창 크게 열기] — 작은 창은 다른 주소라 키울 수 없으니 닫고 같은 주소로 크게 다시 연다(코드·확인은 그대로)
   const enlargeLogin = () => {
     if (!loginUrlRef.current) return;

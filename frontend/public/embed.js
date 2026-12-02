@@ -45,7 +45,7 @@
   // 자동 로그인 — 브라우저는 누른 순간에 연 창만 허용한다. 그래서 WAVE 버튼을 누를 때 로그인이 안 된
   // 사이트면(위젯이 알려 준 마지막 상태, 처음이면 안 된 것으로 본다) 작은 창을 같이 열어 두고,
   // 위젯이 로그인 주소를 주면(wave:login-url) 그 창을 그리로 보낸다. 로그인되면 창은 알아서 닫힌다.
-  var authed = false, loginWin = null;
+  var authed = false, loginWin = null, loginCode = "";
   try { authed = localStorage.getItem("wave-embed-authed") === "1"; } catch (e) { /* 저장소 막힘 */ }
   function openLoginWin() {
     if (authed || (sso && sso.token) || (loginWin && !loginWin.closed)) return;
@@ -968,6 +968,14 @@
 
   // ── 팝업(WAVE)과 주고받기 — WAVE 주소에서 온 것만 받는다 ─────────────────────
   window.addEventListener("message", function (e) {
+    // 이 페이지가 연 로그인 창이 "이 코드, 당신이 기다리던 것 맞나요?" 하고 묻는다(남이 만든 링크로 열린
+    // 창이면 opener 가 없거나 다른 사이트라 확인을 못 받고, 위젯 로그인을 하지 않는다 — main.jsx).
+    if (e.data && e.data.type === "wave:login-check") {
+      if (e.origin === ORIGIN && loginWin && e.source === loginWin && loginCode && e.data.code === loginCode) {
+        loginWin.postMessage({ type: "wave:login-ok", code: loginCode }, ORIGIN);
+      }
+      return;
+    }
     if (!frame || e.source !== frame.contentWindow || e.origin !== ORIGIN) return;
     var d = e.data || {};
     if (d.type === "wave:ready") {
@@ -980,7 +988,10 @@
       if (authed) closeLoginWin();
     }
     else if (d.type === "wave:login-url") {
-      if (loginWin && !loginWin.closed && typeof d.url === "string" && d.url.indexOf(ORIGIN + "/") === 0) loginWin.location.href = d.url;
+      if (loginWin && !loginWin.closed && typeof d.url === "string" && d.url.indexOf(ORIGIN + "/") === 0) {
+        try { loginCode = new URL(d.url).searchParams.get("embed_login") || ""; } catch (err) { loginCode = ""; }
+        loginWin.location.href = d.url;
+      }
     }
     else if (d.type === "wave:login-close") closeLoginWin();
     else if (d.type === "wave:size") {

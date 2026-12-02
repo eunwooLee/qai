@@ -12,6 +12,7 @@ import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([BarChart, LineChart, PieChart, ScatterChart, BoxplotChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, CanvasRenderer]);
 import { marked } from "marked";
+import { safeHtml } from "./safeHtml";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 // 문서는 **HTML 조각**으로 쓴다(마크다운 변환 없이 그대로 심는다).
@@ -245,7 +246,7 @@ function MarkdownContentImpl({ content, style }) {
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
-            __html: marked.parse(fixMdTables(seg.value)).replace(
+            __html: safeHtml(marked.parse(fixMdTables(seg.value))).replace(
               /<table>/g,
               '<div class="table-scroll-wrap"><table>'
             ).replace(/<\/table>/g, "</table></div>")
@@ -7357,27 +7358,29 @@ if (activeThread) {
   // 이 창에서 로그인이 끝나는 대로(이미 로그인돼 있으면 바로) 위젯용 세션을 넘기고 창을 닫는다.
   // 일반 화면은 코드가 없어서 이 분기를 타지 않는다.
   useEffect(() => {
-    let code = "";
-    try { code = sessionStorage.getItem("qai_embed_login") || ""; } catch { /* 저장소 막힘 */ }
-    if (!code) {
+    // main.jsx 가 "위젯이 연 창" 임을 확인한 코드만 {code, origin, at} 으로 둔다.
+    const read = (raw) => { try { const v = JSON.parse(raw || "null"); return v?.code && v?.origin ? v : null; } catch { return null; } };
+    let saved = null;
+    try { saved = read(sessionStorage.getItem("qai_embed_login")); } catch { /* 저장소 막힘 */ }
+    if (!saved) {
       // SSO 를 다녀오며 sessionStorage 가 비었으면 localStorage 사본(5분 안)을 쓴다.
-      // (SSO 쪽 보안 헤더 때문에 window.opener 가 끊길 수 있어 "위젯이 연 창" 으로 가리지는 않는다 —
-      //  다른 WAVE 탭이 먼저 받아도 같은 사람·같은 브라우저라 위젯 로그인은 그대로 된다)
+      // (다른 WAVE 탭이 먼저 받아도 같은 사람·같은 브라우저이고, 이미 확인된 코드라 위젯 로그인은 그대로 된다)
       try {
-        const saved = JSON.parse(localStorage.getItem("qai_embed_login") || "null");
-        if (saved?.code && Date.now() - saved.at < 5 * 60 * 1000) code = saved.code;
+        const v = read(localStorage.getItem("qai_embed_login"));
+        if (v && Date.now() - v.at < 5 * 60 * 1000) saved = v;
       } catch { /* 저장소 막힘·모양 틀림 */ }
     }
+    const code = saved?.code || "";
     // ⚠️ 저장된 토큰이 만료된 채로 열리면 그 토큰으로 먼저 부르고 401 → SSO 로 다녀오는데, 예전엔 부르기 **전에**
     //    코드를 지워서 돌아온 뒤엔 넘길 코드가 없었다(작은 창은 그대로, 위젯은 5분 기다림 → 두 번째에야 됨).
     //    그래서 ① /api/me·SSO 로 사람이 확인된 뒤에만(session.user) 부르고 ② 코드는 성공·만료 때만 지운다.
     if (!code || !session.token || !session.user || embedLoginSentRef.current === session.token) return;
     embedLoginSentRef.current = session.token;
     const forget = () => { try { sessionStorage.removeItem("qai_embed_login"); localStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ } };
-    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
+    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code, origin: saved.origin }) })
       .then(() => { forget(); if (window.opener) document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })   // 스크립트가 연 창만 닫힌다
       .catch((e) => {
-        if (e?.status === 410) forget();   // 코드 만료 — 위젯에서 다시 눌러야 한다
+        if (e?.status === 410 || e?.status === 403) forget();   // 코드 만료·허용 안 된 사이트 — 위젯에서 다시 눌러야 한다
         console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e);
       });
   }, [session.token, session.user]);

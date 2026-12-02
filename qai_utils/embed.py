@@ -16,7 +16,9 @@
   · /embed 응답의 Content-Security-Policy: frame-ancestors — 목록 밖 사이트의 iframe 은 브라우저가 막는다
   · 상대 사이트가 SSO 토큰을 넘길 때 그 사이트 주소 확인
 
-작은 창 로그인 코드는 **메모리에만** 둔다(5분, 한 번 받아 가면 지운다). app_server 를
+작은 창 로그인 코드는 **메모리에만** 둔다(5분, 한 번 받아 가면 지운다, 동시에 MAX_PENDING_CODES 개까지).
+코드는 누구나 받을 수 있으므로, 작은 창은 자기를 연 쪽(opener)이 그 코드를 기다리던 위젯인지 확인한 뒤에만
+로그인을 넘긴다(frontend/src/main.jsx → /api/embed/login/complete 의 origin). app_server 를
 여러 프로세스로 띄우면 공유가 안 되니 그때는 DB 로 옮겨야 한다(지금은 한 프로세스).
 """
 from __future__ import annotations
@@ -28,6 +30,7 @@ import time
 from urllib.parse import urlsplit
 
 LOGIN_CODE_TTL = 300          # 작은 창 로그인 코드 유효 시간(초)
+MAX_PENDING_CODES = 2000      # 동시에 들고 있는 코드 상한 — 로그인 없이 부르는 주소라 마구 불러 메모리를 채우지 못하게
 
 _codes: dict[str, dict] = {}  # code → {"created": t, "token": 세션토큰|None}
 _lock = threading.Lock()
@@ -75,11 +78,13 @@ def _sweep(now: float) -> None:
 
 
 def start_login() -> str:
-    """위젯이 작은 창을 열기 전에 받는 일회용 코드."""
+    """위젯이 작은 창을 열기 전에 받는 일회용 코드. 상한을 넘으면 '' (호출한 쪽이 429)."""
     code = secrets.token_urlsafe(24)
     now = time.time()
     with _lock:
         _sweep(now)
+        if len(_codes) >= MAX_PENDING_CODES:
+            return ""
         _codes[code] = {"created": now, "token": None}
     return code
 
