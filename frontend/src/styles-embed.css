@@ -243,7 +243,18 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-send.stop { background: var(--text-soft); }
 .em-send .material-symbols-outlined { font-size: 18px; }
 .em-foot { display: flex; justify-content: space-between; margin-top: 8px; font-size: 11px; color: var(--text-muted); }
-.em-logout { margin-left: 8px; padding: 0; border: none; background: none; font: inherit; color: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; } .em-logout:hover { color: var(--text); }   /* [임시] 테스트용 */
+/* 소속·이름 → 로그아웃 메뉴 */
+.em-acct { position: relative; }
+.em-acct-btn { display: inline-flex; align-items: center; gap: 2px; margin: -2px -4px; padding: 2px 4px; border: none; border-radius: 4px; background: none; font: inherit; color: inherit; cursor: pointer; }
+.em-acct-btn .material-symbols-outlined { font-size: 14px; }
+.em-acct-btn:hover, .em-acct-btn.on { background: var(--surface-soft); color: var(--text); }
+.em-acct-btn:focus-visible, .em-acct-menu button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.em-acct-menu { position: absolute; right: -4px; bottom: calc(100% + 6px); z-index: 20; min-width: 132px; padding: 4px;
+  border: 1px solid var(--outline); border-radius: var(--radius-sm); background: var(--surface); box-shadow: var(--shadow-lg); }
+.em-acct-menu button { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border: none; border-radius: 4px;
+  background: none; color: var(--text); font: 500 12.5px var(--font-sans); text-align: left; cursor: pointer; }
+.em-acct-menu button .material-symbols-outlined { font-size: 18px; color: var(--text-muted); }
+.em-acct-menu button:hover { background: var(--surface-soft); }
 
 .em-icon:focus-visible, .em-cap:focus-visible, .em-send:focus-visible, .em-primary:focus-visible, .em-thumb button:focus-visible {
   outline: 2px solid var(--ring); outline-offset: 2px;

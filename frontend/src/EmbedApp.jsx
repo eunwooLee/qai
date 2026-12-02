@@ -793,6 +793,36 @@ function UserBubble({ text }) {
   );
 }
 
+// 아래 줄의 소속·이름 — 누르면 위로 작은 메뉴(로그아웃). 바깥을 누르거나 Esc 면 닫힌다.
+function AccountMenu({ me, onLogout }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const onDown = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => { document.removeEventListener("pointerdown", onDown, true); document.removeEventListener("keydown", onKey, true); };
+  }, [open]);
+  const name = [me?.deptname, me?.username || me?.loginid].filter(Boolean).join(" ");
+  if (!name) return <span />;
+  return (
+    <span className="em-acct" ref={ref}>
+      <button type="button" className={`em-acct-btn${open ? " on" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        {name}<span className="material-symbols-outlined" aria-hidden="true">{open ? "expand_more" : "expand_less"}</span>
+      </button>
+      {open ? (
+        <div className="em-acct-menu" role="menu">
+          <button type="button" role="menuitem" autoFocus onClick={() => { setOpen(false); onLogout(); }}>
+            <span className="material-symbols-outlined" aria-hidden="true">logout</span>로그아웃
+          </button>
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
 export default function EmbedApp() {
   const [token, setTokenState] = useState(() => store.get(TOKEN_KEY));
   const [phase, setPhase] = useState(() => (store.get(TOKEN_KEY) ? "checking" : "login"));
@@ -1445,10 +1475,7 @@ export default function EmbedApp() {
             </button>
           )}
         </div>
-        <div className="em-foot"><span>{model}</span><span>{[me?.deptname, me?.username || me?.loginid].filter(Boolean).join(" ")}
-          {/* [임시] 로그인 테스트용 로그아웃 — 뺄 때 이 줄과 styles-embed.css 의 .em-logout 한 줄만 지운다 */}
-          <button type="button" className="em-logout" onClick={() => { api(token, "/api/logout", { method: "POST" }).catch(() => {}); logout("로그아웃했습니다."); }}>로그아웃</button>
-        </span></div>
+        <div className="em-foot"><span>{model}</span><AccountMenu me={me} onLogout={() => { api(token, "/api/logout", { method: "POST" }).catch(() => {}); logout("로그아웃했습니다."); }} /></div>
       </div>
     </div>
   );
