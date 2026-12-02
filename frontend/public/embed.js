@@ -42,6 +42,21 @@
   var size = "normal";
   try { if (localStorage.getItem("wave-embed-size") === "large") size = "large"; } catch (e) { /* 저장소 막힘 */ }
   var frame = null, frameReady = false, open = false;
+  // 자동 로그인 — 브라우저는 누른 순간에 연 창만 허용한다. 그래서 WAVE 버튼을 누를 때 로그인이 안 된
+  // 사이트면(위젯이 알려 준 마지막 상태, 처음이면 안 된 것으로 본다) 작은 창을 같이 열어 두고,
+  // 위젯이 로그인 주소를 주면(wave:login-url) 그 창을 그리로 보낸다. 로그인되면 창은 알아서 닫힌다.
+  var authed = false, loginWin = null;
+  try { authed = localStorage.getItem("wave-embed-authed") === "1"; } catch (e) { /* 저장소 막힘 */ }
+  function openLoginWin() {
+    if (authed || (sso && sso.token) || (loginWin && !loginWin.closed)) return;
+    var sc = window.screen, W = 100, H = 100, x0 = sc.availLeft || 0, y0 = sc.availTop || 0;
+    try {
+      loginWin = window.open("about:blank", "wave-login", "popup=yes,width=" + W + ",height=" + H +
+        ",left=" + (x0 + sc.availWidth - W) + ",top=" + (y0 + sc.availHeight - H));
+    } catch (e) { loginWin = null; }
+    if (loginWin && frameReady) toFrame({ type: "wave:login-window" });
+  }
+  function closeLoginWin() { try { if (loginWin && !loginWin.closed) loginWin.close(); } catch (e) { /* 무시 */ } loginWin = null; }
 
   // ── 화면 요소(Shadow DOM — 상대 사이트 CSS 와 섞이지 않게) ──────────────────
   var host = document.createElement("div");
@@ -136,7 +151,7 @@
     try { frame.focus(); } catch (e) { /* 무시 */ }
     if (frameReady) toFrame({ type: "wave:focus" });
   }
-  launch.addEventListener("click", function () { setOpen(true); });
+  launch.addEventListener("click", function () { openLoginWin(); setOpen(true); });
 
   function toFrame(msg) { if (frame && frame.contentWindow) frame.contentWindow.postMessage(msg, ORIGIN); }
   function sendSso() {
@@ -955,7 +970,19 @@
   window.addEventListener("message", function (e) {
     if (!frame || e.source !== frame.contentWindow || e.origin !== ORIGIN) return;
     var d = e.data || {};
-    if (d.type === "wave:ready") { frameReady = true; sendSso(); applySize(); if (open) focusFrame(); }
+    if (d.type === "wave:ready") {
+      frameReady = true; sendSso(); applySize(); if (open) focusFrame();
+      if (loginWin && !loginWin.closed) toFrame({ type: "wave:login-window" });
+    }
+    else if (d.type === "wave:auth") {
+      authed = d.state === "in";
+      try { localStorage.setItem("wave-embed-authed", authed ? "1" : "0"); } catch (err) { /* 저장소 막힘 */ }
+      if (authed) closeLoginWin();
+    }
+    else if (d.type === "wave:login-url") {
+      if (loginWin && !loginWin.closed && typeof d.url === "string" && d.url.indexOf(ORIGIN + "/") === 0) loginWin.location.href = d.url;
+    }
+    else if (d.type === "wave:login-close") closeLoginWin();
     else if (d.type === "wave:size") {
       size = d.size === "large" ? "large" : "normal";
       try { localStorage.setItem("wave-embed-size", size); } catch (err) { /* 저장소 막힘 */ }

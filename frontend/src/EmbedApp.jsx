@@ -858,6 +858,9 @@ export default function EmbedApp() {
   const [sso, setSso] = useState("waiting");        // waiting | none | trying | ok | failed
   const [ssoError, setSsoError] = useState("");
   const [ssoTick, setSsoTick] = useState(0);
+  // 자동 로그인 — WAVE 버튼을 누른 순간 embed.js 가 작은 창을 열어 두면(wave:login-window) 로그인 화면일 때 그 창으로 로그인한다
+  const autoLoginRef = useRef(false);
+  const [autoTick, setAutoTick] = useState(0);
 
   const setToken = useCallback((t) => { store.set(TOKEN_KEY, t); setTokenState(t); }, []);
   const logout = useCallback((note = "") => {
@@ -916,6 +919,9 @@ export default function EmbedApp() {
         ssoRef.current = { payload: d.payload, origin: e.origin };
         setSso((v) => (v === "waiting" || v === "none" ? "received" : v));
         setSsoTick((n) => n + 1);
+      } else if (d.type === "wave:login-window") {
+        autoLoginRef.current = true;
+        setAutoTick((n) => n + 1);
       } else if (d.type === "wave:sso-none") {
         setSso((v) => (v === "waiting" ? "none" : v));
       }
@@ -929,6 +935,19 @@ export default function EmbedApp() {
 
   useEffect(() => () => clearInterval(pollRef.current), []);
 
+  // 로그인 상태를 embed.js 에 알린다 — 다음에 WAVE 버튼을 누를 때 작은 창을 미리 열지 정한다(in 이면 열린 창도 닫는다)
+  useEffect(() => {
+    if (phase === "ready" || phase === "login") postParent({ type: "wave:auth", state: phase === "ready" ? "in" : "out" });
+  }, [phase]);
+
+  useEffect(() => {
+    if (!autoLoginRef.current) return;
+    if (phase === "ready") { autoLoginRef.current = false; return; }
+    if (phase !== "login" || loginBusy) return;
+    autoLoginRef.current = false;
+    popupLogin(false, true);
+  }, [phase, autoTick, loginBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 영역 고르는 중 Esc — 초점이 위젯에 남아 있어도 취소되게 embed.js 에 알린다
   useEffect(() => {
     if (capBusy !== "area") return undefined;
@@ -941,36 +960,40 @@ export default function EmbedApp() {
   //   small: SSO 가 이미 로그인돼 있으면 혼자 넘어가니 브라우저가 허용하는 가장 작은 창을 화면 오른쪽 아래 구석에.
   //          (크롬·엣지는 정한 크기보다 작게 못 만들고 화면 밖에도 못 둔다. 다른 주소 창이라 열고 나서 키울 수도 없다)
   //   big:   아이디를 쳐야 할 때 — 화면 전체 크기로(작업 표시줄 뺀 만큼). 로그인이 끝나면 작은 창처럼 알아서 닫힌다.
-  const openLoginWindow = (big, url = "about:blank") => {
+  const openLoginWindow = (big, url = "about:blank", name = "wave-login") => {
     const sc = window.screen;
     const W = big ? sc.availWidth : 100, H = big ? sc.availHeight : 100;
     const x0 = sc.availLeft || 0, y0 = sc.availTop || 0;
     const left = big ? x0 : x0 + sc.availWidth - W;
     const top = big ? y0 : y0 + sc.availHeight - H;
-    return window.open(url, "wave-login", `popup=yes,width=${W},height=${H},left=${left},top=${top}`);
+    return window.open(url, name, `popup=yes,width=${W},height=${H},left=${left},top=${top}`);
   };
 
   // [창 크게 열기] — 작은 창은 다른 주소라 키울 수 없으니 닫고 같은 주소로 크게 다시 연다(코드·확인은 그대로)
   const enlargeLogin = () => {
     if (!loginUrlRef.current) return;
     try { loginWinRef.current?.close(); } catch { /* 이미 닫힘 */ }
-    const w = openLoginWindow(true, loginUrlRef.current);
+    postParent({ type: "wave:login-close" });   // WAVE 버튼을 누를 때 embed.js 가 연 작은 창이면 그쪽이 닫는다
+    // 이름을 달리한다 — 같은 이름이면 아직 안 닫힌 작은 창을 그대로 다시 써서 크기가 안 바뀐다
+    const w = openLoginWindow(true, loginUrlRef.current, "wave-login-big");
     loginWinRef.current = w;
     if (!w) setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.");
   };
 
   // big — [아이디로 로그인 · 창 크게 열기]: 처음부터 아이디를 칠 수 있는 크기로 연다
-  const popupLogin = async (big = false) => {
+  // external — WAVE 버튼을 누를 때 embed.js 가 이미 작은 창을 열어 두었다(자동 로그인). 주소만 그쪽에 넘긴다.
+  const popupLogin = async (big = false, external = false) => {
     setLoginNote("");
     loginUrlRef.current = "";
-    const w = openLoginWindow(big === true);
+    const w = external ? null : openLoginWindow(big === true);
     loginWinRef.current = w;
-    if (!w) { setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요."); return; }
+    if (!w && !external) { setLoginNote("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요."); return; }
     setLoginBusy(true);
     try {
       const { code, url, ttl } = await api("", "/api/embed/login/start", { method: "POST" });
       loginUrlRef.current = new URL(url, window.location.origin).href;
-      w.location.href = loginUrlRef.current;
+      if (w) w.location.href = loginUrlRef.current;
+      else postParent({ type: "wave:login-url", url: loginUrlRef.current });
       const until = Date.now() + (ttl || 300) * 1000;
       clearInterval(pollRef.current);
       pollRef.current = setInterval(async () => {
@@ -989,7 +1012,8 @@ export default function EmbedApp() {
         } catch { /* 잠깐 끊김 — 다음 차례에 다시 */ }
       }, 1500);
     } catch (e) {
-      w.close(); setLoginBusy(false);
+      if (w) w.close(); else postParent({ type: "wave:login-close" });
+      setLoginBusy(false);
       setLoginNote(e?.message || "로그인을 시작하지 못했습니다.");
     }
   };
