@@ -740,12 +740,15 @@ function splitFill(text) {
     return { text: s, fill: null };
   }
 }
-const fillShown = (v) => (v === true ? "체크" : v === false ? "체크 해제" : String(v));
+const fillShown = (v) => (v === true ? "선택" : v === false ? "선택 안 함" : String(v));
 
 /** "이렇게 채울게요" — 무엇을 어느 칸에 넣을지 보여 주고, [채우기]를 눌러야 사이트 페이지의 칸에 넣는다.
  *  넣을 칸을 빼려면 줄 앞 체크를 끈다. 제출(저장·신청) 버튼은 누르지 않는다. */
 function EmbedFill({ fields }) {
   const [on, setOn] = useState(() => fields.map(() => true));
+  const [vals, setVals] = useState(() => fields.map((f) => (typeof f.value === "boolean" ? f.value : String(f.value))));
+  // 값을 고치면 그 줄의 지난 결과(✓)는 지운다 — [다시 채우기]로 새 값을 넣는다
+  const edit = (i, v) => { setVals((o) => o.map((x, j) => (j === i ? v : x))); setRes((r) => (r ? { ...r, [fields[i].key]: undefined } : r)); };
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState(null);   // {key: {ok, why}}
   const [error, setError] = useState("");
@@ -762,7 +765,7 @@ function EmbedFill({ fields }) {
     const onMsg = (e) => { if (e.source === window.parent && e.data?.type === "wave:filled" && e.data.id === id) done(e.data); };
     const timer = setTimeout(() => done(null), 3000);
     window.addEventListener("message", onMsg);
-    postParent({ type: "wave:fill", id, fields: fields.filter((_, i) => on[i]).map(({ key, value }) => ({ key, value })) });
+    postParent({ type: "wave:fill", id, fields: fields.map((f, i) => ({ key: f.key, value: vals[i] })).filter((_, i) => on[i]) });
   };
   const okN = res ? Object.values(res).filter((r) => r.ok).length : 0;
   return (
@@ -777,24 +780,34 @@ function EmbedFill({ fields }) {
           const r = res?.[f.key];
           return (
             <li key={`${f.key}-${i}`} className={on[i] ? "" : "off"}>
-              <label>
-                <input type="checkbox" checked={on[i]} disabled={busy}
-                  onChange={() => setOn((o) => o.map((v, j) => (j === i ? !v : v)))} />
-                <span className="em-fill-k">{f.label || f.key}</span>
-              </label>
-              <span className="em-fill-v">{fillShown(f.value)}</span>
+              <span className="em-fill-k">{f.label || f.key}</span>
+              {typeof vals[i] === "boolean" ? (
+                <button type="button" className="em-fill-v em-fill-tg" disabled={busy || !on[i]} aria-pressed={vals[i]}
+                  onClick={() => edit(i, !vals[i])} title="눌러서 바꾸기">
+                  <span className="material-symbols-outlined">{vals[i] ? "check_box" : "check_box_outline_blank"}</span>{fillShown(vals[i])}
+                </button>
+              ) : (
+                <textarea className="em-fill-v em-fill-in" rows={1} value={vals[i]} disabled={busy || !on[i]}
+                  aria-label={`${f.label || f.key} 값`} onChange={(e) => edit(i, e.target.value)} />
+              )}
               {r ? (
                 <span className={`em-fill-r${r.ok ? "" : " bad"}`} title={r.ok ? "채웠습니다" : r.why}>
                   <span className="material-symbols-outlined">{r.ok ? "check" : "error"}</span>{r.ok ? "" : r.why}
                 </span>
-              ) : null}
+              ) : (
+                <button type="button" className="em-fill-x" disabled={busy}
+                  onClick={() => setOn((o) => o.map((v, j) => (j === i ? !v : v)))}
+                  title={on[i] ? "이 칸은 채우지 않기" : "다시 넣기"} aria-label={on[i] ? `${f.label || f.key} 빼기` : `${f.label || f.key} 다시 넣기`}>
+                  <span className="material-symbols-outlined">{on[i] ? "close" : "undo"}</span>
+                </button>
+              )}
             </li>
           );
         })}
       </ul>
       {error ? <p className="em-mail-err" role="alert">{error}</p> : null}
       <div className="em-fill-act">
-        <small>{res ? "내용을 확인하고 제출은 직접 눌러 주세요." : "채운 뒤 제출은 직접 눌러 주세요."}</small>
+        <small>{res ? "내용을 확인하고 제출은 직접 눌러 주세요." : "값을 눌러 고칠 수 있어요. 제출은 직접 눌러 주세요."}</small>
         {IN_FRAME ? (
           <button type="button" className="em-primary" onClick={fill} disabled={busy || !n}>
             <span className="material-symbols-outlined">{res ? "refresh" : "edit"}</span>

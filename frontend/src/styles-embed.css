@@ -442,16 +442,29 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-fill-h .material-symbols-outlined { font-size: 18px; color: var(--primary); }
 .em-fill-h b { flex: 1; font-size: 13.5px; }
 .em-fill-h > span:last-child { font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.em-fill ul { list-style: none; margin: 0; padding: 2px 12px 6px; }
-.em-fill li { display: grid; grid-template-columns: minmax(84px, 38%) 1fr auto; gap: 10px; align-items: baseline;
-  padding: 7px 0; border-top: 1px solid var(--outline); font-size: 12.5px; }
+.em-fill ul { list-style: none; margin: 0; padding: 0 12px 4px; }
+.em-fill li { display: grid; grid-template-columns: 6.5em 1fr minmax(24px, auto); gap: 4px 8px; align-items: center;
+  padding: 6px 0; border-top: 1px solid var(--outline); font-size: 12.5px; line-height: 1.5; }
 .em-fill li:first-child { border-top: none; }
-.em-fill li label { display: flex; align-items: baseline; gap: 6px; min-width: 0; cursor: pointer; }
-.em-fill li input { margin: 0; flex: none; accent-color: var(--primary); transform: translateY(2px); }
-.em-fill-k { color: var(--text-muted); word-break: keep-all; }
-.em-fill-v { min-width: 0; color: var(--text); font-weight: 500; white-space: pre-wrap; word-break: break-word; }
-.em-fill li.off .em-fill-v { color: var(--text-muted); text-decoration: line-through; font-weight: 400; }
-.em-fill-r { display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--success); white-space: nowrap; }
+.em-fill-k { padding-right: 4px; color: var(--text-muted); word-break: keep-all; }
+.em-fill-v { min-width: 0; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.em-fill-in { box-sizing: border-box; width: 100%; margin: -3px 0; padding: 3px 6px; border: 1px solid transparent; border-radius: 6px;
+  background: none; color: inherit; font: inherit; line-height: inherit; resize: none; field-sizing: content; min-height: 0; overflow: hidden; }
+.em-fill li:hover .em-fill-in:not(:disabled) { border-color: var(--outline); }
+.em-fill-in:focus { outline: none; border-color: var(--primary); background: var(--bg); }
+.em-fill-tg { justify-self: start; display: inline-flex; align-items: center; gap: 4px; margin: -3px 0; padding: 3px 6px 3px 4px;
+  border: 1px solid transparent; border-radius: 6px; background: none; font: inherit; cursor: pointer; }
+.em-fill-tg .material-symbols-outlined { font-size: 17px; color: var(--primary); }
+.em-fill li:hover .em-fill-tg:not(:disabled) { border-color: var(--outline); }
+.em-fill-tg:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.em-fill li.off .em-fill-k, .em-fill li.off .em-fill-v { color: var(--text-muted); text-decoration: line-through; opacity: .7; }
+.em-fill-x { align-self: center; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border: none; border-radius: 6px;
+  background: none; color: var(--text-muted); cursor: pointer; opacity: .55; }
+.em-fill-x .material-symbols-outlined { font-size: 16px; }
+.em-fill li:hover .em-fill-x, .em-fill-x:focus-visible, .em-fill li.off .em-fill-x { opacity: 1; }
+.em-fill-x:hover { background: var(--surface-soft); color: var(--text); }
+.em-fill-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.em-fill-r { justify-self: end; align-self: center; display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--success); white-space: nowrap; }
 .em-fill-r .material-symbols-outlined { font-size: 16px; }
 .em-fill-r.bad { color: var(--danger); }
 .em-fill-act { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 12px; }
