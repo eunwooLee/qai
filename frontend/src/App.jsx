@@ -8392,4 +8392,5 @@ export {
   mergeArtifact, normalizeArtifacts, api, ANSWER_HOLD_CHARS,
   // 위젯(EmbedApp)이 자기 모양으로 그릴 때 같은 규칙을 쓰려고 꺼낸다
   useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
+  SlashMenu, slashMatches,   // 입력창 `/` 목록 — 위젯도 같은 모양으로
 };

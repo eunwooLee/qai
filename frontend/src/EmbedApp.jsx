@@ -22,6 +22,7 @@ import {
   ResultsDownloadButton,
   api, normalizeArtifacts,
   useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
+  SlashMenu, slashMatches,
 } from "./App";
 
 const TOKEN_KEY = "qai_embed_token";
@@ -807,7 +808,7 @@ function EmbedFill({ fields }) {
       </ul>
       {error ? <p className="em-mail-err" role="alert">{error}</p> : null}
       <div className="em-fill-act">
-        <small>{res ? "내용을 확인하고 제출은 직접 눌러 주세요." : "값을 눌러 고칠 수 있어요. 제출은 직접 눌러 주세요."}</small>
+        <small>{res ? <>내용을 확인하고<br />제출은 직접 눌러 주세요.</> : <>값을 눌러 고칠 수 있어요.<br />제출은 직접 눌러 주세요.</>}</small>
         {IN_FRAME ? (
           <button type="button" className="em-primary" onClick={fill} disabled={busy || !n}>
             <span className="material-symbols-outlined">{res ? "refresh" : "edit"}</span>
@@ -1258,6 +1259,37 @@ export default function EmbedApp() {
   // 답을 기다리는 되묻기 — 입력창에 쓴 글을 그 답으로 보낸다(일반 화면과 같다)
   const asking = live?.artifacts?.map((a) => a?.clarify).find((c) => c && (c.status || "pending") === "pending") || null;
 
+  // 입력창 `/` 목록 — 일반 화면(App)과 같은 목록·모양. 처음 `/` 를 칠 때 받아 30초 동안 쓴다.
+  const [slashItems, setSlashItems] = useState([]);
+  const [slashOff, setSlashOff] = useState(false);   // Esc·바깥 누르기로 닫았다 — `/` 를 지울 때까지
+  const slashRef = useRef(null);
+  const slashAt = useRef(0);
+  const slashList = slashOff ? [] : slashMatches(slashItems, text);
+  const slashOpen = slashList.length > 0;
+  const loadSlash = async () => {
+    if (Date.now() - slashAt.current < 30000 || !token) return;
+    slashAt.current = Date.now();
+    try {
+      const d = await api(token, "/api/skills");
+      setSlashItems([
+        ...(d.commands || []).flatMap((c) => [{ kind: "command", name: c.name, description: c.description },
+          ...(c.aliases || []).map((a) => ({ kind: "command", name: a, description: c.description }))]),
+        ...(d.public || []).map((x) => ({ kind: "public", name: x.name, description: x.description })),
+        ...(d.personal || []).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
+      ]);
+    } catch {
+      slashAt.current = 0;
+    }
+  };
+  const onText = (v) => {
+    setText(v);
+    if (v.startsWith("/")) loadSlash(); else setSlashOff(false);
+  };
+  const pickSlash = (it) => {
+    setText(`/${it.name} `);
+    requestAnimationFrame(() => { const el = inputRef.current; if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } });
+  };
+
   const send = async () => {
     if (live) {
       const a = text.trim();
@@ -1292,7 +1324,7 @@ export default function EmbedApp() {
       }
     }
     let fields = null;
-    if (IN_FRAME && FILL_ASK.test(content)) {
+    if (IN_FRAME && (FILL_ASK.test(content) || content.startsWith("/"))) {   // 스킬(/양식이름)로 부르면 채우기일 수 있다
       const d = await readFields();
       if (d?.fields?.length) fields = { title: d.title, url: d.url, fields: d.fields, skipped: d.skipped };
     }
@@ -1610,12 +1642,22 @@ export default function EmbedApp() {
           </div>
         ) : null}
         <div className="em-input">
+          {slashOpen ? <SlashMenu ref={slashRef} items={slashList} query={text.slice(1).trim()} onPick={pickSlash} /> : null}
           <textarea
             ref={inputRef}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => onText(e.target.value)}
             onPaste={onPaste}
+            onBlur={() => { if (slashOpen) setSlashOff(true); }}
+            onFocus={(e) => { if (e.target.value.startsWith("/")) setSlashOff(false); }}
             onKeyDown={(e) => {
+              // `/` 목록이 떠 있으면 ↑↓·Enter·Tab·Esc 는 목록 몫(한글 조합 중 Enter 는 조합 확정)
+              if (slashOpen && !e.nativeEvent.isComposing) {
+                if (e.key === "ArrowDown") { e.preventDefault(); slashRef.current?.move(1); return; }
+                if (e.key === "ArrowUp") { e.preventDefault(); slashRef.current?.move(-1); return; }
+                if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); slashRef.current?.pick(); return; }
+                if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
+              }
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
             placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || fullPage || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
