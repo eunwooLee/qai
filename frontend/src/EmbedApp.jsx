@@ -70,6 +70,7 @@ const store = {
 };
 
 const IN_FRAME = window.parent !== window;
+const FILL_ASK = /채워|채우|입력|기입|작성|넣어|fill/i;   // 이런 질문이면 사이트 입력칸 목록을 같이 보낸다
 const postParent = (msg) => { if (IN_FRAME) window.parent.postMessage(msg, "*"); };
 
 function pairsOf(messages) {
@@ -718,6 +719,93 @@ function ThreadSheet({ token, currentId, onPick, onClose }) {
  *  일반 화면과 같이 SQL → 결과 표 → 해석 순서.
  *  카드는 위젯 모양으로 따로 그린다 — SQL·되묻기·메일·레포트(위). 근거 목록은 일반 화면 것 그대로,
  *  문서를 누르면 뜨는 창만 위젯 판(EvidenceSheet). 개인 스킬 초안만 일반 카드. */
+/** 입력칸 채우기 — 답 끝의 ```wave-fill {"fields":[{key,label,value}]}``` 블록을 꺼낸다(qai_utils/form_fill.py 안내).
+ *  받는 중에 아직 닫히지 않은 블록은 숨긴다. 글이 아닌 블록이면 그대로 둔다. */
+const FILL_RE = /```wave-fill[^\n]*\n([\s\S]*?)```\s*/;
+function splitFill(text) {
+  const s = String(text || "");
+  const m = s.match(FILL_RE);
+  if (!m) {
+    const open = s.indexOf("```wave-fill");
+    return open >= 0 ? { text: s.slice(0, open).trimEnd(), fill: null, pending: true } : { text: s, fill: null };
+  }
+  try {
+    const d = JSON.parse(m[1]);
+    const fields = (Array.isArray(d) ? d : d?.fields || [])
+      .filter((f) => f && typeof f.key === "string" && f.value !== undefined && f.value !== null)
+      .slice(0, 80);
+    if (!fields.length) return { text: s, fill: null };
+    return { text: (s.slice(0, m.index) + s.slice(m.index + m[0].length)).trim(), fill: fields };
+  } catch {
+    return { text: s, fill: null };
+  }
+}
+const fillShown = (v) => (v === true ? "체크" : v === false ? "체크 해제" : String(v));
+
+/** "이렇게 채울게요" — 무엇을 어느 칸에 넣을지 보여 주고, [채우기]를 눌러야 사이트 페이지의 칸에 넣는다.
+ *  넣을 칸을 빼려면 줄 앞 체크를 끈다. 제출(저장·신청) 버튼은 누르지 않는다. */
+function EmbedFill({ fields }) {
+  const [on, setOn] = useState(() => fields.map(() => true));
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState(null);   // {key: {ok, why}}
+  const [error, setError] = useState("");
+  const n = on.filter(Boolean).length;
+  const fill = () => {
+    if (!IN_FRAME || !n) return;
+    const id = Math.random().toString(36).slice(2);
+    setBusy(true); setError("");
+    const done = (d) => {
+      window.removeEventListener("message", onMsg); clearTimeout(timer); setBusy(false);
+      if (!d) { setError("이 사이트의 WAVE 스크립트가 예전 것이라 채우지 못했습니다."); return; }
+      setRes(Object.fromEntries((d.results || []).map((r) => [r.key, r])));
+    };
+    const onMsg = (e) => { if (e.source === window.parent && e.data?.type === "wave:filled" && e.data.id === id) done(e.data); };
+    const timer = setTimeout(() => done(null), 3000);
+    window.addEventListener("message", onMsg);
+    postParent({ type: "wave:fill", id, fields: fields.filter((_, i) => on[i]).map(({ key, value }) => ({ key, value })) });
+  };
+  const okN = res ? Object.values(res).filter((r) => r.ok).length : 0;
+  return (
+    <div className="em-fill">
+      <div className="em-fill-h">
+        <span className="material-symbols-outlined">edit_note</span>
+        <b>이렇게 채울게요</b>
+        <span>{res ? `${okN}칸 채움` : `${fields.length}칸`}</span>
+      </div>
+      <ul>
+        {fields.map((f, i) => {
+          const r = res?.[f.key];
+          return (
+            <li key={`${f.key}-${i}`} className={on[i] ? "" : "off"}>
+              <label>
+                <input type="checkbox" checked={on[i]} disabled={busy}
+                  onChange={() => setOn((o) => o.map((v, j) => (j === i ? !v : v)))} />
+                <span className="em-fill-k">{f.label || f.key}</span>
+              </label>
+              <span className="em-fill-v">{fillShown(f.value)}</span>
+              {r ? (
+                <span className={`em-fill-r${r.ok ? "" : " bad"}`} title={r.ok ? "채웠습니다" : r.why}>
+                  <span className="material-symbols-outlined">{r.ok ? "check" : "error"}</span>{r.ok ? "" : r.why}
+                </span>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      {error ? <p className="em-mail-err" role="alert">{error}</p> : null}
+      <div className="em-fill-act">
+        <small>{res ? "내용을 확인하고 제출은 직접 눌러 주세요." : "채운 뒤 제출은 직접 눌러 주세요."}</small>
+        {IN_FRAME ? (
+          <button type="button" className="em-primary" onClick={fill} disabled={busy || !n}>
+            <span className="material-symbols-outlined">{res ? "refresh" : "edit"}</span>
+            {busy ? "채우는 중…" : res ? "다시 채우기" : `${n}칸 채우기`}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const payload = message?.payload || {};
   const artifacts = live ? (live.artifacts || []) : normalizeArtifacts(payload);
@@ -735,7 +823,7 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
   const claimed = new Set(mails.map((m) => m.body_id).filter(Boolean));
   const reports = artifacts.flatMap((a) => a?.html || []).filter((d) => d && !claimed.has(d.body_id));
   const drafts = artifacts.filter((a) => a?.skill_draft).map((a) => ({ skill_draft: a.skill_draft }));
-  const text = insights.join("\n\n");
+  const { text, fill } = splitFill(insights.join("\n\n"));
   return (
     <article className="em-ans">
       {/* 상태 한 줄 — 받는 중엔 진행 단계(파란 점 깜빡임), 끝나면 저장된 상태(초록 점)를 그대로 남긴다.
@@ -761,6 +849,7 @@ function EmbedAnswer({ message, token, live = null, onClarify, threadId }) {
         </div>
       ))}
       {text ? <MarkdownContent content={text} /> : null}
+      {fill && !live ? <EmbedFill fields={fill} /> : null}
       {reports.map((d, i) => <EmbedReport key={d.body_id || d.title || i} doc={d} token={token} />)}
       {mails.map((m, i) => <EmbedMail key={m.pending_id || i} mail={m} token={token} />)}
       {drafts.length ? <ArtifactCards artifacts={drafts} token={token} /> : null}
@@ -1062,6 +1151,18 @@ export default function EmbedApp() {
     }, full ? 15000 : 3000);   // 페이지 전체는 큰 페이지에서 몇 초 걸릴 수 있다
     postParent({ type: "wave:read-page", id, full });
   });
+  // 입력칸 채우기 — "채워 줘" 같은 질문이면 사이트 페이지의 입력칸 목록(이름·종류·고를 거리·지금 값)을 같이 보낸다.
+  // 비밀번호·카드번호 같은 칸은 embed.js 가 뺀다. 답에 wave-fill 블록이 오면 EmbedFill 카드로 보여 준다.
+  const readFields = () => new Promise((resolve) => {
+    const id = Math.random().toString(36).slice(2);
+    const onMsg = (e) => {
+      if (e.source !== window.parent || e.data?.type !== "wave:fields" || e.data.id !== id) return;
+      window.removeEventListener("message", onMsg); clearTimeout(timer); resolve(e.data);
+    };
+    const timer = setTimeout(() => { window.removeEventListener("message", onMsg); resolve(null); }, 3000);
+    window.addEventListener("message", onMsg);
+    postParent({ type: "wave:read-fields", id });
+  });
   // [전체 텍스트] — 필요할 때만 스크롤 밖까지 페이지 전체를 읽어 첨부해 둔다(보낼 때 한 번 쓰고 비운다).
   // 이미 그려진 내용만 읽는다(가상 스크롤 표는 그려진 행만). 자르지 않고 통째로 보내고, 서버 필터가 줄인다.
   const readFull = async () => {
@@ -1177,6 +1278,11 @@ export default function EmbedApp() {
         setNotice(d.old ? "화면 내용 없이 보냈습니다(예전 WAVE 스크립트)." : (d.message || "화면 내용 없이 보냈습니다."));
       }
     }
+    let fields = null;
+    if (IN_FRAME && FILL_ASK.test(content)) {
+      const d = await readFields();
+      if (d?.fields?.length) fields = { title: d.title, url: d.url, fields: d.fields, skipped: d.skipped };
+    }
     const shown = content + (pageBody ? "\n\n[화면 내용 첨부]" : "") + (images.length ? `\n\n[이미지 ${images.length}장 첨부]` : "");
     const run = ++runRef.current;   // 끼어들기로 끊긴 이전 실행의 finally 가 이 실행의 표시를 지우지 않게
     setLive({ user: shown, stage: { icon: "hourglass_empty", label: "요청 전송 중" }, reasoning: "", answer: "", artifacts: [] });
@@ -1194,7 +1300,7 @@ export default function EmbedApp() {
       const res = await fetch(`/api/threads/${tid}/messages/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Session-Token": token },
-        body: JSON.stringify({ content, model, images, page: pageBody }),
+        body: JSON.stringify({ content, model, images, page: pageBody, fields }),
         signal: ctrl.signal,
       });
       if (pageBody && res.ok) lastPage.current = { tid, fp: pageFp };

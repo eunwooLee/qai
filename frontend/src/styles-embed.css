@@ -435,3 +435,26 @@ html[data-embed] .em-ans .feedback-bar { margin: 0; padding: 0; }
 .em-thumb-page .material-symbols-outlined { font: normal 18px/1 'Material Symbols Outlined'; position: static; padding: 0; background: none; color: var(--primary); font-size: 18px; margin-bottom: auto; border-radius: 0; }
 .em-thumb-page b { font-size: 11.5px; font-weight: 600; color: var(--text); line-height: 1.2; }
 .em-thumb-page small { font-size: 10.5px; color: var(--text-muted); line-height: 1.2; font-variant-numeric: tabular-nums; }
+
+/* 입력칸 채우기 — "이렇게 채울게요" 카드(EmbedFill). 메일 카드와 같은 틀, 줄마다 칸 이름 · 넣을 값 · 결과 */
+.em-fill { border: 1px solid var(--outline); border-radius: var(--radius-md); background: var(--surface); overflow: hidden; }
+.em-fill-h { display: flex; align-items: center; gap: 8px; padding: 11px 12px 6px; }
+.em-fill-h .material-symbols-outlined { font-size: 18px; color: var(--primary); }
+.em-fill-h b { flex: 1; font-size: 13.5px; }
+.em-fill-h > span:last-child { font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.em-fill ul { list-style: none; margin: 0; padding: 2px 12px 6px; }
+.em-fill li { display: grid; grid-template-columns: minmax(84px, 38%) 1fr auto; gap: 10px; align-items: baseline;
+  padding: 7px 0; border-top: 1px solid var(--outline); font-size: 12.5px; }
+.em-fill li:first-child { border-top: none; }
+.em-fill li label { display: flex; align-items: baseline; gap: 6px; min-width: 0; cursor: pointer; }
+.em-fill li input { margin: 0; flex: none; accent-color: var(--primary); transform: translateY(2px); }
+.em-fill-k { color: var(--text-muted); word-break: keep-all; }
+.em-fill-v { min-width: 0; color: var(--text); font-weight: 500; white-space: pre-wrap; word-break: break-word; }
+.em-fill li.off .em-fill-v { color: var(--text-muted); text-decoration: line-through; font-weight: 400; }
+.em-fill-r { display: inline-flex; align-items: center; gap: 2px; font-size: 11.5px; color: var(--success); white-space: nowrap; }
+.em-fill-r .material-symbols-outlined { font-size: 16px; }
+.em-fill-r.bad { color: var(--danger); }
+.em-fill-act { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px 12px; }
+.em-fill-act small { font-size: 12px; color: var(--text-muted); }
+.em-fill-act .em-primary { height: 36px; padding: 0 16px; font-size: 13px; flex: none; }
+.em-fill-act .em-primary .material-symbols-outlined { font-size: 17px; }

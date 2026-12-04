@@ -647,6 +647,8 @@ class MessageRequest(BaseModel):
     images: list[dict] = []
     # 위젯 [화면 내용] {title, url, text, ...} — qai_utils/page_context.py 가 검사해 질문 끝에 붙인다
     page: Optional[dict] = None
+    # 위젯 입력칸 채우기 {title, url, fields:[...]} — qai_utils/form_fill.py 가 검사해 질문 끝에 붙인다
+    fields: Optional[dict] = None
 
 
 class ThreadUpdateRequest(BaseModel):
@@ -1226,6 +1228,15 @@ def serve_embed_script(request: Request):
                         headers={"Cache-Control": "no-cache", "Access-Control-Allow-Origin": "*"})
 
 
+@app.get("/embed-fill-test.html")
+def serve_embed_fill_test():
+    """위젯 [입력칸 채우기] 시험용 양식(frontend/public/embed-fill-test.html). WAVE 자기 주소라 허용 목록 없이 열린다."""
+    path = FRONTEND_DIST_DIR / "embed-fill-test.html"
+    if not path.is_file():
+        raise HTTPException(status_code=404)
+    return FileResponse(path, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
 class EmbedSsoRequest(BaseModel):
     """상대 사이트가 넘기는 SSO 정보. 사이트마다 가진 칸이 달라 token 외에는 비어 있어도 받는다
     (아이디가 비면 SSO 검증 응답의 아이디를 쓴다)."""
@@ -1485,6 +1496,11 @@ async def post_message_stream(
         page_ctx = _page_context.clean(payload.page)
     except _page_context.PageError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    from qai_utils import form_fill as _form_fill
+    try:
+        fields_ctx = _form_fill.clean(payload.fields)
+    except _form_fill.FieldsError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     if not content and not payload.images and not page_ctx:
         raise HTTPException(status_code=400, detail="Message content is required.")
     if not content:
@@ -1561,6 +1577,7 @@ async def post_message_stream(
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)
     agent_content += _page_context.agent_note(page_ctx)
+    agent_content += _form_fill.agent_note(fields_ctx)
     if image_paths:
         from qai_utils.chat_images import agent_note as _image_agent_note
         agent_content += _image_agent_note(image_paths)

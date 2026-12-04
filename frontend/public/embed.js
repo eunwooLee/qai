@@ -935,6 +935,163 @@
     });
   }
 
+  // ── 입력칸 채우기 — 사이트 페이지의 입력칸 목록을 위젯에 주고(wave:read-fields), 사용자가 위젯 카드에서
+  //    [채우기]를 누르면 받은 값으로 채운다(wave:fill). 제출 버튼은 누르지 않는다.
+  //    비밀번호·카드번호·인증번호 같은 칸은 목록에도 안 넣고 채우지도 않는다. 다른 주소 iframe 안은 못 닿는다.
+  var MAX_FIELDS = 80, MAX_VALUE = 5000;
+  var SKIP_TYPES = /^(password|hidden|file|submit|button|reset|image)$/;
+  var SECRET = /pass|pwd|비밀번호|암호|otp|one-time|인증번호|cvc|cvv|card.?num|cc-|카드번호|주민|ssn|pin\b|security.?code|계좌.?비밀/i;
+  function fieldLabel(el) {
+    var t = "", d = el.ownerDocument;
+    if (el.id) { try { var l = d.querySelector('label[for="' + cssEsc(el.id) + '"]'); if (l) t = l.innerText; } catch (e) { /* 이상한 id */ } }
+    if (!t && el.closest("label")) t = el.closest("label").innerText;
+    if (!t && el.getAttribute("aria-labelledby")) {
+      t = el.getAttribute("aria-labelledby").split(/\s+/).map(function (i) { var n = d.getElementById(i); return n ? n.innerText : ""; }).join(" ");
+    }
+    if (!t) t = el.getAttribute("aria-label") || "";
+    if (!t) {   // 표 양식 — 같은 행 첫 칸(th), dt/dd — 바로 앞 짧은 글
+      var cell = el.closest("td,dd");
+      var head = cell && (cell.previousElementSibling || (cell.parentElement && cell.parentElement.querySelector("th")));
+      if (head && head !== cell) t = head.innerText;
+      else if (el.previousElementSibling && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.previousElementSibling.tagName)) t = el.previousElementSibling.innerText;
+    }
+    if (el.type === "radio" || el.type === "checkbox") {   // 묶음 제목(fieldset legend·role=group 이름)
+      var g = el.closest("fieldset,[role=radiogroup],[role=group]");
+      var lg = g && (g.querySelector("legend") || (g.getAttribute("aria-label") ? { innerText: g.getAttribute("aria-label") } : null));
+      if (el.type === "radio" && lg) t = lg.innerText;
+    }
+    return oneLine(t).slice(0, 80);
+  }
+  function cssEsc(s) { return window.CSS && CSS.escape ? CSS.escape(s) : String(s).replace(/["\\]/g, "\\$&"); }
+  function secret(el) {
+    var hint = [el.type, el.name, el.id, el.getAttribute("autocomplete"), el.getAttribute("placeholder"), el.getAttribute("aria-label")].join(" ");
+    return SECRET.test(hint) || SECRET.test(fieldLabel(el));
+  }
+  function shown(el) {
+    if (el.getClientRects().length && getComputedStyle(el).visibility !== "hidden") return true;
+    // 꾸민 체크박스·라디오 — 진짜 칸은 숨기고 label 을 보여 준다
+    var l = el.closest("label") || (el.id && el.ownerDocument.querySelector('label[for="' + cssEsc(el.id) + '"]'));
+    return !!(l && l.getClientRects().length);
+  }
+  function fillable(el) {
+    if (el.closest("[data-wave-ignore]") || el.disabled || el.readOnly) return false;
+    if (el.tagName === "INPUT" && SKIP_TYPES.test(el.type)) return false;
+    return shown(el) && !secret(el);
+  }
+  function fieldKey(el, i) {
+    if (el.type === "radio" && el.name) return "@" + el.name;
+    if (el.id) return "#" + el.id;
+    if (el.name && el.ownerDocument.querySelectorAll('[name="' + cssEsc(el.name) + '"]').length === 1) return "@" + el.name;
+    return "~" + i;
+  }
+  function allInputs() {
+    return Array.prototype.filter.call(document.querySelectorAll("input,textarea,select"), function (el) { return !host.contains(el); });
+  }
+  function readFields() {
+    var out = [], radios = {}, skipped = 0;
+    allInputs().forEach(function (el, i) {
+      if (!fillable(el)) { if (el.tagName !== "INPUT" || !/^(hidden|submit|button|reset|image)$/.test(el.type)) skipped++; return; }
+      if (out.length >= MAX_FIELDS) return;
+      var key = fieldKey(el, i), f;
+      if (el.type === "radio") {
+        f = radios[key];
+        if (!f) { f = radios[key] = { key: key, type: "radio", label: fieldLabel(el) || el.name, options: [], value: "" }; out.push(f); }
+        var opt = oneLine((el.closest("label") || {}).innerText || (el.id && (document.querySelector('label[for="' + cssEsc(el.id) + '"]') || {}).innerText) || el.value);
+        if (f.options.length < 30) f.options.push(opt);
+        if (el.checked) f.value = opt;
+        return;
+      }
+      f = { key: key, type: el.tagName === "INPUT" ? (el.type || "text") : el.tagName.toLowerCase(), label: fieldLabel(el) };
+      if (el.name) f.name = el.name;
+      if (el.placeholder) f.placeholder = oneLine(el.placeholder).slice(0, 80);
+      if (el.required) f.required = true;
+      if (el.tagName === "SELECT") {
+        f.options = Array.prototype.slice.call(el.options, 0, 50).map(function (o) { return oneLine(o.text) || o.value; });
+        f.value = el.selectedIndex >= 0 ? oneLine(el.options[el.selectedIndex].text) : "";
+      } else if (el.type === "checkbox") {
+        f.value = el.checked;
+      } else {
+        f.value = String(el.value || "").slice(0, 300);
+        if (el.maxLength > 0) f.maxlength = el.maxLength;
+      }
+      out.push(f);
+    });
+    return { fields: out, skipped: skipped, url: location.origin + location.pathname, title: document.title || "" };
+  }
+  function findField(key) {
+    var list = allInputs(), els;
+    if (key.charAt(0) === "#") els = list.filter(function (el) { return el.id === key.slice(1); });
+    else if (key.charAt(0) === "@") els = list.filter(function (el) { return el.name === key.slice(1); });
+    else els = [list[Number(key.slice(1))]].filter(Boolean);
+    return els.filter(fillable);
+  }
+  // React·Vue 가 관리하는 칸 — el.value = 로 넣으면 프레임워크가 모르고 되돌린다. 원래 setter 로 넣고 input 이벤트를 보낸다.
+  function setNative(el, prop, v) {
+    var proto = Object.getPrototypeOf(el);
+    var desc = Object.getOwnPropertyDescriptor(proto, prop);
+    if (desc && desc.set) desc.set.call(el, v); else el[prop] = v;
+  }
+  function fire(el, names) {
+    names.forEach(function (n) { el.dispatchEvent(new Event(n, { bubbles: true })); });
+  }
+  function pickOption(texts, want) {
+    var w = oneLine(want).toLowerCase(), i;
+    for (i = 0; i < texts.length; i++) if (texts[i].toLowerCase() === w) return i;
+    for (i = 0; i < texts.length; i++) if (w && (texts[i].toLowerCase().indexOf(w) >= 0 || w.indexOf(texts[i].toLowerCase()) >= 0) && texts[i]) return i;
+    return -1;
+  }
+  function truthy(v) { return v === true || /^(true|1|y|yes|on|예|네|체크|선택)$/i.test(String(v).trim()); }
+  var lit = [];
+  function flash(el) {
+    var t = (el.type === "checkbox" || el.type === "radio") && el.closest("label") ? el.closest("label") : el;
+    lit.push([t, t.style.outline, t.style.outlineOffset]);
+    t.style.outline = "2px solid #3b6cf6"; t.style.outlineOffset = "1px";
+  }
+  function fillOne(item) {
+    var els = findField(String(item.key || ""));
+    if (!els.length) return { key: item.key, ok: false, why: "칸을 찾지 못함" };
+    var el = els[0], v = item.value;
+    if (el.type === "radio") {
+      var texts = els.map(function (r) { return oneLine((r.closest("label") || {}).innerText || (r.id && (document.querySelector('label[for="' + cssEsc(r.id) + '"]') || {}).innerText) || r.value); });
+      var i = pickOption(texts, String(v));
+      if (i < 0) return { key: item.key, ok: false, why: "고를 거리에 없음" };
+      if (!els[i].checked) els[i].click();
+      flash(els[i]); return { key: item.key, ok: true };
+    }
+    if (el.type === "checkbox") {
+      if (el.checked !== truthy(v)) el.click();   // click 이 checked·input·change 를 다 처리한다(React 도 click 을 듣는다)
+      flash(el); return { key: item.key, ok: true };
+    }
+    if (el.tagName === "SELECT") {
+      var opts = Array.prototype.map.call(el.options, function (o) { return oneLine(o.text) || o.value; });
+      var j = pickOption(opts, String(v));
+      if (j < 0) j = Array.prototype.findIndex.call(el.options, function (o) { return o.value === String(v); });
+      if (j < 0) return { key: item.key, ok: false, why: "고를 거리에 없음" };
+      setNative(el, "value", el.options[j].value);
+      fire(el, ["input", "change"]); flash(el); return { key: item.key, ok: true };
+    }
+    var s = String(v == null ? "" : v).slice(0, MAX_VALUE);
+    if (el.maxLength > 0) s = s.slice(0, el.maxLength);
+    setNative(el, "value", s);
+    fire(el, ["input", "change"]);
+    if (el.value !== s && s) return { key: item.key, ok: false, why: "이 칸이 값을 받지 않음" };
+    flash(el); return { key: item.key, ok: true };
+  }
+  function fillFields(id, items) {
+    lit.forEach(function (m) { m[0].style.outline = m[1]; m[0].style.outlineOffset = m[2]; });
+    lit = [];
+    var results = (Array.isArray(items) ? items : []).slice(0, MAX_FIELDS).map(function (it) {
+      try { return fillOne(it || {}); } catch (e) { return { key: it && it.key, ok: false, why: "채우다 오류" }; }
+    });
+    var first = lit[0] && lit[0][0];
+    if (first && first.scrollIntoView) first.scrollIntoView({ block: "center", behavior: "smooth" });
+    var keep = lit.slice();
+    setTimeout(function () {
+      keep.forEach(function (m) { m[0].style.outline = m[1]; m[0].style.outlineOffset = m[2]; });
+    }, 2500);
+    toFrame({ type: "wave:filled", id: id, results: results });
+  }
+
   function sendPage(id, full) {
     // 처음 부탁받았을 때 감싸고, 페이지에 창 크기 변경을 알려 차트를 다시 그리게 한 뒤(그때 찍히는 글자를 모은다) 읽는다
     var fresh = !window.__waveHooked;
@@ -1005,6 +1162,8 @@
     else if (d.type === "wave:move-reset") moveReset();
     else if (d.type === "wave:capture") (d.mode === "area" ? captureArea : captureFull)(d.id);
     else if (d.type === "wave:read-page") sendPage(d.id, !!d.full);
+    else if (d.type === "wave:read-fields") { var r = readFields(); r.type = "wave:fields"; r.id = d.id; toFrame(r); }
+    else if (d.type === "wave:fill") fillFields(d.id, d.fields);
     else if (d.type === "wave:capture-cancel") { if (cancelArea) cancelArea(); }
   });
 
