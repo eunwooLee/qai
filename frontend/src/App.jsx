@@ -6717,6 +6717,20 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   );
 }
 
+// 입력창 줄바꿈 — 그냥 Enter 만 보내기, Shift·Ctrl·Alt+Enter 는 줄바꿈(일반 화면·위젯 같다).
+// Shift+Enter 는 textarea 가 알아서 줄을 바꾸지만 Ctrl·Alt+Enter 는 아무것도 안 해서 커서 자리에 직접 넣는다.
+const isPlainEnter = (e) => e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey;
+function newlineKey(e, setValue) {
+  if (e.key !== "Enter" || !(e.ctrlKey || e.altKey) || e.nativeEvent?.isComposing) return false;
+  e.preventDefault();
+  // 브라우저 입력으로 넣는다 — 커서·되돌리기(Ctrl+Z)가 그대로이고 onChange 도 온다. 안 되면 값을 직접 바꾼다.
+  if (document.execCommand?.("insertText", false, "\n")) return true;
+  const el = e.currentTarget, a = el.selectionStart, b = el.selectionEnd;
+  setValue(el.value.slice(0, a) + "\n" + el.value.slice(b));
+  requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = a + 1; });
+  return true;
+}
+
 // ── 입력창 `/` 목록 — 명령 · 공용 스킬 · 내 스킬 ─────────────────────────────────
 // 맨 앞 `/` 에서만 뜬다. 고르면 `/이름 ` 이 채워지고, 서버가 보낼 때 스킬 본문을 붙인다
 // (qai_utils/slash_skills.py). 띄어쓰기가 든 이름도 있어서 공백만으로 닫지 않는다 — 맞는 항목이
@@ -8074,7 +8088,7 @@ const deleteThread = async (threadId) => {
             if (slashOpen && !event.nativeEvent.isComposing) {
               if (event.key === "ArrowDown") { event.preventDefault(); slashMenuRef.current?.move(1); return; }
               if (event.key === "ArrowUp") { event.preventDefault(); slashMenuRef.current?.move(-1); return; }
-              if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+              if (isPlainEnter(event) || event.key === "Tab") {
                 event.preventDefault();
                 slashMenuRef.current?.pick();
                 return;
@@ -8084,7 +8098,8 @@ const deleteThread = async (threadId) => {
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
             // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
             // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (newlineKey(event, onComposerChange)) return;
+            if (isPlainEnter(event) && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form.requestSubmit();
             }
@@ -8423,4 +8438,5 @@ export {
   // 위젯(EmbedApp)이 자기 모양으로 그릴 때 같은 규칙을 쓰려고 꺼낸다
   useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
   SlashMenu, slashMatches,   // 입력창 `/` 목록 — 위젯도 같은 모양으로
+  isPlainEnter, newlineKey,  // 입력창 줄바꿈 규칙
 };

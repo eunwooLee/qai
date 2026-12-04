@@ -22,7 +22,7 @@ import {
   ResultsDownloadButton,
   api, normalizeArtifacts,
   useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
-  SlashMenu, slashMatches,
+  SlashMenu, slashMatches, isPlainEnter, newlineKey,
 } from "./App";
 
 const TOKEN_KEY = "qai_embed_token";
@@ -1655,10 +1655,11 @@ export default function EmbedApp() {
               if (slashOpen && !e.nativeEvent.isComposing) {
                 if (e.key === "ArrowDown") { e.preventDefault(); slashRef.current?.move(1); return; }
                 if (e.key === "ArrowUp") { e.preventDefault(); slashRef.current?.move(-1); return; }
-                if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") { e.preventDefault(); slashRef.current?.pick(); return; }
+                if (isPlainEnter(e) || e.key === "Tab") { e.preventDefault(); slashRef.current?.pick(); return; }
                 if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSlashOff(true); return; }
               }
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+              if (newlineKey(e, onText)) return;
+              if (isPlainEnter(e) && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
             }}
             placeholder={asking ? "질문에 답을 적어 주세요" : atts.length || fullPage || sync ? "보던 화면에 대해 물어보세요" : pairs.length ? "이어서 물어보세요" : "질문을 입력하세요"}
             rows={1}
