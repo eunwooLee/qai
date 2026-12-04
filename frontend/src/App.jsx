@@ -329,6 +329,19 @@ function isAuthLost(status, detail) {
 }
 
 // 로그인이 끊기면 부를 것 — App 이 등록한다(SSO 재로그인). 로그인한 요청(token 있음)에서만 부른다.
+// 위젯 로그인 창(작은 창)이 SSO 로 떠나기 직전 — 화면 전체 크기로 키운다.
+// 본 화면 로그인까지 만료된 경우(위젯을 오래 켜 둔 뒤 등)라 SSO 도 아이디 입력을 물을 수 있는데, 100×100 구석 창에
+// 그 화면이 뜨면 멈춘 것처럼 보였다. SSO 로 간 뒤에는 다른 주소라 키울 수 없으니 WAVE 주소일 때 키운다.
+// (스크립트가 연 창만 크기를 바꿀 수 있다. 일반 창에서는 아무 일도 안 일어난다)
+function growEmbedLoginWindow() {
+  try {
+    if (!window.opener || !(sessionStorage.getItem("qai_embed_login") || localStorage.getItem("qai_embed_login"))) return;
+    const sc = window.screen;
+    window.moveTo(sc.availLeft || 0, sc.availTop || 0);
+    window.resizeTo(sc.availWidth, sc.availHeight);
+  } catch { /* 막힘 — 위젯의 [창 크게 열기]로 연다 */ }
+}
+
 let authLostHandler = null;
 
 function api(token, path, options = {}) {
@@ -7094,14 +7107,21 @@ export default function App() {
   // 다시 보낸다. ⚠️ 한 번만 — qai_relogin_attempted 는 /api/me 가 성공해야 지워지므로,
   // 재로그인하고도 또 끊기면 다시 보내지 않고 안내를 띄운다(무한 루프 방지).
   const authLostFiredRef = useRef(false);
+  // ⚠️ /api/me 의 401 이 /api/config 보다 먼저 오면 SSO 주소를 아직 몰라 "로그인이 끊겼습니다" 에서 멈췄다
+  //    (저장된 토큰이 만료된 채 열린 창 — 특히 위젯을 오래 켜 둔 뒤의 작은 로그인 창). 설정을 받기 전이면
+  //    미뤄 두었다가 받자마자 SSO 로 보낸다.
+  const configLoadedRef = useRef(false);
+  const authLostPendingRef = useRef(false);
   useEffect(() => {
     authLostHandler = () => {
       if (authLostFiredRef.current) return;      // 동시에 여러 요청이 401 이어도 한 번만
       authLostFiredRef.current = true;
       localStorage.removeItem("qai_token");
+      if (!configLoadedRef.current) { authLostPendingRef.current = true; return; }
       const url = ssoLogoutUrlRef.current;
       if (url && !sessionStorage.getItem("qai_relogin_attempted")) {
         sessionStorage.setItem("qai_relogin_attempted", "1");
+        growEmbedLoginWindow();
         window.location.href = `${url}?furl=${encodeURIComponent(window.location.origin)}`;
         return;
       }
@@ -7133,6 +7153,7 @@ export default function App() {
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
+      configLoadedRef.current = true;
 
       const params = new URLSearchParams(window.location.search);
       const ssoToken = params.get("token");
@@ -7154,6 +7175,13 @@ export default function App() {
         return;
       }
 
+      if (authLostPendingRef.current) {            // 설정을 받기 전에 로그인이 끊겼다 — 이제 SSO 로 보낸다
+        authLostPendingRef.current = false;
+        authLostFiredRef.current = false;
+        authLostHandler?.();
+        return;
+      }
+
       if (session.token) return;
 
       if (url) {
@@ -7166,6 +7194,7 @@ export default function App() {
         }
         sessionStorage.setItem("qai_sso_redirecting", "1");
         const redirect = encodeURIComponent(window.location.origin);
+        growEmbedLoginWindow();
         window.location.href = `${url}?furl=${redirect}`;
       } else {
         // 테스트용 mock: SSO 설정이 없는 환경에서는 가상 SSO 콜백으로 자동 로그인
@@ -7279,6 +7308,7 @@ if (activeThread) {
         const _ssoUrl = ssoLogoutUrlRef.current;
         if (_isAuthErr && _ssoUrl && !sessionStorage.getItem("qai_relogin_attempted")) {
           sessionStorage.setItem("qai_relogin_attempted", "1");
+          growEmbedLoginWindow();
           window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
           return;
         }
