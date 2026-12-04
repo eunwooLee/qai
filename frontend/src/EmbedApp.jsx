@@ -768,7 +768,7 @@ function EmbedFill({ fields }) {
     window.addEventListener("message", onMsg);
     postParent({ type: "wave:fill", id, fields: fields.map((f, i) => ({ key: f.key, value: vals[i] })).filter((_, i) => on[i]) });
   };
-  const okN = res ? Object.values(res).filter((r) => r.ok).length : 0;
+  const okN = res ? fields.filter((f, i) => on[i] && res[f.key]?.ok).length : 0;
   return (
     <div className="em-fill">
       <div className="em-fill-h">
@@ -791,17 +791,18 @@ function EmbedFill({ fields }) {
                 <textarea className="em-fill-v em-fill-in" rows={1} value={vals[i]} disabled={busy || !on[i]}
                   aria-label={`${f.label || f.key} 값`} onChange={(e) => edit(i, e.target.value)} />
               )}
-              {r ? (
-                <span className={`em-fill-r${r.ok ? "" : " bad"}`} title={r.ok ? "채웠습니다" : r.why}>
-                  <span className="material-symbols-outlined">{r.ok ? "check" : "error"}</span>{r.ok ? "" : r.why}
-                </span>
-              ) : (
+              <span className="em-fill-end">
+                {r && on[i] ? (
+                  <span className={`em-fill-r${r.ok ? "" : " bad"}`} title={r.ok ? "채웠습니다" : r.why}>
+                    <span className="material-symbols-outlined">{r.ok ? "check" : "error"}</span>{r.ok ? "" : r.why}
+                  </span>
+                ) : null}
                 <button type="button" className="em-fill-x" disabled={busy}
                   onClick={() => setOn((o) => o.map((v, j) => (j === i ? !v : v)))}
                   title={on[i] ? "이 칸은 채우지 않기" : "다시 넣기"} aria-label={on[i] ? `${f.label || f.key} 빼기` : `${f.label || f.key} 다시 넣기`}>
                   <span className="material-symbols-outlined">{on[i] ? "close" : "undo"}</span>
                 </button>
-              )}
+              </span>
             </li>
           );
         })}
@@ -812,7 +813,7 @@ function EmbedFill({ fields }) {
         {IN_FRAME ? (
           <button type="button" className="em-primary" onClick={fill} disabled={busy || !n}>
             <span className="material-symbols-outlined">{res ? "refresh" : "edit"}</span>
-            {busy ? "채우는 중…" : res ? "다시 채우기" : `${n}칸 채우기`}
+            {busy ? "채우는 중…" : res ? `${n}칸 다시 채우기` : `${n}칸 채우기`}
           </button>
         ) : null}
       </div>
