@@ -126,7 +126,9 @@ def test_모든_모델이_주소와_모델명을_가진다():
         base = cfg.get("base_url_env", "")
         assert cfg.get("base_url") or base, f"{model}: 주소가 없다(models.yaml 의 base_url 또는 base_url_env)"
         if base:
-            assert base.startswith("API_BASE_URL_"), f"{model}: {base!r} 은 base_url 변수 이름이 아니다"
+            # 운영 WAVE-LLM 은 LOCAL_LLM_BASE_URL 을 쓴다 — 앞붙이 API_BASE_URL_ 또는 끝 _BASE_URL.
+            assert base.startswith("API_BASE_URL_") or base.endswith("_BASE_URL"), \
+                f"{model}: {base!r} 은 base_url 변수 이름이 아니다"
         # 모델명은 .env 변수(model_env)이거나 여기 박아 둔 이름(model)이거나 — 둘 중 하나는 있어야 한다.
         assert cfg.get("model_env") or cfg.get("model"), (
             f"{model}: 모델명을 어디서 가져올지가 없다(model_env 또는 model)"
@@ -317,10 +319,29 @@ def test_UI_의_모든_모델이_게이트웨이_route_를_가진다():
 
 # ── 접속 설정이 실제로 갈리는가 ──────────────────────────────────────────────
 
+# 지금 models.yaml 에서 주석으로 뺀 모델(2026-12 운영과 같게). 인증을 가르는 코드(JWT·TLS·
+# extraData)는 남아 있으니, 다시 켤 때 그대로 도는지 이 항목을 표에 넣어 계속 검사한다.
+_SPARE_MODELS = {
+    "GaussO4.1": {"auth": "apigw", "base_url_env": "API_BASE_URL_GAUSSO4.1",
+                  "model_env": "LLM_MODEL_GAUSSO4.1", "model": "GaussO4.1"},
+    "CodeLLMMax": {"auth": "codellm", "base_url_env": "API_BASE_URL_CODELLM", "model": "CodeLLMMax"},
+    "CodeLLMPro": {"auth": "codellm", "base_url_env": "API_BASE_URL_CODELLM", "model": "CodeLLMPro"},
+    "CodeLLMFast": {"auth": "codellm", "base_url_env": "API_BASE_URL_CODELLM", "model": "CodeLLMFast",
+                    "structured_output": False},
+}
+
+
+def _conn_with_spare():
+    ns = _conn()
+    for name, cfg in _SPARE_MODELS.items():
+        ns.MODEL_ENV.setdefault(name, dict(cfg))
+    return ns
+
+
 def _kwargs_for(model: str, **env) -> dict:
     """env 를 임시로 세팅하고 build_llm_kwargs 를 실제로 돌린다."""
     import os
-    ns = _conn()
+    ns = _conn_with_spare()
     old = {k: os.environ.get(k) for k in env}
     os.environ.update({k: v for k, v in env.items() if v is not None})
     try:
@@ -417,7 +438,7 @@ def test_TLS_클라이언트를_매번_새로_만들지_않는다():
     """initialize_sql_agent_graph 는 질의마다 불린다. 매번 새로 만들면 아무도 닫지
     않는 커넥션 풀이 쌓여 소켓이 샌다."""
     import os
-    ns = _conn()
+    ns = _conn_with_spare()
     os.environ.update({"API_BASE_URL_CODELLM": "https://llm-gateway.example/v1",
                        "JWT": "j", "XKey": "x"})
     try:

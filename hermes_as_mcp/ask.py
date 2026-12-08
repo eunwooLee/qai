@@ -84,11 +84,19 @@ def _download_ttl_s() -> int:
 # 인자(또는 x-agent-model 계열 헤더)로 자기 모델을 전달하면 그 모델로 라우팅하고,
 # 게이트웨이가 지원하지 않는 모델이거나 전달하지 않으면 QAI_HERMES_FALLBACK_MODEL
 # (기본 Gausso3.7)로 폴백한다.
+# ⚠️ 웹 기본(models.yaml default = WAVE-LLM)과 **일부러 다르다** — 외부 MCP 는 GaussO3.7 로
+#    돌리기로 했다(2026-12-08). models.yaml 의 GaussO3.7 alias 와 글자까지 같아야 한다.
 _FALLBACK_MODEL = os.getenv("QAI_HERMES_FALLBACK_MODEL", "Gausso3.7")
 
-# 게이트웨이 /v1/models 조회 실패 시 대비 정적 목록(config.yaml model_routes 기준).
-_STATIC_MODEL_ROUTES = ("hermes-agent", "CodeLLMFast", "CodeLLMPro", "CodeLLMMax",
-                        "Gausso4.1", "Gausso3.7")
+
+def _static_model_routes() -> list:
+    """게이트웨이 /v1/models 조회 실패 시 대비 목록 = models.yaml 의 alias(config.yaml
+    model_routes 키와 같다). 이름을 여기 따로 적어 두면 모델을 바꿀 때 이쪽만 옛 이름으로 남는다."""
+    try:
+        from qai_utils import model_registry
+        return [str(m["alias"]) for m in model_registry.models()]
+    except Exception:
+        return [_FALLBACK_MODEL]
 _MODEL_ROUTES_TTL_S = 300.0
 _model_routes_cache: dict = {"routes": None, "at": 0.0}
 
@@ -146,7 +154,7 @@ async def _gateway_model_routes(client: httpx.AsyncClient) -> list:
                 return ids
     except Exception:
         pass
-    return list(_STATIC_MODEL_ROUTES)
+    return _static_model_routes()
 
 
 async def _resolve_model(requested: Optional[str], ctx, client: httpx.AsyncClient,
