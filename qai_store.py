@@ -455,25 +455,50 @@ def delete_session(token: str) -> None:
         conn.execute(text("DELETE FROM user_sessions WHERE token = :t"), {"t": token})
 
 
+# 오래 안 쓴 세션은 끝낸다 — 마지막 사용(last_seen_at)에서 이 날수가 지나면 다시 로그인(SSO 는 대개 자동).
+# 토큰이 한 번 새도 영구로 쓰이지 않게. 0 이면 끄기(예전처럼 무기한).
+SESSION_IDLE_DAYS = float(os.getenv("QAI_SESSION_IDLE_DAYS", "30") or 0)
+
+
+def _session_idle_expired(last_seen: Any) -> bool:
+    if SESSION_IDLE_DAYS <= 0 or not last_seen:
+        return False
+    try:
+        seen = datetime.fromisoformat(str(last_seen))
+    except ValueError:
+        return False                      # 모양이 낯선 옛 값은 그대로 둔다(다음 사용 때 새 값으로 바뀐다)
+    if seen.tzinfo is None:
+        seen = seen.replace(tzinfo=_KST)
+    return datetime.now(_KST) - seen > timedelta(days=SESSION_IDLE_DAYS)
+
+
 def get_user_by_session(token: str | None) -> dict[str, Any] | None:
     if not token:
         return None
     with get_conn() as conn:
         row = conn.execute(
             text("""
-                SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at, s.sso_token
+                SELECT u.id, u.username, u.loginid, u.sabun, u.deptname, u.created_at, s.sso_token,
+                       s.last_seen_at AS session_last_seen
                 FROM user_sessions s
                 JOIN app_users u ON u.id = s.user_id
                 WHERE s.token = :t
             """),
             {"t": token},
         ).fetchone()
+        if row and _session_idle_expired(row.session_last_seen):
+            conn.execute(text("DELETE FROM user_sessions WHERE token = :t"), {"t": token})
+            return None
         if row:
             conn.execute(
                 text("UPDATE user_sessions SET last_seen_at = :ts WHERE token = :t"),
                 {"ts": utc_now(), "t": token},
             )
-    return row._asdict() if row else None
+    if not row:
+        return None
+    user = row._asdict()
+    user.pop("session_last_seen", None)
+    return user
 
 
 def derive_title(content: str) -> str:

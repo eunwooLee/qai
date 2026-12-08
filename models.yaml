@@ -32,45 +32,55 @@
 #                   바꾸면 config.yaml 과 여기(또는 그 상수)를 함께 고친다.
 # ─────────────────────────────────────────────────────────────────────────────
 
-default: GaussO3.7
+default: WAVE-LLM
 
 models:
-  # 기본 모델. ⚠️ 실제 APIGW 주소를 base_url 에 채우면 .env 대신 이걸 쓴다.
-  #    지금은 .env 의 API_BASE_URL_GAUSSO3.7 을 쓴다(config.yaml 의 주소는 임시값 model-XX).
-  - name: GaussO3.7
-    alias: gausso3
+  # 기본 모델(사내 DeepSeek). 주소는 .env 의 LOCAL_LLM_BASE_URL, 모델 id 는 LLM_MODEL_LOCAL 이 있으면 그것.
+  - name: WAVE-LLM
+    alias: WAVE-LLM
     auth: apigw
-    base_url_env: API_BASE_URL_GAUSSO3.7
+    base_url_env: LOCAL_LLM_BASE_URL
+    model: DeepSeek-V4.1-Flash-1017
+    model_env: LLM_MODEL_LOCAL
+    context_length: 524288
+
+  - name: GaussO3.7
+    alias: Gausso3.7
+    auth: apigw
+    base_url: http://apigw.samsungds.net:8000/model-52/1/gausso3-7/v1
     model_env: LLM_MODEL_GAUSSO3.7
     context_length: 1000000
 
-  # 이전 기본 모델. 지우지 않고 선택지로 남겨 둔다.
-  - name: GaussO4.1
-    alias: gausso4
-    auth: apigw
-    base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
-    base_url_env: API_BASE_URL_GAUSSO4.1
-    model_env: LLM_MODEL_GAUSSO4.1
-    context_length: 256000
+  # 아래는 지금 못 쓰는 모델(2026-12 운영과 같게 주석). 다시 쓰게 되면 주석을 푼다.
+  # - name: Gemma4
+  #   alias: Gemma4
+  #   auth: apigw
+  #   base_url_env: API_BASE_URL_Gemma4
+  #   model_env: LLM_MODEL_Gemma4
+  #   context_length: 128000
+
+  # - name: GaussO4.1
+  #   alias: gausso4
+  #   auth: apigw
+  #   base_url: http://apigw.samsungds.net:8000/model-32/1/gausso4-1/v1
+  #   model_env: LLM_MODEL_GAUSSO4.1
+  #   context_length: 256000
 
   # CodeLLM 3종 — 게이트웨이가 같고 모델 이름만 다르다.
-  - name: CodeLLMMax
-    alias: CodeLLMMax
-    auth: codellm
-    base_url: https://llm-gateway.samsungds.net/v1
-    base_url_env: API_BASE_URL_CODELLM
+  # - name: CodeLLMMax
+  #   alias: CodeLLMMax
+  #   auth: codellm
+  #   base_url: https://llm-gateway.samsungds.net/v1
 
-  - name: CodeLLMPro
-    alias: CodeLLMPro
-    auth: codellm
-    base_url: https://llm-gateway.samsungds.net/v1
-    base_url_env: API_BASE_URL_CODELLM
+  # - name: CodeLLMPro
+  #   alias: CodeLLMPro
+  #   auth: codellm
+  #   base_url: https://llm-gateway.samsungds.net/v1
 
-  # 뒤에 붙은 모델(ornith-1.5-35b)이 제약 디코딩 문법 Tier 1 만 지원해서, 노드마다
-  # Pydantic 스키마로 답을 받는 SQL 파이프라인을 못 돈다. 빠른 대신 간단한 답변용.
-  - name: CodeLLMFast
-    alias: CodeLLMFast
-    auth: codellm
-    base_url: https://llm-gateway.samsungds.net/v1
-    base_url_env: API_BASE_URL_CODELLM
-    structured_output: false
+  # # 뒤에 붙은 모델(ornith-1.5-35b)이 제약 디코딩 문법 Tier 1 만 지원해서, 노드마다
+  # # Pydantic 스키마로 답을 받는 SQL 파이프라인을 못 돈다. 빠른 대신 간단한 답변용.
+  # - name: CodeLLMFast
+  #   alias: CodeLLMFast
+  #   auth: codellm
+  #   base_url: https://llm-gateway.samsungds.net/v1
+  #   structured_output: false

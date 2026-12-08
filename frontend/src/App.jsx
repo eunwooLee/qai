@@ -3,6 +3,8 @@ import { FixedSizeList as VirtualList } from "react-window";
 import { createPortal } from "react-dom";
 import WaveLines from "./WaveLines";
 import WaveMark from "./WaveMark";
+import { applyLiveEvent, isLiveEvent, mergeArtifact, readSse } from "./stream";
+import { fixMdTables, isTableBlock } from "./mdTable";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart, PieChart, ScatterChart, BoxplotChart } from "echarts/charts";
 import { GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent } from "echarts/components";
@@ -10,6 +12,7 @@ import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([BarChart, LineChart, PieChart, ScatterChart, BoxplotChart, GridComponent, TooltipComponent, LegendComponent, ToolboxComponent, DataZoomComponent, CanvasRenderer]);
 import { marked } from "marked";
+import { safeHtml } from "./safeHtml";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { vscDarkPlus } from "react-syntax-highlighter/dist/esm/styles/prism";
 // 문서는 **HTML 조각**으로 쓴다(마크다운 변환 없이 그대로 심는다).
@@ -28,6 +31,17 @@ marked.use({
     tokenizer(src) {
       if (/^~(?!~)/.test(src)) return { type: "text", raw: "~", text: "~" };
       return undefined;
+    },
+  }, {
+    // 한국어 조사 앞 굵게. CommonMark 는 굵게가 기호로 끝나고 바로 글자가 붙으면(**[보내기]**를,
+    // **1.5%**로) 닫는 ** 로 보지 않아 별표가 그대로 보였다. 같은 줄 안의 **…** 짝이면 굵게로 읽는다.
+    name: "strongKo",
+    level: "inline",
+    start(src) { const i = src.indexOf("**"); return i < 0 ? undefined : i; },
+    tokenizer(src) {
+      const m = /^\*\*(?![\s*])([^\n]*?[^\s*\\])\*\*(?!\*)/.exec(src);
+      if (!m) return undefined;
+      return { type: "strong", raw: m[0], text: m[1], tokens: this.lexer.inlineTokens(m[1]) };
     },
   }],
 });
@@ -214,7 +228,10 @@ function MarkdownContentImpl({ content, style }) {
   let m;
   while ((m = fence.exec(content)) !== null) {
     if (m.index > last) segments.push({ type: "text", value: content.slice(last, m.index) });
-    segments.push({ type: "code", lang: m[1].trim(), code: m[2].replace(/\n$/, "") });
+    const lang = m[1].trim();
+    // 표를 ```markdown 블록에 넣어 보낸 답 — 코드가 아니라 표로 그린다
+    if (/^(md|markdown|table)?$/i.test(lang) && isTableBlock(m[2])) segments.push({ type: "text", value: m[2] });
+    else segments.push({ type: "code", lang, code: m[2].replace(/\n$/, "") });
     last = m.index + m[0].length;
   }
   if (last < content.length) segments.push({ type: "text", value: content.slice(last) });
@@ -229,7 +246,7 @@ function MarkdownContentImpl({ content, style }) {
           <MarkdownCodeBlock key={i} code={seg.code} lang={seg.lang} />
         ) : (
           <div key={i} dangerouslySetInnerHTML={{
-            __html: marked.parse(seg.value).replace(
+            __html: safeHtml(marked.parse(fixMdTables(seg.value))).replace(
               /<table>/g,
               '<div class="table-scroll-wrap"><table>'
             ).replace(/<\/table>/g, "</table></div>")
@@ -312,6 +329,19 @@ function isAuthLost(status, detail) {
 }
 
 // 로그인이 끊기면 부를 것 — App 이 등록한다(SSO 재로그인). 로그인한 요청(token 있음)에서만 부른다.
+// 위젯 로그인 창(작은 창)이 SSO 로 떠나기 직전 — 화면 전체 크기로 키운다.
+// 본 화면 로그인까지 만료된 경우(위젯을 오래 켜 둔 뒤 등)라 SSO 도 아이디 입력을 물을 수 있는데, 100×100 구석 창에
+// 그 화면이 뜨면 멈춘 것처럼 보였다. SSO 로 간 뒤에는 다른 주소라 키울 수 없으니 WAVE 주소일 때 키운다.
+// (스크립트가 연 창만 크기를 바꿀 수 있다. 일반 창에서는 아무 일도 안 일어난다)
+function growEmbedLoginWindow() {
+  try {
+    if (!window.opener || !(sessionStorage.getItem("qai_embed_login") || localStorage.getItem("qai_embed_login"))) return;
+    const sc = window.screen;
+    window.moveTo(sc.availLeft || 0, sc.availTop || 0);
+    window.resizeTo(sc.availWidth, sc.availHeight);
+  } catch { /* 막힘 — 위젯의 [창 크게 열기]로 연다 */ }
+}
+
 let authLostHandler = null;
 
 function api(token, path, options = {}) {
@@ -3505,13 +3535,12 @@ function HtmlPreviewDoc({ doc, token }) {
  *  ⚠️ 본문은 미리보기와 **같은 바이트**여야 한다. 여기서 다듬거나 감싸지 말 것 —
  *     서버는 body_id 로 저장된 원문을 그대로 보낸다.
  */
-function MailCard({ mail, token }) {
+/** 메일 카드의 발송 상태·[보내기] — 일반 카드(MailCard)와 위젯(EmbedApp)이 같이 쓴다.
+ *  발송 규칙(두 번 눌림 방지, 뜰 때 서버 상태 확인, 404 면 숨김)은 여기 한 곳에만 둔다. */
+function useMailSend(mail, token) {
   const [state, setState] = useState({ status: mail?.status || "pending" });
-  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
-  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [expanded, setExpanded] = useState(false);
   // "" 확인 전 · "ok" 서버 상태를 받음 · "gone" 대기 건이 사라짐(보관기간 경과 등)
   const [known, setKnown] = useState("");
 
@@ -3546,13 +3575,7 @@ function MailCard({ mail, token }) {
     return () => { alive = false; };
   }, [pendingId, token]);
 
-  if (!mail) return null;
-
-  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
-  const over = bytes >= MAIL_BODY_LIMIT;
   const sent = state.status === "sent";
-  const external = mail.external || [];
-  const attachments = mail.attachments || [];
 
   const send = async () => {
     // 두 번 눌림 방지. 서버도 already_sent 로 막지만, 여기서 먼저 막아야
@@ -3569,6 +3592,21 @@ function MailCard({ mail, token }) {
       setBusy(false);
     }
   };
+  return { state, busy, error, known, sent, send };
+}
+
+function MailCard({ mail, token }) {
+  // 새로고침한 카드에는 본문이 없다(body_id 만 저장) — useStoredBody 참고.
+  const body = useStoredBody(token, mail?.body_id, mail?.body_html);
+  const [expanded, setExpanded] = useState(false);
+  const { state, busy, error, known, sent, send } = useMailSend(mail, token);
+
+  if (!mail) return null;
+
+  const bytes = Number(mail.bytes ?? mail.body_bytes ?? 0);
+  const over = bytes >= MAIL_BODY_LIMIT;
+  const external = mail.external || [];
+  const attachments = mail.attachments || [];
 
   return (
     <section className="insight-card card mail-card">
@@ -4006,22 +4044,7 @@ function normalizeArtifacts(payload) {
   return hasArtifactContent(legacy) ? [legacy] : [];
 }
 
-/** 스트리밍 중 도착한 아티팩트를 id 슬롯에 병합한다(처음 보는 id 면 뒤에 붙인다).
- *  같은 툴이 여러 번 되쏴도(부분 갱신) 카드가 늘어나지 않고 제자리에서 채워진다.
- *  removed 표식이 오면 그 슬롯을 걷어낸다 — 에이전트가 잘못된 조회를 다시 한 경우
- *  (supersedes), 이미 그려진 틀린 표를 사용자가 답으로 읽지 않게 한다. */
-function mergeArtifact(list, incoming) {
-  const cur = Array.isArray(list) ? list : [];
-  if (!incoming) return cur;
-  const key = (a) => a?.id || a?.result_id || "legacy";
-  const id = key(incoming);
-  if (incoming.removed) return cur.filter((a) => key(a) !== id);
-  const i = cur.findIndex((a) => key(a) === id);
-  if (i < 0) return [...cur, { ...incoming, id }];
-  const next = cur.slice();
-  next[i] = { ...next[i], ...incoming, id };
-  return next;
-}
+// mergeArtifact(스트리밍 중 아티팩트 병합)는 stream.js 로 옮겼다.
 
 /** 되묻기(clarify) 카드 — 에이전트가 실행 **도중** 사용자에게 묻는다(Hermes clarify 툴).
  *
@@ -4607,7 +4630,7 @@ function evidenceDocs(evidences, answer) {
 const EVIDENCE_FOLD_TOP = 5;   // 펼쳤을 때 먼저 보이는 문서 수 — 넘으면 "더보기"
 
 /** 답변 글 아래 "› 근거 문서 N건" — 누르면 문서명 목록이 펼쳐지고, 문서를 누르면 그 문서로 창이 열린다. */
-function EvidenceButton({ evidences, answer, token }) {
+function EvidenceButton({ evidences, answer, token, Viewer = EvidenceViewer }) {
   const [expanded, setExpanded] = useState(true);     // 처음부터 펼쳐 둔다(문서명 5건까지)
   const [more, setMore] = useState(false);
   const [openAt, setOpenAt] = useState(null);      // 연 문서 번호(null = 닫힘)
@@ -4651,7 +4674,7 @@ function EvidenceButton({ evidences, answer, token }) {
         </ul>
       ) : null}
       {openAt != null ? createPortal(
-        <EvidenceViewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
+        <Viewer docs={docs} initialDoc={openAt} token={token} onClose={() => setOpenAt(null)} />,
         document.body,
       ) : null}
     </div>
@@ -6694,6 +6717,20 @@ function SkillbookPage({ token, focusId, onClose, model }) {
   );
 }
 
+// 입력창 줄바꿈 — 그냥 Enter 만 보내기, Shift·Ctrl·Alt+Enter 는 줄바꿈(일반 화면·위젯 같다).
+// Shift+Enter 는 textarea 가 알아서 줄을 바꾸지만 Ctrl·Alt+Enter 는 아무것도 안 해서 커서 자리에 직접 넣는다.
+const isPlainEnter = (e) => e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey;
+function newlineKey(e, setValue) {
+  if (e.key !== "Enter" || !(e.ctrlKey || e.altKey) || e.nativeEvent?.isComposing) return false;
+  e.preventDefault();
+  // 브라우저 입력으로 넣는다 — 커서·되돌리기(Ctrl+Z)가 그대로이고 onChange 도 온다. 안 되면 값을 직접 바꾼다.
+  if (document.execCommand?.("insertText", false, "\n")) return true;
+  const el = e.currentTarget, a = el.selectionStart, b = el.selectionEnd;
+  setValue(el.value.slice(0, a) + "\n" + el.value.slice(b));
+  requestAnimationFrame(() => { el.selectionStart = el.selectionEnd = a + 1; });
+  return true;
+}
+
 // ── 입력창 `/` 목록 — 명령 · 공용 스킬 · 내 스킬 ─────────────────────────────────
 // 맨 앞 `/` 에서만 뜬다. 고르면 `/이름 ` 이 채워지고, 서버가 보낼 때 스킬 본문을 붙인다
 // (qai_utils/slash_skills.py). 띄어쓰기가 든 이름도 있어서 공백만으로 닫지 않는다 — 맞는 항목이
@@ -6928,6 +6965,21 @@ export default function App() {
   // 같은 스레드에 재접속을 중복으로 걸지 않기 위한 가드
   const reattachingRef = useRef(new Set());
 
+  // 실시간 이벤트 하나를 그 대화의 진행 상태에 적용한다(쌓는 규칙은 stream.js).
+  // done 이면 대화·목록을 새로 받고 진행 상태를 지운다 — 질문 보내기·재접속·이어받기가 같이 쓴다.
+  const applyStreamEvent = (threadId, evt) => {
+    if (isLiveEvent(evt)) {
+      setStreamingByThread((prev) => ({ ...prev, [threadId]: applyLiveEvent(prev[threadId], evt) }));
+    } else if (evt.event === "done") {
+      setSession((prev) => ({
+        ...prev,
+        threads: evt.threads || prev.threads,
+        activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
+      }));
+      setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
+    }
+  };
+
   // 끊겼거나 백그라운드에서 멎은 스트림에 다시 붙어 답변을 이어받는다.
   // 서버는 _active_sessions로 작업을 유지하고 stage 이벤트를 버퍼링하므로 중단 없이 재개된다.
   const reattachStream = async (threadId) => {
@@ -6962,57 +7014,7 @@ export default function App() {
         signal: ctrl.signal,
       });
       if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          if (!block.startsWith("data: ")) continue;
-          let evt;
-          try { evt = JSON.parse(block.slice(6)); } catch { continue; }
-          if (evt.event === "stage") {
-            setStreamingByThread((prev) => ({
-              ...prev,
-              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-            }));
-          } else if (evt.event === "reasoning") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-            });
-          } else if (evt.event === "token") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-            });
-          } else if (evt.event === "answer_reset") {
-            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: "" } };
-            });
-          } else if (evt.event === "artifact") {
-            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-            });
-          } else if (evt.event === "done") {
-            setSession((prev) => ({
-              ...prev,
-              threads: evt.threads || prev.threads,
-              activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
-            }));
-            setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
-          }
-        }
-      }
+      await readSse(response.body.getReader(), (evt) => applyStreamEvent(threadId, evt));
     } catch {
       // 재접속 실패는 조용히 넘긴다(다음 visibility 복귀나 상호작용에서 재시도).
     } finally {
@@ -7119,14 +7121,21 @@ export default function App() {
   // 다시 보낸다. ⚠️ 한 번만 — qai_relogin_attempted 는 /api/me 가 성공해야 지워지므로,
   // 재로그인하고도 또 끊기면 다시 보내지 않고 안내를 띄운다(무한 루프 방지).
   const authLostFiredRef = useRef(false);
+  // ⚠️ /api/me 의 401 이 /api/config 보다 먼저 오면 SSO 주소를 아직 몰라 "로그인이 끊겼습니다" 에서 멈췄다
+  //    (저장된 토큰이 만료된 채 열린 창 — 특히 위젯을 오래 켜 둔 뒤의 작은 로그인 창). 설정을 받기 전이면
+  //    미뤄 두었다가 받자마자 SSO 로 보낸다.
+  const configLoadedRef = useRef(false);
+  const authLostPendingRef = useRef(false);
   useEffect(() => {
     authLostHandler = () => {
       if (authLostFiredRef.current) return;      // 동시에 여러 요청이 401 이어도 한 번만
       authLostFiredRef.current = true;
       localStorage.removeItem("qai_token");
+      if (!configLoadedRef.current) { authLostPendingRef.current = true; return; }
       const url = ssoLogoutUrlRef.current;
       if (url && !sessionStorage.getItem("qai_relogin_attempted")) {
         sessionStorage.setItem("qai_relogin_attempted", "1");
+        growEmbedLoginWindow();
         window.location.href = `${url}?furl=${encodeURIComponent(window.location.origin)}`;
         return;
       }
@@ -7158,6 +7167,7 @@ export default function App() {
       const url = cfg.sso_login_url || "";
       // 로그인/로그아웃 URL이 동일하므로 로그인 URL을 그대로 재사용한다.
       ssoLogoutUrlRef.current = url;
+      configLoadedRef.current = true;
 
       const params = new URLSearchParams(window.location.search);
       const ssoToken = params.get("token");
@@ -7179,6 +7189,13 @@ export default function App() {
         return;
       }
 
+      if (authLostPendingRef.current) {            // 설정을 받기 전에 로그인이 끊겼다 — 이제 SSO 로 보낸다
+        authLostPendingRef.current = false;
+        authLostFiredRef.current = false;
+        authLostHandler?.();
+        return;
+      }
+
       if (session.token) return;
 
       if (url) {
@@ -7191,6 +7208,7 @@ export default function App() {
         }
         sessionStorage.setItem("qai_sso_redirecting", "1");
         const redirect = encodeURIComponent(window.location.origin);
+        growEmbedLoginWindow();
         window.location.href = `${url}?furl=${redirect}`;
       } else {
         // 테스트용 mock: SSO 설정이 없는 환경에서는 가상 SSO 콜백으로 자동 로그인
@@ -7258,58 +7276,8 @@ if (activeThread) {
                 });
                 if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) return;
                 const reader = response.body.getReader();
-                const decoder = new TextDecoder();
-                let buffer = "";
                 try {
-                  while (true) {
-                    const { done, value } = await reader.read();
-                    if (done) break;
-                    buffer += decoder.decode(value, { stream: true });
-                    const blocks = buffer.split("\n\n");
-                    buffer = blocks.pop() ?? "";
-                    for (const block of blocks) {
-                      if (!block.startsWith("data: ")) continue;
-                      let evt;
-                      try { evt = JSON.parse(block.slice(6)); } catch { continue; }
-                      if (evt.event === "stage") {
-                        setStreamingByThread((prev) => ({
-                          ...prev,
-                          [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-                        }));
-                      } else if (evt.event === "reasoning") {
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-                          return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-                        });
-                      } else if (evt.event === "token") {
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-                        });
-                      } else if (evt.event === "answer_reset") {
-                        // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, answer: "" } };
-                        });
-                      } else if (evt.event === "artifact") {
-                        // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-                        setStreamingByThread((prev) => {
-                          const cur = prev[threadId] || {};
-                          return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-                        });
-                      } else if (evt.event === "done") {
-                        // session 업데이트와 streaming 상태 제거를 같은 시점에 처리
-                        setSession((prev) => ({
-                          ...prev,
-                          threads: evt.threads || prev.threads,
-                          activeThread: prev.activeThread?.id === threadId ? (evt.thread || prev.activeThread) : prev.activeThread,
-                        }));
-                        setStreamingByThread((prev) => { const next = { ...prev }; delete next[threadId]; return next; });
-                      }
-                    }
-                  }
+                  await readSse(reader, (evt) => applyStreamEvent(threadId, evt));
                 } catch (err) {
                   if (err.name === "AbortError") {
                     // 중지 시 note 저장 후 session 업데이트
@@ -7354,6 +7322,7 @@ if (activeThread) {
         const _ssoUrl = ssoLogoutUrlRef.current;
         if (_isAuthErr && _ssoUrl && !sessionStorage.getItem("qai_relogin_attempted")) {
           sessionStorage.setItem("qai_relogin_attempted", "1");
+          growEmbedLoginWindow();
           window.location.href = `${_ssoUrl}?furl=${encodeURIComponent(window.location.origin)}`;
           return;
         }
@@ -7428,18 +7397,37 @@ if (activeThread) {
     [session.user]
   );
 
+  const embedLoginSentRef = useRef("");   // 이 토큰으로 이미 위젯 로그인을 넘겼다(같은 토큰으로 두 번 안 부른다)
   // 위젯(embed) 작은 창 로그인 — main.jsx 가 ?embed_login=코드 를 sessionStorage 에 옮겨 둔다.
   // 이 창에서 로그인이 끝나는 대로(이미 로그인돼 있으면 바로) 위젯용 세션을 넘기고 창을 닫는다.
   // 일반 화면은 코드가 없어서 이 분기를 타지 않는다.
   useEffect(() => {
-    let code = "";
-    try { code = sessionStorage.getItem("qai_embed_login") || ""; } catch { /* 저장소 막힘 */ }
-    if (!code || !session.token) return;
-    try { sessionStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ }
-    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code }) })
-      .then(() => { document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })
-      .catch((e) => console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e));
-  }, [session.token]);
+    // main.jsx 가 "위젯이 연 창" 임을 확인한 코드만 {code, origin, at} 으로 둔다.
+    const read = (raw) => { try { const v = JSON.parse(raw || "null"); return v?.code && v?.origin ? v : null; } catch { return null; } };
+    let saved = null;
+    try { saved = read(sessionStorage.getItem("qai_embed_login")); } catch { /* 저장소 막힘 */ }
+    if (!saved) {
+      // SSO 를 다녀오며 sessionStorage 가 비었으면 localStorage 사본(5분 안)을 쓴다.
+      // (다른 WAVE 탭이 먼저 받아도 같은 사람·같은 브라우저이고, 이미 확인된 코드라 위젯 로그인은 그대로 된다)
+      try {
+        const v = read(localStorage.getItem("qai_embed_login"));
+        if (v && Date.now() - v.at < 5 * 60 * 1000) saved = v;
+      } catch { /* 저장소 막힘·모양 틀림 */ }
+    }
+    const code = saved?.code || "";
+    // ⚠️ 저장된 토큰이 만료된 채로 열리면 그 토큰으로 먼저 부르고 401 → SSO 로 다녀오는데, 예전엔 부르기 **전에**
+    //    코드를 지워서 돌아온 뒤엔 넘길 코드가 없었다(작은 창은 그대로, 위젯은 5분 기다림 → 두 번째에야 됨).
+    //    그래서 ① /api/me·SSO 로 사람이 확인된 뒤에만(session.user) 부르고 ② 코드는 성공·만료 때만 지운다.
+    if (!code || !session.token || !session.user || embedLoginSentRef.current === session.token) return;
+    embedLoginSentRef.current = session.token;
+    const forget = () => { try { sessionStorage.removeItem("qai_embed_login"); localStorage.removeItem("qai_embed_login"); } catch { /* 저장소 막힘 */ } };
+    api(session.token, "/api/embed/login/complete", { method: "POST", body: JSON.stringify({ code, origin: saved.origin }) })
+      .then(() => { forget(); if (window.opener) document.title = "WAVE 로그인 완료"; setTimeout(() => window.close(), 400); })   // 스크립트가 연 창만 닫힌다
+      .catch((e) => {
+        if (e?.status === 410 || e?.status === 403) forget();   // 코드 만료·허용 안 된 사이트 — 위젯에서 다시 눌러야 한다
+        console.warn("[embed] 위젯 로그인 연결 실패:", e?.message || e);
+      });
+  }, [session.token, session.user]);
 
 const ssoLogin = async ({ token, username, loginid, sabun, deptname }) => {
     setLoginError("");
@@ -7816,73 +7804,15 @@ const deleteThread = async (threadId) => {
 
     // 하나의 SSE reader를 끝까지 소비하며 stage/done 이벤트를 처리한다.
     // done 이벤트를 받으면 sawDone=true로 표시한다.
-    const consume = async (reader) => {
-      const decoder = new TextDecoder();
-      let buffer = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const blocks = buffer.split("\n\n");
-        buffer = blocks.pop() ?? "";
-        for (const block of blocks) {
-          // 정지(abort) 후 버퍼에 남아있던 이벤트는 무시한다. 안 그러면 삭제된 스트리밍
-          // 상태를 이 이벤트들이 되살려(cur = prev||{}) 어시스턴트 진행표시가 잠깐 다시
-          // 떴다 사라지며 깜빡인다.
-          if (ctrl.signal.aborted) break;
-          if (!block.startsWith("data: ")) continue;
-          let evt;
-          try {
-            evt = JSON.parse(block.slice(6));
-          } catch {
-            continue;
-          }
-          if (evt.event === "stage") {
-            setStreamingByThread(prev => ({
-              ...prev,
-              [threadId]: { ...prev[threadId], pendingStage: { icon: evt.icon, label: evt.label } },
-            }));
-          } else if (evt.event === "reasoning") {
-            setStreamingByThread(prev => {
-              const cur = prev[threadId] || {};
-              const acc = (typeof cur.reasoning === "string" ? cur.reasoning : "") + (evt.delta || evt.text || "");
-              return { ...prev, [threadId]: { ...cur, reasoning: acc } };
-            });
-          } else if (evt.event === "token") {
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: (cur.answer || "") + (evt.delta || "") } };
-            });
-          } else if (evt.event === "answer_reset") {
-            // 툴 직전까지의 중간 말은 서버가 추론(reasoning)으로 옮겼다 — 해석 칸에는 최종 답변만.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, answer: "" } };
-            });
-          } else if (evt.event === "artifact") {
-            // id 슬롯에 병합 — 한 답변에 툴이 여러 번 불리면 카드도 여러 장이 된다.
-            setStreamingByThread((prev) => {
-              const cur = prev[threadId] || {};
-              return { ...prev, [threadId]: { ...cur, artifacts: mergeArtifact(cur.artifacts, evt.artifact) } };
-            });
-          } else if (evt.event === "done") {
-            sawDone = true;
-            setSession(prev => ({
-              ...prev,
-              threads: evt.threads || prev.threads,
-              activeThread: prev.activeThread?.id === threadId
-                ? (evt.thread || prev.activeThread)
-                : prev.activeThread,
-            }));
-            setStreamingByThread(prev => {
-              const next = { ...prev };
-              delete next[threadId];
-              return next;
-            });
-          }
-        }
-      }
-    };
+    const consume = (reader) => readSse(reader, (evt) => {
+      if (evt.event === "done") sawDone = true;
+      applyStreamEvent(threadId, evt);
+    }, {
+      // 정지(abort) 후 버퍼에 남아있던 이벤트는 무시한다. 안 그러면 삭제된 스트리밍
+      // 상태를 이 이벤트들이 되살려(cur = prev||{}) 어시스턴트 진행표시가 잠깐 다시
+      // 떴다 사라지며 깜빡인다.
+      skip: () => ctrl.signal.aborted,
+    });
 
     // 스트림이 done 없이 끊겼을 때(네트워크 단절 등), 서버에서 계속 도는 작업에
     // 재접속해서 답변을 이어받는다. 서버는 _active_sessions로 작업을 유지하고
@@ -8158,7 +8088,7 @@ const deleteThread = async (threadId) => {
             if (slashOpen && !event.nativeEvent.isComposing) {
               if (event.key === "ArrowDown") { event.preventDefault(); slashMenuRef.current?.move(1); return; }
               if (event.key === "ArrowUp") { event.preventDefault(); slashMenuRef.current?.move(-1); return; }
-              if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+              if (isPlainEnter(event) || event.key === "Tab") {
                 event.preventDefault();
                 slashMenuRef.current?.pick();
                 return;
@@ -8168,7 +8098,8 @@ const deleteThread = async (threadId) => {
             // isComposing — 한글은 조합 중인 글자를 Enter 로 확정한다. 그 Enter 를
             // 전송으로 읽으면 "안녕하세" 까지만 보내고 마지막 글자를 잃는다.
             // 조합이 끝난 뒤의 Enter 만 전송이다(영문 입력에는 영향이 없다).
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (newlineKey(event, onComposerChange)) return;
+            if (isPlainEnter(event) && !event.nativeEvent.isComposing) {
               event.preventDefault();
               event.currentTarget.form.requestSubmit();
             }
@@ -8502,5 +8433,10 @@ const deleteThread = async (threadId) => {
 // 위젯(embed) 화면이 그대로 다시 쓰는 것들 — frontend/src/EmbedApp.jsx
 export {
   AssistantMessage, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, PendingMessage, ReasoningPanel,
+  ResultsDownloadButton,
   mergeArtifact, normalizeArtifacts, api, ANSWER_HOLD_CHARS,
+  // 위젯(EmbedApp)이 자기 모양으로 그릴 때 같은 규칙을 쓰려고 꺼낸다
+  useMailSend, useStoredBody, withSandboxShim, BodyPlaceholder, formatBytes, MAIL_BODY_LIMIT, formatSql, copyToClipboard,
+  SlashMenu, slashMatches,   // 입력창 `/` 목록 — 위젯도 같은 모양으로
+  isPlainEnter, newlineKey,  // 입력창 줄바꿈 규칙
 };

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>입력칸 채우기 시험</title>
+<!-- WAVE 위젯 [입력칸 채우기] 시험용 양식. WAVE 주소/embed-fill-test.html 로 열고 오른쪽 아래 WAVE 버튼으로
+     "이 출장 신청서 채워줘. 다음 주 화요일부터 2박 3일 부산 고객사 방문, KTX" 처럼 묻는다.
+     제출 버튼은 위젯이 누르지 않는다 — 눌리면 오른쪽 기록에 "제출됨" 이 찍힌다. -->
+<style>
+  :root { --bg: #f5f6f8; --paper: #fff; --ink: #1d2433; --soft: #5b6478; --line: #dde1e8; --accent: #1e40af; --warn: #b45309; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.6 "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 16px 120px; display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 24px; align-items: start; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .sub { margin: 0 0 20px; color: var(--soft); font-size: 13px; }
+  form { background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 20px 22px; }
+  .row { display: grid; grid-template-columns: 120px 1fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); align-items: start; }
+  .row:first-of-type { border-top: none; }
+  .row > label, .row > .lab { padding-top: 7px; color: var(--soft); font-size: 13px; }
+  input[type=text], input[type=date], input[type=number], input[type=password], select, textarea {
+    width: 100%; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; font: inherit; color: inherit; background: #fff; }
+  textarea { height: 84px; padding: 8px 10px; resize: vertical; }
+  .inline { display: flex; flex-wrap: wrap; gap: 14px; padding-top: 7px; }
+  .inline label { display: inline-flex; gap: 6px; align-items: center; }
+  .note { margin: 4px 0 0; font-size: 12px; color: var(--soft); }
+  .note.warn { color: var(--warn); }
+  .act { display: flex; justify-content: flex-end; padding-top: 16px; }
+  button { height: 38px; padding: 0 18px; border: none; border-radius: 6px; background: var(--accent); color: #fff; font: 600 14px inherit; cursor: pointer; }
+  aside { order: -1; position: sticky; top: 16px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; font-size: 12.5px; }
+  aside h2 { margin: 0 0 8px; font-size: 13px; }
+  aside dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0 0 12px; }
+  aside dt { color: var(--soft); }
+  aside dd { margin: 0; font-weight: 600; }
+  #log { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; color: var(--soft); }
+  #log li { padding: 2px 0; border-top: 1px dashed var(--line); }
+  #log li.sub { color: #b91c1c; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>출장 신청서</h1>
+    <p class="sub">위젯 입력칸 채우기 시험용 양식입니다. 오른쪽 아래 WAVE 버튼을 눌러 "이 신청서 채워줘"라고 물어보세요.</p>
+    <form id="f" autocomplete="off">
+      <div class="row"><label for="name">신청자</label><input type="text" id="name" placeholder="이름"></div>
+      <div class="row"><label for="dept">부서</label>
+        <select id="dept"><option value="">선택하세요</option><option value="sales">영업팀</option><option value="dev">개발팀</option><option value="qa">품질팀</option><option value="hr">인사팀</option></select></div>
+      <div class="row"><label for="dest">출장지</label><input type="text" name="destination" id="dest" placeholder="예: 부산"></div>
+      <div class="row"><label for="from">출발일</label><input type="date" id="from" required></div>
+      <div class="row"><label for="to">복귀일</label><input type="date" id="to" required></div>
+      <div class="row"><label for="purpose">출장 목적</label><textarea id="purpose" maxlength="200" placeholder="200자 이내"></textarea></div>
+      <fieldset class="row" style="border:none;margin:0;padding:10px 0;border-top:1px solid var(--line)">
+        <legend class="lab" style="float:left;width:120px;padding:7px 12px 0 0">교통수단</legend>
+        <div class="inline">
+          <label><input type="radio" name="transport" value="ktx"> KTX</label>
+          <label><input type="radio" name="transport" value="air"> 항공</label>
+          <label><input type="radio" name="transport" value="car"> 자차</label>
+        </div>
+      </fieldset>
+      <div class="row"><span class="lab">숙박</span><div class="inline"><label><input type="checkbox" id="hotel"> 숙박 필요</label></div></div>
+      <div class="row"><label for="cost">예상 비용(원)</label>
+        <div><input type="number" id="cost" placeholder="숫자만"><p class="note">React처럼 페이지가 값을 따로 들고 있는 칸입니다. 오른쪽 "페이지가 알아챈 값"이 같이 바뀌면 성공입니다.</p></div></div>
+      <div class="row"><label for="pw">결재 비밀번호</label>
+        <div><input type="password" id="pw"><p class="note warn">위젯이 목록에서 빼고 채우지 않아야 합니다.</p></div></div>
+      <div class="row"><label for="card">법인카드 번호</label>
+        <div><input type="text" id="card" name="card_number" autocomplete="cc-number"><p class="note warn">카드번호 칸도 채우지 않아야 합니다.</p></div></div>
+      <div class="act"><button type="submit">제출</button></div>
+    </form>
+  </div>
+  <aside>
+    <h2>페이지가 알아챈 값</h2>
+    <dl><dt>예상 비용</dt><dd id="costState">0</dd><dt>교통수단</dt><dd id="trState">-</dd><dt>숙박</dt><dd id="hotelState">아니요</dd></dl>
+    <h2>이벤트 기록</h2>
+    <ul id="log"></ul>
+  </aside>
+</main>
+<script>
+  var log = document.getElementById("log");
+  function note(t, cls) { var li = document.createElement("li"); li.textContent = new Date().toLocaleTimeString() + " " + t; if (cls) li.className = cls; log.prepend(li); }
+  var f = document.getElementById("f");
+  f.addEventListener("change", function (e) { note("change " + (e.target.id || e.target.name) + " = " + (e.target.type === "checkbox" ? e.target.checked : e.target.value)); });
+  f.addEventListener("submit", function (e) { e.preventDefault(); note("제출됨 (위젯은 누르면 안 됩니다)", "sub"); });
+  f.addEventListener("change", function () {
+    var r = f.querySelector("input[name=transport]:checked");
+    document.getElementById("trState").textContent = r ? r.parentElement.textContent.trim() : "-";
+    document.getElementById("hotelState").textContent = document.getElementById("hotel").checked ? "예" : "아니요";
+  });
+
+  // React 가 관리하는 칸 흉내 — React 는 칸마다 값 추적기를 달아 el.value = x 로 넣은 값은 "바뀐 적 없음"으로 보고
+  // onChange 를 부르지 않는다. 다시 그릴 때 state 값으로 되돌린다. 위젯이 원래 setter + input 이벤트로 넣어야 산다.
+  (function () {
+    var el = document.getElementById("cost"), state = "", tracker = "";
+    var proto = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(el, "value", {
+      configurable: true,
+      get: function () { return proto.get.call(el); },
+      set: function (v) { tracker = String(v); proto.set.call(el, v); }
+    });
+    function render() { proto.set.call(el, state); tracker = state; document.getElementById("costState").textContent = state ? Number(state).toLocaleString() : "0"; }
+    el.addEventListener("input", function () {
+      var now = proto.get.call(el);
+      if (now === tracker) { note("예상 비용: 페이지가 못 알아챔(되돌림)"); setTimeout(render, 0); return; }
+      state = now; tracker = now; note("예상 비용: 페이지 state = " + now); render();
+    });
+    render();
+  })();
+</script>
+<script src="/embed.js" data-site="fill-test" data-name="입력칸 채우기 시험" defer></script>
+</body>
+</html>

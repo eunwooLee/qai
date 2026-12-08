@@ -42,7 +42,7 @@ def test_delete_thread_also_drops_skill_use_record():
 
 def test_endpoint_authorizes_before_cancelling():
     body = _body((ROOT / "app_server.py").read_text(encoding="utf-8"), "async def remove_thread(")
-    assert body.index("current_user(") < body.index("thread_owned(") < body.index("_active_sessions.pop(")
+    assert body.index("current_user") < body.index("thread_owned") < body.index("_active_sessions.pop(")
 
 
 def main() -> int:

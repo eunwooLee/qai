@@ -164,6 +164,9 @@ for _name in ("execute_code", "code_execution"):
 # clarify(되묻기)도 Hermes 기본 툴이다. 답을 기다리는 동안 이 단계가 떠 있다 —
 # 기본 라벨("Tool 실행 중")이면 사용자는 뭔가 도는 줄 알고 질문 카드를 지나친다.
 _TOOL_STAGE["clarify"] = ("contact_support", "확인 요청 — 질문에 답해 주세요")
+# 첨부 이미지·캡처 판독(Hermes vision_analyze — auxiliary.vision 모델). 기본 라벨이면 "Tool 실행 중" 으로 떠서
+# 그림을 읽는 중인지 알 수 없다.
+_TOOL_STAGE["vision_analyze"] = ("image_search", "이미지 판독 중")
 
 _DEFAULT_TOOL_STAGE = ("build", "Tool 실행 중")
 _ANALYZE_STAGE = ("psychology", "질문 분석 중")
