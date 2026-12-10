@@ -83,7 +83,7 @@ _TOOL_STAGE = {
     "qai_find_sources":             ("search",               "이전 결과 찾는 중"),
     "qai_calculator":               ("calculate",            "계산 중"),
     "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
-    "quality_lot_affect_lot":       ("call_split",           "영향 LOT 조회 중"),
+    "quality_lot_affect_lot":       ("call_split",           "Affect LOT 조회 중"),
     "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
     "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
     "resolve_process_group":        ("account_tree",         "공정 확인 중"),
