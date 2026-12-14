@@ -83,6 +83,7 @@ _TOOL_STAGE = {
     "qai_find_sources":             ("search",               "이전 결과 찾는 중"),
     "qai_calculator":               ("calculate",            "계산 중"),
     "quality_lot_get_lot_info":     ("inventory_2",          "LOT 이력 조회 중"),
+    "quality_lot_affect_lot":       ("call_split",           "Affect LOT 조회 중"),
     "quality_product_product_info": ("inventory",            "제품 정보 조회 중"),
     "espec_process_flow_pro_id":    ("account_tree",         "공정흐름도 조회 중"),
     "resolve_process_group":        ("account_tree",         "공정 확인 중"),
@@ -97,6 +98,8 @@ _TOOL_STAGE = {
     "quality_metro_distinct_count":         ("numbers",      "계측 WF 수 집계 중"),
     "quality_metro_metro_rate":             ("donut_small",  "계측률 조회 중"),
     "quality_metro_yms_fab_trend":          ("trending_up",  "YMS FAB 추이 조회 중"),
+    "quality_metro_yms_fab_trend_joined":   ("stacked_line_chart", "YMS FAB 추이(결합) 조회 중"),
+    "quality_metro_fab_metro_history":      ("straighten",   "FAB 계측 이력 조회 중"),
     # TMR-IL — 설비(Tool) 간 계측 산포 지수
     "quality_metro_tmr_il":                 ("scatter_plot", "TMR-IL 계산 중"),
     # ── 이상/인터락(abnormal) ─────────────────────────────────────────────
@@ -108,6 +111,8 @@ _TOOL_STAGE = {
     "quality_eqp_eqp_down":                 ("power_off",    "설비 DOWN 이력 조회 중"),
     "quality_eqp_eqp_moving":               ("swap_horiz",   "설비 MOVING 조회 중"),
     "quality_eqp_eqp_step_arrg":            ("compare_arrows", "STEP 호환설비 조회 중"),
+    "quality_eqp_fab_tracking_history":     ("history",      "FAB 트래킹 이력 조회 중"),
+    "quality_eqp_workorder_pbm":            ("build_circle", "설비 작업지시(PBM) 조회 중"),
     # ── 사고(excursion) ───────────────────────────────────────────────────
     "quality_excursion_structured_excursion_list": ("list_alt", "사고 목록 조회 중"),
     "quality_excursion_tbt":                ("manage_search", "Excursion TBT 검색 중"),
@@ -116,14 +121,22 @@ _TOOL_STAGE = {
     # ── 제품/재공(product) ────────────────────────────────────────────────
     "quality_product_fab_inout":            ("import_export", "FAB 투입·산출 조회 중"),
     "quality_product_wip_summary":          ("pending_actions", "재공 현황 조회 중"),
+    "quality_product_fra_list":             ("list",         "FRA 목록 조회 중"),
     # ── 수율(eds) ─────────────────────────────────────────────────────────
     "quality_eds_bin":                      ("grid_view",    "EDS 수율·BIN 조회 중"),
+    "quality_eds_et_test":                  ("science",      "ET 테스트 데이터 조회 중"),
+    "quality_eds_et_spc_integrated_setting": ("tune",        "ET SPC 설정 조회 중"),
+    # ── 웨이퍼 LOSS(loss) ─────────────────────────────────────────────────
+    "quality_loss_wafer_loss_tpss":         ("remove_circle", "웨이퍼 LOSS(TPSS) 조회 중"),
     # ── STEP 기준/매핑 ────────────────────────────────────────────────────
     "quality_step_seq":                     ("format_list_numbered", "STEP 기준정보 조회 중"),
     "quality_step_prc_metro_step_map":      ("alt_route",    "계측·생산 STEP 매핑 조회 중"),
     # ── 변경점/검증 ───────────────────────────────────────────────────────
     "quality_change_racb_info":             ("manage_history", "RACB 변경점 조회 중"),
     "quality_validation_column_check":      ("fact_check",   "컬럼값 검증 중"),
+    "quality_validation_fdc_tttm":          ("monitor_heart", "FDC TTTM 검증 데이터 조회 중"),
+    # ── 내부감사(internal_audit) ──────────────────────────────────────────
+    "quality_internal_audit_action":        ("assignment",   "내부감사 조치 현황 조회 중"),
     # TTTM(Tool-To-Tool Matching) 검증 — 데이터 종류마다 아이콘을 달리 둔다.
     "quality_tmax_apc_tttm":          ("settings_suggest",       "TMAX APC TTTM 검증 데이터 조회 중"),
     "quality_tmax_alarm_tttm":        ("notification_important", "TMAX ALARM TTTM 검증 데이터 조회 중"),
