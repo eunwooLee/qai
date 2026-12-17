@@ -1,0 +1,29 @@
+{
+  "v": 4,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-10-01T09:00:00Z"
+  },
+  "lists": "css",
+  "title": "Q:AI 보고 자료",
+  "order": [
+    "overview"
+  ],
+  "sections": {
+    "s1": {
+      "description": "공정능력(CPK) 검토를 예로, 사람이 하던 6단계가 질문 한 줄로 바뀐 절차와 그 효과·범위",
+      "start": "overview"
+    }
+  },
+  "faces": {
+    "noto-serif-kr": {
+      "family": "Noto Serif KR",
+      "href": "https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;600;700&display=swap"
+    },
+    "ibm-plex-sans-kr": {
+      "family": "IBM Plex Sans KR",
+      "href": "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap"
+    }
+  },
+  "designSystems": []
+}

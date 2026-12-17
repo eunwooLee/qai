@@ -1,0 +1,14 @@
+{
+  "v": 4,
+  "createdOnFiles": { "v": 1, "at": "2026-09-23T09:00:00Z" },
+  "title": "Q:AI 소개",
+  "order": ["main"],
+  "sections": {
+    "s1": { "description": "Q:AI 가 무엇이고, 어떤 도구와 플레이북으로 도는지 한 장으로", "start": "main" }
+  },
+  "faces": {
+    "noto-serif-kr": { "family": "Noto Serif KR", "href": "https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@400;600;700&display=swap" },
+    "ibm-plex-sans-kr": { "family": "IBM Plex Sans KR", "href": "https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;500;600;700&display=swap" }
+  },
+  "designSystems": []
+}

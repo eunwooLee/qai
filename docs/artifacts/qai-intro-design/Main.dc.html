@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>Q:AI 소개</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&amp;family=Noto+Sans+KR:wght@400;500;700&amp;family=Noto+Serif+KR:wght@600;700&amp;display=swap">
+<style>
+body{margin:0;font-family:'Noto Sans KR',sans-serif;background:#F6F4EF;color:#14171A}
+a{color:#14524E}a:hover{color:#0B3A37}
+</style>
+</helmet>
+<div style="width: 1400px; height: 2100px; box-sizing: border-box; padding: 68px 72px; background: #F6F4EF; display: flex; flex-direction: column; gap: 30px;">
+
+  <header style="display: flex; align-items: flex-end; justify-content: space-between; gap: 48px; border-bottom: 3px solid #14171A; padding-bottom: 24px;">
+    <div style="display: flex; flex-direction: column; gap: 10px;">
+      <div style="font-size: 14px; font-weight: 700; letter-spacing: 0.18em; color: #14524E;">반도체 품질 AI 어시스턴트</div>
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 82px; line-height: 1; letter-spacing: -0.02em; color: #14171A;">Q:AI</div>
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 600; font-size: 26px; line-height: 1.4; color: #3A4046;">품질 데이터를 말로 묻고, 근거가 붙은 표로 받는다</div>
+    </div>
+    <div style="max-width: 520px; font-size: 15px; line-height: 1.85; color: #5A6068; padding-bottom: 6px;">
+      자연어 질문 하나로 사내 품질 DB 조회, 표준·OCAP 문서 검색, 공정능력 계산까지 이어집니다.
+      결과는 화면 표 카드와 엑셀 파일로 남고, 그대로 메일 본문으로 만들어 확인 후 보낼 수 있습니다.
+    </div>
+  </header>
+
+  <section style="display: flex; gap: 20px;">
+    <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 14px; padding: 22px 26px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 40px; line-height: 1; color: #14524E;">36</div>
+      <div style="font-size: 14px; font-weight: 500; color: #3A4046;">등록된 품질 도구</div>
+      <div style="font-size: 13px; color: #5A6068;">LOT·계측·설비·수율·문서까지 도메인별로 나뉘어 있습니다</div>
+    </div>
+    <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 14px; padding: 22px 26px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 40px; line-height: 1; color: #14524E;">5</div>
+      <div style="font-size: 14px; font-weight: 500; color: #3A4046;">업무 플레이북(스킬)</div>
+      <div style="font-size: 13px; color: #5A6068;">실무 절차를 순서대로 고정해 둔 검증된 흐름입니다</div>
+    </div>
+    <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 14px; padding: 22px 26px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 40px; line-height: 1; color: #14524E;">3</div>
+      <div style="font-size: 14px; font-weight: 500; color: #3A4046;">MCP 서버</div>
+      <div style="font-size: 13px; color: #5A6068;">일반 · SQL · 문서(RAG)를 나눠 서로 대기시키지 않습니다</div>
+    </div>
+    <div style="flex: 1 1 0; background: #14524E; border: 1px solid #14524E; border-radius: 14px; padding: 22px 26px; display: flex; flex-direction: column; gap: 6px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 40px; line-height: 1; color: #FFFFFF;">7일</div>
+      <div style="font-size: 14px; font-weight: 500; color: #FFFFFF;">세션 보관 주기</div>
+      <div style="font-size: 13px; color: #CFE0DE;">대화별로 세션이 분리되고, 쓰지 않으면 자동 정리됩니다</div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px;">
+    <div style="display: flex; align-items: baseline; gap: 12px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 24px; color: #14171A;">01 &nbsp; 어떻게 도는가</div>
+      <div style="font-size: 14px; color: #5A6068;">질문 한 줄이 어디를 거쳐 답이 되는지</div>
+    </div>
+    <div style="display: flex; align-items: stretch; gap: 12px;">
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.12em; color: #B5522F; margin-bottom: 8px;">STEP 1</div>
+        <div style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">질문</div>
+        <div style="font-size: 13px; line-height: 1.7; color: #5A6068;">웹 대화창에서 평소 쓰는 말로 묻습니다. 대화마다 세션이 따로 열립니다.</div>
+      </div>
+      <div style="display: flex; align-items: center; font-size: 22px; color: #A8A399;">&rsaquo;</div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.12em; color: #B5522F; margin-bottom: 8px;">STEP 2</div>
+        <div style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">도구 선택</div>
+        <div style="font-size: 13px; line-height: 1.7; color: #5A6068;">에이전트가 상황에 맞는 품질 도구를 고릅니다. 해당 절차가 있으면 플레이북을 먼저 엽니다.</div>
+      </div>
+      <div style="display: flex; align-items: center; font-size: 22px; color: #A8A399;">&rsaquo;</div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.12em; color: #B5522F; margin-bottom: 8px;">STEP 3</div>
+        <div style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">조회 · 계산</div>
+        <div style="font-size: 13px; line-height: 1.7; color: #5A6068;">사내 DB를 직접 조회하거나, 자연어를 SQL 로 바꿔 실행합니다. 문서는 RAG 로 찾습니다.</div>
+      </div>
+      <div style="display: flex; align-items: center; font-size: 22px; color: #A8A399;">&rsaquo;</div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.12em; color: #B5522F; margin-bottom: 8px;">STEP 4</div>
+        <div style="font-size: 16px; font-weight: 700; margin-bottom: 6px;">결과</div>
+        <div style="font-size: 13px; line-height: 1.7; color: #5A6068;">표는 카드로 뜨고 전체 데이터는 엑셀·CSV·JSON 으로 내려받습니다. 메일 본문도 만듭니다.</div>
+      </div>
+    </div>
+    <div style="background: #EDEAE3; border-left: 4px solid #14524E; border-radius: 0 10px 10px 0; padding: 16px 22px; display: flex; flex-direction: column; gap: 8px;">
+      <div style="font-size: 13px; font-weight: 700; color: #14524E;">자연어 &rarr; SQL 은 9단계를 거칩니다 <span style="font-weight: 400; color: #5A6068;">— 한 번에 만들지 않고, 만든 뒤 검증하고 결과까지 평가합니다</span></div>
+      <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; line-height: 1.9; color: #3A4046;">keyword_collector &rarr; selector &rarr; table_validator &rarr; column_selector &rarr; generator &rarr; validator &rarr; executor &rarr; result_evaluator &rarr; concluder</div>
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px;">
+    <div style="display: flex; align-items: baseline; gap: 12px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 24px; color: #14171A;">02 &nbsp; 쓸 수 있는 도구</div>
+      <div style="font-size: 14px; color: #5A6068;">이름을 외울 필요는 없습니다. 무엇을 알고 싶은지만 말하면 됩니다.</div>
+    </div>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px;">
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">조회 · 분석 공통</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">자연어 집계, 문서 검색, 앞선 결과 재활용</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">query_quality_data · search_quality_documents · analyze_result · qai_find_sources · qai_calculator</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">제품 · LOT · 공정</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">LOT 이력, 제품 정보, 공정흐름도, 투입·재공</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_lot_get_lot_info · quality_product_product_info · espec_process_flow_pro_id · resolve_process_group · quality_product_fab_inout · quality_product_wip_summary</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">계측 · 공정능력</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">Cpk/Ppk, SPC 등급·설정, 계측률, FAB 추이</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_metro_extract_cpk_ppk · quality_metro_get_spc_grade_item · quality_metro_spc_integrated_setting · quality_metro_metro_rate · quality_metro_distinct_count · quality_metro_yms_fab_trend</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">이상 · 인터락 · 알람</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">이상치 탐지, FMEA, 인터락 현황과 비율</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_anomaly_detect_iqr · quality_anomaly_detect_zscore · quality_abnormal_fmea_info · quality_abnormal_interlock · quality_abnormal_interlock_rate · audit_alarm</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">설비</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">기준정보, DOWN 이력, MOVING, STEP 호환설비</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_eqp_eqp_info · quality_eqp_eqp_down · quality_eqp_eqp_moving · quality_eqp_eqp_step_arrg</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">사고 · 센서 · 수율</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">Excursion 목록과 TBT, FDC SPEC, EDS BIN</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_excursion_structured_excursion_list · quality_excursion_tbt · quality_fdc_sensor_integrated_spec · quality_eds_bin</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">기준 · 변경점 · 검증</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">STEP 기준정보와 매핑, RACB 변경점, 컬럼값 검증</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">quality_step_seq · quality_step_prc_metro_step_map · quality_change_racb_info · quality_validation_column_check</div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 20px;">
+        <div style="font-size: 15px; font-weight: 700; margin-bottom: 4px;">산출물</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-bottom: 10px;">요약 본문과 엑셀 첨부를 붙여 확인 카드를 띄웁니다. 보내기는 사용자가 누를 때만 일어납니다.</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; line-height: 1.85; color: #14524E;">qai_prepare_mail</div>
+      </div>
+
+    </div>
+  </section>
+
+  <section style="display: flex; flex-direction: column; gap: 14px;">
+    <div style="display: flex; align-items: baseline; gap: 12px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 24px; color: #14171A;">03 &nbsp; 업무 플레이북</div>
+      <div style="font-size: 14px; color: #5A6068;">해당 상황이면 절차를 먼저 열고, 그 순서대로 도구를 씁니다</div>
+    </div>
+    <div style="display: flex; gap: 12px;">
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 14px 18px;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #14524E; margin-bottom: 5px;">lot-analysis</div>
+        <div style="font-size: 12.5px; line-height: 1.65; color: #5A6068;">특정 LOT 의 이상·불량 원인 분석</div>
+      </div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 14px 18px;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #14524E; margin-bottom: 5px;">cpk-review</div>
+        <div style="font-size: 12.5px; line-height: 1.65; color: #5A6068;">공정능력(Cpk/Ppk) 검토</div>
+      </div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 14px 18px;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #14524E; margin-bottom: 5px;">ocap-response</div>
+        <div style="font-size: 12.5px; line-height: 1.65; color: #5A6068;">알람·이상 발생 시 OCAP 대응</div>
+      </div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 14px 18px;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #14524E; margin-bottom: 5px;">qai-html-report</div>
+        <div style="font-size: 12.5px; line-height: 1.65; color: #5A6068;">메일 본문 HTML 작성 규칙</div>
+      </div>
+      <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 14px 18px;">
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 500; color: #14524E; margin-bottom: 5px;">qai-capabilities</div>
+        <div style="font-size: 12.5px; line-height: 1.65; color: #5A6068;">무엇을 할 수 있는지 안내</div>
+      </div>
+    </div>
+
+    <div style="background: #FFFFFF; border: 1px solid #14524E; border-radius: 14px; padding: 24px 28px; display: flex; flex-direction: column; gap: 16px;">
+      <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 24px;">
+        <div style="display: flex; align-items: baseline; gap: 14px;">
+          <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.14em; color: #B5522F;">예시 플레이북</div>
+          <div style="font-family: 'IBM Plex Mono', monospace; font-size: 19px; font-weight: 500; color: #14171A;">spc-a-grade-cpk-ppk-calculation</div>
+        </div>
+        <div style="font-size: 13px; color: #5A6068;">제품명 한 줄로 시작해서, SPC A GRADE 항목의 공정능력 표까지</div>
+      </div>
+
+      <div style="display: flex; gap: 10px;">
+        <div style="flex: 1 1 0; background: #F6F4EF; border-radius: 10px; padding: 16px 16px 18px;">
+          <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 22px; color: #14524E; margin-bottom: 8px;">1</div>
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">키워드 추출</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">질문에서 제품·공정·기간을 뽑습니다. 없으면 지어내지 않고 되묻습니다.</div>
+        </div>
+        <div style="flex: 1 1 0; background: #F6F4EF; border-radius: 10px; padding: 16px 16px 18px;">
+          <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 22px; color: #14524E; margin-bottom: 8px;">2</div>
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">제품 &harr; 공정</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068; margin-bottom: 8px;">제품으로 대상 공정을 찾고, 리포트에 적을 제품명을 역으로 확인합니다.</div>
+          <div style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #14524E;">quality_product_product_info</div>
+        </div>
+        <div style="flex: 1 1 0; background: #F6F4EF; border-radius: 10px; padding: 16px 16px 18px;">
+          <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 22px; color: #14524E; margin-bottom: 8px;">3</div>
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">SPC A GRADE 항목</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068; margin-bottom: 8px;">해당 공정에서 A GRADE 로 관리되는 계측 항목을 가져옵니다.</div>
+          <div style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #14524E;">quality_metro_get_spc_grade_item</div>
+        </div>
+        <div style="flex: 1 1 0; background: #F6F4EF; border-radius: 10px; padding: 16px 16px 18px;">
+          <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 22px; color: #14524E; margin-bottom: 8px;">4</div>
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">Cpk / Ppk 계산</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068; margin-bottom: 8px;">앞 단계 결과를 <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px;">source_refs</span> 로 그대로 넘겨 계산합니다. 값을 옮겨 적지 않습니다.</div>
+          <div style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #14524E;">quality_metro_extract_cpk_ppk</div>
+        </div>
+        <div style="flex: 1 1 0; background: #F6F4EF; border-radius: 10px; padding: 16px 16px 18px;">
+          <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 22px; color: #14524E; margin-bottom: 8px;">5</div>
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">등급 판정 · 추출</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">기준선으로 등급을 나누고, 기준 미달 항목만 따로 뽑아 LAYER_ID 로 붙여 봅니다.</div>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid #E0DCD3; padding-top: 14px;">
+        <div style="font-size: 13px; font-weight: 700; color: #3A4046; margin-right: 4px;">판정 기준선</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #14524E; color: #FFFFFF; border-radius: 999px; padding: 5px 14px;">&ge; 1.67</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #2E7A6F; color: #FFFFFF; border-radius: 999px; padding: 5px 14px;">&ge; 1.33</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #8A7A3F; color: #FFFFFF; border-radius: 999px; padding: 5px 14px;">&ge; 1.00</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #B5522F; color: #FFFFFF; border-radius: 999px; padding: 5px 14px;">&ge; 0.67</div>
+        <div style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; background: #8C2F1A; color: #FFFFFF; border-radius: 999px; padding: 5px 14px;">&lt; 0.67</div>
+        <div style="font-size: 12.5px; color: #5A6068; margin-left: 6px;">1.33 미만 항목은 별도 목록으로 추출해 우선 검토 대상으로 올립니다.</div>
+      </div>
+    </div>
+  </section>
+
+  <section style="display: flex; gap: 20px; align-items: stretch;">
+    <div style="flex: 1.35 1 0; display: flex; flex-direction: column; gap: 12px;">
+      <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 24px; color: #14171A;">04 &nbsp; 결과를 받는 방법</div>
+      <div style="display: flex; gap: 12px;">
+        <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 18px;">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">화면 표 카드</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">조회 즉시 대화 옆에 표로 뜹니다. 앞부분만 보여 주고, 전체가 필요한 질문이면 전수로 다시 계산합니다.</div>
+        </div>
+        <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 18px;">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">파일 다운로드</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">엑셀·CSV·JSON 링크가 함께 나옵니다. 서명된 링크라 유효기간이 있습니다.</div>
+        </div>
+        <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 18px;">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">메일 확인 카드</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">요약 본문과 엑셀 첨부가 붙은 카드가 뜹니다. 지금은 로그인한 본인에게만 보낼 수 있습니다.</div>
+        </div>
+        <div style="flex: 1 1 0; background: #FFFFFF; border: 1px solid #E0DCD3; border-radius: 12px; padding: 16px 18px;">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 6px;">외부 에이전트 연결</div>
+          <div style="font-size: 12.5px; line-height: 1.7; color: #5A6068;">MCP 로 붙이면 같은 도구를 그대로 씁니다. 응답에 요약과 전체 데이터 주소가 함께 실립니다.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer style="margin-top: auto; background: #14171A; border-radius: 14px; padding: 24px 30px; display: flex; align-items: center; gap: 34px;">
+    <div style="font-family: 'Noto Serif KR', serif; font-weight: 700; font-size: 21px; color: #FFFFFF; white-space: nowrap;">모르면 모른다고 답합니다</div>
+    <div style="flex: 1 1 0; display: flex; gap: 30px;">
+      <div style="flex: 1 1 0; font-size: 12.5px; line-height: 1.8; color: #CFCBC2;"><span style="color: #FFFFFF; font-weight: 700;">잘린 표로 전체를 말하지 않습니다.</span><br>합계·건수를 물으면 앞부분만 보고 답하지 않고, 전수로 다시 계산합니다.</div>
+      <div style="flex: 1 1 0; font-size: 12.5px; line-height: 1.8; color: #CFCBC2;"><span style="color: #FFFFFF; font-weight: 700;">도구가 실패하면 실패라고 합니다.</span><br>원인을 짐작해 그럴듯하게 설명하지 않고, 받은 오류를 그대로 전합니다.</div>
+      <div style="flex: 1 1 0; font-size: 12.5px; line-height: 1.8; color: #CFCBC2;"><span style="color: #FFFFFF; font-weight: 700;">없는 값은 되묻습니다.</span><br>LOT ID·공정·기간이 없으면 채워 넣지 않고 무엇이 필요한지 먼저 묻습니다.</div>
+    </div>
+  </footer>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1400,"height":2100}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

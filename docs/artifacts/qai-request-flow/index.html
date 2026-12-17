@@ -1,0 +1,531 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1"><style>:root{color-scheme:light}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#faf9f5;color:#141413}img{max-width:100%}</style></head><body>
+<title>Q:AI 요청 흐름 — 질문 하나가 지나는 세 프로세스</title>
+
+<style>
+  /* ── 팔레트: 계측 장비 톤. 프로세스마다 색 하나씩, 중립색은 청색 쪽으로 살짝 기울임 ── */
+  :root {
+    --ground:      #FAFAFB;
+    --surface:     #FFFFFF;
+    --surface-sunk:#F2F4F7;
+    --ink:         #191C23;
+    --ink-soft:    #3D4451;
+    --muted:       #626A7A;
+    --line:        #DFE2E8;
+    --line-strong: #C3C9D4;
+
+    --app:         #1B6EA8;   /* app_server 프로세스 */
+    --app-tint:    #E9F2F9;
+    --gw:          #A85618;   /* Hermes gateway 프로세스 */
+    --gw-tint:     #FBF0E7;
+    --browser:     #4A5262;   /* 브라우저 */
+    --browser-tint:#EEF0F4;
+
+    --shadow: 0 1px 2px rgba(25,28,35,.05), 0 8px 24px -12px rgba(25,28,35,.14);
+
+    --sans: system-ui, -apple-system, "Pretendard", "Malgun Gothic",
+            "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    --mono: ui-monospace, "Cascadia Code", "JetBrains Mono", "D2Coding",
+            Consolas, "Courier New", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ground:      #0F1116;
+      --surface:     #171A21;
+      --surface-sunk:#1D212A;
+      --ink:         #E6E8EC;
+      --ink-soft:    #C4C9D2;
+      --muted:       #98A1B0;
+      --line:        #262B34;
+      --line-strong: #38404C;
+
+      --app:         #6FB6EA;
+      --app-tint:    #14283A;
+      --gw:          #E09257;
+      --gw-tint:     #33220F;
+      --browser:     #A3AEC0;
+      --browser-tint:#20242D;
+
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"] {
+    --ground:      #0F1116;
+    --surface:     #171A21;
+    --surface-sunk:#1D212A;
+    --ink:         #E6E8EC;
+    --ink-soft:    #C4C9D2;
+    --muted:       #98A1B0;
+    --line:        #262B34;
+    --line-strong: #38404C;
+
+    --app:         #6FB6EA;
+    --app-tint:    #14283A;
+    --gw:          #E09257;
+    --gw-tint:     #33220F;
+    --browser:     #A3AEC0;
+    --browser-tint:#20242D;
+
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 56px 24px 96px;
+    display: flex;
+    flex-direction: column;
+    gap: 52px;
+  }
+
+  /* ── 머리말 ── */
+  header { display: flex; flex-direction: column; gap: 14px; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(28px, 4.2vw, 40px);
+    line-height: 1.18;
+    letter-spacing: -.02em;
+    font-weight: 650;
+    text-wrap: balance;
+  }
+  .lede { margin: 0; max-width: 62ch; font-size: 17px; color: var(--ink-soft); }
+
+  section { display: flex; flex-direction: column; gap: 18px; }
+  h2 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 640;
+    letter-spacing: -.01em;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+  }
+  h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+  h3 { margin: 0; font-size: 15px; font-weight: 640; }
+  p { margin: 0; max-width: 68ch; color: var(--ink-soft); }
+
+  code {
+    font-family: var(--mono);
+    font-size: .88em;
+    background: var(--surface-sunk);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: .08em .34em;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  /* ── 그림 ── */
+  figure { margin: 0; display: flex; flex-direction: column; gap: 12px; }
+  .figbox {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 20px 16px;
+    overflow-x: auto;
+    box-shadow: var(--shadow);
+  }
+  figcaption { font-size: 13.5px; color: var(--muted); max-width: 68ch; }
+
+  /* SVG 는 전부 CSS 로 칠한다 — presentation attribute 안의 var() 는 브라우저마다 다르다 */
+  .figbox svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    min-width: 640px;
+    margin: 0 auto;
+    color: var(--line-strong);          /* currentColor = 연결선 */
+    font-family: var(--sans);
+  }
+  .figbox svg text  { fill: var(--ink); font-size: 13px; }
+  .figbox svg .m    { font-family: var(--mono); font-size: 11.5px; fill: var(--ink-soft); }
+  .figbox svg .lbl  { font-size: 11.5px; fill: var(--muted); }
+  .figbox svg .hd   { font-size: 13px; font-weight: 600; fill: var(--ink); }
+  .figbox svg .accent      { fill: var(--app); }
+  .figbox svg .accent-bold { fill: var(--app); font-weight: 600; }
+
+  .figbox svg .box-app { fill: var(--app-tint);     stroke: var(--app);     stroke-width: 1.5; }
+  .figbox svg .box-gw  { fill: var(--gw-tint);      stroke: var(--gw);      stroke-width: 1.5; }
+  .figbox svg .box-br  { fill: var(--browser-tint); stroke: var(--browser); stroke-width: 1.5; }
+
+  .figbox svg .flow     { stroke: currentColor; fill: none; stroke-width: 1.4; }
+  .figbox svg .flow-app { stroke: var(--app);   fill: none; stroke-width: 2.2; }
+  .figbox svg .dash     { stroke-dasharray: 5 4; }
+
+  .figbox svg .life-br  { stroke: var(--browser); stroke-width: 1.2; stroke-dasharray: 3 5; opacity: .5; }
+  .figbox svg .life-app { stroke: var(--app);     stroke-width: 1.2; stroke-dasharray: 3 5; opacity: .5; }
+  .figbox svg .life-gw  { stroke: var(--gw);      stroke-width: 1.2; stroke-dasharray: 3 5; opacity: .5; }
+
+  .figbox svg .ah     { fill: currentColor; }
+  .figbox svg .ah-app { fill: var(--app); }
+
+  /* ── 프로세스 범례 ── */
+  .legend { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-family: var(--mono); font-size: 12.5px;
+    padding: 5px 11px 5px 8px; border-radius: 999px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface); color: var(--ink-soft);
+  }
+  .swatch { width: 9px; height: 9px; border-radius: 2px; flex: none; }
+
+  /* ── 상관키 카드 ── */
+  .keys { display: grid; grid-template-columns: repeat(auto-fit, minmax(262px, 1fr)); gap: 14px; }
+  .key {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 16px 18px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .key .name { font-family: var(--mono); font-size: 14px; font-weight: 600; color: var(--app); }
+  .key p { font-size: 14px; margin: 0; }
+  .key .why {
+    font-size: 13px; color: var(--muted);
+    border-top: 1px dashed var(--line-strong); padding-top: 9px; margin: 0;
+  }
+
+  /* ── 표 ── */
+  .tablebox { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 560px; font-size: 14px; }
+  th, td { text-align: left; padding: 11px 16px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  thead th {
+    font-family: var(--mono); font-size: 11.5px; letter-spacing: .07em;
+    text-transform: uppercase; color: var(--muted); font-weight: 600;
+    background: var(--surface-sunk);
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.ev  { font-family: var(--mono); font-size: 13px; color: var(--app); white-space: nowrap; }
+  td.src { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+
+  /* ── 주의 박스 ── */
+  .note {
+    border-left: 3px solid var(--gw);
+    background: var(--gw-tint);
+    border-radius: 0 8px 8px 0;
+    padding: 14px 18px;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .note h3 { color: var(--gw); }
+  .note p { font-size: 14px; }
+
+  footer {
+    border-top: 1px solid var(--line); padding-top: 18px;
+    font-size: 13px; color: var(--muted); font-family: var(--mono);
+  }
+
+  a { color: var(--app); }
+  :focus-visible { outline: 2px solid var(--app); outline-offset: 2px; border-radius: 3px; }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+
+<div class="wrap">
+
+  <header>
+    <div class="eyebrow">Q:AI · 2026-08</div>
+    <h1>질문 하나가 지나는 세 프로세스</h1>
+    <p class="lede">
+      React에서 던진 질문이 SQL 파이프라인까지 갔다가 표 카드로 돌아오는 경로.
+      가장 헷갈리는 지점은 <strong>툴이 게이트웨이가 아니라 app_server 안에서 돈다</strong>는
+      것이고, 진행 표시와 결과 카드가 왜 서로 다른 채널로 오는지도 거기서 갈린다.
+    </p>
+  </header>
+
+  <div class="legend">
+    <span class="chip"><span class="swatch" style="background:var(--browser)"></span>브라우저 · React</span>
+    <span class="chip"><span class="swatch" style="background:var(--app)"></span>app_server · FastAPI :8001</span>
+    <span class="chip"><span class="swatch" style="background:var(--gw)"></span>Hermes gateway :8642</span>
+  </div>
+
+  <!-- ══════════════ 그림 1 — 왕복 구조 ══════════════ -->
+  <section>
+    <h2>구조 — 요청이 되돌아온다</h2>
+    <figure>
+      <div class="figbox">
+        <svg viewBox="0 0 880 250" role="img"
+             aria-label="브라우저가 app_server를 호출하고, app_server가 Hermes 게이트웨이를 호출하고, 게이트웨이가 다시 app_server 안의 MCP 서버를 호출한다. 두 번째와 네 번째 상자는 같은 프로세스이므로 결과를 HTTP 없이 인메모리로 전달한다.">
+          <defs>
+            <marker id="a1" viewBox="0 0 10 10" refX="9" refY="5"
+                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="ah" points="0,1 10,5 0,9"/>
+            </marker>
+            <marker id="a1app" viewBox="0 0 10 10" refX="9" refY="5"
+                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="ah-app" points="0,1 10,5 0,9"/>
+            </marker>
+          </defs>
+
+          <rect class="box-br"  x="14"  y="40" width="164" height="66" rx="8"/>
+          <text class="hd"  x="96"  y="68"  text-anchor="middle">브라우저</text>
+          <text class="lbl" x="96"  y="88"  text-anchor="middle">React</text>
+
+          <rect class="box-app" x="248" y="40" width="164" height="66" rx="8"/>
+          <text class="hd"  x="330" y="68"  text-anchor="middle">app_server</text>
+          <text class="lbl m" x="330" y="88" text-anchor="middle">:8001</text>
+
+          <rect class="box-gw"  x="482" y="40" width="164" height="66" rx="8"/>
+          <text class="hd"  x="564" y="68"  text-anchor="middle">Hermes gateway</text>
+          <text class="lbl m" x="564" y="88" text-anchor="middle">:8642</text>
+
+          <rect class="box-app" x="716" y="40" width="150" height="66" rx="8"/>
+          <text class="hd"  x="791" y="68"  text-anchor="middle">MCP 서버</text>
+          <text class="lbl m" x="791" y="88" text-anchor="middle">:8001/mcp</text>
+
+          <line class="flow" x1="178" y1="73" x2="242" y2="73" marker-end="url(#a1)"/>
+          <line class="flow" x1="412" y1="73" x2="476" y2="73" marker-end="url(#a1)"/>
+          <line class="flow-app" x1="646" y1="73" x2="710" y2="73" marker-end="url(#a1app)"/>
+
+          <text class="m" x="210" y="62" text-anchor="middle">SSE</text>
+          <text class="m" x="444" y="62" text-anchor="middle">SSE</text>
+          <text class="m accent" x="678" y="62" text-anchor="middle">MCP</text>
+
+          <text class="m accent" x="330" y="128" text-anchor="middle">같은 프로세스</text>
+          <text class="m accent" x="791" y="128" text-anchor="middle">같은 프로세스</text>
+
+          <path class="flow-app dash" d="M 791 138 L 791 178 L 330 178 L 330 140"
+                marker-end="url(#a1app)"/>
+          <text class="accent-bold" x="560" y="202" text-anchor="middle">인메모리 — HTTP 없음</text>
+          <text class="lbl" x="560" y="222" text-anchor="middle">
+            진행 상황과 결과 카드를 함수 호출로 넘긴다
+          </text>
+        </svg>
+      </div>
+      <figcaption>
+        파란 상자 둘은 <strong>같은 OS 프로세스</strong>다. MCP 서버를 app_server 안에 마운트했기 때문에
+        툴이 만든 결과가 프로세스 벽을 넘지 않는다 — 예전 플러그인 경로는 게이트웨이에서 돌았기에
+        <code>QAI_PROGRESS_URL</code>로 HTTP POST를 해야 했고, 그 값이 없으면 카드가 조용히 사라졌다.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ══════════════ 그림 2 — 시퀀스 ══════════════ -->
+  <section>
+    <h2>순서 — 무엇이 언제 화면에 뜨는가</h2>
+    <figure>
+      <div class="figbox">
+        <svg viewBox="0 0 880 800" role="img"
+             aria-label="브라우저, app_server, Hermes 게이트웨이 세 참여자의 시퀀스 다이어그램. 질문 전송, SSE 이벤트 중계, MCP 툴 호출, SQL 그래프 실행, 진행 상황 사이드채널, 결과 카드 전송, 최종 답변 저장까지의 순서.">
+          <defs>
+            <marker id="a2" viewBox="0 0 10 10" refX="9" refY="5"
+                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="ah" points="0,1 10,5 0,9"/>
+            </marker>
+            <marker id="a2app" viewBox="0 0 10 10" refX="9" refY="5"
+                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="ah-app" points="0,1 10,5 0,9"/>
+            </marker>
+          </defs>
+
+          <rect class="box-br"  x="24"  y="14" width="150" height="40" rx="7"/>
+          <text class="hd" x="99"  y="39" text-anchor="middle">브라우저</text>
+
+          <rect class="box-app" x="322" y="14" width="164" height="40" rx="7"/>
+          <text class="hd" x="404" y="39" text-anchor="middle">app_server</text>
+
+          <rect class="box-gw"  x="646" y="14" width="176" height="40" rx="7"/>
+          <text class="hd" x="734" y="39" text-anchor="middle">Hermes gateway</text>
+
+          <line class="life-br"  x1="99"  y1="54" x2="99"  y2="775"/>
+          <line class="life-app" x1="404" y1="54" x2="404" y2="775"/>
+          <line class="life-gw"  x1="734" y1="54" x2="734" y2="775"/>
+
+          <line class="flow" x1="99" y1="92" x2="398" y2="92" marker-end="url(#a2)"/>
+          <text class="m" x="248" y="84" text-anchor="middle">POST /messages/stream</text>
+
+          <line class="flow" x1="404" y1="138" x2="728" y2="138" marker-end="url(#a2)"/>
+          <text class="m" x="566" y="130" text-anchor="middle">POST /api/sessions/{id}/chat/stream</text>
+
+          <line class="flow" x1="734" y1="184" x2="410" y2="184" marker-end="url(#a2)"/>
+          <text class="m" x="572" y="176" text-anchor="middle">SSE  assistant.delta · tool.progress · tool.started</text>
+
+          <line class="flow" x1="398" y1="230" x2="105" y2="230" marker-end="url(#a2)"/>
+          <text class="m"   x="248" y="222" text-anchor="middle">token · reasoning · stage</text>
+          <text class="lbl" x="248" y="246" text-anchor="middle">해석 스트리밍 · 추론 패널 · 진행 pill</text>
+
+          <line class="flow-app" x1="734" y1="292" x2="410" y2="292" marker-end="url(#a2app)"/>
+          <text class="m accent-bold" x="572" y="284" text-anchor="middle">MCP  mcp__qai__query_quality_data</text>
+          <text class="lbl" x="572" y="308" text-anchor="middle">툴이 app_server 로 돌아온다</text>
+
+          <path class="flow" d="M 404 338 L 462 338 L 462 358 L 410 358" marker-end="url(#a2)"/>
+          <text class="m" x="474" y="344">sql_agent_graph 실행</text>
+
+          <path class="flow dash" d="M 404 388 L 462 388 L 462 408 L 410 408" marker-end="url(#a2)"/>
+          <text class="m"   x="474" y="394">노드 진행 → fine_progress 큐</text>
+          <text class="lbl" x="474" y="412">Hermes 가 못 보는 내부 단계 — 사이드채널</text>
+
+          <line class="flow" x1="398" y1="446" x2="105" y2="446" marker-end="url(#a2)"/>
+          <text class="m"   x="248" y="438" text-anchor="middle">stage (fine)</text>
+          <text class="lbl" x="248" y="462" text-anchor="middle">키워드추출 → SQL생성 → 조회</text>
+
+          <path class="flow" d="M 404 500 L 462 500 L 462 520 L 410 520" marker-end="url(#a2)"/>
+          <text class="m" x="474" y="506">save_result → post_artifact</text>
+
+          <line class="flow-app" x1="398" y1="558" x2="105" y2="558" marker-end="url(#a2app)"/>
+          <text class="m accent-bold" x="248" y="550" text-anchor="middle">artifact</text>
+          <text class="lbl" x="248" y="574" text-anchor="middle">표·SQL 카드 — 해석보다 먼저 뜬다</text>
+
+          <line class="flow" x1="404" y1="610" x2="728" y2="610" marker-end="url(#a2)"/>
+          <text class="m" x="566" y="602" text-anchor="middle">툴 결과 { ref, title, rows, answer }</text>
+
+          <line class="flow" x1="734" y1="656" x2="410" y2="656" marker-end="url(#a2)"/>
+          <text class="m" x="572" y="648" text-anchor="middle">assistant.completed</text>
+
+          <line class="flow" x1="398" y1="702" x2="105" y2="702" marker-end="url(#a2)"/>
+          <text class="m" x="248" y="694" text-anchor="middle">done { status, reasoning, insights, artifacts[] }</text>
+
+          <path class="flow" d="M 404 740 L 462 740 L 462 760 L 410 760" marker-end="url(#a2)"/>
+          <text class="m"   x="474" y="746">DB 저장</text>
+          <text class="lbl" x="474" y="764">새로고침해도 카드·추론이 남는다</text>
+        </svg>
+      </div>
+      <figcaption>
+        굵은 파란 화살표 둘이 이 그림의 요점이다. 하나는 툴 호출이 <strong>app_server 로 되돌아오는</strong> 지점이고,
+        다른 하나는 그 덕에 <strong>해석 스트리밍보다 먼저</strong> 카드를 띄울 수 있는 지점이다.
+        점선 자기호출(<code>fine_progress</code>)은 Hermes SSE 가 툴 경계만 알려주기 때문에 따로 판 채널이다.
+      </figcaption>
+    </figure>
+  </section>
+
+  <!-- ══════════════ 두 채널 ══════════════ -->
+  <section>
+    <h2>진행 표시가 두 겹인 이유</h2>
+    <p>
+      Hermes SSE 는 <strong>툴이 시작했다 / 끝났다</strong>까지만 알려준다.
+      <code>sql_agent_graph</code> 내부의 키워드추출 → 테이블선정 → SQL생성 → 검증 → 조회는
+      게이트웨이가 볼 수 없다. 그래서 굵은 단계는 Hermes 이벤트로, 세부 단계는 우리가 판 큐로 받아
+      <code>stream_agent</code> 에서 하나로 합친다.
+    </p>
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr><th>화면에 뜨는 것</th><th>어디서 오는가</th><th>이벤트</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>진행 pill — 큰 단계</td>  <td class="src">Hermes SSE</td>        <td class="ev">tool.started</td></tr>
+          <tr><td>진행 pill — 세부 단계</td><td class="src">fine_progress 큐</td>  <td class="ev">stage (fine)</td></tr>
+          <tr><td>추론 패널</td>            <td class="src">게이트웨이 몽키패치</td><td class="ev">tool.progress (_cot)</td></tr>
+          <tr><td>표 · SQL 카드</td>        <td class="src">MCP 툴 (인메모리)</td> <td class="ev">artifact</td></tr>
+          <tr><td>해석 본문</td>            <td class="src">Hermes SSE</td>        <td class="ev">assistant.delta</td></tr>
+          <tr><td>상태줄 · 영속 저장</td>   <td class="src">stream_agent 종료</td> <td class="ev">done</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note">
+      <h3>추론 패널은 원래 안 나온다</h3>
+      <p>
+        모델의 사고과정(reasoning)은 Hermes Run API 이벤트로 흘러나오지 않고, 설정으로 켤 수도 없다.
+        <code>reasoning_stream_patch</code> 가 게이트웨이 내부 함수 두 개를 런타임에 감싸서
+        reasoning 델타를 SSE 로 흘린다. 패치가 안 먹어도 게이트웨이는 정상 동작한다 — 실시간 추론만 사라진다.
+      </p>
+    </div>
+  </section>
+
+  <!-- ══════════════ 상관키 ══════════════ -->
+  <section>
+    <h2>전체를 잇는 세 개의 키</h2>
+    <div class="keys">
+      <div class="key">
+        <span class="name">thread_id</span>
+        <p>
+          React 대화 ID = FastAPI thread_id = Hermes session_id = 진행 큐 키 = 정지 신호 키 =
+          MCP 툴 파라미터. 프로세스를 가로지르는 축이다.
+        </p>
+        <p class="why">
+          Hermes 는 MCP 서버로 세션 정보를 보내지 않는다. 에이전트가 직접 채워야 하고,
+          빠지면 조회는 되는데 카드만 사라진다 — 지금은 조회 전에 되돌린다.
+        </p>
+      </div>
+      <div class="key">
+        <span class="name">ref</span>
+        <p>
+          결과 하나의 손잡이(8자리 hex). 화면 카드의 슬롯 키이자, 에이전트가
+          <code>analyze_result</code> 에 넘기는 값이다.
+        </p>
+        <p class="why">
+          result_id 원본은 UUID 를 품은 60자라, 한 답변에 결과가 서넛이면 LLM 이 자릿수를 섞는다.
+          uuid 첫 8자리를 쓰므로 별도 상태 없이 파일 역추적이 된다.
+        </p>
+      </div>
+      <div class="key">
+        <span class="name">SSE 이벤트 계약</span>
+        <p>
+          <code>stage</code> · <code>token</code> · <code>reasoning</code> ·
+          <code>artifact</code> · <code>done</code> — 백엔드가 프론트에 약속한 다섯 가지.
+        </p>
+        <p class="why">
+          이 계약 덕에 엔진을 LangGraph → Hermes runs → Hermes 세션으로 두 번 갈아끼우는 동안
+          프론트를 한 줄도 고치지 않았다.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══════════════ 정지 ══════════════ -->
+  <section>
+    <h2>정지 버튼이 멈추는 세 곳</h2>
+    <p>
+      한 번의 정지가 서로 다른 세 계층을 각각 멈춰야 한다. 하나라도 빠지면
+      화면은 멈췄는데 뒤에서 LLM 이 계속 돌거나, 툴이 끝까지 조회를 마친다.
+    </p>
+    <figure>
+      <div class="figbox">
+        <svg viewBox="0 0 820 212" role="img"
+             aria-label="정지 요청이 세 계층으로 나뉘어 전파된다. 브라우저는 즉시 UI를 정리하고, app_server는 게이트웨이 정지 API로 에이전트를 인터럽트하며, 같은 프로세스의 MCP 툴에는 취소 신호를 세워 실행 중인 SQL 그래프를 협조적으로 멈춘다.">
+          <defs>
+            <marker id="a3" viewBox="0 0 10 10" refX="9" refY="5"
+                    markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <polygon class="ah" points="0,1 10,5 0,9"/>
+            </marker>
+          </defs>
+
+          <rect class="box-br" x="14" y="74" width="150" height="62" rx="8"/>
+          <text class="hd"  x="89" y="99"  text-anchor="middle">정지 버튼</text>
+          <text class="lbl" x="89" y="118" text-anchor="middle">즉시 UI 정리</text>
+
+          <line class="flow" x1="164" y1="105" x2="222" y2="105" marker-end="url(#a3)"/>
+
+          <rect class="box-app" x="228" y="74" width="176" height="62" rx="8"/>
+          <text class="m"   x="316" y="99"  text-anchor="middle">POST /cancel</text>
+          <text class="lbl" x="316" y="118" text-anchor="middle">app_server</text>
+
+          <path class="flow" d="M 404 90 L 470 90 L 470 42 L 528 42" marker-end="url(#a3)"/>
+          <rect class="box-gw" x="534" y="16" width="272" height="52" rx="8"/>
+          <text class="m"   x="670" y="38" text-anchor="middle">POST /v1/runs/{id}/stop</text>
+          <text class="lbl" x="670" y="56" text-anchor="middle">에이전트 인터럽트 — 재시도 중단</text>
+
+          <path class="flow" d="M 404 120 L 470 120 L 470 168 L 528 168" marker-end="url(#a3)"/>
+          <rect class="box-app" x="534" y="142" width="272" height="52" rx="8"/>
+          <text class="m"   x="670" y="164" text-anchor="middle">_cancel.signal(thread_id)</text>
+          <text class="lbl" x="670" y="182" text-anchor="middle">SQL 그래프 협조적 취소</text>
+        </svg>
+      </div>
+      <figcaption>
+        취소 신호의 수명은 <strong>툴이 아니라 턴</strong>이다. 툴 단위로 만들고 지우면,
+        정지 직후 에이전트가 이어서 부른 툴이 새 신호를 만들어 끝까지 실행된다.
+      </figcaption>
+    </figure>
+  </section>
+
+  <footer>
+    branch claude/hermes-agent-d9ec1c · Hermes 0.19.0 · fastmcp 3.4.5
+  </footer>
+
+</div>
+
+</body></html>
