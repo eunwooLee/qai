@@ -14,6 +14,11 @@ HERMES_HOME/skills 에는 Hermes 가 자기 내장 스킬을 깔기도 한다(.b
   · 아예 끔(에이전트도 못 씀): config.yaml 의 skills.disabled 에 이름 — Hermes 의 설정이다.
     스킬북도 같은 목록을 읽어 뺀다(에이전트가 못 쓰는 스킬을 화면에 두지 않는다).
 
+특정 사이트 전용 — SKILL.md 머리말에 `sites:` (없으면 어디서나)
+  · `sites: spc, https://fdc.example.net` — embed_sites.yaml 의 id 나 사이트 주소. 여러 개 된다.
+  · 그 사이트들의 위젯에서만 `/` 목록에 뜨고 에이전트가 쓴다(웹 포함 다른 곳에서는 못 쓴다).
+    스킬북에는 사이트 표시와 함께 보인다. 접근 권한이 아니다 — 내용은 누구나 읽을 수 있다.
+
 관리자가 저장소에서 고치고 배포한다. 화면에서 고치는 길은 만들지 않는다 — 모두가 보는
 절차를 한 사람이 화면에서 바꾸면 안 되고, 게이트웨이의 skill_manage 도 같은 이유로
 막아 뒀다(skill_manage_block.py).
@@ -75,6 +80,21 @@ def _parse(text: str) -> tuple[dict[str, str], str]:
     return meta, text[m.end():]
 
 
+def _sites(text: str) -> list[str]:
+    """머리말 sites — `a, b` 한 줄도, YAML 목록([a, b] · 여러 줄 - a)도 읽는다."""
+    m = _FRONT.match(text)
+    if not m or "sites" not in m.group(1):
+        return []
+    try:
+        import yaml
+        v = (yaml.safe_load(m.group(1)) or {}).get("sites")
+    except Exception:                                             # noqa: BLE001
+        # 머리말의 다른 줄이 YAML 로 안 읽혀도(설명에 ': ' 등) sites 한 줄은 읽는다.
+        v = _parse(text)[0].get("sites", "").strip("[]")
+    items = v if isinstance(v, list) else str(v or "").split(",")
+    return [s for s in (str(x).strip().strip("\"'") for x in items) if s]
+
+
 def _hermes_owned(skills_dir: Path) -> set[str]:
     """Hermes 가 깐 내장·허브 스킬 이름(.bundled_manifest = "이름:해시" 줄, .hub/lock.json)."""
     names: set[str] = set()
@@ -94,8 +114,8 @@ def _hermes_owned(skills_dir: Path) -> set[str]:
     return names
 
 
-def _scan() -> list[dict[str, Any]]:
-    """[{name, description, category, path}] — 이름 순.
+def _scan(*, hidden: bool = False) -> list[dict[str, Any]]:
+    """[{name, description, category, sites, path}] — 이름 순. hidden=True 면 스킬북에서 숨긴 것도.
 
     category 는 스킬 폴더의 상위 폴더 경로다(Hermes 의 skills/<분류>/<이름>/ 구조 —
     두 단계까지 있다: productivity/ocr-and-documents/<이름>). 최상위에 바로 있으면 "".
@@ -111,23 +131,31 @@ def _scan() -> list[dict[str, Any]]:
             if any(part.startswith(".") for part in rel):     # .archive · .hub 등
                 continue
             try:
-                meta, _ = _parse(f.read_text(encoding="utf-8"))
+                raw = f.read_text(encoding="utf-8")
+                meta, _ = _parse(raw)
             except Exception as e:                                # noqa: BLE001
                 print(f"[skillbook] 공용 스킬 읽기 실패 {f}: {e!r}", flush=True)
                 continue
             name = meta.get("name") or f.parent.name
             if name in skip or f.parent.name in skip or name in found:
                 continue
-            if meta.get("skillbook", "").strip().lower() == "hidden":
+            if not hidden and meta.get("skillbook", "").strip().lower() == "hidden":
                 continue
             found[name] = {"name": name, "description": meta.get("description", ""),
-                           "category": "/".join(rel[:-2]), "base": base, "path": f}
+                           "category": "/".join(rel[:-2]), "sites": _sites(raw), "base": base, "path": f}
     return [found[k] for k in sorted(found)]
 
 
 def list_public_skills() -> list[dict[str, Any]]:
-    return [{"name": s["name"], "description": s["description"], "category": s["category"]}
+    return [{"name": s["name"], "description": s["description"], "category": s["category"],
+             "sites": s["sites"]}
             for s in _scan()]
+
+
+def site_only_skills() -> list[dict[str, Any]]:
+    """사이트 전용 공용 스킬 [{name, folder, sites}] — 스킬북에서 숨긴 것도(에이전트는 쓰므로)."""
+    return [{"name": s["name"], "folder": s["path"].parent.name, "sites": s["sites"]}
+            for s in _scan(hidden=True) if s["sites"]]
 
 
 def list_public_categories() -> dict[str, str]:
@@ -153,7 +181,8 @@ def get_public_skill(name: str) -> dict[str, Any] | None:
     for s in _scan():
         if s["name"] == name:
             _, body = _parse(s["path"].read_text(encoding="utf-8"))
-            return {"name": s["name"], "description": s["description"], "body": body.strip()}
+            return {"name": s["name"], "description": s["description"], "body": body.strip(),
+                    "sites": s["sites"]}
     return None
 
 

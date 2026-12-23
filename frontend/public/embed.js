@@ -2,8 +2,8 @@
  * WAVE 위젯 — 다른 사내 사이트에 WAVE 를 띄운다. (양산품질그룹 SystemQR)
  *
  * 넣는 법(상대 사이트, 한 줄):
- *   <script src="https://WAVE주소/embed.js" data-site="spc" data-name="SPC 모니터링" defer></script>
- *   (data-site: 구분용 영문 이름, data-name: 사이트 이름(지금은 화면에 안 보임) — 둘 다 선택)
+ *   <script src="https://WAVE주소/embed.js" defer></script>
+ *   사이트 이름은 여기 적지 않는다 — WAVE 의 embed_sites.yaml 이 이 페이지 주소로 찾는다.
  *
  * 상대 사이트가 같은 사내 SSO 를 쓰면 로그인 화면 없이 바로 쓸 수 있다(선택):
  *   window.WAVE_SSO = { token, loginid, username, sabun, deptname };   // 스크립트보다 먼저
@@ -16,7 +16,7 @@
  *   · 화면 내용 — 위젯의 [화면 동기화] 가 켜져 있으면 보낼 때마다 지금 보이는 부분의 글자(표·본문)를 뽑아 넘긴다(HTML 은 안 보낸다)
  *   · 상대 페이지의 배치는 건드리지 않는다(떠 있는 창). 스타일은 Shadow DOM 안에 가둔다.
  *
- * WAVE 쪽 허용 목록(.env QAI_EMBED_ORIGINS)에 이 사이트 주소가 있어야 팝업이 열린다.
+ * WAVE 쪽 목록(embed_sites.yaml 또는 .env QAI_EMBED_ORIGINS)에 이 사이트 주소가 있어야 팝업이 열린다.
  */
 (function () {
   "use strict";
@@ -30,8 +30,6 @@
   })();
   if (!script) return;
   var ORIGIN = new URL(script.src, location.href).origin;
-  var SITE = script.getAttribute("data-site") || "";
-  var NAME = script.getAttribute("data-name") || "";
   var Z = 2147483000;
   var MAX_SIDE = 2000;                    // 캡처 긴 변 — 이미지 모델이 읽기에 충분
   var MAX_BYTES = 4.5 * 1024 * 1024;      // WAVE 첨부 한도(장당 5MB) 아래로
@@ -131,8 +129,7 @@
     frame = document.createElement("iframe");
     frame.title = "WAVE";
     frame.allow = "clipboard-write";
-    frame.src = ORIGIN + "/embed?site=" + encodeURIComponent(SITE) + "&name=" + encodeURIComponent(NAME) +
-      "&host=" + encodeURIComponent(location.origin);
+    frame.src = ORIGIN + "/embed?host=" + encodeURIComponent(location.origin);
     panel.appendChild(frame);
   }
   function setOpen(v) {

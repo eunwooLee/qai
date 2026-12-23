@@ -80,8 +80,10 @@ def _match(rest: str, names: list[str]) -> str | None:
     return None
 
 
-def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple[str, dict[str, Any] | None]:
+def expand(content: str, user_id: str, *, thread_id: str | None = None,
+           site: str = "") -> tuple[str, dict[str, Any] | None]:
     """(Hermes 에 보낼 메시지, 무엇을 했나). `/` 로 시작하지 않으면 (원문, None).
+    site 는 지금 위젯이 뜬 사이트 주소(웹이면 '') — 다른 사이트 전용 스킬은 풀지 않고 이유를 알린다.
     **예외를 밖으로 내지 않는다** — 풀기에 실패하면 원문 앞에 한 줄을 붙여 그대로 보낸다."""
     text = str(content or "")
     if not text.startswith("/"):
@@ -95,11 +97,22 @@ def expand(content: str, user_id: str, *, thread_id: str | None = None) -> tuple
         if cmd:
             return _command(cmd, rest[len(cmd):].strip()), {"kind": "command", "name": cmd}
 
-        from qai_store import get_personal_skill, list_personal_skills
-        personal = [str(s["name"]) for s in list_personal_skills(user_id)]
-        public = [str(s["name"]) for s in _public_skills()]
+        from qai_store import get_personal_skill, list_personal_skills, skill_usable
+        from qai_utils.embed import site_label, site_matches
+        mine = {str(s["name"]): s for s in list_personal_skills(user_id)}
+        shared = {str(s["name"]): s for s in _public_skills()}
+        personal, public = list(mine), list(shared)
+        # 이름은 **전부** 놓고 맞춘 뒤 쓸 수 있는지 본다 — 못 쓰는 것을 먼저 빼면 이름이 짧은
+        # 다른 스킬("CD 산포")이 대신 맞아 엉뚱한 절차가 돈다.
         name = _match(rest, personal) or _match(rest, public)
         if name:
+            where = ""
+            if name in mine and not skill_usable(mine[name], site):
+                where = mine[name]["site_name"]
+            elif name not in mine and not site_matches(shared[name].get("sites") or [], site):
+                where = ", ".join(site_label(s) for s in shared[name]["sites"])
+            if where:
+                return _other_site(name, where, text), {"kind": "other_site", "name": name}
             ask = rest[len(name):].strip()
             if name in personal:
                 sk = get_personal_skill(user_id, name) or {}
@@ -309,6 +322,16 @@ def _mail_command(hint: str) -> str:
         "툴을 부르지 말고 어떤 결과를 보낼지 되묻는다.\n\n"
         f"{step0}"
         f"[사용자가 덧붙인 말]\n{hint or '(없음)'}"
+    )
+
+
+def _other_site(name: str, where: str, original: str) -> str:
+    return (
+        f"{MARK_NOT_FOUND}\n"
+        f"사용자가 `/{name}` 을 입력했지만 이 스킬은 '{where}' 위젯 전용이라 여기서는 쓸 수 없다. 절차를 "
+        f"짐작해 대신 하지 말고, 그 사이트의 위젯에서 쓰라고 짧게 알린다(내 스킬이면 스킬북에서 적용 "
+        f"범위를 '전체'로 변경할 수 있다).\n\n"
+        f"[사용자 입력]\n{original}"
     )
 
 

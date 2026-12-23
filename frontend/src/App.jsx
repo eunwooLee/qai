@@ -4189,6 +4189,7 @@ function SkillDraftCard({ draft, token }) {
   const [form, setForm] = useState(() => ({
     name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
   }));
+  const [siteOnly, setSiteOnly] = useState(false);   // 위젯에서 만든 새 스킬 — 그 사이트 위젯에서만
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const draftId = draft?.draft_id;
@@ -4202,6 +4203,7 @@ function SkillDraftCard({ draft, token }) {
         if (!alive) return;
         setStatus(res.draft.status === "saving" ? "pending" : res.draft.status);
         setSavedId(res.draft.saved_skill_id || null);
+        if (res.draft.saved_skill_id) setSiteOnly(!!res.draft.site_only);
       } catch (e) {
         // 404 만 "사라짐" 으로 본다. 잠깐 끊긴 것으로 저장 버튼을 숨기면 안 된다.
         if (alive && e?.status === 404) setStatus("gone");
@@ -4221,7 +4223,7 @@ function SkillDraftCard({ draft, token }) {
     try {
       if (save) {
         const res = await api(token, `/api/skills/drafts/${draftId}/save`, {
-          method: "POST", body: JSON.stringify(form),
+          method: "POST", body: JSON.stringify({ ...form, site_only: siteOnly }),
         });
         setSavedId(res.skill?.id || null);
         setStatus("saved");
@@ -4288,6 +4290,7 @@ function SkillDraftCard({ draft, token }) {
             <dt>설명</dt>
             <dd>{view === "diff" && prevMeta.description && prevMeta.description !== form.description
               ? <><s className="skill-old">{prevMeta.description}</s> → {form.description}</> : shown.description}</dd>
+            {status === "saved" && siteOnly && draft.site_name ? <><dt>적용 범위</dt><dd>{draft.site_name} 전용</dd></> : null}
           </dl>
           <div className="mail-preview-label skill-body-label">
             {view === "prev" ? "변경 전 절차" : view === "diff" ? "바뀐 부분" : "절차"}
@@ -4306,6 +4309,21 @@ function SkillDraftCard({ draft, token }) {
         </>
       )}
 
+      {pending && !isUpdate && draft.site_name ? (
+        <fieldset className="skill-scope" disabled={busy}>
+          <legend>적용 범위</legend>
+          <div className="skill-scope-opts">
+            {[[false, "전체"], [true, `${draft.site_name} 전용`]].map(([v, label]) => (
+              <label key={String(v)} title={label}>
+                <input type="radio" name={`scope-${draftId}`} checked={siteOnly === v} onChange={() => setSiteOnly(v)} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </div>
+          <p>{siteOnly ? "해당 사이트의 위젯에만 적용됩니다. 스킬북에서 변경할 수 있습니다." : "WAVE 웹과 모든 사이트의 위젯에 적용됩니다."}</p>
+        </fieldset>
+      ) : null}
+
       {error ? (
         <p className="mail-error">
           <span className="material-symbols-outlined">error</span>
@@ -4316,7 +4334,7 @@ function SkillDraftCard({ draft, token }) {
       <div className="mail-actions">
         {pending ? (
           <>
-            <button type="button" className="secondary-button" onClick={() => { setShowPrev(false); setEditing((v) => !v); }}>
+            <button type="button" className="secondary-button" onClick={() => setEditing((v) => !v)}>
               {editing ? "수정 완료" : "수정"}
             </button>
             {/* 취소·저장은 오른쪽에 나란히 — 취소는 초안을 버리는 동작이라 빨간색으로 구분한다. */}
@@ -6161,6 +6179,8 @@ function SkillbookPage({ token, focusId, onClose, model }) {
     </span>
   ));
 
+  // 사이트 전용이면 그 사이트 이름 — 개인은 만든 사이트 하나, 공용은 SKILL.md 의 sites 여러 개
+  const skillSites = (sk) => (sk.site_names?.length ? sk.site_names.join(", ") : sk.site_only ? sk.site_name : "");
   const renderItem = (sk) => {
     const key = tab === "personal" ? sk.id : sk.name;
     const active = sel && sel.kind === tab && sel.key === key;
@@ -6176,6 +6196,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
               onDragEnd={draggable ? () => setDropTarget(null) : undefined}>
         <span className="skill-item-name">{sk.name}</span>
         <span className="skill-item-desc">{sk.description}</span>
+        {skillSites(sk) ? <span className="skill-item-site">{skillSites(sk)} 전용</span> : null}
         {sk.updated_at ? <span className="skill-item-date">{formatDate(sk.updated_at)} 수정</span> : null}
       </button>
     );
@@ -6207,6 +6228,28 @@ function SkillbookPage({ token, focusId, onClose, model }) {
       if (myShares[res.skill.id]) setAskRefresh({ sharedId: myShares[res.skill.id], name: res.skill.name });
     } catch (e) {
       setActionError(e.message || "저장하지 못했습니다.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 적용 범위 변경 — 위젯에서 만든 스킬만(만든 사이트 전용 ↔ 전체)
+  const toggleScope = async () => {
+    if (busy || !detail) return;
+    setMoreOpen(false);
+    setBusy(true);
+    setActionError("");
+    try {
+      const res = await api(token, `/api/skills/personal/${detail.id}/scope`, {
+        method: "PATCH", body: JSON.stringify({ site_only: !detail.site_only }),
+      });
+      setDetail(res.skill);
+      setPageNotice(res.skill.site_only
+        ? `적용 범위를 '${res.skill.site_name} 전용'으로 변경했습니다.`
+        : "적용 범위를 '전체'로 변경했습니다.");
+      reload();
+    } catch (e) {
+      setActionError(e.message || "적용 범위를 변경하지 못했습니다.");
     } finally {
       setBusy(false);
     }
@@ -6594,6 +6637,7 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                         {isPersonal ? detail.folder : publicSkills.find((x) => x.name === detail.name)?.category}
                       </span>
                     ) : null}
+                    {skillSites(detail) ? <span className="skill-chip skill-chip--site" title={skillSites(detail)}>{skillSites(detail)} 전용</span> : null}
                     {isPersonal && detail.source_shared_id ? <span className="skill-chip">공유에서 가져옴</span> : null}
                     {/* 공개 범위는 하나만 — 공유 중이면 "나만 보임" 과 맞지 않는다 */}
                     {isPersonal && myShares[detail.id]
@@ -6631,6 +6675,13 @@ function SkillbookPage({ token, focusId, onClose, model }) {
                       </button>
                       {moreOpen ? (
                         <div className="sd-more-menu" role="menu">
+                          {detail.site_origin ? (
+                            <button type="button" role="menuitem" className="sd-more-item" disabled={busy} onClick={toggleScope}
+                                    title={detail.site_name}>
+                              <span className="material-symbols-outlined">{detail.site_only ? "public" : "web_asset"}</span>
+                              <span className="sd-more-text">{detail.site_only ? "전체 적용으로 변경" : `${detail.site_name} 전용으로 변경`}</span>
+                            </button>
+                          ) : null}
                           <button type="button" role="menuitem" className="sd-more-item is-danger"
                                   onClick={() => { setMoreOpen(false); setConfirmDelete({ kind: "skill" }); }}>
                             <span className="material-symbols-outlined">delete</span>삭제
@@ -7876,7 +7927,7 @@ const deleteThread = async (threadId) => {
             "Content-Type": "application/json",
             "X-Session-Token": session.token,
           },
-          body: JSON.stringify({ content, model: selectedModel, images }),
+          body: JSON.stringify({ content, model: selectedModel, images, source: { kind: "web" } }),
           signal: ctrl.signal,
                 },
       );
@@ -7949,8 +8000,8 @@ const deleteThread = async (threadId) => {
       setSlashItems([
         ...(d.commands || []).flatMap((c) => [{ kind: "command", name: c.name, description: c.description },
           ...(c.aliases || []).map((a) => ({ kind: "command", name: a, description: c.description }))]),
-        ...(d.public || []).map((x) => ({ kind: "public", name: x.name, description: x.description })),
-        ...(d.personal || []).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
+        ...(d.public || []).filter((x) => x.usable !== false).map((x) => ({ kind: "public", name: x.name, description: x.description })),
+        ...(d.personal || []).filter((x) => x.usable !== false).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
       ]);
     } catch {
       slashLoadedAt.current = 0;          // 실패하면 다음 `/` 에서 다시 받는다

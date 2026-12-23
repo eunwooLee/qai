@@ -37,6 +37,8 @@ _DDL = """CREATE TABLE mcp_tool_calls (
     user_id TEXT, loginid TEXT NOT NULL DEFAULT '', reference_id TEXT, thread_id TEXT,
     result_id TEXT, status TEXT NOT NULL DEFAULT 'ok', duration_ms INT NOT NULL DEFAULT 0,
     result_chars INT NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '', question TEXT,
+    source TEXT NOT NULL DEFAULT '', site_origin TEXT NOT NULL DEFAULT '',
+    site_id TEXT NOT NULL DEFAULT '', site_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL)"""
 
 

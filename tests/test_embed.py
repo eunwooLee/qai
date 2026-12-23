@@ -19,6 +19,27 @@ sys.path.insert(0, str(ROOT))
 from qai_utils import embed  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _sites_file(monkeypatch, tmp_path):
+    """운영 목록(embed_sites.yaml)에 테스트가 기대지 않게 — 기본은 파일 없음."""
+    monkeypatch.setattr(embed, "SITES_FILE", tmp_path / "embed_sites.yaml")
+    monkeypatch.setattr(embed, "_sites_cache", {"mtime": None, "sites": []})
+    return tmp_path / "embed_sites.yaml"
+
+
+def test_사이트_목록_파일(monkeypatch, _sites_file):
+    monkeypatch.setenv("QAI_EMBED_ORIGINS", "https://old.example.net,https://spc.example.net")
+    _sites_file.write_text("sites:\n  - {origin: 'https://SPC.example.net/', id: spc, name: SPC 모니터링}\n"
+                           "  - {origin: 'https://【주소】', id: x}\n  - 잘못된 항목\n", encoding="utf-8")
+    assert embed.allowed_origins() == ["https://spc.example.net", "https://old.example.net"], "목록과 .env 를 합친다"
+    embed.frame_ancestors().encode("latin-1")                    # 응답 헤더에 넣을 수 있어야 한다
+    assert embed.site_label("https://spc.example.net") == embed.site_label("spc") == "SPC 모니터링"
+    assert embed.site_label("https://old.example.net") == "old.example.net", "이름이 없으면 주소"
+    # 깨진 파일로 바뀌어도 마지막 목록을 쓴다
+    _sites_file.write_text("sites: [", encoding="utf-8")
+    assert embed.is_allowed("https://spc.example.net")
+
+
 def test_주소_모양을_맞춘다():
     assert embed.normalize_origin("https://Spc.Example.net/path?x=1") == "https://spc.example.net"
     assert embed.normalize_origin("https://spc.example.net:443") == "https://spc.example.net"

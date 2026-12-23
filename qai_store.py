@@ -122,6 +122,10 @@ def init_db() -> None:
             content LONGTEXT NOT NULL,
             payload_json LONGTEXT,
             model VARCHAR(64) NOT NULL DEFAULT '',
+            source VARCHAR(16) NOT NULL DEFAULT '',
+            site_origin VARCHAR(255) NOT NULL DEFAULT '',
+            site_id VARCHAR(64) NOT NULL DEFAULT '',
+            site_name VARCHAR(100) NOT NULL DEFAULT '',
             created_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (thread_id) REFERENCES chat_threads(id)
         ) CHARACTER SET utf8mb4
@@ -141,6 +145,10 @@ def init_db() -> None:
             answer_content LONGTEXT,
             reaction VARCHAR(32),
             comment TEXT,
+            source VARCHAR(16) NOT NULL DEFAULT '',
+            site_origin VARCHAR(255) NOT NULL DEFAULT '',
+            site_id VARCHAR(64) NOT NULL DEFAULT '',
+            site_name VARCHAR(100) NOT NULL DEFAULT '',
             created_at VARCHAR(64) NOT NULL,
             updated_at VARCHAR(64) NOT NULL,
             FOREIGN KEY (message_id) REFERENCES chat_messages(id)
@@ -229,6 +237,10 @@ def init_db() -> None:
             result_chars   INT NOT NULL DEFAULT 0,
             detail         VARCHAR(500) NOT NULL DEFAULT '',
             question       TEXT,
+            source         VARCHAR(16)  NOT NULL DEFAULT '',
+            site_origin    VARCHAR(255) NOT NULL DEFAULT '',
+            site_id        VARCHAR(64)  NOT NULL DEFAULT '',
+            site_name      VARCHAR(100) NOT NULL DEFAULT '',
             created_at     VARCHAR(64)  NOT NULL,
             KEY idx_mcp_tool_calls_created (created_at),
             KEY idx_mcp_tool_calls_login (loginid),
@@ -249,6 +261,8 @@ def init_db() -> None:
             body             MEDIUMTEXT   NOT NULL,
             folder           VARCHAR(100) NOT NULL DEFAULT '',
             source_thread_id VARCHAR(36),
+            site_origin      VARCHAR(255) NOT NULL DEFAULT '',
+            site_only        TINYINT      NOT NULL DEFAULT 0,
             created_at       VARCHAR(64)  NOT NULL,
             updated_at       VARCHAR(64)  NOT NULL,
             UNIQUE KEY uq_personal_skills_user_name (user_id, name),
@@ -334,6 +348,7 @@ def init_db() -> None:
             body        MEDIUMTEXT   NOT NULL,
             status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
             saved_skill_id VARCHAR(16),
+            site_origin VARCHAR(255) NOT NULL DEFAULT '',
             created_at  VARCHAR(64)  NOT NULL,
             decided_at  VARCHAR(64),
             KEY idx_personal_skill_drafts_user (user_id)
@@ -359,6 +374,28 @@ def init_db() -> None:
         ("chat_messages", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_messages", "deptname", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("chat_messages", "model", "VARCHAR(64) NOT NULL DEFAULT ''"),
+        # 어디서 물었나 — source 는 'web' | 'widget' | ''(이 칸이 생기기 전 기록). 위젯이면 띄운
+        # 사이트의 주소와 그때의 id·이름(embed_sites.yaml). 대화가 아니라 메시지마다 적는다 — 위젯에서 시작한
+        # 대화를 웹에서 이어갈 수 있다(qai_utils/embed.clean_source).
+        ("chat_messages", "source", "VARCHAR(16) NOT NULL DEFAULT ''"),
+        ("chat_messages", "site_origin", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("chat_messages", "site_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+        ("chat_messages", "site_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        # 툴 호출은 그 호출을 일으킨 질문의 출처(call_source — 외부 MCP 클라이언트면 'mcp'),
+        # 피드백은 평가받은 질문의 출처.
+        ("mcp_tool_calls", "source", "VARCHAR(16) NOT NULL DEFAULT ''"),
+        ("mcp_tool_calls", "site_origin", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("mcp_tool_calls", "site_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+        ("mcp_tool_calls", "site_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        ("message_feedback", "source", "VARCHAR(16) NOT NULL DEFAULT ''"),
+        ("message_feedback", "site_origin", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("message_feedback", "site_id", "VARCHAR(64) NOT NULL DEFAULT ''"),
+        ("message_feedback", "site_name", "VARCHAR(100) NOT NULL DEFAULT ''"),
+        # 개인 스킬을 만든 사이트(site_origin, 웹이면 '')와, 그 사이트 위젯에서만 쓸지(site_only).
+        # 만든 곳은 "전체" 로 바꿔도 남긴다 — 스킬북에서 다시 전용으로 돌릴 수 있게.
+        ("personal_skills", "site_origin", "VARCHAR(255) NOT NULL DEFAULT ''"),
+        ("personal_skills", "site_only", "TINYINT NOT NULL DEFAULT 0"),
+        ("personal_skill_drafts", "site_origin", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "username", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "loginid", "VARCHAR(255) NOT NULL DEFAULT ''"),
         ("message_feedback", "sabun", "VARCHAR(255) NOT NULL DEFAULT ''"),
@@ -1098,6 +1135,13 @@ def _dump_payload(payload: dict[str, Any]) -> str:
     return s
 
 
+def _source_vals(src: dict[str, Any] | None) -> dict[str, str]:
+    """출처(source·site_origin·site_id·site_name)를 INSERT 바인딩으로. 없으면 모두 ''."""
+    src = src or {}
+    return {"src": src.get("source") or "", "so": src.get("site_origin") or "",
+            "si": src.get("site_id") or "", "sn": src.get("site_name") or ""}
+
+
 def append_message(
     thread_id: str,
     role: str,
@@ -1109,7 +1153,9 @@ def append_message(
     loginid: str = "",
     sabun: str = "",
     deptname: str = "",
+    src: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """src = 어디서 물었나(qai_utils/embed.clean_source). 답변에도 그 질문의 출처를 적는다."""
     message_id = str(uuid.uuid4())
     created_at = utc_now()
     payload_json = _fit_payload(slim_payload_for_storage(payload)) if payload is not None else None
@@ -1121,12 +1167,14 @@ def append_message(
         with get_conn() as conn:
             conn.execute(
                 text("""
-                    INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, model, created_at)
-                    VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:model,:ca)
+                    INSERT INTO chat_messages (id, thread_id, user_id, username, loginid, sabun, deptname, role, content, payload_json, model,
+                                               source, site_origin, site_id, site_name, created_at)
+                    VALUES (:id,:tid,:uid,:un,:lid,:s,:d,:role,:content,:pj,:model,:src,:so,:si,:sn,:ca)
                 """),
                 {"id": message_id, "tid": thread_id, "uid": user_id, "un": username,
                  "lid": loginid, "s": sabun, "d": deptname, "role": role,
-                 "content": content, "pj": payload_json, "model": model, "ca": created_at},
+                 "content": content, "pj": payload_json, "model": model,
+                 **_source_vals(src), "ca": created_at},
             )
             if role == "user":
                 cnt = conn.execute(
@@ -1156,6 +1204,28 @@ def append_message(
     }
 
 
+def _last_question_source(thread_id: str) -> dict[str, Any] | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            text("""
+                SELECT source, site_origin, site_id, site_name FROM chat_messages
+                 WHERE thread_id = :tid AND role = 'user'
+                 ORDER BY created_at DESC LIMIT 1
+            """),
+            {"tid": thread_id},
+        ).fetchone()
+    return row._asdict() if row else None
+
+
+def get_thread_site(thread_id: str) -> str:
+    """이 대화의 **마지막 질문**이 온 사이트 주소. 웹이면 ''.
+
+    게이트웨이 플러그인이 "지금 어느 사이트에서 쓰고 있나" 를 알 때 쓴다 — 툴은 대화 id 밖에
+    모른다. 질문은 에이전트를 돌리기 전에 저장되므로 마지막 질문이 곧 이번 턴이다."""
+    row = _last_question_source(thread_id)
+    return row["site_origin"] if row and row["source"] == "widget" else ""
+
+
 def upsert_feedback(
     message_id: str,
     thread_id: str,
@@ -1178,11 +1248,12 @@ def upsert_feedback(
         question_id: str | None = None
         question_content: str | None = None
         answer_content: str | None = ans_row.content if ans_row else None
+        src = _source_vals(None)
 
         if ans_row:
             q_row = conn.execute(
                 text("""
-                    SELECT id, content FROM chat_messages
+                    SELECT id, content, source, site_origin, site_id, site_name FROM chat_messages
                     WHERE thread_id = :tid AND role = 'user' AND created_at <= :ca
                     ORDER BY created_at DESC LIMIT 1
                 """),
@@ -1191,6 +1262,7 @@ def upsert_feedback(
             if q_row:
                 question_id = q_row.id
                 question_content = q_row.content
+                src = _source_vals(q_row._asdict())
 
         existing = conn.execute(
             text("SELECT id FROM message_feedback WHERE message_id = :mid AND user_id = :uid"),
@@ -1214,13 +1286,15 @@ def upsert_feedback(
                 text("""
                     INSERT INTO message_feedback
                     (id, message_id, thread_id, user_id, username, loginid, sabun, deptname,
-                     question_id, question_content, answer_content, reaction, comment, created_at, updated_at)
-                    VALUES (:id,:mid,:tid,:uid,:un,:lid,:s,:d,:qid,:qc,:ac,:reaction,:comment,:ca,:ua)
+                     question_id, question_content, answer_content, reaction, comment,
+                     source, site_origin, site_id, site_name, created_at, updated_at)
+                    VALUES (:id,:mid,:tid,:uid,:un,:lid,:s,:d,:qid,:qc,:ac,:reaction,:comment,
+                            :src,:so,:si,:sn,:ca,:ua)
                 """),
                 {"id": fid, "mid": message_id, "tid": thread_id, "uid": user_id,
                  "un": username, "lid": loginid, "s": sabun, "d": deptname,
                  "qid": question_id, "qc": question_content, "ac": answer_content,
-                 "reaction": reaction, "comment": comment, "ca": now, "ua": now},
+                 "reaction": reaction, "comment": comment, **src, "ca": now, "ua": now},
             )
     return get_feedback(message_id, user_id)
 
@@ -1543,6 +1617,35 @@ def lookup_mcp_token(token: str) -> str | None:
 TOOL_CALL_QUESTION_MAX = 4000
 
 
+def call_source(thread_id: str | None, caller_kind: str = "") -> dict[str, Any]:
+    """이 툴 호출이 어디서 시작됐나 — {source, site_origin, site_id, site_name}. 모르면 {}.
+
+    source 는 'web' | 'widget'(대화의 마지막 질문을 따른다 — 질문은 에이전트를 돌리기 전에
+    저장된다) | 'mcp'(외부 MCP 클라이언트. hermes_ask 안에서 게이트웨이가 부른 툴도 여기다 —
+    그 호출은 내부로 보이지만 세션이 ext- 로 시작한다).
+    위임된 하위 세션은 대화 id 가 다르므로 처음 세션까지 거슬러 찾는다.
+    **예외를 올리지 않는다** — 출처를 몰라도 이력은 남아야 한다.
+    """
+    tid = str(thread_id or "")
+    if caller_kind == "external" or tid.startswith(EXT_SESSION_PREFIX):
+        return {"source": "mcp"}
+    if not tid:
+        return {}
+    try:
+        found = _last_question_source(tid)
+        if found is None:
+            from qai_utils.hermes_lineage import root_session_id, state_db_path
+            root = root_session_id(tid) if state_db_path().exists() else None
+            if root and root.startswith(EXT_SESSION_PREFIX):
+                return {"source": "mcp"}
+            if root and root != tid:
+                found = _last_question_source(root)
+        return found or {}
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[audit] ⚠️ 출처 확인 실패(빈칸으로 남긴다) thread={tid!r}: {e!r}", flush=True)
+        return {}
+
+
 def start_tool_call(
     *,
     tool_name: str,
@@ -1562,6 +1665,7 @@ def start_tool_call(
     호출이 끝나지 못해 **누가 무엇을 물었는지 아무 기록이 없었다.**
     """
     call_id = str(uuid.uuid4())
+    src = _source_vals(call_source(thread_id, caller_kind))
     try:
         with get_conn() as conn:
             conn.execute(
@@ -1569,14 +1673,15 @@ def start_tool_call(
                     INSERT INTO mcp_tool_calls
                         (id, tool_name, server, caller_kind, caller_name, user_id,
                          loginid, reference_id, thread_id, result_id, status,
-                         duration_ms, result_chars, detail, question, created_at)
+                         duration_ms, result_chars, detail, question,
+                         source, site_origin, site_id, site_name, created_at)
                     VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,NULL,'running',
-                            0,0,'',:q,:ca)
+                            0,0,'',:q,:src,:so,:si,:sn,:ca)
                 """),
                 {"id": call_id, "tn": tool_name[:128], "sv": server[:32],
                  "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
                  "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
-                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None, "ca": utc_now()},
+                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None, **src, "ca": utc_now()},
             )
         return call_id
     except Exception as e:                                        # noqa: BLE001
@@ -1629,21 +1734,24 @@ def record_tool_call(
                 ).rowcount or 0
                 if n:
                     return
+        src = _source_vals(call_source(thread_id, caller_kind))
+        with get_conn() as conn:
             conn.execute(
                 text("""
                     INSERT INTO mcp_tool_calls
                         (id, tool_name, server, caller_kind, caller_name, user_id,
                          loginid, reference_id, thread_id, result_id, status,
-                         duration_ms, result_chars, detail, question, created_at)
+                         duration_ms, result_chars, detail, question,
+                         source, site_origin, site_id, site_name, created_at)
                     VALUES (:id,:tn,:sv,:ck,:cn,:uid,:lid,:ref,:tid,:rid,:st,
-                            :dur,:rc,:dt,:q,:ca)
+                            :dur,:rc,:dt,:q,:src,:so,:si,:sn,:ca)
                 """),
                 {"id": call_id or str(uuid.uuid4()), "tn": tool_name[:128], "sv": server[:32],
                  "ck": caller_kind[:16], "cn": caller_name[:255], "uid": user_id,
                  "lid": loginid[:255], "ref": reference_id, "tid": thread_id,
                  "rid": result_id, "st": status[:16], "dur": int(duration_ms),
                  "rc": int(result_chars), "dt": (detail or "")[:500],
-                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None,
+                 "q": (question or "")[:TOOL_CALL_QUESTION_MAX] or None, **src,
                  "ca": utc_now()},
             )
     except Exception as e:                                        # noqa: BLE001
@@ -1750,19 +1858,33 @@ def validate_folder(folder: Any) -> str:
     return "/".join(parts)
 
 
+def skill_usable(skill: dict[str, Any], site: str) -> bool:
+    """이 개인 스킬을 지금 있는 곳(site — 위젯이 뜬 사이트 주소, 웹이면 '')에서 쓸 수 있나."""
+    from qai_utils.embed import same_site
+    return not skill.get("site_only") or same_site(skill.get("site_origin") or "", site)
+
+
+def _with_site_name(skill: dict[str, Any]) -> dict[str, Any]:
+    """보일 사이트 이름을 붙인다. 저장하지 않고 그때그때 찾는다 — 목록(embed_sites.yaml)에서 이름을
+    나중에 넣거나 바꿔도 예전 스킬에 바로 보인다."""
+    from qai_utils.embed import site_label
+    return {**skill, "site_name": site_label(skill["site_origin"])}
+
+
 def list_personal_skills(user_id: str) -> list[dict[str, Any]]:
     """본인 스킬 목록 — 본문은 싣지 않는다(목록은 가볍게, 본문은 열 때만)."""
     with get_conn() as conn:
         rows = conn.execute(
             text("""
-                SELECT id, name, description, folder, source_shared_id, created_at, updated_at
+                SELECT id, name, description, folder, source_shared_id,
+                       site_origin, site_only, created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid
                  ORDER BY updated_at DESC
             """),
             {"uid": user_id},
         ).fetchall()
-    return [row._asdict() for row in rows]
+    return [_with_site_name(row._asdict()) for row in rows]
 
 
 def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
@@ -1774,7 +1896,7 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
         row = conn.execute(
             text("""
                 SELECT id, name, description, body, folder, source_thread_id, source_shared_id,
-                       created_at, updated_at
+                       site_origin, site_only, created_at, updated_at
                   FROM personal_skills
                  WHERE user_id = :uid AND (id = :key OR name = :key)
                  ORDER BY (id = :key) DESC
@@ -1782,7 +1904,7 @@ def get_personal_skill(user_id: str, key: str) -> dict[str, Any] | None:
             """),
             {"uid": user_id, "key": key},
         ).fetchone()
-    return row._asdict() if row else None
+    return _with_site_name(row._asdict()) if row else None
 
 
 def check_reserved_name(name: str) -> None:
@@ -1819,6 +1941,8 @@ def create_personal_skill(
     source_thread_id: str | None = None,
     folder: str = "",
     source_shared_id: str | None = None,
+    site_origin: str = "",
+    site_only: bool = False,
 ) -> dict[str, Any]:
     name, description, body = validate_skill_fields(name, description, body)
     check_reserved_name(name)
@@ -1839,12 +1963,29 @@ def create_personal_skill(
             text("""
                 INSERT INTO personal_skills
                     (id, user_id, loginid, name, description, body, folder, source_thread_id,
-                     source_shared_id, created_at, updated_at)
-                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ssid, :ca, :ua)
+                     source_shared_id, site_origin, site_only, created_at, updated_at)
+                VALUES (:id, :uid, :lid, :name, :desc, :body, :folder, :tid, :ssid, :so, :only, :ca, :ua)
             """),
             {"id": skill_id, "uid": user_id, "lid": loginid or "", "name": name,
              "desc": description, "body": body, "folder": folder, "tid": source_thread_id,
-             "ssid": source_shared_id, "ca": now, "ua": now},
+             "ssid": source_shared_id, "so": site_origin,
+             # 사이트를 모르면 전용으로 두지 않는다 — 어디서도 못 쓰는 스킬이 된다.
+             "only": 1 if site_only and site_origin else 0, "ca": now, "ua": now},
+        )
+    return get_personal_skill(user_id, skill_id)
+
+
+def set_skill_site_only(user_id: str, skill_id: str, site_only: bool) -> dict[str, Any] | None:
+    """적용 범위 변경 — 만든 사이트 전용(True) / 전체(False). 없거나 남의 것이면 None."""
+    skill = get_personal_skill(user_id, skill_id)
+    if skill is None or skill["id"] != skill_id:
+        return None
+    if site_only and not skill["site_origin"]:
+        raise SkillValidationError("위젯에서 만든 스킬만 그 사이트 전용으로 변경할 수 있습니다.")
+    with get_conn() as conn:
+        conn.execute(
+            text("UPDATE personal_skills SET site_only = :v WHERE id = :sid AND user_id = :uid"),
+            {"v": 1 if site_only else 0, "sid": skill_id, "uid": user_id},
         )
     return get_personal_skill(user_id, skill_id)
 
@@ -1902,6 +2043,7 @@ def create_skill_draft(
     body: str,
     thread_id: str | None = None,
     skill_id: str | None = None,
+    site_origin: str = "",
 ) -> dict[str, Any]:
     """대화 중 제안된 초안을 대기로 둔다. 저장은 사용자가 카드에서 한다.
 
@@ -1921,11 +2063,13 @@ def create_skill_draft(
         conn.execute(
             text("""
                 INSERT INTO personal_skill_drafts
-                    (id, user_id, thread_id, skill_id, name, description, body, status, created_at)
-                VALUES (:id, :uid, :tid, :sid, :name, :desc, :body, 'pending', :ca)
+                    (id, user_id, thread_id, skill_id, name, description, body, status,
+                     site_origin, created_at)
+                VALUES (:id, :uid, :tid, :sid, :name, :desc, :body, 'pending', :so, :ca)
             """),
             {"id": draft_id, "uid": user_id, "tid": thread_id, "sid": skill_id or None,
-             "name": name, "desc": description, "body": body, "ca": utc_now()},
+             "name": name, "desc": description, "body": body,
+             "so": site_origin, "ca": utc_now()},
         )
     return get_skill_draft(user_id, draft_id)
 
@@ -1935,7 +2079,7 @@ def get_skill_draft(user_id: str, draft_id: str) -> dict[str, Any] | None:
         row = conn.execute(
             text("""
                 SELECT id, thread_id, skill_id, name, description, body, status,
-                       saved_skill_id, created_at, decided_at
+                       saved_skill_id, site_origin, created_at, decided_at
                   FROM personal_skill_drafts
                  WHERE id = :did AND user_id = :uid
             """),
@@ -1953,10 +2097,12 @@ def decide_skill_draft(
     name: str | None = None,
     description: str | None = None,
     body: str | None = None,
+    site_only: bool = False,
 ) -> dict[str, Any] | None:
     """[저장]/[취소]. 저장이면 personal_skills 에 만들거나(새 스킬) 고친다(수정 제안).
 
     카드에서 사용자가 고친 값(name/description/body)이 오면 그걸로 저장한다.
+    site_only 는 새 스킬에만 쓴다 — 어느 사이트인지는 초안에 적어 둔 값이다(화면 값을 안 믿는다).
     이미 결정된 초안은 다시 결정하지 않는다(두 번 눌러 두 개가 생기지 않게).
     반환: {"draft": ..., "skill": ...} — 없거나 남의 것이면 None.
     """
@@ -1993,7 +2139,8 @@ def decide_skill_draft(
                     raise SkillValidationError("수정할 스킬이 그사이 지워졌습니다.")
             else:
                 skill = create_personal_skill(user_id, name=n, description=d, body=b,
-                                              loginid=loginid, source_thread_id=draft["thread_id"])
+                                              loginid=loginid, source_thread_id=draft["thread_id"],
+                                              site_origin=draft["site_origin"], site_only=site_only)
     except Exception:
         # 이름 중복 등 — 대기로 되돌려 사용자가 고쳐서 다시 누를 수 있게.
         with get_conn() as conn:

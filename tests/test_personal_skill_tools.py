@@ -40,12 +40,15 @@ _APP_DDL = [
     """CREATE TABLE personal_skills (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, loginid TEXT NOT NULL DEFAULT '',
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
-        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        folder TEXT NOT NULL DEFAULT '', source_thread_id TEXT, source_shared_id TEXT,
+        site_origin TEXT NOT NULL DEFAULT '', site_only INT NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         UNIQUE (user_id, name))""",
     """CREATE TABLE personal_skill_drafts (
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL, thread_id TEXT, skill_id TEXT,
         name TEXT NOT NULL, description TEXT NOT NULL, body TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'pending', saved_skill_id TEXT,
+        site_origin TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL, decided_at TEXT)""",
     """CREATE TABLE thread_skill_use (
         thread_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, kind TEXT NOT NULL,

@@ -35,6 +35,7 @@ def _install_fakes():
     store = types.ModuleType("qai_store")
     store.list_personal_skills = lambda uid: [{"name": k} for k in PERSONAL]
     store.get_personal_skill = lambda uid, key: PERSONAL.get(key)
+    store.skill_usable = lambda skill, site: True
     sys.modules["qai_store"] = store
     sb = types.ModuleType("qai_utils.skillbook")
     sb.list_public_skills = lambda: [{"name": k, "description": v["description"], "category": ""} for k, v in PUBLIC.items()]

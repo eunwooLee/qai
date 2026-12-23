@@ -133,6 +133,18 @@ def _owner(session_id: str) -> tuple[dict | None, str | None, str]:
     return owner, root, ""
 
 
+def _site(root: str | None) -> str:
+    """이 대화를 지금 쓰고 있는 위젯 사이트의 주소(마지막 질문 기준). 웹·WAVE 대화가 아님·조회 실패면 ''."""
+    if not root:
+        return ""
+    try:
+        from qai_store import get_thread_site
+        return get_thread_site(root)
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[personal_skills] 사이트 확인 실패(웹으로 본다): {e!r}", flush=True)
+        return ""
+
+
 TABLE_MAX_ROWS = 300          # 스킬 본문(2만 자)에 넣을 수 있는 표 크기 — 넘으면 거절하고 알린다
 
 
@@ -203,11 +215,12 @@ def _session_id(kwargs: dict) -> str:
 
 
 async def list_handler(args: Any = None, **kwargs: Any) -> str:
-    owner, _, why = await asyncio.to_thread(_owner, _session_id(kwargs))
+    owner, root, why = await asyncio.to_thread(_owner, _session_id(kwargs))
     if owner is None:
         return _err(why, retry="재시도하지 마세요. 사용자에게 개인 스킬을 확인하지 못했다고 알리세요.")
-    from qai_store import list_personal_skills
-    rows = await asyncio.to_thread(list_personal_skills, owner["user_id"])
+    from qai_store import list_personal_skills, skill_usable
+    site = await asyncio.to_thread(_site, root)
+    rows = [r for r in await asyncio.to_thread(list_personal_skills, owner["user_id"]) if skill_usable(r, site)]
     return json.dumps({
         "count": len(rows),
         "skills": [{"skill_id": r["id"], "name": r["name"], "description": r["description"]}
@@ -224,13 +237,18 @@ async def view_handler(args: Any = None, **kwargs: Any) -> str:
     owner, root, why = await asyncio.to_thread(_owner, _session_id(kwargs))
     if owner is None:
         return _err(why, retry="재시도하지 마세요. 사용자에게 개인 스킬을 확인하지 못했다고 알리세요.")
-    from qai_store import get_personal_skill, record_skill_use
+    from qai_store import get_personal_skill, record_skill_use, skill_usable
     row = await asyncio.to_thread(get_personal_skill, owner["user_id"], key)
     if row is None:
         # 남의 스킬과 없는 스킬을 구분하지 않는다 — 구분하면 남의 id 가 있는지 떠볼 수 있다.
         return _err(f"개인 스킬을 찾지 못했습니다: {key!r}",
                     retry="personal_skills_list 로 목록을 보고 skill_id 를 그대로 쓰세요. "
                           "공용 스킬이면 skill_view 로 여세요.")
+    if not skill_usable(row, await asyncio.to_thread(_site, root)):
+        return _err(f"'{row['name']}' 은(는) '{row['site_name']}' 위젯 전용 스킬이라 "
+                    "여기서는 쓸 수 없습니다.",
+                    retry="재시도하지 마세요. 절차를 짐작해 대신 하지 말고 사용자에게 알리세요"
+                          "(스킬북에서 적용 범위를 '전체'로 변경할 수 있습니다).")
     # 에이전트가 스스로 연 스킬도 "이 대화에서 쓴 스킬" 로 적는다 — `/개인스킬수정` 이 찾는다.
     if root:
         await asyncio.to_thread(record_skill_use, root, owner["user_id"], "personal",
@@ -282,8 +300,16 @@ def _skill_tables_for_turn(body: str, user_id: str, session_id: str) -> tuple[st
 _HELPER_PUBLIC_SKILLS = frozenset({"qai-html-report", "qai-capabilities"})
 
 
+def _other_site_skills(site: str) -> list[dict[str, Any]]:
+    """공용 스킬 중 다른 사이트 전용이라 지금 못 쓰는 것(SKILL.md 의 sites — qai_utils/skillbook.py)."""
+    from qai_utils.embed import site_matches
+    from qai_utils.skillbook import site_only_skills
+    return [s for s in site_only_skills() if not site_matches(s["sites"], site)]
+
+
 def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
-    """에이전트가 skill_view 로 공용 스킬을 열면 이 대화에서 쓴 스킬로 적는다. 막지 않는다(None)."""
+    """에이전트가 skill_view 로 공용 스킬을 열 때 — 다른 사이트 전용이면 막고, 아니면 이 대화에서
+    쓴 스킬로 적는다. Hermes 의 스킬 목록(시스템 프롬프트)은 모든 대화가 같아서 거기서는 못 뺀다."""
     try:
         if str(tool_name or "").rsplit("__", 1)[-1] != "skill_view":
             return None
@@ -291,6 +317,14 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
         if not name or name in _HELPER_PUBLIC_SKILLS:
             return None
         owner, root, _ = _owner(_session_id(kwargs))
+        blocked = _other_site_skills(_site(root) if owner else "")
+        # 이름은 머리말 이름·폴더 이름·'분류/이름' 어느 것으로도 열 수 있다.
+        hit = next((s for s in blocked if {name, name.rsplit("/", 1)[-1]} & {s["name"], s["folder"]}), None)
+        if hit:
+            from qai_utils.embed import site_label
+            return {"action": "block", "message": (
+                f"'{hit['name']}' 은(는) {', '.join(site_label(x) for x in hit['sites'])} 위젯 전용 스킬이라 여기서는 쓸 수 없습니다. "
+                "다시 시도하거나 절차를 짐작해 대신 하지 말고, 필요하면 사용자에게 알리세요.")}
         if owner is None or not root:
             return None
         from qai_store import record_skill_use
@@ -314,11 +348,14 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
         if why:
             return _err(why, saved=False, retry="표를 고르거나 줄인 뒤 다시 부르세요.")
         args = {**args, "body": body}
+    # 새 스킬을 위젯에서 만들면 카드에서 "○○ 전용" 을 고를 수 있다 — 사이트는 여기서 정해 둔다.
+    from qai_utils.embed import site_label
+    site_origin = "" if skill_id else await asyncio.to_thread(_site, root)
     try:
         draft = await asyncio.to_thread(
             create_skill_draft, owner["user_id"],
             name=args.get("name"), description=args.get("description"), body=args.get("body"),
-            thread_id=root, skill_id=skill_id,
+            thread_id=root, skill_id=skill_id, site_origin=site_origin,
         )
     except SkillValidationError as e:
         return _err(str(e), saved=False, retry="고쳐서 다시 부르세요.")
@@ -340,6 +377,7 @@ async def propose_handler(args: Any = None, **kwargs: Any) -> str:
             "description": draft["description"],
             "body": draft["body"],
             "prev": prev,
+            "site_name": site_label(site_origin),
             "changes": _str_list(args.get("changes")),
             "skipped": _str_list(args.get("skipped")),
         },
@@ -365,16 +403,21 @@ def first_turn_context(session_id: str) -> str | None:
     ⚠️ 어떤 예외도 밖으로 내보내지 않는다 — 목록이 빠지는 것보다 턴이 죽는 게 훨씬 나쁘다.
     """
     try:
-        owner, _, why = _owner(session_id)
+        owner, root, why = _owner(session_id)
         if owner is None:
             return None
-        from qai_store import list_personal_skills
-        rows = list_personal_skills(owner["user_id"])
+        from qai_store import list_personal_skills, skill_usable
+        site = _site(root)
+        rows = [r for r in list_personal_skills(owner["user_id"]) if skill_usable(r, site)]
+        other = [s["name"] for s in _other_site_skills(site)]
     except Exception as e:                                        # noqa: BLE001
         print(f"[personal_skills] 목록 주입 생략: {type(e).__name__}: {e}", flush=True)
         return None
+    # 공용 스킬 목록은 Hermes 가 모두에게 똑같이 싣는다 — 여기서 못 쓰는 것을 따로 알려 헛걸음을 줄인다.
+    note = ("\n[QAI_SITE_ONLY_SKILLS]\n다음 공용 스킬은 다른 사이트의 위젯 전용이라 이 대화에서 쓰지 않습니다"
+            "(skill_view 도 막혀 있습니다): " + ", ".join(other) + "\n") if other else ""
     if not rows:
-        return None
+        return note or None
     lines = [f"- {r['name']} (skill_id={r['id']}): {r['description']}" for r in rows]
     return (
         f"\n{_LIST_HEADER}\n"
@@ -382,7 +425,7 @@ def first_turn_context(session_id: str) -> str | None:
         "personal_skill_view(skill) 로 본문을 열어 그 절차대로 진행하세요. "
         "설명만 보고 절차를 짐작하지 마세요.\n"
         + "\n".join(lines) + "\n"
-    )
+    ) + note
 
 
 def on_pre_llm_call(session_id: str = "", is_first_turn: bool = False, **kwargs: Any):

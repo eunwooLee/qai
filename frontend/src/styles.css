@@ -7448,6 +7448,23 @@ tbody tr:last-child td {
 .composer-table-chip.error > .material-symbols-outlined { color: var(--danger); }
 @keyframes composer-spin { to { transform: rotate(360deg); } }
 
+/* ── 사이트 전용 스킬: 저장 카드의 "적용 범위" · 스킬북 표시 ─────────────────── */
+.skill-scope { min-width: 0; margin: 14px 0 0; padding: 0; border: none; font-size: 13px; }
+.skill-scope legend { padding: 0; margin-bottom: 6px; color: var(--text-soft); }
+.skill-scope-opts { display: flex; gap: 2px; width: fit-content; max-width: 100%; padding: 3px; border-radius: 10px; background: var(--surface-soft); }
+.skill-scope-opts label { position: relative; min-width: 0; cursor: pointer; }
+.skill-scope-opts label:first-child { flex: none; }
+.skill-scope-opts input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.skill-scope-opts span { display: block; padding: 7px 14px; border-radius: 8px; color: var(--text-soft); font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.skill-scope-opts input:checked + span { background: var(--surface); color: var(--primary); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14); }
+.skill-scope-opts input:focus-visible + span { outline: 2px solid var(--primary); outline-offset: 1px; }
+.skill-scope p { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.skill-chip--site { max-width: 220px; overflow: hidden; text-overflow: ellipsis; background: var(--primary-soft); color: var(--primary); }
+.skill-item-site { display: block; font-size: 11.5px; font-weight: 600; color: var(--primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sd-more-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* ── 스킬 수정안 카드: 바뀐 점 목록 + 줄 비교 ─────────────────────────────── */
 .skill-changes { margin: 10px 0 12px; padding: 10px 14px; border: 1px solid var(--outline);
   border-radius: 10px; background: var(--surface-soft); font-size: 13.5px; }

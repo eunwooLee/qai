@@ -649,6 +649,8 @@ class MessageRequest(BaseModel):
     page: Optional[dict] = None
     # 위젯 입력칸 채우기 {title, url, fields:[...]} — qai_utils/form_fill.py 가 검사해 질문 끝에 붙인다
     fields: Optional[dict] = None
+    # 어디서 물었나 {kind: web|widget, origin} — qai_utils/embed.clean_source
+    source: Optional[dict] = None
 
 
 class ThreadUpdateRequest(BaseModel):
@@ -1206,7 +1208,7 @@ _EMBED_SCRIPTS = ("embed.js", "embed-capture.js")
 
 @app.get("/embed")
 def serve_embed():
-    """팝업 안의 미니 WAVE. 허용 사이트(QAI_EMBED_ORIGINS) 안에서만 열리게 헤더를 붙인다."""
+    """팝업 안의 미니 WAVE. 허용 사이트(embed_sites.yaml · QAI_EMBED_ORIGINS) 안에서만 열리게 헤더를 붙인다."""
     index_file = FRONTEND_DIST_DIR / "index.html"
     if not index_file.exists():
         raise HTTPException(status_code=503, detail="Frontend build not found.")
@@ -1272,7 +1274,7 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
     """
     if not _embed.is_allowed(payload.origin):
         print(f"[embed-sso] 허용되지 않은 사이트 origin={payload.origin!r}", flush=True)
-        raise HTTPException(status_code=403, detail="WAVE 위젯이 허용되지 않은 사이트입니다(QAI_EMBED_ORIGINS).")
+        raise HTTPException(status_code=403, detail="WAVE 위젯이 허용되지 않은 사이트입니다(embed_sites.yaml).")
     result = _sso_verify_result(payload.token)
     if result.get("permission", "N") != "Y":
         raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
@@ -1523,11 +1525,12 @@ async def post_message_stream(
         print(f"[image] thread={thread_id} {len(image_paths)}장 저장", flush=True)
 
     history = thread.get("messages", [])
+    src = _embed.clean_source(payload.source)
     ui = _ui(user)
     from qai_utils.chat_images import stored_note as _image_stored_note
     await asyncio.to_thread(append_message, thread_id, "user",
                             content + _page_context.stored_note(page_ctx) + _image_stored_note(len(image_paths)),
-                            user_id=user["id"], **ui)
+                            user_id=user["id"], src=src, **ui)
     if page_ctx:
         print(f"[page] thread={thread_id} " + ("변화 없음" if page_ctx.get("unchanged") else
               f"{len(page_ctx['text'])}자 표{page_ctx['tables']} 차트{page_ctx['charts']}"
@@ -1567,7 +1570,8 @@ async def post_message_stream(
     if content.startswith("/"):
         try:
             from qai_utils.slash_skills import expand as _expand_slash
-            agent_content, _slash = await asyncio.to_thread(_expand_slash, content, user_id, thread_id=thread_id)
+            agent_content, _slash = await asyncio.to_thread(_expand_slash, content, user_id, thread_id=thread_id,
+                                                             site=src["site_origin"])
             print(f"[slash] thread={thread_id} {_slash}", flush=True)
             # 이 대화에서 쓴 스킬로 적어 둔다 — `/개인스킬수정` 이 이름 없이 고칠 스킬을 찾는다.
             if _slash and _slash.get("kind") in ("personal", "public"):
@@ -1627,7 +1631,7 @@ async def post_message_stream(
                         status["detail"] = f"{base} · {elapsed}s" if base else f"{elapsed}s"
                         status["latency_ms"] = elapsed
                     await asyncio.to_thread(append_message, thread_id, "assistant", answer, agent_payload,
-                                            user_id=user_id, **ui)
+                                            user_id=user_id, src=src, **ui)
                     stream_session.put({"event": "done"})
         except asyncio.CancelledError:
             pass
@@ -1641,7 +1645,7 @@ async def post_message_stream(
             error_msg = f"AI 응답 오류: {exc}"
             err_payload = {"status": {"label": f"{BRAND} · Error", "detail": str(exc)}}
             await asyncio.to_thread(append_message, thread_id, "assistant", error_msg, err_payload,
-                                    user_id=user_id, **ui)
+                                    user_id=user_id, src=src, **ui)
             stream_session.put({"event": "done"})
         finally:
             # 이전 producer 가 늦게 끝나더라도 같은 thread_id 의 새 세션을 지우지 않는다.
@@ -2140,6 +2144,11 @@ class SkillDraftSave(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     body: Optional[str] = None
+    site_only: bool = False          # 위젯에서 만든 새 스킬을 그 사이트 위젯에서만
+
+
+class SkillScope(BaseModel):
+    site_only: bool
 
 
 class SkillReviseRequest(BaseModel):
@@ -2159,16 +2168,19 @@ def _skill_error(e: Exception):
 
 
 @app.get("/api/skills")
-def skillbook_list(x_session_token: Optional[str] = Header(default=None)) -> dict:
+def skillbook_list(site_origin: str = "", x_session_token: Optional[str] = Header(default=None)) -> dict:
     user = current_user(x_session_token)
-    from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders
+    from qai_store import PERSONAL_SKILL_LIMIT, list_personal_skills, list_skill_folders, skill_usable
     from qai_utils.skillbook import list_public_categories, list_public_skills
     from qai_store import my_shares
     from qai_utils.slash_skills import COMMANDS as _slash_commands
-    return {"public": list_public_skills(),
+    # usable — 지금 있는 곳에서 쓸 수 있나(위젯은 자기 사이트를 실어 부른다). 스킬북은 전부 보이고
+    # 입력창 `/` 목록만 이 값으로 거른다.
+    return {"public": [{**s, "usable": _embed.site_matches(s["sites"], site_origin),
+                        "site_names": [_embed.site_label(x) for x in s["sites"]]} for s in list_public_skills()],
             "public_categories": list_public_categories(),
             "commands": _slash_commands,          # 입력창 `/` 목록 맨 위(qai_utils/slash_skills.py)
-            "personal": list_personal_skills(user["id"]),
+            "personal": [{**s, "usable": skill_usable(s, site_origin)} for s in list_personal_skills(user["id"])],
             "my_shares": my_shares(user["id"]),
             "personal_folders": list_skill_folders(user["id"]),
             "personal_limit": PERSONAL_SKILL_LIMIT}
@@ -2181,7 +2193,7 @@ def skillbook_public(name: str, x_session_token: Optional[str] = Header(default=
     skill = get_public_skill(name)
     if skill is None:
         raise HTTPException(status_code=404, detail="공용 스킬을 찾을 수 없습니다.")
-    return {"skill": skill}
+    return {"skill": {**skill, "site_names": [_embed.site_label(x) for x in skill["sites"]]}}
 
 
 @app.get("/api/skills/personal/{skill_id}")
@@ -2306,6 +2318,21 @@ def skillbook_update(skill_id: str, payload: SkillBody,
         skill = update_personal_skill(user["id"], skill_id, name=payload.name,
                                       description=payload.description, body=payload.body,
                                       folder=payload.folder)
+    except Exception as e:                                        # noqa: BLE001
+        _skill_error(e)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="스킬을 찾을 수 없습니다.")
+    return {"skill": skill}
+
+
+@app.patch("/api/skills/personal/{skill_id}/scope")
+def skillbook_scope(skill_id: str, payload: SkillScope,
+                    x_session_token: Optional[str] = Header(default=None)) -> dict:
+    """적용 범위 변경 — 만든 사이트 전용 / 전체."""
+    user = current_user(x_session_token)
+    from qai_store import set_skill_site_only
+    try:
+        skill = set_skill_site_only(user["id"], skill_id, payload.site_only)
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if skill is None:
@@ -2559,11 +2586,14 @@ def skill_nickname(payload: SkillNicknameRequest, x_session_token: Optional[str]
 def skillbook_draft(draft_id: str, x_session_token: Optional[str] = Header(default=None)) -> dict:
     """대화 속 초안 카드가 새로고침 뒤에도 상태(저장됨·취소됨)를 되찾게 한다."""
     user = current_user(x_session_token)
-    from qai_store import get_skill_draft
+    from qai_store import get_personal_skill, get_skill_draft
     draft = get_skill_draft(user["id"], draft_id)
     if draft is None:
         raise HTTPException(status_code=404, detail="초안을 찾을 수 없습니다.")
-    return {"draft": {k: draft[k] for k in ("id", "status", "saved_skill_id", "skill_id", "name")}}
+    # 저장한 뒤 다시 열어도 카드가 적용 범위를 맞게 보이도록 지금 값을 함께 준다.
+    saved = get_personal_skill(user["id"], draft["saved_skill_id"] or "")
+    return {"draft": {**{k: draft[k] for k in ("id", "status", "saved_skill_id", "skill_id", "name")},
+                      "site_only": bool(saved and saved["site_only"])}}
 
 
 @app.post("/api/skills/drafts/{draft_id}/save")
@@ -2574,7 +2604,8 @@ def skillbook_draft_save(draft_id: str, payload: SkillDraftSave,
     from qai_store import decide_skill_draft
     try:
         got = decide_skill_draft(user["id"], draft_id, save=True, loginid=user.get("loginid") or "",
-                                 name=payload.name, description=payload.description, body=payload.body)
+                                 name=payload.name, description=payload.description, body=payload.body,
+                                 site_only=payload.site_only)
     except Exception as e:                                        # noqa: BLE001
         _skill_error(e)
     if got is None:

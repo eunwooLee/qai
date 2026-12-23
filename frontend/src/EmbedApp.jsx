@@ -72,6 +72,8 @@ const store = {
 };
 
 const IN_FRAME = window.parent !== window;
+// 어느 사이트에 떠 있나 — embed.js 가 iframe 주소에 싣는다. 질문마다 함께 보내 저장하고, 사이트 전용 스킬을 거른다.
+const SOURCE = { kind: "widget", origin: new URLSearchParams(window.location.search).get("host") || "" };
 const FILL_ASK = /채워|채우|입력|기입|작성|넣어|fill/i;   // 이런 질문이면 사이트 입력칸 목록을 같이 보낸다
 const postParent = (msg) => { if (IN_FRAME) window.parent.postMessage(msg, "*"); };
 
@@ -1272,12 +1274,12 @@ export default function EmbedApp() {
     if (Date.now() - slashAt.current < 30000 || !token) return;
     slashAt.current = Date.now();
     try {
-      const d = await api(token, "/api/skills");
+      const d = await api(token, `/api/skills?site_origin=${encodeURIComponent(SOURCE.origin)}`);
       setSlashItems([
         ...(d.commands || []).flatMap((c) => [{ kind: "command", name: c.name, description: c.description },
           ...(c.aliases || []).map((a) => ({ kind: "command", name: a, description: c.description }))]),
-        ...(d.public || []).map((x) => ({ kind: "public", name: x.name, description: x.description })),
-        ...(d.personal || []).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
+        ...(d.public || []).filter((x) => x.usable !== false).map((x) => ({ kind: "public", name: x.name, description: x.description })),
+        ...(d.personal || []).filter((x) => x.usable !== false).map((x) => ({ kind: "personal", name: x.name, description: x.description })),
       ]);
     } catch {
       slashAt.current = 0;
@@ -1347,7 +1349,7 @@ export default function EmbedApp() {
       const res = await fetch(`/api/threads/${tid}/messages/stream`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Session-Token": token },
-        body: JSON.stringify({ content, model, images, page: pageBody, fields }),
+        body: JSON.stringify({ content, model, images, page: pageBody, fields, source: SOURCE }),
         signal: ctrl.signal,
       });
       if (pageBody && res.ok) lastPage.current = { tid, fp: pageFp };
