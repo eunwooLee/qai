@@ -252,7 +252,7 @@ async def view_handler(args: Any = None, **kwargs: Any) -> str:
     # 에이전트가 스스로 연 스킬도 "이 대화에서 쓴 스킬" 로 적는다 — `/개인스킬수정` 이 찾는다.
     if root:
         await asyncio.to_thread(record_skill_use, root, owner["user_id"], "personal",
-                                row["name"], row["id"])
+                                row["name"], row["id"], opened_by="agent")
     body, tables = row["body"], []
     if "```" in body:
         body, tables = await asyncio.to_thread(_skill_tables_for_turn, body, owner["user_id"],
@@ -325,10 +325,15 @@ def on_pre_tool_call(tool_name: str = "", args: Any = None, **kwargs: Any):
             return {"action": "block", "message": (
                 f"'{hit['name']}' 은(는) {', '.join(site_label(x) for x in hit['sites'])} 위젯 전용 스킬이라 여기서는 쓸 수 없습니다. "
                 "다시 시도하거나 절차를 짐작해 대신 하지 말고, 필요하면 사용자에게 알리세요.")}
-        if owner is None or not root:
+        # 스킬에 딸린 파일을 여는 것은 사용이 아니다 — 본문을 열 때 이미 적었다.
+        if not root or (args or {}).get("file_path"):
             return None
-        from qai_store import record_skill_use
-        record_skill_use(root, owner["user_id"], "public", name)
+        from qai_store import EXT_SESSION_PREFIX, log_skill_use, record_skill_use
+        from qai_utils.skillbook import public_skill_name
+        if owner:
+            record_skill_use(root, owner["user_id"], "public", public_skill_name(name), opened_by="agent")
+        elif root.startswith(EXT_SESSION_PREFIX):                 # 외부 MCP(hermes_ask) — 이력만
+            log_skill_use(root, "public", public_skill_name(name), opened_by="agent")
     except Exception as e:                                        # noqa: BLE001
         print(f"[personal_skills] skill_view 기록 생략: {e!r}", flush=True)
     return None

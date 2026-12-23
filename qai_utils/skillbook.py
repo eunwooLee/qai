@@ -158,6 +158,12 @@ def site_only_skills() -> list[dict[str, Any]]:
             for s in _scan(hidden=True) if s["sites"]]
 
 
+def public_skill_name(ref: str) -> str:
+    """에이전트가 연 이름(머리말 이름·폴더 이름·'분류/이름')을 머리말 이름으로. 없으면 받은 값 그대로."""
+    keys = {ref, ref.rsplit("/", 1)[-1]}
+    return next((s["name"] for s in _scan(hidden=True) if keys & {s["name"], s["path"].parent.name}), ref)
+
+
 def list_public_categories() -> dict[str, str]:
     """{분류 경로: 설명} — 분류 폴더의 DESCRIPTION.md(Hermes 형식, 머리말 description)."""
     out: dict[str, str] = {}

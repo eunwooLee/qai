@@ -1577,7 +1577,8 @@ async def post_message_stream(
             if _slash and _slash.get("kind") in ("personal", "public"):
                 from qai_store import record_skill_use as _record_skill_use
                 await asyncio.to_thread(_record_skill_use, thread_id, user_id, _slash["kind"],
-                                        _slash.get("name") or "", _slash.get("skill_id") or "")
+                                        _slash.get("name") or "", _slash.get("skill_id") or "",
+                                        opened_by="user")
         except Exception as _e:                                   # noqa: BLE001
             print(f"[slash] 풀기 생략: {_e!r}", flush=True)
     agent_content += _page_context.agent_note(page_ctx)
@@ -2144,7 +2145,7 @@ class SkillDraftSave(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
     body: Optional[str] = None
-    site_only: bool = False          # 위젯에서 만든 새 스킬을 그 사이트 위젯에서만
+    site_only: bool = True           # 위젯에서 만든 새 스킬은 기본이 그 사이트 전용(웹에서 만들면 무시)
 
 
 class SkillScope(BaseModel):

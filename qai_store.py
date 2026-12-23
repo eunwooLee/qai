@@ -220,6 +220,27 @@ def init_db() -> None:
             used_at        VARCHAR(64)  NOT NULL
         ) CHARACTER SET utf8mb4
         """,
+        # 스킬 사용 이력 — 쓸 때마다 한 줄(위 thread_skill_use 는 /개인스킬수정 용으로 대화당 하나뿐).
+        # 공용 스킬은 파일이라 이름으로 남긴다. mcp_tool_calls 처럼 대화를 지워도 남는다.
+        """
+        CREATE TABLE IF NOT EXISTS skill_use_log (
+            id             VARCHAR(36) PRIMARY KEY,
+            kind           VARCHAR(16)  NOT NULL,
+            name           VARCHAR(255) NOT NULL,
+            skill_id       VARCHAR(64),
+            opened_by      VARCHAR(16)  NOT NULL DEFAULT '',
+            user_id        VARCHAR(36),
+            loginid        VARCHAR(255) NOT NULL DEFAULT '',
+            thread_id      VARCHAR(128) NOT NULL DEFAULT '',
+            source         VARCHAR(16)  NOT NULL DEFAULT '',
+            site_origin    VARCHAR(255) NOT NULL DEFAULT '',
+            site_id        VARCHAR(64)  NOT NULL DEFAULT '',
+            site_name      VARCHAR(100) NOT NULL DEFAULT '',
+            created_at     VARCHAR(64)  NOT NULL,
+            KEY idx_skill_use_log_created (created_at),
+            KEY idx_skill_use_log_name (name)
+        ) CHARACTER SET utf8mb4
+        """,
         """
         CREATE TABLE IF NOT EXISTS mcp_tool_calls (
             id             VARCHAR(36) PRIMARY KEY,
@@ -1299,11 +1320,43 @@ def upsert_feedback(
     return get_feedback(message_id, user_id)
 
 
-def record_skill_use(thread_id: str, user_id: str, kind: str, name: str, skill_id: str = "") -> None:
-    """이 대화에서 스킬을 썼다고 적는다(대화당 마지막 하나만). kind = personal | public.
+def log_skill_use(thread_id: str, kind: str, name: str, skill_id: str = "", *,
+                  user_id: str = "", opened_by: str = "") -> None:
+    """스킬 사용 이력(skill_use_log)에 한 줄 쌓는다. **예외를 올리지 않는다.**
+
+    kind = personal | public, opened_by = user(`/스킬명`) | agent(에이전트가 스스로 엶).
+    user_id 를 안 주면 외부 MCP 세션(ext-)으로 보고 그 주인을 찾는다."""
+    if not name or kind not in ("personal", "public"):
+        return
+    src = _source_vals(call_source(thread_id))
+    try:
+        if user_id:
+            with get_conn() as conn:
+                loginid = conn.execute(text("SELECT loginid FROM app_users WHERE id = :uid"),
+                                       {"uid": str(user_id)}).scalar() or ""
+        else:
+            owner = get_ext_session_owner(thread_id) or {}
+            user_id, loginid = owner.get("user_id") or "", owner.get("caller_name") or ""
+        with get_conn() as conn:
+            conn.execute(text("""
+                INSERT INTO skill_use_log (id, kind, name, skill_id, opened_by, user_id, loginid, thread_id,
+                                           source, site_origin, site_id, site_name, created_at)
+                VALUES (:id, :k, :n, :sid, :by, :uid, :lid, :tid, :src, :so, :si, :sn, :ca)
+            """), {"id": str(uuid.uuid4()), "k": kind, "n": str(name)[:255],
+                   "sid": str(skill_id)[:64] or None, "by": opened_by, "uid": str(user_id)[:36] or None,
+                   "lid": loginid[:255], "tid": str(thread_id or "")[:128], **src, "ca": utc_now()})
+    except Exception as e:                                        # noqa: BLE001
+        print(f"[skill-use] 이력 기록 실패(무시) thread={thread_id}: {e!r}", flush=True)
+
+
+def record_skill_use(thread_id: str, user_id: str, kind: str, name: str, skill_id: str = "",
+                     *, opened_by: str = "") -> None:
+    """이 대화에서 스킬을 썼다고 적는다 — 이력(log_skill_use)에 한 줄, 그리고 대화당 마지막 하나.
+    kind = personal | public.
     기록은 편의 기능이다 — 실패해도 예외를 올리지 않는다(스킬 사용 자체를 막으면 안 된다)."""
     if not thread_id or not user_id or not name or kind not in ("personal", "public"):
         return
+    log_skill_use(thread_id, kind, name, skill_id, user_id=user_id, opened_by=opened_by)
     now = utc_now()
     vals = {"tid": str(thread_id)[:128], "uid": str(user_id)[:36], "k": kind,
             "n": str(name)[:255], "sid": (str(skill_id)[:64] or None), "now": now}

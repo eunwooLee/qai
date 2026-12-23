@@ -71,6 +71,9 @@ _DDL = [
     f" description TEXT, body TEXT, status TEXT, saved_skill_id TEXT, {_SITE}, created_at TEXT, decided_at TEXT)",
     "CREATE TABLE personal_skill_folders (user_id TEXT, path TEXT, created_at TEXT)",
     "CREATE TABLE shared_skills (id TEXT, owner_user_id TEXT, source_skill_id TEXT)",
+    "CREATE TABLE skill_use_log (id TEXT, kind TEXT, name TEXT, skill_id TEXT, opened_by TEXT, user_id TEXT, loginid TEXT,"
+    " thread_id TEXT, source TEXT, site_origin TEXT, site_id TEXT, site_name TEXT, created_at TEXT)",
+    "CREATE TABLE ext_sessions (session_id TEXT, caller_name TEXT, user_id TEXT)",
     "CREATE TABLE thread_skill_use (thread_id TEXT PRIMARY KEY, user_id TEXT, kind TEXT, name TEXT, skill_id TEXT, used_at TEXT)",
 ]
 
@@ -114,7 +117,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setenv("HERMES_HOME", str(home))
     s = sqlite3.connect(home / "state.db")
     s.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT)")
-    s.executemany("INSERT INTO sessions VALUES (?,?)", [("t1", None), ("sub", "t1"), ("ext", None)])
+    s.executemany("INSERT INTO sessions VALUES (?,?)", [("t1", None), ("sub", "t1"), ("ext", None), ("ext-mcp-1", None)])
     s.commit()
     s.close()
 
@@ -228,6 +231,30 @@ def test_출처를_못_찾아도_툴_이력은_남는다(env, monkeypatch):
     assert cid and row["status"] == "ok" and row["source"] == ""
 
 
+def test_스킬을_쓸_때마다_이력이_쌓인다(env):
+    def log():
+        with env.store.get_conn() as c:
+            return [tuple(r) for r in c.execute(text(
+                "SELECT kind, name, opened_by, loginid, source, site_id FROM skill_use_log ORDER BY rowid"))]
+
+    def view(name, sid="t1", **args):
+        assert env.ps.on_pre_tool_call("skill_view", {"name": name, **args}, session_id=sid) is None
+    env.ask("/two-sites 점검", SPC)                                # 사람이 공용 스킬을
+    env.ask("/two-sites 다시", SPC)
+    view("everywhere-dir", "sub")                                  # 에이전트가 폴더 이름으로, 하위 세션에서
+    view("everywhere", file_path="references/a.md")                # 딸린 파일 — 세지 않는다
+    assert env.ps.on_pre_tool_call("skill_view", {"name": "two-sites"}, session_id="ext")["action"] == "block"
+    with env.store.get_conn() as c:
+        c.execute(text("INSERT INTO ext_sessions VALUES ('ext-mcp-1', 'kim.a', NULL)"))
+    view("everywhere", "ext-mcp-1")                                # 외부 MCP
+    assert log() == [
+        ("public", "two-sites", "user", "kim.a", "widget", "spc"),
+        ("public", "two-sites", "user", "kim.a", "widget", "spc"),
+        ("public", "everywhere", "agent", "kim.a", "widget", "spc"),
+        ("public", "everywhere", "agent", "kim.a", "mcp", ""),
+    ]
+
+
 def test_피드백에는_평가받은_질문의_출처를_적는다(env):
     env.ask("하나", SPC)
     with env.store.get_conn() as c:
@@ -262,9 +289,10 @@ def test_전용으로_저장하면_그_사이트_위젯에서만(env):
         assert "채널 점검" not in env.ps.on_pre_llm_call("t1", True)["context"]
 
 
-def test_기본은_어디서나_나중에_바꿀_수_있다(env):
+def test_위젯에서_만들면_기본이_전용이고_바꿀_수_있다(env):
     env.ask("점검해줘", SPC)
-    sk = _save(env, _make_draft(env)[0])
+    assert _save(env, _make_draft(env, "기본값")[0])["site_only"], "위젯에서 만든 스킬의 기본은 그 사이트 전용"
+    sk = _save(env, _make_draft(env)[0], site_only=False)
     assert not sk["site_only"] and "채널 점검" in _slash(env)
     r = env.client.patch(f"/api/skills/personal/{sk['id']}/scope", headers=H, json={"site_only": True})
     assert r.json()["skill"]["site_only"] and "채널 점검" not in _slash(env)
@@ -293,7 +321,7 @@ def test_웹에서_만든_스킬은_전용이_될_수_없다(env):
 
 def test_못_쓰는_긴_이름_대신_짧은_이름이_돌지_않는다(env):
     env.ask("점검해줘", SPC)
-    _save(env, _make_draft(env, "CD")[0])
+    _save(env, _make_draft(env, "CD")[0], site_only=False)
     _save(env, _make_draft(env, "CD 산포")[0], site_only=True)
     out = env.ask("/CD 산포 봐줘", WEB)
     assert "1. 조회" not in out and "전용" in out, out

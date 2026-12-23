@@ -4189,7 +4189,7 @@ function SkillDraftCard({ draft, token }) {
   const [form, setForm] = useState(() => ({
     name: draft?.name || "", description: draft?.description || "", body: draft?.body || "",
   }));
-  const [siteOnly, setSiteOnly] = useState(false);   // 위젯에서 만든 새 스킬 — 그 사이트 위젯에서만
+  const [siteOnly, setSiteOnly] = useState(true);    // 위젯에서 만든 새 스킬 — 그 사이트 위젯에서만(기본)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const draftId = draft?.draft_id;
@@ -4226,6 +4226,7 @@ function SkillDraftCard({ draft, token }) {
           method: "POST", body: JSON.stringify({ ...form, site_only: siteOnly }),
         });
         setSavedId(res.skill?.id || null);
+        setSiteOnly(!!res.skill?.site_only);
         setStatus("saved");
         setEditing(false);
       } else {
@@ -4313,7 +4314,7 @@ function SkillDraftCard({ draft, token }) {
         <fieldset className="skill-scope" disabled={busy}>
           <legend>적용 범위</legend>
           <div className="skill-scope-opts">
-            {[[false, "전체"], [true, `${draft.site_name} 전용`]].map(([v, label]) => (
+            {[[true, `${draft.site_name} 전용`], [false, "전체"]].map(([v, label]) => (
               <label key={String(v)} title={label}>
                 <input type="radio" name={`scope-${draftId}`} checked={siteOnly === v} onChange={() => setSiteOnly(v)} />
                 <span>{label}</span>
