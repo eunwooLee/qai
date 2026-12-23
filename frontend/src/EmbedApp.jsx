@@ -1263,15 +1263,15 @@ export default function EmbedApp() {
   // 답을 기다리는 되묻기 — 입력창에 쓴 글을 그 답으로 보낸다(일반 화면과 같다)
   const asking = live?.artifacts?.map((a) => a?.clarify).find((c) => c && (c.status || "pending") === "pending") || null;
 
-  // 입력창 `/` 목록 — 일반 화면(App)과 같은 목록·모양. 처음 `/` 를 칠 때 받아 30초 동안 쓴다.
+  // 입력창 `/` 목록 — 일반 화면(App)과 같은 목록·모양. `/` 를 새로 칠 때마다 받고, 이어 치는 동안은 30초에 한 번만.
   const [slashItems, setSlashItems] = useState([]);
   const [slashOff, setSlashOff] = useState(false);   // Esc·바깥 누르기로 닫았다 — `/` 를 지울 때까지
   const slashRef = useRef(null);
   const slashAt = useRef(0);
   const slashList = slashOff ? [] : slashMatches(slashItems, text);
   const slashOpen = slashList.length > 0;
-  const loadSlash = async () => {
-    if (Date.now() - slashAt.current < 30000 || !token) return;
+  const loadSlash = async (fresh) => {
+    if ((!fresh && Date.now() - slashAt.current < 30000) || !token) return;
     slashAt.current = Date.now();
     try {
       const d = await api(token, `/api/skills?site_origin=${encodeURIComponent(SOURCE.origin)}`);
@@ -1287,7 +1287,7 @@ export default function EmbedApp() {
   };
   const onText = (v) => {
     setText(v);
-    if (v.startsWith("/")) loadSlash(); else setSlashOff(false);
+    if (v.startsWith("/")) loadSlash(!text.startsWith("/")); else setSlashOff(false);
   };
   const pickSlash = (it) => {
     setText(`/${it.name} `);

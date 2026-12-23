@@ -6972,7 +6972,8 @@ export default function App() {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const modelMenuRef = useRef(null);
   const composerRef = useRef(null);
-  // 입력창 `/` 목록 — 처음 `/` 를 칠 때 /api/skills 를 받는다(30초 동안은 다시 안 받는다)
+  // 입력창 `/` 목록 — `/` 를 새로 칠 때마다 /api/skills 를 받는다(스킬북에서 바꾼 것이 바로 보이게).
+  // 이어서 글자를 치는 동안은 30초에 한 번만
   const [slashItems, setSlashItems] = useState([]);
   const slashMenuRef = useRef(null);
   // 입력창에 붙인 이미지 — 캡처를 Ctrl+V 로 붙이거나 [+] 로 고른다. 질문과 함께 보내면 서버가 저장해
@@ -7993,8 +7994,8 @@ const deleteThread = async (threadId) => {
   const slashList = slashDismissed ? [] : slashMatches(slashItems, composerValue);
   const slashOpen = slashList.length > 0;
   const slashQuery = composerValue.startsWith("/") ? composerValue.slice(1).trim() : "";
-  const loadSlashItems = async () => {
-    if (Date.now() - slashLoadedAt.current < 30000 || !session.token) return;
+  const loadSlashItems = async (fresh) => {
+    if ((!fresh && Date.now() - slashLoadedAt.current < 30000) || !session.token) return;
     slashLoadedAt.current = Date.now();
     try {
       const d = await api(session.token, "/api/skills");
@@ -8058,7 +8059,7 @@ const deleteThread = async (threadId) => {
   const onComposerChange = (v) => {
     setComposerValue(v);
     if (!v.startsWith("/")) setSlashDismissed(false);
-    else loadSlashItems();
+    else loadSlashItems(!composerValue.startsWith("/"));
   };
 
   const composerForm = (
