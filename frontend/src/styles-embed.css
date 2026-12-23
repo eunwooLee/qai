@@ -39,7 +39,8 @@ html[data-embed] { --em-gutter: clamp(16px, 4vw, 24px); --em-head-h: 52px; }
 .em-empty { margin: auto 0; display: flex; flex-direction: column; gap: 10px; }
 .em-empty h3 { margin: 0; font-size: 17px; line-height: 1.4; text-wrap: balance; }
 .em-empty p { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--text-soft); }
-.em-empty > .em-badge { margin-bottom: 2px; }
+.em-whale { flex: none; margin-bottom: 2px; }
+html[data-theme="dark"] .em-whale { --whale-back: #bfdbfe; --whale-body: #6fa6fa; --whale-belly: #fff; }
 /* 첫 화면 질문 예시 — 누르면 입력창에 채운다 */
 .em-ex { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .em-ex button { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px 0 9px; border: 1px solid var(--outline);

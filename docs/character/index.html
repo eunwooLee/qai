@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WAVE 캐릭터 웨비</title>
+<meta name="claude:search" content="WAVE 도우미의 고래 캐릭터 시트. 로고와 같은 네모 칸으로 그린 파란 고래의 여섯 가지 상태를 눌러 보고, 로고에서 나온 과정과 위젯 첫 화면 예시, 작은 크기 모습을 볼 수 있다. 마스코트, 픽셀 고래, character sheet.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@600;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0b1430);--ink:light-dark(#0f172a,#eef4ff);--soft:light-dark(#475569,#b6c2d9);--line:light-dark(#dbeafe,#27354f);--sea:#1e40af;--logo:light-dark(#1e40af,#93c5fd)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Fira Sans","Noto Sans KR",sans-serif;overflow-x:clip;word-break:keep-all}
+h1,h2,p{margin:0}h1{font-size:clamp(40px,7vw,60px);line-height:1.05;font-weight:700}
+h2{font-size:clamp(24px,3.4vw,32px);line-height:1.25;font-weight:700}
+svg{display:block}
+.wrap{max-width:1080px;margin:auto;padding-inline:20px}
+.hero{position:relative}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:24px;align-items:end;padding-top:40px}
+.intro{padding-bottom:88px}.intro p{margin-top:14px;color:var(--soft);max-width:26em}
+#stage{position:relative;z-index:1;margin-bottom:-34px}#stage svg{width:100%;overflow:visible}
+.sea{background:var(--sea);color:#fff;position:relative;padding-block:64px 28px}
+#surf{position:absolute;left:0;bottom:100%;height:42px;width:100%;overflow:hidden}
+.poses{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+button{font:inherit;color:#fff;background:none;border:0;border-radius:10px;padding:10px 6px;min-height:44px;cursor:pointer;line-height:1.35}
+button b{display:block;font-weight:700}button span{font-size:13px;color:#dbeafe}
+button:hover{background:#2f55c4}button[aria-pressed=true]{background:#fff;color:#1e40af}button[aria-pressed=true] span{color:#334155}
+button:focus-visible{outline:3px solid #fbbf24;outline-offset:2px}
+section{padding-block:72px}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px;align-items:center}
+.row p{margin-top:12px;color:var(--soft);max-width:32em}
+.from{display:grid;grid-template-columns:1fr 1.5fr;gap:32px;align-items:end}
+.from svg{width:100%}
+figure{margin:0}figcaption{font-size:14px;color:var(--soft);margin-top:12px}
+.shot{border-top:1px solid var(--line)}
+.shot img{width:min(100%,400px);display:block;margin:auto;border-radius:18px;box-shadow:0 10px 34px #0f172a30}
+.sizes{display:flex;flex-wrap:wrap;gap:20px 28px;align-items:end;margin-top:28px}
+.sizes figcaption{margin-top:6px}
+.bar{background:var(--sea);color:#fff;border-radius:12px;display:flex;align-items:center;gap:14px;padding:10px 18px;margin-top:28px;font-weight:700;font-size:21px;max-width:420px}
+.back{fill:var(--bg)}
+/* 어두운 화면에서는 고래를 한 톤 밝게 */
+:is(#stage,#from,#sizes) [fill="#1e40af"]{fill:light-dark(#1e40af,#bfdbfe)}:is(#stage,#from,#sizes) [fill="#2f6bea"]{fill:light-dark(#2f6bea,#6fa6fa)}:is(#stage,#from,#sizes) [fill="#dbeafe"]{fill:light-dark(#dbeafe,#fff)}#stage [fill="#d97706"]{fill:light-dark(#d97706,#fbbf24)}
+@keyframes ripple{0%,60%,100%{transform:none}30%{transform:translateY(-.9px)}}
+@keyframes pop{from{opacity:0;transform:translateY(2px)}}
+#stage .col{animation:ripple .9s ease-in-out calc(var(--i)*28ms) 1}
+#stage.think .col{animation:ripple 1.7s ease-in-out calc(var(--i)*55ms) infinite}
+#stage .spout{animation:pop .35s ease-out .25s backwards}
+#stage .glint{animation:pop .2s .9s backwards}#stage.think .glint{display:none}
+@media(max-width:760px){.top,.row{grid-template-columns:minmax(0,1fr)}.intro{padding-bottom:0}.top{padding-top:28px}.poses{grid-template-columns:repeat(3,minmax(0,1fr))}section{padding-block:52px}.row{gap:32px}}
+@media(prefers-reduced-motion:reduce){#stage *{animation:none!important}#stage.think .glint{display:block}}
+</style></head><body>
+<header class="hero">
+<div class="wrap top"><div class="intro"><h1>웨비</h1><p>WAVE에 사는 고래입니다. 머리 위로 뿜는 물줄기 모양을 보면 지금 무엇을 하는 중인지 알 수 있습니다.</p></div><div id="stage" role="img" aria-live="polite"></div></div>
+<div class="sea"><svg id="surf" aria-hidden="true"></svg><div class="wrap poses" id="poses"></div></div>
+</header>
+<main>
+<section class="wrap row"><div class="from" id="from"></div>
+<div><h2>로고 막대가 이미 고래 모양이었습니다</h2><p>왼쪽은 불룩한 머리, 가운데는 낮은 등, 오른쪽 끝은 치켜든 꼬리입니다. 같은 둥근 네모 칸을 더 촘촘하게 쌓아 고래로 만들었습니다. 답을 찾으면 원래 로고 막대를 그대로 뿜습니다.</p></div></section>
+<section class="shot"><div class="wrap row"><div><h2>위젯 첫 화면에 넣으면</h2><p>지금 로고 배지가 있는 자리에 인사하는 웨비를 넣어 본 예시입니다. 위젯 코드에는 아직 넣지 않았습니다.</p>
+<div class="bar" id="bar"></div>
+<div class="sizes" id="sizes"></div>
+<p>40px 이하에서는 칸 사이 틈을 없앤 그림을 씁니다. 24px보다 작은 자리에는 지금 로고가 더 잘 보입니다.</p></div>
+<img src="widget.png" alt="위젯 첫 화면의 제목 위에 인사하는 고래 캐릭터가 있는 예시"></div></section>
+</main>
+<script>// WAVE 캐릭터: 로고와 같은 둥근 네모 칸으로 그린 고래. 상태에 따라 눈·입·지느러미·물줄기만 바뀐다.
+const COLORS={d:'#1e40af',b:'#2f6bea',l:'#dbeafe',k:'#0f172a',w:'#ffffff',s:'#60a5fa',a:'#d97706',c:'#f9a8b8'};
+// 파란 바탕(머리줄)용: 고래만 한 톤 밝게
+const ON_BLUE={...COLORS,d:'#bfdbfe',b:'#7fb2fb',l:'#ffffff',s:'#dbeafe',a:'#fbbf24'};
+const BODY=[
+'......dddddd......dd..dd',
+'....dddddddddd....dddddd',
+'...dbbbbbbbbbbd....dddd.',
+'..dbbbbbbbbbbbbd....dd..',
+'.dbbbbbbbbbbbbbbd...bb..',
+'.bbbbbbbbbbbbbbbbb.bbb..',
+'.bbbbbbbbbbbbbbbbbbbbb..',
+'.bbbbbbbbbbbbbbbbbbbbb..',
+'.bbbbbbbbbbbbbbbbbbbbb..',
+'.bbbbbbbbbbbbbbbbbbbb...',
+'.lllllllllllbbbbbbbbb...',
+'..lllllllllllbbbbbbb....',
+'...lllllllllllbbbbb.....',
+'.....llllllllllbb.......'];
+const stamp=(ox,oy,rows)=>rows.flatMap((r,y)=>[...r].map((c,x)=>[ox+x,oy+y,c]).filter(c=>c[2]!=='.'));
+const both=(y,rows,x=3)=>[...stamp(x,y,rows),...stamp(14-x-rows[0].length,y,rows)];
+const FIN=stamp(13,9,['dddd','.dddd','..ddd','...d.']), FIN_UP=stamp(13,4,['...dd','..ddd','.dddd','dddd.','ddd..']);
+const SMILE=stamp(5,9,['k..k','.kk.']), OPEN=stamp(5,9,['kkkk','.cc.']), FLAT=stamp(6,10,['kk']), O=stamp(6,9,['kk','kk']);
+const CHEEK=[...stamp(1,9,['cc']),...stamp(11,9,['cc'])];
+const EYES=['kk','kk','kk'];
+// 눈 속 흰 점은 칸 안에 작게 얹는다: [x,y]
+const G=(y,dx=1.2,x=3)=>[[x+dx,y+.22],[x+6+dx,y+.22]];
+const POSES={
+ idle:{label:'기본',use:'평소 모습',glint:G(6),face:[...both(6,EYES),...SMILE,...CHEEK,...FIN],spout:stamp(5,-5,['.s..s.','s.ss.s','..ss..','..ss..'])},
+ hello:{label:'인사',use:'첫 화면',glint:G(6),face:[...both(6,EYES),...OPEN,...CHEEK,...FIN_UP],spout:stamp(4,-6,['.ss..ss.','s..ss..s','...ss...','...ss...','...ss...'])},
+ think:{label:'찾는 중',use:'답을 기다릴 때',glint:G(5),face:[...both(5,EYES),...FLAT,...FIN],spout:stamp(4,-4,['ss.ss.ss','ss.ss.ss'])},
+ found:{label:'찾았어요',use:'답이 나왔을 때',face:[...both(6,['.k.','k.k'],2),...OPEN,...CHEEK,...FIN_UP]},
+ ask:{label:'되묻기',use:'조건을 더 물을 때',glint:G(6),face:[...both(6,EYES),...O,...FIN],spout:stamp(5,-8,['.ssss.','ss..ss','...ss.','..ss..','......','..ss..'])},
+ sleep:{label:'쉬는 중',use:'로그인 전',face:[...both(8,['kkk'],2),...FIN],spout:stamp(7,-8,['.....ssss','.......s.','......s..','ssss.ssss','..s......','.s.......','ssss.....'])}
+};
+// 실제 로고 막대(3,5,6,4,2,3,5)를 그대로 쓴 작은 물줄기 = 답
+POSES.found.spout=[3,5,6,4,2,3,5].flatMap((h,i)=>Array.from({length:h},(_,j)=>[4+i,-2-j,j===h-1?'a':'s']));
+// solid: 40px 이하로 쓸 때 칸 사이 틈을 없앤다
+function whale(name,attrs='',{spout=true,onBlue=false,solid=false,back=false}={}){
+  const P=POSES[name],pal=onBlue?ON_BLUE:COLORS,g=new Map(),z=solid?1.03:.9,p=solid?0:.05;
+  const cell=([x,y,c])=>`<rect x="${(x+p).toFixed(2)}" y="${(y+p).toFixed(2)}" width="${z}" height="${z}" rx="${solid?0:.22}" fill="${pal[c]}"/>`;
+  stamp(0,0,BODY).concat(P.face).forEach(c=>g.set(c[0]+','+c[1],c));
+  const cols=Array.from({length:24},()=>[]);
+  for(const c of g.values())cols[c[0]].push(cell(c));
+  const glint=(P.glint||[]).map(([x,y])=>`<rect x="${x}" y="${y}" width=".58" height=".58" rx=".16" fill="#fff"/>`).join('');
+  const top=spout?8:0;
+  // 세로줄마다 <g> 로 묶어 로고 막대처럼 줄 단위로 물결치게 한다
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 ${-top} 24 ${14+top}" ${attrs}>`+
+   (spout?`<g class="spout">${P.spout.map(cell).join('')}</g>`:'')+
+   (back?`<g class="back">${[...g.values()].map(([x,y])=>`<rect x="${x}" y="${y}" width="1.02" height="1.02"/>`).join('')}</g>`:'')+
+   cols.map((c,i)=>`<g class="col" style="--i:${i}">${c.join('')}</g>`).join('')+`<g class="glint">${glint}</g></svg>`;
+}
+// 지금 쓰는 로고(WaveMark stack)
+const HEIGHTS=[3,5,6,4,2,3,5];
+function mark({fg='#1e40af',dim=.55,attrs=''}={}){
+  let s='';
+  HEIGHTS.forEach((h,x)=>{for(let j=0;j<h;j++){
+    s+=`<rect x="${1.8+x*3}" y="${19.5-j*3}" width="2.4" height="2.4" rx=".55" fill="${fg}" opacity="${j===h-1?1:dim}"/>`}});
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" ${attrs}>${s}</svg>`;
+}
+if(typeof module!=='undefined')module.exports={whale,mark,POSES};
+</script>
+<script>{
+const $=i=>document.getElementById(i),stage=$('stage');
+const show=k=>{stage.className=k;stage.innerHTML=whale(k,'aria-hidden="true"',{back:true});stage.setAttribute('aria-label','웨비, '+POSES[k].label);
+ for(const b of $('poses').children)b.setAttribute('aria-pressed',b.dataset.k===k)};
+$('poses').innerHTML=Object.entries(POSES).map(([k,p])=>`<button data-k="${k}"><b>${p.label}</b><span>${p.use}</span></button>`).join('');
+$('poses').onclick=e=>{const b=e.target.closest('button');if(b)show(b.dataset.k)};
+$('from').innerHTML=`<figure>${mark({fg:'var(--logo)'})}<figcaption>지금 로고</figcaption></figure><figure>${whale('idle','',{spout:false})}<figcaption>웨비</figcaption></figure>`;
+$('bar').innerHTML=whale('idle','width="52"',{spout:false,onBlue:true})+'WAVE';
+$('sizes').innerHTML=[96,64,40,24].map(s=>`<figure>${whale('idle',`width="${s}"`,{spout:false,solid:s<=40})}<figcaption>${s}px</figcaption></figure>`).join('');
+// 수면: 로고 막대 높낮이를 반복해 화면 끝까지 잇는다
+const surf=()=>{const w=innerWidth,H=[1,2,3,2,1,1,2];let s='';for(let i=0;i*14<w;i++)for(let j=0;j<H[i%7];j++)s+=`<rect x="${i*14+1}" y="${29-j*14}" width="12" height="12" rx="3"/>`;$('surf').innerHTML=`<g fill="#1e40af">${s}</g>`};
+surf();addEventListener('resize',surf);show('hello');
+}</script>
+</body></html>

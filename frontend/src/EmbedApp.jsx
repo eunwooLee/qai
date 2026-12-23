@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import WaveMark from "./WaveMark";
+import WaveWhale from "./WaveWhale";
 import { applyLiveEvent, isLiveEvent, readSse } from "./stream";
 import {
   ANSWER_HOLD_CHARS, ArtifactCards, EvidenceButton, FeedbackBar, MarkdownContent, NoticeBanner, ReasoningPanel,
@@ -1567,7 +1568,7 @@ export default function EmbedApp() {
       <div className="em-body" ref={bodyRef} {...bodyEvents}>
         {empty ? (
           <div className="em-empty">
-            <span className="em-badge"><WaveMark size={20} /></span>
+            <WaveWhale className="em-whale" />
             <h3>보고 있는 화면을 바로 물어보세요</h3>
             <p>화면 동기화를 켜면 보이는 글자와 표가 함께 갑니다.<br />전체 텍스트는 스크롤을 끝까지 내려야 보이는 내용까지 보냅니다.<br />차트는 캡처하거나 Ctrl+V로 붙여 넣으세요.</p>
             <div className="em-ex" aria-label="질문 예시">
