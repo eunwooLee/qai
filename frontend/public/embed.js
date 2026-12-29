@@ -61,6 +61,20 @@
     return (sso && sso.token) !== before;
   }
   readSiteToken();
+  // 페이지가 뜰 때 이 사이트의 키 이름을 미리 받아 둔다 — 처음 방문해도 버튼을 누르는 순간 토큰이 있게(작은 창을 안 열게).
+  // 위젯 화면 전체가 아니라 짧은 JSON 하나다. WAVE_SSO 를 직접 넘기는 사이트는 받지 않는다.
+  if (siteSso && window.fetch) {
+    fetch(ORIGIN + "/api/embed/site?origin=" + encodeURIComponent(location.origin), { credentials: "omit" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (c) {
+        if (!c) return;
+        var k = typeof c.token_key === "string" && /^[A-Za-z0-9_.:-]{1,100}$/.test(c.token_key) ? c.token_key : "";
+        tokenKey = k;
+        try { k ? localStorage.setItem("wave-embed-token-key", k) : localStorage.removeItem("wave-embed-token-key"); } catch (e) { /* 저장소 막힘 */ }
+        if (readSiteToken()) sendSso();
+      })
+      .catch(function () { /* 못 받으면 위젯이 열린 뒤 알려 준다(wave:token-key) */ });
+  }
   // 창 크기(기본 440×720 ↔ 크게) — 이 사이트에서 고른 것을 기억한다
   var size = "normal";
   try { if (localStorage.getItem("wave-embed-size") === "large") size = "large"; } catch (e) { /* 저장소 막힘 */ }

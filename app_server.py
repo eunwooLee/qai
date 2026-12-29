@@ -1299,12 +1299,12 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
 
 
 @app.get("/api/embed/site")
-def embed_site(origin: str = "") -> dict:
+def embed_site(origin: str = ""):
     """위젯이 뜬 사이트의 설정 중 화면이 알아야 할 것 — 지금은 SSO 토큰 키 이름(token_key)뿐.
     키 **이름**만 알려 준다(값은 embed.js 가 사이트에서 읽어 /api/embed/sso 로 보내고, 서버가 SSO 로 검증한다)."""
-    if not _embed.is_allowed(origin):
-        return {"token_key": ""}
-    return {"token_key": _embed.token_key_of(origin)}
+    # embed.js 도 사이트 페이지에서 바로 부른다(페이지가 뜰 때 미리 — 첫 클릭에 작은 창을 안 열게). 키 이름뿐이라 공개해도 된다.
+    key = _embed.token_key_of(origin) if _embed.is_allowed(origin) else ""
+    return JSONResponse({"token_key": key}, headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache"})
 
 
 @app.post("/api/embed/login/start")
