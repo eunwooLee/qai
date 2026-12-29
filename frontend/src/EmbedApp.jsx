@@ -962,6 +962,9 @@ export default function EmbedApp() {
   // 상대 사이트가 넘긴 SSO 정보 — 받은 것을 들고 있다가 로그인이 필요할 때마다(세션 만료 포함) 쓴다.
   const ssoRef = useRef(null);                      // {payload, origin}
   const ssoTried = useRef("");                      // 이미 시도한 토큰(같은 토큰으로 되풀이하지 않게)
+  // 사이트 토큰 — embed_sites.yaml 에 이 사이트의 token_key 가 있으면 embed.js 에 그 이름을 알려 주고,
+  // embed.js 가 읽어 넘기는 동안(wave:sso / sso-none 이 올 때까지) 작은 창을 미루어 둔다.
+  const [siteTok, setSiteTok] = useState(IN_FRAME ? "asking" : "done");   // asking | done
   const [sso, setSso] = useState("waiting");        // waiting | none | trying | ok | failed
   const [ssoError, setSsoError] = useState("");
   const [ssoTick, setSsoTick] = useState(0);
@@ -972,6 +975,8 @@ export default function EmbedApp() {
   const setToken = useCallback((t) => { store.set(TOKEN_KEY, t); setTokenState(t); }, []);
   const logout = useCallback((note = "") => {
     setToken(""); store.sset(THREAD_KEY, ""); setThread(null); setPhase("login"); setLoginNote(note);
+    ssoTried.current = "";
+    postParent({ type: "wave:token-refresh" });   // 사이트 토큰을 다시 읽어 달라(새 토큰이면 바로 다시 들어간다)
   }, [setToken]);
 
   // 기본 모델
@@ -1022,6 +1027,7 @@ export default function EmbedApp() {
         if (w) { delete capWaiters.current[d.id]; w(d); }
         return;
       }
+      if (d.type === "wave:sso" || d.type === "wave:sso-none") setSiteTok("done");
       if (d.type === "wave:sso" && d.payload?.token) {
         ssoRef.current = { payload: d.payload, origin: e.origin };
         setSso((v) => (v === "waiting" || v === "none" ? "received" : v));
@@ -1035,10 +1041,33 @@ export default function EmbedApp() {
     };
     window.addEventListener("message", onMsg);
     postParent({ type: "wave:ready" });
+    let siteT = null;
+    if (IN_FRAME) {
+      const host = new URLSearchParams(window.location.search).get("host") || "";
+      api("", `/api/embed/site?origin=${encodeURIComponent(host)}`, { timeoutMs: 8000 })
+        .then((c) => {
+          postParent({ type: "wave:token-key", key: c?.token_key || "" });   // 빈 값이면 embed.js 가 기억한 이름을 지운다
+          if (!c?.token_key) setSiteTok("done");
+          else siteT = setTimeout(() => setSiteTok("done"), 3000);            // 예전 embed.js 는 대답이 없다
+        })
+        .catch(() => setSiteTok("done"));
+    }
     // 예전 embed.js 는 "없음" 을 알려 주지 않는다 — 잠깐 기다려도 안 오면 없는 것으로 본다.
     const t = setTimeout(() => setSso((v) => (v === "waiting" ? "none" : v)), 1500);
-    return () => { window.removeEventListener("message", onMsg); clearTimeout(t); };
+    return () => { window.removeEventListener("message", onMsg); clearTimeout(t); clearTimeout(siteT); };
   }, []);
+
+  // 사이트 사용자가 바뀌었으면(넘겨받은 로그인 아이디 ≠ 지금 위젯 사용자) 앞사람 위젯 로그인을 끝내고
+  // 넘겨받은 정보로 다시 들어간다 — 공용 PC 에서 앞사람으로 질문이 나가지 않게.
+  useEffect(() => {
+    const want = (ssoRef.current?.payload?.loginid || "").trim().toLowerCase();
+    const have = (me?.loginid || "").trim().toLowerCase();
+    if (phase !== "ready" || !want || !have || want === have) return;
+    console.info("[WAVE] 사이트 사용자가 바뀌어 위젯을 다시 로그인합니다.");
+    api(token, "/api/logout", { method: "POST" }).catch(() => {});
+    ssoTried.current = "";
+    logout("");
+  }, [phase, me, ssoTick, token, logout]);
 
   useEffect(() => () => clearInterval(pollRef.current), []);
 
@@ -1050,10 +1079,11 @@ export default function EmbedApp() {
   useEffect(() => {
     if (!autoLoginRef.current) return;
     if (phase === "ready") { autoLoginRef.current = false; return; }
-    if (phase !== "login" || loginBusy) return;
+    if (phase !== "login" || loginBusy || siteTok === "asking") return;
+    if (sso === "received" || sso === "trying") return;   // 넘겨받은 정보로 들어가는 중 — 안 되면(failed) 그때 작은 창
     autoLoginRef.current = false;
     popupLogin(false, true);
-  }, [phase, autoTick, loginBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [phase, autoTick, loginBusy, siteTok, sso]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 영역 고르는 중 Esc — 초점이 위젯에 남아 있어도 취소되게 embed.js 에 알린다
   useEffect(() => {
@@ -1680,7 +1710,7 @@ export default function EmbedApp() {
             </button>
           )}
         </div>
-        <div className="em-foot"><span>{model}</span><AccountMenu me={me} onLogout={() => { api(token, "/api/logout", { method: "POST" }).catch(() => {}); logout("로그아웃했습니다."); }} /></div>
+        <div className="em-foot"><span>{model}</span><AccountMenu me={me} onLogout={() => { api(token, "/api/logout", { method: "POST" }).catch(() => {}); logout("로그아웃했습니다."); ssoTried.current = ssoRef.current?.payload?.token || ""; }} /></div>
       </div>
     </div>
   );

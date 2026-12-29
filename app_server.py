@@ -1277,6 +1277,9 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
         raise HTTPException(status_code=403, detail="WAVE 위젯이 허용되지 않은 사이트입니다(embed_sites.yaml).")
     result = _sso_verify_result(payload.token)
     if result.get("permission", "N") != "Y":
+        # 왜 거절됐는지(reason)를 남긴다 — 토큰은 남기지 않는다. 사이트 토큰이 다른 환경(개발/운영)·다른 앱 것이면 여기서 갈린다.
+        print(f"[embed-sso] SSO 검증 거절 site={_embed.normalize_origin(payload.origin)} loginid={payload.loginid!r} "
+              f"permission={result.get('permission')!r} reason={result.get('reason')!r}", flush=True)
         raise HTTPException(status_code=403, detail="권한이 없습니다.\n필요 시 eunwooo.lee에게 문의 주세요")
     ident = _embed.sso_identity(result)
     if not (payload.loginid or "").strip():
@@ -1293,6 +1296,15 @@ def embed_sso(payload: EmbedSsoRequest) -> dict:
     token = create_session(user["id"], sso_token=payload.token)
     print(f"[embed-sso] 위젯 로그인 loginid={payload.loginid!r} site={_embed.normalize_origin(payload.origin)}", flush=True)
     return {"token": token, "user": user}
+
+
+@app.get("/api/embed/site")
+def embed_site(origin: str = "") -> dict:
+    """위젯이 뜬 사이트의 설정 중 화면이 알아야 할 것 — 지금은 SSO 토큰 키 이름(token_key)뿐.
+    키 **이름**만 알려 준다(값은 embed.js 가 사이트에서 읽어 /api/embed/sso 로 보내고, 서버가 SSO 로 검증한다)."""
+    if not _embed.is_allowed(origin):
+        return {"token_key": ""}
+    return {"token_key": _embed.token_key_of(origin)}
 
 
 @app.post("/api/embed/login/start")

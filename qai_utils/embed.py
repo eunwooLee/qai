@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import threading
 import time
@@ -52,6 +53,7 @@ def normalize_origin(value: str) -> str:
 
 
 SITES_FILE = Path(__file__).resolve().parent.parent / "embed_sites.yaml"
+_TOKEN_KEY_RE = re.compile(r"[A-Za-z0-9_.:-]{1,100}")   # 사이트 저장소의 키 이름 하나 — 그 이름만 읽는다
 _sites_cache: dict = {"mtime": None, "sites": []}
 
 
@@ -77,8 +79,12 @@ def sites() -> list[dict[str, str]]:
             if not o or not o.isascii() or any(o == y["origin"] for y in out):
                 print(f"[embed] embed_sites.yaml 항목 건너뜀(주소가 틀렸거나 겹침): {x!r}", flush=True)
                 continue
+            key = str(x.get("token_key") or "").strip()
+            if key and not _TOKEN_KEY_RE.fullmatch(key):
+                print(f"[embed] embed_sites.yaml token_key 무시(모양이 틀림): {key!r}", flush=True)
+                key = ""
             out.append({"origin": o, "id": str(x.get("id") or "").strip()[:64],
-                        "name": " ".join(str(x.get("name") or "").split())[:100]})
+                        "name": " ".join(str(x.get("name") or "").split())[:100], "token_key": key})
         _sites_cache["sites"] = out
     except Exception as e:                                        # noqa: BLE001
         print(f"[embed] embed_sites.yaml 읽기 실패(이전 목록 유지): {e!r}", flush=True)
@@ -112,6 +118,16 @@ def site_of(origin: object) -> dict[str, str]:
     o = normalize_origin(origin or "")
     hit = next((x for x in sites() if x["origin"] == o), None) if o else None
     return {"site_origin": o, "site_id": hit["id"] if hit else "", "site_name": hit["name"] if hit else ""}
+
+
+def token_key_of(origin: object) -> str:
+    """사이트가 SSO 토큰을 넣어 두는 저장소 키 이름(embed_sites.yaml 의 token_key). 없으면 ''.
+
+    embed.js 가 사이트 페이지의 localStorage(없으면 sessionStorage)에서 **이 이름 하나만** 읽어
+    WAVE_SSO 와 같은 길(/api/embed/sso → SSO 검증)로 넘긴다 — 사이트는 코드를 넣지 않아도 된다."""
+    o = normalize_origin(origin or "")
+    hit = next((x for x in sites() if x["origin"] == o), None) if o else None
+    return hit.get("token_key", "") if hit else ""
 
 
 def clean_source(raw: object) -> dict[str, str]:

@@ -36,6 +36,31 @@
   var MARK = "<svg viewBox='0 0 24 24' aria-hidden='true'><g fill='currentColor' transform='translate(0.3 0)'><rect x='1.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='1.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='1.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='4.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='4.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='7.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='7.50' y='4.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='10.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='10.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='13.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='13.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='16.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='16.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='16.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='1'/><rect x='19.50' y='19.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='16.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='13.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='10.50' width='2.4' height='2.4' rx='.55' opacity='0.55'/><rect x='19.50' y='7.50' width='2.4' height='2.4' rx='.55' opacity='1'/></g></svg>";
 
   var sso = window.WAVE_SSO || null;
+  // 사이트 토큰 — WAVE 의 embed_sites.yaml 에 이 사이트의 token_key(사이트가 SSO 토큰을 넣어 두는 저장소 키 이름)가
+  // 적혀 있으면, 위젯이 그 이름을 알려 준다(wave:token-key). 그 키 **하나만** 읽어 WAVE_SSO 처럼 넘긴다.
+  // 이름은 이 사이트에 기억해 두고 다음부터는 버튼을 누르는 순간 읽는다(그래야 작은 창을 안 연다).
+  // 사이트가 WAVE_SSO 를 직접 넘기면 그쪽이 먼저다. 만료된 토큰은 넘기지 않는다(작은 창 로그인으로).
+  var siteSso = !sso, tokenKey = "";
+  try { tokenKey = localStorage.getItem("wave-embed-token-key") || ""; } catch (e) { /* 저장소 막힘 */ }
+  function jwtClaims(t) {
+    try {
+      var p = t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      return JSON.parse(decodeURIComponent(escape(atob(p + "===".slice((p.length + 3) % 4)))));
+    } catch (e) { return null; }
+  }
+  function readSiteToken() {
+    if (!siteSso || !tokenKey) return false;
+    var t = "";
+    try { t = localStorage.getItem(tokenKey) || sessionStorage.getItem(tokenKey) || ""; } catch (e) { t = ""; }
+    t = String(t).replace(/^\s*"|"\s*$/g, "").trim();
+    var c = t ? jwtClaims(t) : null;
+    if (t && c && c.exp && c.exp * 1000 < Date.now() + 30000) t = "";      // 만료(30초 안 포함)
+    var before = sso && sso.token;
+    sso = t ? { token: t, loginid: (c && (c.loginid || c.userid)) || "", username: (c && c.username) || "",
+                deptname: (c && c.deptname) || "", sabun: (c && c.sabun) || "", site_token: true } : null;
+    return (sso && sso.token) !== before;
+  }
+  readSiteToken();
   // 창 크기(기본 440×720 ↔ 크게) — 이 사이트에서 고른 것을 기억한다
   var size = "normal";
   try { if (localStorage.getItem("wave-embed-size") === "large") size = "large"; } catch (e) { /* 저장소 막힘 */ }
@@ -148,14 +173,17 @@
     try { frame.focus(); } catch (e) { /* 무시 */ }
     if (frameReady) toFrame({ type: "wave:focus" });
   }
-  launch.addEventListener("click", function () { openLoginWin(); setOpen(true); });
+  launch.addEventListener("click", function () {
+    if (readSiteToken()) sendSso();     // 사이트에서 사용자가 바뀌었거나 토큰이 새로 났다
+    openLoginWin(); setOpen(true);
+  });
 
   function toFrame(msg) { if (frame && frame.contentWindow) frame.contentWindow.postMessage(msg, ORIGIN); }
   function sendSso() {
     if (!frameReady) return;
     if (sso && sso.token) {
       toFrame({ type: "wave:sso", payload: sso });
-      if (window.console) console.info("[WAVE] 사이트 로그인 정보(WAVE_SSO)를 위젯에 넘겼습니다. loginid=" + (sso.loginid || "(없음)"));
+      if (window.console) console.info("[WAVE] 사이트 로그인 정보(" + (sso.site_token ? tokenKey : "WAVE_SSO") + ")를 위젯에 넘겼습니다. loginid=" + (sso.loginid || "(없음)"));
     } else {
       toFrame({ type: "wave:sso-none" });
       if (window.console) console.info("[WAVE] 사이트 로그인 정보(WAVE_SSO)가 없어 위젯에서 SSO 로그인이 필요합니다.");
@@ -1148,6 +1176,13 @@
       }
     }
     else if (d.type === "wave:login-close") closeLoginWin();
+    else if (d.type === "wave:token-refresh") { if (readSiteToken()) sendSso(); }
+    else if (d.type === "wave:token-key") {
+      var k = typeof d.key === "string" && /^[A-Za-z0-9_.:-]{1,100}$/.test(d.key) ? d.key : "";
+      tokenKey = k;
+      try { k ? localStorage.setItem("wave-embed-token-key", k) : localStorage.removeItem("wave-embed-token-key"); } catch (err) { /* 저장소 막힘 */ }
+      readSiteToken(); sendSso();
+    }
     else if (d.type === "wave:size") {
       size = d.size === "large" ? "large" : "normal";
       try { localStorage.setItem("wave-embed-size", size); } catch (err) { /* 저장소 막힘 */ }
