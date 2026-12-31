@@ -1011,7 +1011,11 @@ export default function EmbedApp() {
     if (phase !== "login" || !s?.payload?.token || ssoTried.current === s.payload.token) return;
     ssoTried.current = s.payload.token;
     setSso("trying"); setLoginBusy(true); setLoginNote("");
-    api("", "/api/embed/sso", { method: "POST", body: JSON.stringify({ ...s.payload, origin: s.origin }) })
+    // 일시 오류(서버·연결 문제, 5xx)면 한 번만 다시 해 본다 — 거절(4xx)은 다시 해도 같다.
+    const post = () => api("", "/api/embed/sso", { method: "POST", body: JSON.stringify({ ...s.payload, origin: s.origin }) });
+    const transient = (err) => !err?.status || err.status >= 500;
+    post()
+      .catch((err) => (transient(err) ? new Promise((r) => setTimeout(r, 1500)).then(post) : Promise.reject(err)))
       .then((r) => { setSso("ok"); setToken(r.token); })
       .catch((err) => { setSso("failed"); setSsoError(err?.message || "실패"); })
       .finally(() => setLoginBusy(false));
